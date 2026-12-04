@@ -8,8 +8,18 @@ import { VitePWA } from "vite-plugin-pwa";
 // `test` block is added below.
 import { configDefaults, defineConfig } from "vitest/config";
 import type { WorkboxPlugin } from "workbox-core";
+import {
+  API_GRAPH_CACHE,
+  API_NOTES_CACHE,
+  API_TASKS_CACHE,
+  API_VAULTS_CACHE,
+  matchGraphRequest,
+  matchNotesRequest,
+  matchTasksRequest,
+  matchVaultListRequest,
+} from "./src/offline/cacheRoutes.ts";
 
-// Applied to BOTH `/api` NetworkFirst rules below. NetworkFirst only falls
+// Applied to every `/api` NetworkFirst rule below. NetworkFirst only falls
 // back to the cache when `fetch()` itself rejects or `networkTimeoutSeconds`
 // fires -- a *resolved* 5xx (backend container down, nginx still up -> 502)
 // is handed to the app as-is, so the sidebar shows "Failed to load notes:
@@ -23,7 +33,7 @@ import type { WorkboxPlugin } from "workbox-core";
 //     header to keep `OfflineContext.isOffline` stable while `sync.ts`'s pool
 //     of proactive GETs settles during an outage -- without the marker each
 //     cache hit looks like a live 200 and fires a false "back online". This
-//     is safe *because* both rules are NetworkFirst: `cachedResponseWillBeUsed`
+//     is safe *because* every rule using it is NetworkFirst: `cachedResponseWillBeUsed`
 //     fires only on the fallback path here, never on the happy path (it would
 //     be unsafe under StaleWhileRevalidate).
 const apiOfflineFallbackPlugins: WorkboxPlugin[] = [
@@ -182,41 +192,49 @@ export default defineConfig({
               expiration: { maxEntries: 200 },
             },
           },
+          // The matchers and cache names live in src/offline/cacheRoutes.ts
+          // (tested there, and shared with sync.ts's clean-up of removed
+          // vaults). Each vault-scoped matcher takes the main vault's bare
+          // `/api/...` path and another vault's `/api/v/<name>/...` alike,
+          // into one cache per category (KTD12).
           {
-            // Covers both `listNotes()` (`GET /api/notes`) and
-            // `getNote(path)` (`GET /api/notes/<path>`, `path` possibly
-            // containing further encoded `/`s for nested folders).
-            urlPattern: ({ url, request }) =>
-              request.method === "GET" && /^\/api\/notes(\/.*)?$/.test(url.pathname),
+            urlPattern: matchNotesRequest,
             handler: "NetworkFirst",
             options: {
-              cacheName: "api-notes",
+              cacheName: API_NOTES_CACHE,
               networkTimeoutSeconds: 4,
               plugins: apiOfflineFallbackPlugins,
             },
           },
           {
-            urlPattern: ({ url, request }) =>
-              request.method === "GET" && url.pathname === "/api/graph",
+            urlPattern: matchGraphRequest,
             handler: "NetworkFirst",
             options: {
-              cacheName: "api-graph",
+              cacheName: API_GRAPH_CACHE,
               networkTimeoutSeconds: 4,
               plugins: apiOfflineFallbackPlugins,
             },
           },
           {
-            // The open list (`GET /api/tasks`) and the done list
-            // (`GET /api/tasks/done?since=...`). `since` moves every day,
-            // so the done list ignores the query string: offline, the
-            // last done list loaded is better than none.
-            urlPattern: ({ url, request }) =>
-              request.method === "GET" && /^\/api\/tasks(\/done)?$/.test(url.pathname),
+            // `since` moves every day, so the done list ignores the query
+            // string: offline, the last done list loaded is better than none.
+            urlPattern: matchTasksRequest,
             handler: "NetworkFirst",
             options: {
-              cacheName: "api-tasks",
+              cacheName: API_TASKS_CACHE,
               networkTimeoutSeconds: 4,
               matchOptions: { ignoreSearch: true },
+              plugins: apiOfflineFallbackPlugins,
+            },
+          },
+          {
+            // The vault list, so the switcher and `/v/<name>/` pages open
+            // offline.
+            urlPattern: matchVaultListRequest,
+            handler: "NetworkFirst",
+            options: {
+              cacheName: API_VAULTS_CACHE,
+              networkTimeoutSeconds: 4,
               plugins: apiOfflineFallbackPlugins,
             },
           },

@@ -14,7 +14,7 @@ import { MAIN_VAULT, type VaultRef } from "./vaultRef";
  * `dailyNote.ts`, `templates.ts` and the link picker only need them
  * inside click handlers, by which time
  * `loadVaultSettings()` (fired for the main vault on app load and on
- * login, next to `syncVault()`, and for another vault when it is opened)
+ * login, next to `syncAllVaults()`, and for another vault when it is opened)
  * has normally finished. Until it has, and whenever the
  * server can't be reached, the last values the server sent are used
  * from `localStorage`, then the defaults. `vaultReadOnly()` also drives

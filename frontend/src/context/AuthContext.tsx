@@ -23,7 +23,7 @@ import {
 } from "../lib/sessionEstablished";
 import { MAIN_VAULT } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
-import { syncVault } from "../offline/sync";
+import { syncAllVaults } from "../offline/sync";
 
 // This context deliberately does NOT track `isAdmin`, and only tracks
 // `username` when a login form directly supplied it for this session.
@@ -207,11 +207,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     markSessionEstablished();
     setIsAuthenticated(true);
     setUsername(user);
-    // R1's proactive full-vault sync (main.tsx's own `void syncVault();`)
+    // R1's proactive full-vault sync (main.tsx's own `void syncAllVaults();`)
     // fires exactly once, unconditionally, at page load -- including on
     // the very load that's still showing this login form, before any
     // credentials exist. That call 401s (no access token yet), fails
-    // harmlessly per syncVault()'s own docstring, and is never retried for
+    // harmlessly per syncAllVaults()'s own docstring, and is never retried for
     // the rest of this page session -- login() doesn't re-trigger it, and
     // nothing else does either. Net effect: logging in and going offline a
     // short while later, with no intervening reload, leaves the vault
@@ -225,7 +225,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // uses) succeeds. Firing it again here closes the one path that
     // never gets a working attempt. The server's vault folder settings
     // have the same gap and the same fix.
-    void syncVault(MAIN_VAULT);
+    void syncAllVaults();
     void loadVaultSettings(MAIN_VAULT);
   }, []);
 

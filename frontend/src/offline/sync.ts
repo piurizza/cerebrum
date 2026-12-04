@@ -1,13 +1,22 @@
-import { getDoneTasks, getNote, getTasks, listNotes } from "../api/client";
+import { getDoneTasks, getNote, getTasks, listNotes, listVaults } from "../api/client";
 import { doneListSince } from "../lib/taskList";
-import type { VaultRef } from "../lib/vaultRef";
+import { MAIN_VAULT, type VaultRef, vaultKey } from "../lib/vaultRef";
+import { VAULT_SETTINGS_KEY } from "../lib/vaultSettings";
+import { VAULT_SCOPED_API_CACHES, vaultNameOfApiUrl } from "./cacheRoutes";
 
 /** localStorage key this module owns -- read at mount by U4's offline
  * banner as its initial "last known good" timestamp, which is why this
  * has to be `localStorage`, not in-memory state: the flagship offline
  * flow is "go offline, reload, still see the vault", and in-memory state
- * doesn't survive that reload. */
+ * doesn't survive that reload. This is the main vault's key, its v0.5.0
+ * name (R2); another vault's is `lastSyncedAtKey(name)`. */
 export const LAST_SYNCED_AT_KEY = "cerebrum:lastSyncedAt";
+
+/** Where `vault`'s last-synced time is stored: the main vault keeps its
+ * v0.5.0 key, any other vault gets its own `:<name>` suffix (KTD12). */
+export function lastSyncedAtKey(vault: VaultRef): string {
+  return vault === MAIN_VAULT ? LAST_SYNCED_AT_KEY : `${LAST_SYNCED_AT_KEY}:${vault}`;
+}
 
 // Small worker pool, not one `fetch` per note in parallel -- a vault can
 // have hundreds of notes, and firing them all at once would hammer the
@@ -69,7 +78,83 @@ export async function syncVault(vault: VaultRef): Promise<void> {
 
   await taskLists;
 
-  persistLastSyncedAt();
+  persistLastSyncedAt(vault);
+}
+
+/**
+ * Syncs every vault this account can see (R11), one after another so the
+ * server sees the same load as a single vault's sync, then deletes what is
+ * kept offline for vaults no longer in the list (AE5). When the list can't
+ * be fetched (an older server, no session yet, no connection) only the
+ * main vault is synced and nothing is deleted: without a list nothing is
+ * known to be gone.
+ *
+ * Never throws, like `syncVault()`: called fire-and-forget from `main.tsx`
+ * on load and from `AuthContext.login()`.
+ */
+export async function syncAllVaults(): Promise<void> {
+  let visible: string[];
+  let vaults: VaultRef[];
+  try {
+    const listed = await listVaults();
+    vaults = listed.map((info) => (info.is_default ? MAIN_VAULT : info.name));
+    visible = listed.filter((info) => !info.is_default).map((info) => info.name);
+  } catch (err) {
+    console.warn("Vault sync: could not list vaults", err);
+    await syncVault(MAIN_VAULT);
+    return;
+  }
+
+  for (const vault of vaults) {
+    await syncVault(vault);
+  }
+
+  await forgetHiddenVaults(new Set(visible));
+}
+
+/** Deletes another vault's cached `/api/v/<name>/` responses and its stored
+ * settings and last-synced time for every name not in `visible`. The main
+ * vault's bare-path entries and unsuffixed keys are never touched. */
+async function forgetHiddenVaults(visible: Set<string>): Promise<void> {
+  removeStoredKeys(visible);
+  try {
+    await deleteCachedRequests(visible);
+  } catch (err) {
+    // No Cache API (an insecure origin, some private modes) or a storage
+    // error: the next sync tries again.
+    console.warn("Vault sync: could not clear removed vaults' offline copies", err);
+  }
+}
+
+function removeStoredKeys(visible: Set<string>): void {
+  const prefixes = [`${VAULT_SETTINGS_KEY}:`, `${LAST_SYNCED_AT_KEY}:`];
+  try {
+    const storage = window.localStorage;
+    const stale: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key === null) continue;
+      const prefix = prefixes.find((p) => key.startsWith(p));
+      if (prefix && !visible.has(key.slice(prefix.length))) stale.push(key);
+    }
+    for (const key of stale) storage.removeItem(key);
+  } catch {
+    // Storage unavailable: nothing was stored there to delete.
+  }
+}
+
+async function deleteCachedRequests(visible: Set<string>): Promise<void> {
+  const storage = typeof window.caches === "undefined" ? undefined : window.caches;
+  if (!storage) return;
+  for (const cacheName of VAULT_SCOPED_API_CACHES) {
+    // `open()` would create a cache that isn't there.
+    if (!(await storage.has(cacheName))) continue;
+    const cache = await storage.open(cacheName);
+    for (const request of await cache.keys()) {
+      const name = vaultNameOfApiUrl(request.url);
+      if (name !== null && !visible.has(name)) await cache.delete(request);
+    }
+  }
 }
 
 /** Fetches the open and done task lists so the Tasks page opens offline
@@ -87,9 +172,9 @@ async function syncTaskLists(vault: VaultRef): Promise<void> {
   }
 }
 
-function persistLastSyncedAt(): void {
+function persistLastSyncedAt(vault: VaultRef): void {
   try {
-    window.localStorage.setItem(LAST_SYNCED_AT_KEY, new Date().toISOString());
+    window.localStorage.setItem(lastSyncedAtKey(vault), new Date().toISOString());
   } catch {
     // Persistence is a nice-to-have for this run -- storage can throw
     // (Safari's "Block all cookies", sandboxed iframes, etc.), same
@@ -97,19 +182,30 @@ function persistLastSyncedAt(): void {
   }
 }
 
-/** The single reader for `LAST_SYNCED_AT_KEY`, owned by this module
- * alongside the writer above -- `AuthContext` (KTD0's offline-restore
- * check) and `OfflineContext` both need this exact value and both must
- * survive the same storage-denied conditions the write side already
- * defends against, so there's one guarded implementation instead of two
- * call sites independently reimplementing (and risking drifting on) the
- * same try/catch. */
-export function readLastSyncedAt(): string | null {
+/** The single reader for the last-synced keys, owned by this module
+ * alongside the writer above, guarded against the same storage-denied
+ * conditions the write side already defends against. Every vault's
+ * last-synced time on this device, by `vaultKey()` (`""` for the main
+ * vault); a vault never synced here has no entry. */
+export function readAllLastSyncedAt(): Record<string, string> {
+  const result: Record<string, string> = {};
+  const prefix = `${LAST_SYNCED_AT_KEY}:`;
   try {
-    return window.localStorage.getItem(LAST_SYNCED_AT_KEY);
+    const storage = window.localStorage;
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key === null) continue;
+      let name: string;
+      if (key === LAST_SYNCED_AT_KEY) name = vaultKey(MAIN_VAULT);
+      else if (key.startsWith(prefix)) name = key.slice(prefix.length);
+      else continue;
+      const value = storage.getItem(key);
+      if (value !== null) result[name] = value;
+    }
   } catch {
-    return null;
+    // Storage unavailable: as if nothing had ever synced.
   }
+  return result;
 }
 
 /** Runs `worker` over `items` with at most `limit` calls in flight at

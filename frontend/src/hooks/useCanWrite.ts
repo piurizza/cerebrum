@@ -1,14 +1,16 @@
 import { useSyncExternalStore } from "react";
 import { useOffline } from "../context/OfflineContext";
+import { useVault } from "../context/VaultContext";
 import { subscribeVaultSettings, vaultReadOnly } from "../lib/vaultSettings";
 
-/** Whether the server refuses writes to this vault
- * (`CEREBRUM_VAULT_READ_ONLY`), re-rendering when vault settings load.
+/** Whether the server refuses writes to the current vault (a read-only
+ * vault, R10), re-rendering when vault settings load.
  * Cached value until then, `false` when nothing is known. Write controls
  * use it to decide *how* to be unavailable: hidden when the vault is
  * read-only (permanent), disabled when merely offline (temporary). */
 export function useVaultReadOnly(): boolean {
-  return useSyncExternalStore(subscribeVaultSettings, vaultReadOnly);
+  const vault = useVault();
+  return useSyncExternalStore(subscribeVaultSettings, () => vaultReadOnly(vault));
 }
 
 /** Whether a write (save, create, rename, delete, upload) can be attempted

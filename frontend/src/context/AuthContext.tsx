@@ -21,6 +21,7 @@ import {
   markSessionEstablished,
   wasSessionEstablished,
 } from "../lib/sessionEstablished";
+import { MAIN_VAULT } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
 import { syncVault } from "../offline/sync";
 
@@ -224,8 +225,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // uses) succeeds. Firing it again here closes the one path that
     // never gets a working attempt. The server's vault folder settings
     // have the same gap and the same fix.
-    void syncVault();
-    void loadVaultSettings();
+    void syncVault(MAIN_VAULT);
+    void loadVaultSettings(MAIN_VAULT);
   }, []);
 
   const logout = useCallback(() => {

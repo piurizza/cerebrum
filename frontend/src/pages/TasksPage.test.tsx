@@ -37,11 +37,11 @@ vi.mock("../api/client", async () => {
   return {
     ...actual,
     getTasks: () => mockGetTasks(),
-    getDoneTasks: (since: string) => mockGetDoneTasks(since),
+    getDoneTasks: (_vault: unknown, since: string) => mockGetDoneTasks(since),
     getLiveTasks: () => mockGetLiveTasks(),
-    getLiveDoneTasks: (since: string) => mockGetLiveDoneTasks(since),
-    addTask: (body: AddTaskRequest) => mockAddTask(body),
-    setTaskDone: (body: SetTaskDoneRequest) => mockSetTaskDone(body),
+    getLiveDoneTasks: (_vault: unknown, since: string) => mockGetLiveDoneTasks(since),
+    addTask: (_vault: unknown, body: AddTaskRequest) => mockAddTask(body),
+    setTaskDone: (_vault: unknown, body: SetTaskDoneRequest) => mockSetTaskDone(body),
   };
 });
 

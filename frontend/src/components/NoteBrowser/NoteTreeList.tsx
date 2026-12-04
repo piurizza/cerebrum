@@ -1,6 +1,7 @@
 import { NavLink } from "react-router-dom";
-import { encodeNotePath } from "../../api/client";
+import { useVault } from "../../context/VaultContext";
 import type { TreeNode } from "../../lib/noteTree";
+import { noteRoute } from "../../lib/routes";
 
 interface NoteTreeListProps {
   nodes: TreeNode[];
@@ -15,6 +16,7 @@ export function NoteTreeList({
   collapsedFolders,
   onToggleFolder,
 }: NoteTreeListProps) {
+  const vault = useVault();
   return (
     <ul className="note-tree">
       {nodes.map((node) => {
@@ -51,7 +53,7 @@ export function NoteTreeList({
         return (
           <li key={note.path}>
             <NavLink
-              to={`/notes/${encodeNotePath(note.path)}`}
+              to={noteRoute(vault, note.path)}
               title={note.path}
               className={({ isActive }) =>
                 isActive ? "note-link is-active" : "note-link"

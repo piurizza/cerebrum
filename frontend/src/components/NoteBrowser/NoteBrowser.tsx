@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  encodeNotePath,
   errorMessage,
   getNote,
   NoteConflictError,
@@ -11,11 +10,13 @@ import {
 import { useNotes } from "../../context/NotesContext";
 import { useOffline } from "../../context/OfflineContext";
 import { useTagSelection } from "../../context/TagSelectionContext";
+import { useVault } from "../../context/VaultContext";
 import { useCanWrite, useVaultReadOnly } from "../../hooks/useCanWrite";
 import { getDailyNoteDefaultBody, getTodayNotePath } from "../../lib/dailyNote";
 import { findDuplicateTitles } from "../../lib/duplicateTitles";
 import { stripTemplateIdentityFields } from "../../lib/noteContent";
 import { buildNoteTree, splitNotePath } from "../../lib/noteTree";
+import { noteRoute } from "../../lib/routes";
 import {
   collectTagCounts,
   describeChips,
@@ -35,6 +36,7 @@ import { TagSearchBox } from "./TagSearchBox";
 const SEARCH_DEBOUNCE_MS = 250;
 
 export function NoteBrowser() {
+  const vault = useVault();
   const { notes, error, loading, refreshNotes } = useNotes();
   const { isOffline } = useOffline();
   const canWrite = useCanWrite();
@@ -101,7 +103,7 @@ export function NoteBrowser() {
     let current = true;
     setSearching(true);
     const handle = window.setTimeout(() => {
-      searchNotes(serverQuery)
+      searchNotes(vault, serverQuery)
         .then((found) => {
           if (current) setResults(found);
         })
@@ -116,7 +118,7 @@ export function NoteBrowser() {
       current = false;
       window.clearTimeout(handle);
     };
-  }, [serverQuery]);
+  }, [vault, serverQuery]);
 
   // Only show the disambiguating path for titles that actually collide,
   // so the common case (unique titles) stays uncluttered.
@@ -184,10 +186,10 @@ export function NoteBrowser() {
     // handleTemplateConfirm's own `await getNote(...)` above still trips
     // this guard.
     if (!canWriteRef.current) return;
-    await putNote(path, content);
+    await putNote(vault, path, content);
     await refreshNotes();
     onSuccess();
-    navigate(`/notes/${encodeNotePath(path)}`);
+    navigate(noteRoute(vault, path));
   }
 
   // If no template is relevant to this folder (R3's skip rule), this is
@@ -197,7 +199,7 @@ export function NoteBrowser() {
   async function handleCreate(path: string) {
     setCreateError(null);
 
-    const options = listTemplateOptions(notes, splitNotePath(path).folder);
+    const options = listTemplateOptions(vault, notes, splitNotePath(path).folder);
     if (hasRelevantTemplate(options)) {
       setIsPickerOpen(false);
       setPendingCreate({ path, options });
@@ -237,7 +239,7 @@ export function NoteBrowser() {
     setIsCreatingNote(true);
     try {
       const content = templatePath
-        ? stripTemplateIdentityFields((await getNote(templatePath)).content)
+        ? stripTemplateIdentityFields((await getNote(vault, templatePath)).content)
         : "";
       await writeNoteAndNavigate(path, content, () => setPendingCreate(null));
     } catch (err) {
@@ -261,10 +263,10 @@ export function NoteBrowser() {
     // a local-midnight rollover between them produce a path and heading
     // for different days.
     const now = new Date();
-    const path = getTodayNotePath(now);
+    const path = getTodayNotePath(vault, now);
 
     if (noteExistsAt(path)) {
-      navigate(`/notes/${encodeNotePath(path)}`);
+      navigate(noteRoute(vault, path));
       return;
     }
 
@@ -281,7 +283,7 @@ export function NoteBrowser() {
         // Create-only: the notes list can be stale (today's note made on
         // the phone since it loaded), and the server, not the list, has
         // the last word on whether the file exists.
-        await putNote(path, getDailyNoteDefaultBody(now), { createOnly: true });
+        await putNote(vault, path, getDailyNoteDefaultBody(now), { createOnly: true });
       } catch (err) {
         // It exists after all: open it, as if the list had known.
         if (!(err instanceof NoteConflictError)) throw err;
@@ -293,7 +295,7 @@ export function NoteBrowser() {
       // "notes list actually reflects the new note" would re-run this
       // branch and overwrite whatever the user just started typing.
       await refreshNotes();
-      navigate(`/notes/${encodeNotePath(path)}`);
+      navigate(noteRoute(vault, path));
     } catch (err) {
       setTodayError(errorMessage(err));
     } finally {

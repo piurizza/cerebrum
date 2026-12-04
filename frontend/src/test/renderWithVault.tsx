@@ -1,0 +1,42 @@
+import { render } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { OfflineProvider } from "../context/OfflineContext";
+import { ThemeProvider } from "../context/ThemeContext";
+import { VaultProvider } from "../context/VaultContext";
+import type { VaultInfo } from "../types/vault";
+
+/** A vault as `GET /api/vaults` lists it: writable, markdown links, folder
+ * present, unless overridden. */
+export function makeVaultInfo(
+  name: string,
+  overrides: Partial<VaultInfo> = {},
+): VaultInfo {
+  return {
+    name,
+    is_default: false,
+    read_only: false,
+    link_format: "markdown",
+    ok: true,
+    ...overrides,
+  };
+}
+
+/** Renders `ui` under a real `VaultProvider` at `path`, inside a data
+ * router (so `useBlocker` works) with the offline and theme providers the
+ * app mounts above it. The caller mocks `listVaults()` and whatever else
+ * `ui` fetches. Returns the router, to read or drive the address. */
+export function renderWithVault(ui: ReactNode, { path = "/" }: { path?: string } = {}) {
+  const router = createMemoryRouter(
+    [{ path: "/*", element: <VaultProvider>{ui}</VaultProvider> }],
+    { initialEntries: [path] },
+  );
+  const result = render(
+    <ThemeProvider>
+      <OfflineProvider>
+        <RouterProvider router={router} />
+      </OfflineProvider>
+    </ThemeProvider>,
+  );
+  return { router, ...result };
+}

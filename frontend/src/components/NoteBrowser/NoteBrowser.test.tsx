@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NoteConflictError } from "../../api/client";
+import { MAIN_VAULT } from "../../lib/vaultRef";
 import { loadVaultSettings } from "../../lib/vaultSettings";
 import { makeNoteMeta, setCachedVaultReadOnly } from "../../test/factories";
 import type { NoteMeta } from "../../types/note";
@@ -38,9 +39,10 @@ vi.mock("../../api/client", async () => {
   return {
     ...actual,
     // Rest args, so a call without options is still recorded with two.
-    putNote: (...args: [string, string, unknown?]) => mockPutNote(...args),
-    getNote: (path: string) => mockGetNote(path),
-    searchNotes: (query: string) => mockSearchNotes(query),
+    putNote: (_vault: unknown, ...args: [string, string, unknown?]) =>
+      mockPutNote(...args),
+    getNote: (_vault: unknown, path: string) => mockGetNote(path),
+    searchNotes: (_vault: unknown, query: string) => mockSearchNotes(query),
     getVaultSettings: () => mockGetVaultSettings(),
   };
 });
@@ -555,7 +557,7 @@ describe("NoteBrowser read-only vault", () => {
     // The first-visit vault-settings load lands while the picker is open.
     mockGetVaultSettings.mockResolvedValue({ read_only: true });
     await act(async () => {
-      await loadVaultSettings();
+      await loadVaultSettings(MAIN_VAULT);
     });
 
     expect(screen.queryByRole("dialog", { name: "Choose a template" })).toBeNull();

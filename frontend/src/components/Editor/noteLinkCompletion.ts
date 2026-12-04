@@ -4,6 +4,7 @@ import type {
   CompletionResult,
 } from "@codemirror/autocomplete";
 import { formatLinkTarget, relativeLinkPath } from "../../lib/noteContent";
+import type { VaultRef } from "../../lib/vaultRef";
 import { vaultLinkFormat } from "../../lib/vaultSettings";
 import { isHiddenPath, NoteLookup } from "../../lib/wikilinks";
 import type { NoteMeta } from "../../types/note";
@@ -13,8 +14,8 @@ const MAX_RESULTS = 20;
 
 /**
  * CodeMirror completion source: typing `[[` opens a note picker, refined
- * by whatever's typed after it. Inserts the link form the server is set
- * to (`vaultLinkFormat()`, read when the pick is made):
+ * by whatever's typed after it. Inserts the link form `vault` is set to
+ * (`vaultLinkFormat()`, read when the pick is made):
  *
  * - `markdown` (the default): `[title](relative/path.md)`, with the path
  *   relative to `currentPath`'s own directory, matching the backend's
@@ -23,7 +24,11 @@ const MAX_RESULTS = 20;
  *   path that no other note shares -- with `|title` added when the title
  *   isn't the file name, so the preview shows the title.
  */
-export function noteLinkCompletionSource(notes: NoteMeta[], currentPath: string) {
+export function noteLinkCompletionSource(
+  vault: VaultRef,
+  notes: NoteMeta[],
+  currentPath: string,
+) {
   return (context: CompletionContext): CompletionResult | null => {
     const match = context.matchBefore(TRIGGER_PATTERN);
     if (!match) return null;
@@ -46,7 +51,7 @@ export function noteLinkCompletionSource(notes: NoteMeta[], currentPath: string)
       detail: note.path,
       apply(view, _completion, from, to) {
         const linkText =
-          (vaultLinkFormat() === "wikilink" && wikilinkTo(note, notes)) ||
+          (vaultLinkFormat(vault) === "wikilink" && wikilinkTo(note, notes)) ||
           `[${note.title}](${formatLinkTarget(relativeLinkPath(currentPath, note.path))})`;
         const afterCursor = view.state.doc.sliceString(to, to + 2);
         const end = afterCursor === "]]" ? to + 2 : to;

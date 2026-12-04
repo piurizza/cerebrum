@@ -13,13 +13,14 @@ vi.mock("../api/client", async () => {
   return {
     ...actual,
     listNotes: () => mockListNotes(),
-    getNote: (path: string) => mockGetNote(path),
+    getNote: (_vault: unknown, path: string) => mockGetNote(path),
     getTasks: () => mockGetTasks(),
-    getDoneTasks: (since: string) => mockGetDoneTasks(since),
+    getDoneTasks: (_vault: unknown, since: string) => mockGetDoneTasks(since),
   };
 });
 
 import { doneListSince } from "../lib/taskList";
+import { MAIN_VAULT } from "../lib/vaultRef";
 import { LAST_SYNCED_AT_KEY, syncVault } from "./sync";
 
 beforeEach(() => {
@@ -44,7 +45,7 @@ describe("syncVault", () => {
       content: "",
     });
 
-    await syncVault();
+    await syncVault(MAIN_VAULT);
 
     expect(mockGetNote).toHaveBeenCalledTimes(notes.length);
     for (const note of notes) {
@@ -68,7 +69,7 @@ describe("syncVault", () => {
           }),
     );
 
-    await expect(syncVault()).resolves.toBeUndefined();
+    await expect(syncVault(MAIN_VAULT)).resolves.toBeUndefined();
 
     expect(mockGetNote).toHaveBeenCalledTimes(notes.length);
     for (const note of notes) {
@@ -79,7 +80,7 @@ describe("syncVault", () => {
   it("does not throw when listNotes itself fails, and leaves lastSyncedAt unset", async () => {
     mockListNotes.mockRejectedValue(new Error("network error"));
 
-    await expect(syncVault()).resolves.toBeUndefined();
+    await expect(syncVault(MAIN_VAULT)).resolves.toBeUndefined();
 
     expect(mockGetNote).not.toHaveBeenCalled();
     expect(window.localStorage.getItem(LAST_SYNCED_AT_KEY)).toBeNull();
@@ -96,7 +97,7 @@ describe("syncVault", () => {
       content: "",
     });
 
-    await syncVault();
+    await syncVault(MAIN_VAULT);
 
     const stored = window.localStorage.getItem(LAST_SYNCED_AT_KEY);
     expect(stored).not.toBeNull();
@@ -118,7 +119,7 @@ describe("syncVault", () => {
           }),
     );
 
-    await syncVault();
+    await syncVault(MAIN_VAULT);
 
     expect(window.localStorage.getItem(LAST_SYNCED_AT_KEY)).not.toBeNull();
   });
@@ -127,7 +128,7 @@ describe("syncVault", () => {
     mockListNotes.mockResolvedValue([makeNoteMeta("a.md")]);
     mockGetNote.mockResolvedValue({});
 
-    await syncVault();
+    await syncVault(MAIN_VAULT);
 
     expect(mockGetTasks).toHaveBeenCalledTimes(1);
     expect(mockGetDoneTasks).toHaveBeenCalledTimes(1);
@@ -140,7 +141,7 @@ describe("syncVault", () => {
     mockGetTasks.mockRejectedValue(new Error("connection dropped"));
     mockGetDoneTasks.mockRejectedValue(new Error("connection dropped"));
 
-    await expect(syncVault()).resolves.toBeUndefined();
+    await expect(syncVault(MAIN_VAULT)).resolves.toBeUndefined();
 
     expect(mockGetNote).toHaveBeenCalledWith("a.md");
     expect(window.localStorage.getItem(LAST_SYNCED_AT_KEY)).not.toBeNull();

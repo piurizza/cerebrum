@@ -4,10 +4,14 @@ import CodeMirror from "@uiw/react-codemirror";
 import { useMemo, useState } from "react";
 import { useNotes } from "../../context/NotesContext";
 import { useTheme } from "../../context/ThemeContext";
+import type { VaultRef } from "../../lib/vaultRef";
 import { imagePasteExtension } from "./imagePaste";
 import { noteLinkCompletionSource } from "./noteLinkCompletion";
 
 interface MarkdownEditorProps {
+  /** The vault the note was opened in: pasted images upload there, and
+   * its link format applies. */
+  vault: VaultRef;
   value: string;
   onChange: (value: string) => void;
   currentPath: string;
@@ -20,6 +24,7 @@ interface MarkdownEditorProps {
 }
 
 export function MarkdownEditor({
+  vault,
   value,
   onChange,
   currentPath,
@@ -32,7 +37,9 @@ export function MarkdownEditor({
   const extensions = useMemo(
     () => [
       markdown(),
-      autocompletion({ override: [noteLinkCompletionSource(notes, currentPath)] }),
+      autocompletion({
+        override: [noteLinkCompletionSource(vault, notes, currentPath)],
+      }),
       // Omitted entirely when `readOnly` -- CodeMirror's `readOnly` facet
       // is opt-in per extension (consulted by commands that implement
       // editing, not enforced automatically), and this extension's own
@@ -41,9 +48,9 @@ export function MarkdownEditor({
       // `uploadAttachment()` POST and mutated the "preserved" draft via
       // placeholder insert/remove -- exactly what R3 says must not happen
       // while offline (review finding #2, 2026-08-31 code review).
-      ...(readOnly ? [] : [imagePasteExtension(currentPath, setPasteError)]),
+      ...(readOnly ? [] : [imagePasteExtension(vault, currentPath, setPasteError)]),
     ],
-    [notes, currentPath, readOnly],
+    [vault, notes, currentPath, readOnly],
   );
 
   return (

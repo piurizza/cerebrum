@@ -1,5 +1,6 @@
 import { getDoneTasks, getNote, getTasks, listNotes } from "../api/client";
 import { doneListSince } from "../lib/taskList";
+import type { VaultRef } from "../lib/vaultRef";
 
 /** localStorage key this module owns -- read at mount by U4's offline
  * banner as its initial "last known good" timestamp, which is why this
@@ -36,10 +37,10 @@ const SYNC_CONCURRENCY = 5;
  * to know whether it actually completed should check `lastSyncedAt()`
  * (via `LAST_SYNCED_AT_KEY`) instead.
  */
-export async function syncVault(): Promise<void> {
+export async function syncVault(vault: VaultRef): Promise<void> {
   let notePaths: string[];
   try {
-    notePaths = (await listNotes()).map((note) => note.path);
+    notePaths = (await listNotes(vault)).map((note) => note.path);
   } catch (err) {
     // Couldn't even get the note list -- nothing to cache this run. Most
     // likely cause is the server being unreachable, which is exactly the
@@ -52,11 +53,11 @@ export async function syncVault(): Promise<void> {
 
   // Alongside the notes rather than after them: it never throws, so it is
   // only awaited before the sync counts as done.
-  const taskLists = syncTaskLists();
+  const taskLists = syncTaskLists(vault);
 
   await runWithConcurrency(notePaths, SYNC_CONCURRENCY, async (path) => {
     try {
-      await getNote(path);
+      await getNote(vault, path);
     } catch (err) {
       // One note failing to fetch (e.g. the connection drops mid-sync)
       // must not affect any other note in this batch -- see the
@@ -74,8 +75,11 @@ export async function syncVault(): Promise<void> {
 /** Fetches the open and done task lists so the Tasks page opens offline
  * too, cached the same way as the notes above. A failure here doesn't
  * fail the sync: the notes are what the offline snapshot is for. */
-async function syncTaskLists(): Promise<void> {
-  const results = await Promise.allSettled([getTasks(), getDoneTasks(doneListSince())]);
+async function syncTaskLists(vault: VaultRef): Promise<void> {
+  const results = await Promise.allSettled([
+    getTasks(vault),
+    getDoneTasks(vault, doneListSince()),
+  ]);
   for (const result of results) {
     if (result.status === "rejected") {
       console.warn("Vault sync: could not cache the task lists", result.reason);

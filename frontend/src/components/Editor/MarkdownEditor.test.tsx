@@ -1,5 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MAIN_VAULT } from "../../lib/vaultRef";
 import { makeNoteMeta } from "../../test/factories";
 import type { NoteMeta } from "../../types/note";
 
@@ -68,6 +69,7 @@ describe("MarkdownEditor", () => {
 
     render(
       <MarkdownEditor
+        vault={MAIN_VAULT}
         value="hello world"
         onChange={onChange}
         currentPath="notes/a.md"
@@ -81,36 +83,68 @@ describe("MarkdownEditor", () => {
   });
 
   it("threads readOnly through to CodeMirror, defaulting to false when omitted", () => {
-    render(<MarkdownEditor value="" onChange={vi.fn()} currentPath="notes/a.md" />);
+    render(
+      <MarkdownEditor
+        vault={MAIN_VAULT}
+        value=""
+        onChange={vi.fn()}
+        currentPath="notes/a.md"
+      />,
+    );
     expect(capturedProps.readOnly).toBe(false);
 
     render(
-      <MarkdownEditor value="" onChange={vi.fn()} currentPath="notes/a.md" readOnly />,
+      <MarkdownEditor
+        vault={MAIN_VAULT}
+        value=""
+        onChange={vi.fn()}
+        currentPath="notes/a.md"
+        readOnly
+      />,
     );
     expect(capturedProps.readOnly).toBe(true);
   });
 
   it("wires the extensions array from the current notes list and note path", () => {
-    render(<MarkdownEditor value="" onChange={vi.fn()} currentPath="notes/a.md" />);
+    render(
+      <MarkdownEditor
+        vault={MAIN_VAULT}
+        value=""
+        onChange={vi.fn()}
+        currentPath="notes/a.md"
+      />,
+    );
 
     // markdown(), autocompletion({ override: [noteLinkCompletionSource(...)] }),
     // imagePasteExtension(...) -- three entries wired in.
     expect(capturedProps.extensions).toHaveLength(3);
-    expect(mockNoteLinkCompletionSource).toHaveBeenCalledWith(notes, "notes/a.md");
+    expect(mockNoteLinkCompletionSource).toHaveBeenCalledWith(
+      MAIN_VAULT,
+      notes,
+      "notes/a.md",
+    );
     expect(mockImagePasteExtension).toHaveBeenCalledWith(
+      MAIN_VAULT,
       "notes/a.md",
       expect.any(Function),
     );
   });
 
   it("renders the error banner with role=alert when a paste error is surfaced", () => {
-    render(<MarkdownEditor value="" onChange={vi.fn()} currentPath="notes/a.md" />);
+    render(
+      <MarkdownEditor
+        vault={MAIN_VAULT}
+        value=""
+        onChange={vi.fn()}
+        currentPath="notes/a.md"
+      />,
+    );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-    // `imagePasteExtension`'s second argument is the `onError` callback
+    // `imagePasteExtension`'s third argument is the `onError` callback
     // `MarkdownEditor` wires to its own error state -- invoke it the same
     // way the real extension would on a failed upload.
-    const onError = mockImagePasteExtension.mock.calls[0][1] as (
+    const onError = mockImagePasteExtension.mock.calls[0][2] as (
       msg: string | null,
     ) => void;
     act(() => onError("upload failed: network error"));

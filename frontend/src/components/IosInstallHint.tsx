@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useOffline } from "../context/OfflineContext";
 import { isStandalone } from "../lib/pwaInstall";
+import { parseVaultPath } from "../lib/routes";
 
 // iOS Safari never fires `beforeinstallprompt`, so the only install path is
 // Share -> Add to Home Screen. This one-time hint points at it (R18) after
@@ -32,7 +33,8 @@ export function IosInstallHint() {
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    if (location.pathname.startsWith("/notes/")) setEngaged(true);
+    // A note in any vault.
+    if (parseVaultPath(location.pathname).rest.startsWith("/notes/")) setEngaged(true);
   }, [location.pathname]);
 
   if (dismissed || !engaged) return null;

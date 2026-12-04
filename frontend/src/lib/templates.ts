@@ -1,5 +1,6 @@
 import type { NoteMeta } from "../types/note";
 import { splitNotePath } from "./noteTree";
+import type { VaultRef } from "./vaultRef";
 import { vaultFolders } from "./vaultSettings";
 
 export type TemplateTier = "matching-scope" | "global" | "other-scope";
@@ -12,9 +13,10 @@ export interface TemplateOption {
 }
 
 /** The vault-relative folder templates live in, set on the server
- * (`CEREBRUM_TEMPLATES_FOLDER`) and read through `vaultSettings.ts`. */
-export function templatesFolder(): string {
-  return vaultFolders().templatesFolder;
+ * (`CEREBRUM_TEMPLATES_FOLDER`, or per vault) and read through
+ * `vaultSettings.ts`. */
+export function templatesFolder(vault: VaultRef): string {
+  return vaultFolders(vault).templatesFolder;
 }
 
 const TIER_RANK: Record<TemplateTier, number> = {
@@ -23,7 +25,7 @@ const TIER_RANK: Record<TemplateTier, number> = {
   "other-scope": 2,
 };
 
-/** Discover and rank templates for a note about to be created in
+/** Discover and rank `vault`'s templates for a note about to be created in
  * `targetFolder`. A template directly under the templates root (no
  * subfolder) is `global`. One in a subfolder is scoped to that
  * subfolder's *first* path segment only -- deeper nesting below the scope
@@ -37,10 +39,11 @@ const TIER_RANK: Record<TemplateTier, number> = {
  * decide whether to open a picker via `hasRelevantTemplate`, not by
  * filtering this list. */
 export function listTemplateOptions(
+  vault: VaultRef,
   notes: NoteMeta[],
   targetFolder: string,
 ): TemplateOption[] {
-  const folder = templatesFolder();
+  const folder = templatesFolder(vault);
   const prefix = `${folder}/`;
   const targetSegments = targetFolder ? targetFolder.split("/") : [];
 

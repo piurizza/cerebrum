@@ -10,7 +10,6 @@ import {
 import { Link } from "react-router-dom";
 import {
   addTask,
-  encodeNotePath,
   errorMessage,
   getDoneTasks,
   getLiveDoneTasks,
@@ -24,9 +23,11 @@ import { TaskFilters } from "../components/Tasks/TaskFilters";
 import { TaskRow } from "../components/Tasks/TaskRow";
 import { useRefreshNotesIfLoaded } from "../context/NotesContext";
 import { useTagSelection } from "../context/TagSelectionContext";
+import { useVault } from "../context/VaultContext";
 import { useCanWrite, useVaultReadOnly } from "../hooks/useCanWrite";
 import { getDailyNoteHeading, localDateFromIso, localIsoDate } from "../lib/dailyNote";
 import { findDuplicateTitles } from "../lib/duplicateTitles";
+import { noteRoute } from "../lib/routes";
 import { normalizeTag } from "../lib/tagQuery";
 import {
   byDoneDateDesc,
@@ -133,6 +134,7 @@ function dayHeading(isoDay: string, now: Date): string {
  * untick tasks, and narrow both the open list and the last 14 days of done
  * tasks by the shared tag selection, a folder and words. */
 export function TasksPage() {
+  const vault = useVault();
   const [openTasks, setOpenTasks] = useState<TaskItem[] | null>(null);
   const [doneTasks, setDoneTasks] = useState<TaskItem[] | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
@@ -213,46 +215,49 @@ export function TasksPage() {
   const writesSettled = useRef(0);
   const loaded = useRef({ open: false, done: false });
 
-  const refresh = useCallback(async (live = false) => {
-    lastIssued.current += 1;
-    const request = lastIssued.current;
-    const writesAtIssue = writesSettled.current;
-    const since = doneListSince();
-    const [open, done] = await Promise.allSettled(
-      live
-        ? [getLiveTasks(), getLiveDoneTasks(since)]
-        : [getTasks(), getDoneTasks(since)],
-    );
-    if (request < lastApplied.current || writesAtIssue !== writesSettled.current)
-      return;
-    lastApplied.current = request;
-    // A refetch that fails keeps the last good list, as the sidebar does:
-    // only a list never loaded shows the error.
-    if (open.status === "fulfilled") {
-      loaded.current.open = true;
-      setOpenTasks(open.value);
-      setOpenError(null);
-      // An added task the server no longer lists as open (ticked or
-      // deleted elsewhere) is gone, unless its own tick is still in its
-      // Undo window.
-      const listed = new Set(open.value.map(taskKey));
-      setAddedKeys((keys) => {
-        const kept = [...keys].filter(
-          (key) => listed.has(key) || pendingRef.current.has(key),
-        );
-        return kept.length === keys.size ? keys : new Set(kept);
-      });
-    } else if (!loaded.current.open) {
-      setOpenError(errorMessage(open.reason));
-    }
-    if (done.status === "fulfilled") {
-      loaded.current.done = true;
-      setDoneTasks(done.value);
-      setDoneError(null);
-    } else if (!loaded.current.done) {
-      setDoneError(errorMessage(done.reason));
-    }
-  }, []);
+  const refresh = useCallback(
+    async (live = false) => {
+      lastIssued.current += 1;
+      const request = lastIssued.current;
+      const writesAtIssue = writesSettled.current;
+      const since = doneListSince();
+      const [open, done] = await Promise.allSettled(
+        live
+          ? [getLiveTasks(vault), getLiveDoneTasks(vault, since)]
+          : [getTasks(vault), getDoneTasks(vault, since)],
+      );
+      if (request < lastApplied.current || writesAtIssue !== writesSettled.current)
+        return;
+      lastApplied.current = request;
+      // A refetch that fails keeps the last good list, as the sidebar does:
+      // only a list never loaded shows the error.
+      if (open.status === "fulfilled") {
+        loaded.current.open = true;
+        setOpenTasks(open.value);
+        setOpenError(null);
+        // An added task the server no longer lists as open (ticked or
+        // deleted elsewhere) is gone, unless its own tick is still in its
+        // Undo window.
+        const listed = new Set(open.value.map(taskKey));
+        setAddedKeys((keys) => {
+          const kept = [...keys].filter(
+            (key) => listed.has(key) || pendingRef.current.has(key),
+          );
+          return kept.length === keys.size ? keys : new Set(kept);
+        });
+      } else if (!loaded.current.open) {
+        setOpenError(errorMessage(open.reason));
+      }
+      if (done.status === "fulfilled") {
+        loaded.current.done = true;
+        setDoneTasks(done.value);
+        setDoneError(null);
+      } else if (!loaded.current.done) {
+        setDoneError(errorMessage(done.reason));
+      }
+    },
+    [vault],
+  );
 
   useEffect(() => {
     void refresh();
@@ -313,7 +318,7 @@ export function TasksPage() {
         task = await queueWrite(key, async () => {
           // Nothing to take back when the write itself failed.
           if ((await entry.write) === null) return null;
-          const result = await setTaskDone({
+          const result = await setTaskDone(vault, {
             path: before.path,
             line: before.line,
             text: before.text,
@@ -332,7 +337,7 @@ export function TasksPage() {
       applyWritten(task);
       writeSettled();
     },
-    [applyWritten, dropPending, writeSettled, queueWrite],
+    [vault, applyWritten, dropPending, writeSettled, queueWrite],
   );
 
   const toggle = useCallback(
@@ -349,7 +354,7 @@ export function TasksPage() {
       const date = done ? localIsoDate() : null;
       const token = { undone: false };
       const write = queueWrite(key, () =>
-        setTaskDone({
+        setTaskDone(vault, {
           path: task.path,
           line: task.line,
           text: task.text,
@@ -395,6 +400,7 @@ export function TasksPage() {
       );
     },
     [
+      vault,
       canWrite,
       undo,
       applyWritten,
@@ -408,7 +414,7 @@ export function TasksPage() {
   const handleAdd = useCallback(
     async (text: string) => {
       const now = new Date();
-      const { task } = await addTask({
+      const { task } = await addTask(vault, {
         text,
         date: localIsoDate(now),
         heading: getDailyNoteHeading(now),
@@ -422,7 +428,7 @@ export function TasksPage() {
       // The task may have created today's note.
       void refreshNotes();
     },
-    [applyWritten, writeSettled, refreshNotes],
+    [vault, applyWritten, writeSettled, refreshNotes],
   );
 
   const filters = useMemo<TaskFilterState>(
@@ -556,7 +562,7 @@ export function TasksPage() {
     return noteGroups.map((group) => (
       <section key={group.path} className="task-group">
         <h2 className="task-group-title">
-          <Link to={`/notes/${encodeNotePath(group.path)}`}>{group.title}</Link>
+          <Link to={noteRoute(vault, group.path)}>{group.title}</Link>
           {duplicateTitles.has(group.title) && (
             <span className="task-group-path"> ({group.path})</span>
           )}

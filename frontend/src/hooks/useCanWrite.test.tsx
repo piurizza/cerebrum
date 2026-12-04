@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAIN_VAULT } from "../lib/vaultRef";
 import {
   loadVaultSettings,
   resetVaultFoldersForTests,
@@ -72,7 +73,7 @@ describe("useCanWrite", () => {
     expect(result.current).toEqual({ canWrite: true, vaultReadOnly: false });
 
     await act(async () => {
-      await loadVaultSettings();
+      await loadVaultSettings(MAIN_VAULT);
     });
 
     expect(result.current).toEqual({ canWrite: false, vaultReadOnly: true });

@@ -1,6 +1,7 @@
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAIN_VAULT } from "../../lib/vaultRef";
 
 // `uploadAttachment` hits the network (via `request()`), which isn't
 // available in jsdom -- mock it so each test controls exactly when/how the
@@ -69,7 +70,7 @@ describe("imagePasteExtension", () => {
 
   beforeEach(() => {
     onError = vi.fn<(msg: string | null) => void>();
-    const extension = imagePasteExtension("notes/a.md", onError);
+    const extension = imagePasteExtension(MAIN_VAULT, "notes/a.md", onError);
     handler = extractPasteHandler(extension);
     view = createView(extension);
   });
@@ -89,7 +90,7 @@ describe("imagePasteExtension", () => {
     expect(result).toBe(true);
     expect(event.preventDefault).toHaveBeenCalled();
     expect(view.state.doc.toString()).toMatch(/^!\[Uploading\.\.\.\]\(uploading:.+\)$/);
-    expect(mockUploadAttachment).toHaveBeenCalledWith("notes/a.md", file);
+    expect(mockUploadAttachment).toHaveBeenCalledWith(MAIN_VAULT, "notes/a.md", file);
   });
 
   it("replaces the placeholder with the real markdown image syntax on successful upload", async () => {

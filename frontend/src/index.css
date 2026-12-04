@@ -198,6 +198,38 @@ a {
   background: var(--bg);
 }
 
+/* The vault switcher (R9): only rendered with more than one vault, between
+   the nav and the note browser. Same field treatment as the task filters. */
+.vault-switcher {
+  display: block;
+  width: 100%;
+  margin-bottom: 1rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.85rem;
+}
+
+.vault-switcher:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* A /v/<name>/ address that can't be opened yet, or at all. */
+.vault-state {
+  max-width: 28rem;
+  margin: 15vh auto 0;
+  padding: 1.5rem;
+}
+
+.vault-state h1 {
+  margin-top: 0;
+}
+
 .app-main {
   flex: 1;
   min-width: 0;
@@ -1818,6 +1850,18 @@ a {
     color: var(--text-muted);
   }
 
+  /* The current vault beside the wordmark, only with several vaults (R9). */
+  .app-topbar-vault {
+    min-width: 0;
+    padding-left: 0.5rem;
+    border-left: 1px solid var(--border);
+    overflow: hidden;
+    color: var(--text-faint);
+    font-size: 0.85rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .app-sidebar {
     position: fixed;
     top: 0;
@@ -1891,6 +1935,7 @@ a {
   .note-link,
   .note-folder,
   .app-nav a,
+  .vault-switcher,
   .task-add-input,
   .task-filter-folder,
   .task-filter-words,
@@ -1900,6 +1945,7 @@ a {
   }
 
   /* 16px keeps iOS Safari from zooming in on focus (as below). */
+  .vault-switcher,
   .task-add-input,
   .task-filter-folder,
   .task-filter-words {

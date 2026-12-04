@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { encodeNotePath, getBacklinks } from "../../api/client";
+import { getBacklinks } from "../../api/client";
+import { useVault } from "../../context/VaultContext";
+import { noteRoute } from "../../lib/routes";
 import type { NoteMeta } from "../../types/note";
 
 interface BacklinksPanelProps {
@@ -8,11 +10,12 @@ interface BacklinksPanelProps {
 }
 
 export function BacklinksPanel({ path }: BacklinksPanelProps) {
+  const vault = useVault();
   const [backlinks, setBacklinks] = useState<NoteMeta[]>([]);
 
   useEffect(() => {
-    getBacklinks(path).then(setBacklinks).catch(console.error);
-  }, [path]);
+    getBacklinks(vault, path).then(setBacklinks).catch(console.error);
+  }, [vault, path]);
 
   if (backlinks.length === 0) {
     return <p className="empty-hint">No backlinks yet.</p>;
@@ -24,7 +27,7 @@ export function BacklinksPanel({ path }: BacklinksPanelProps) {
         <li key={note.path}>
           <Link
             className="note-link"
-            to={`/notes/${encodeNotePath(note.path)}`}
+            to={noteRoute(vault, note.path)}
             title={note.path}
           >
             <span className="note-title">{note.title}</span>

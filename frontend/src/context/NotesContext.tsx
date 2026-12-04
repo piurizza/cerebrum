@@ -11,6 +11,7 @@ import {
 import { errorMessage, listNotes } from "../api/client";
 import { NoteLookup } from "../lib/wikilinks";
 import type { NoteMeta } from "../types/note";
+import { useVault } from "./VaultContext";
 
 interface NotesContextValue {
   notes: NoteMeta[];
@@ -35,7 +36,11 @@ interface NotesContextValue {
 
 const NotesContext = createContext<NotesContextValue | null>(null);
 
+/** The current vault's notes. Keyed by vault where it is mounted, so a
+ * switch starts from an empty, loading list rather than showing one vault's
+ * notes under another. */
 export function NotesProvider({ children }: { children: ReactNode }) {
+  const vault = useVault();
   const [notes, setNotes] = useState<NoteMeta[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -51,14 +56,14 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   const fetchNotes = useCallback(async (): Promise<void> => {
     lastIssuedRequest.current += 1;
     const request = lastIssuedRequest.current;
-    const result = await listNotes();
+    const result = await listNotes(vault);
     if (request < lastAppliedRequest.current) {
       return;
     }
     lastAppliedRequest.current = request;
     setNotes(result);
     setError(null);
-  }, []);
+  }, [vault]);
 
   const refreshNotes = useCallback(async () => {
     try {

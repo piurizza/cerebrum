@@ -1,12 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { encodeNotePath } from "../api/client";
 import { TagChip } from "../components/TagChip";
 import { useNotes } from "../context/NotesContext";
 import { useTagSelection } from "../context/TagSelectionContext";
+import { useVault } from "../context/VaultContext";
 import { MOBILE_QUERY, useMediaQuery } from "../hooks/useMediaQuery";
 import { formatRelativeDate } from "../lib/formatDate";
 import { splitNotePath } from "../lib/noteTree";
+import { noteRoute } from "../lib/routes";
 import {
   collectTagCounts,
   describeChips,
@@ -57,6 +58,7 @@ function byUpdatedDesc(a: NoteMeta, b: NoteMeta): number {
  * On a phone the tag list makes room for the results once something is
  * picked; wider, the two sit side by side. */
 export function HomePage() {
+  const vault = useVault();
   const { notes, error, loading } = useNotes();
   const { chips, toggleInclude, removeChip, clearChips } = useTagSelection();
   const isMobile = useMediaQuery(MOBILE_QUERY);
@@ -214,10 +216,7 @@ export function HomePage() {
                       const updated = formatRelativeDate(note.updated);
                       return (
                         <li key={note.path}>
-                          <Link
-                            className="tag-result"
-                            to={`/notes/${encodeNotePath(note.path)}`}
-                          >
+                          <Link className="tag-result" to={noteRoute(vault, note.path)}>
                             <span className="tag-result-title">{note.title}</span>
                             <span className="tag-result-meta">
                               {[folder, updated].filter(Boolean).join(" · ")}

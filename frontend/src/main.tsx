@@ -6,6 +6,7 @@ import { AuthProvider } from "./context/AuthContext";
 import { OfflineProvider } from "./context/OfflineContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import "./index.css";
+import { MAIN_VAULT } from "./lib/vaultRef";
 import { loadVaultSettings } from "./lib/vaultSettings";
 import { syncVault } from "./offline/sync";
 
@@ -46,11 +47,11 @@ import { syncVault } from "./offline/sync";
 // covers the case where this call turns out to be genuinely offline --
 // a fast, harmless failed fetch, not a real cost worth an early-exit
 // optimization that can silently disable the feature.
-void syncVault();
+void syncVault(MAIN_VAULT);
 // The server's vault folder settings (lib/vaultSettings.ts) load the same
 // way, for the same reasons: fire-and-forget, never throws, re-fired by
 // `AuthContext.login()`, and harmlessly 401s on a fresh /login load.
-void loadVaultSettings();
+void loadVaultSettings(MAIN_VAULT);
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {

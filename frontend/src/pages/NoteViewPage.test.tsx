@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, CachedNoteError, NoteConflictError } from "../api/client";
 import { localIsoDate } from "../lib/dailyNote";
 import { TASK_CHANGED_MESSAGE } from "../lib/tasks";
+import { MAIN_VAULT } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
 import { setCachedVaultReadOnly } from "../test/factories";
 import type { Note, SetTaskDoneRequest, TaskItem } from "../types/note";
@@ -46,13 +47,14 @@ vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
   return {
     ...actual,
-    getNote: (path: string) => mockGetNote(path),
-    getLiveNote: (path: string) => mockGetLiveNote(path),
+    getNote: (_vault: unknown, path: string) => mockGetNote(path),
+    getLiveNote: (_vault: unknown, path: string) => mockGetLiveNote(path),
     // Rest args, so an unconditional save is recorded with no options.
-    putNote: (...args: [string, string, PutOptions?]) => mockPutNote(...args),
-    getBacklinks: (path: string) => mockGetBacklinks(path),
+    putNote: (_vault: unknown, ...args: [string, string, PutOptions?]) =>
+      mockPutNote(...args),
+    getBacklinks: (_vault: unknown, path: string) => mockGetBacklinks(path),
     getVaultSettings: () => mockGetVaultSettings(),
-    setTaskDone: (body: SetTaskDoneRequest) => mockSetTaskDone(body),
+    setTaskDone: (_vault: unknown, body: SetTaskDoneRequest) => mockSetTaskDone(body),
   };
 });
 
@@ -374,7 +376,7 @@ describe("NoteViewPage read-only vault", () => {
     // The first-visit vault-settings load lands after the user hit Edit.
     mockGetVaultSettings.mockResolvedValue({ read_only: true });
     await act(async () => {
-      await loadVaultSettings();
+      await loadVaultSettings(MAIN_VAULT);
     });
 
     expect(screen.getByTestId("markdown-editor")).toBeInTheDocument();

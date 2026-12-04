@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAIN_VAULT } from "../lib/vaultRef";
 
 // Regression coverage for review finding #1 (2026-08-31 code review): every
 // other test file that touches this module mocks it entirely, so the real
@@ -55,7 +56,7 @@ describe("fetchWithToken() network classification", () => {
     client.setOnNetworkStatusChange({ onFailure, onRecovery });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
 
-    await expect(client.listNotes()).rejects.toThrow("Failed to fetch");
+    await expect(client.listNotes(MAIN_VAULT)).rejects.toThrow("Failed to fetch");
 
     expect(onFailure).toHaveBeenCalledTimes(1);
     expect(onRecovery).not.toHaveBeenCalled();
@@ -71,7 +72,7 @@ describe("fetchWithToken() network classification", () => {
       vi.fn().mockResolvedValue(jsonResponse({ detail: "Not found" }, { status: 404 })),
     );
 
-    await expect(client.listNotes()).rejects.toThrow("Not found");
+    await expect(client.listNotes(MAIN_VAULT)).rejects.toThrow("Not found");
 
     expect(onRecovery).toHaveBeenCalledTimes(1);
     expect(onFailure).not.toHaveBeenCalled();
@@ -89,7 +90,7 @@ describe("fetchWithToken() network classification", () => {
         .mockResolvedValue(jsonResponse({ detail: "Bad gateway" }, { status: 502 })),
     );
 
-    await expect(client.listNotes()).rejects.toThrow(/Bad gateway|502/);
+    await expect(client.listNotes(MAIN_VAULT)).rejects.toThrow(/Bad gateway|502/);
 
     expect(onFailure).toHaveBeenCalledTimes(1);
     expect(onRecovery).not.toHaveBeenCalled();
@@ -110,7 +111,9 @@ describe("fetchWithToken() network classification", () => {
     );
 
     // The call still surfaces the error to its caller...
-    await expect(client.putNote("note.md", "x")).rejects.toThrow(/unavailable|503/);
+    await expect(client.putNote(MAIN_VAULT, "note.md", "x")).rejects.toThrow(
+      /unavailable|503/,
+    );
     // ...but the offline signal is not tripped by a write 5xx.
     expect(onRecovery).toHaveBeenCalledTimes(1);
     expect(onFailure).not.toHaveBeenCalled();
@@ -130,7 +133,7 @@ describe("fetchWithToken() network classification", () => {
         ),
     );
 
-    await client.listNotes();
+    await client.listNotes(MAIN_VAULT);
 
     // The service worker served this from cache during an outage -- the app
     // must treat it as "still offline", not as evidence the server is back.
@@ -157,7 +160,7 @@ describe("fetchWithToken() network classification", () => {
       }),
     );
 
-    const pending = client.listNotes();
+    const pending = client.listNotes(MAIN_VAULT);
     // Suppress the unhandled-rejection warning race between this
     // assignment and the timer advance below -- the real assertion is the
     // `rejects.toThrow()` on the same promise further down.
@@ -523,7 +526,9 @@ describe("putNote() conditional saves", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(savedNote));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(client.putNote("note.md", "body")).resolves.toEqual(savedNote);
+    await expect(client.putNote(MAIN_VAULT, "note.md", "body")).resolves.toEqual(
+      savedNote,
+    );
 
     const headers = sentHeaders(fetchMock);
     expect(headers.get("Content-Type")).toBe("text/markdown");
@@ -536,7 +541,9 @@ describe("putNote() conditional saves", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(savedNote));
     vi.stubGlobal("fetch", fetchMock);
 
-    await client.putNote("note.md", "body", { baseVersion: "loaded-version" });
+    await client.putNote(MAIN_VAULT, "note.md", "body", {
+      baseVersion: "loaded-version",
+    });
 
     expect(sentHeaders(fetchMock).get("X-Base-Version")).toBe("loaded-version");
   });
@@ -546,7 +553,7 @@ describe("putNote() conditional saves", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(savedNote));
     vi.stubGlobal("fetch", fetchMock);
 
-    await client.putNote("note.md", "body", { createOnly: true });
+    await client.putNote(MAIN_VAULT, "note.md", "body", { createOnly: true });
 
     expect(sentHeaders(fetchMock).get("X-Create-Only")).toBe("1");
   });
@@ -565,7 +572,9 @@ describe("putNote() conditional saves", () => {
         ),
     );
 
-    const failure = client.putNote("note.md", "body", { baseVersion: "stale" });
+    const failure = client.putNote(MAIN_VAULT, "note.md", "body", {
+      baseVersion: "stale",
+    });
 
     await expect(failure).rejects.toBeInstanceOf(client.NoteConflictError);
     await expect(failure).rejects.toBeInstanceOf(client.ApiError);
@@ -586,7 +595,9 @@ describe("putNote() conditional saves", () => {
         ),
     );
 
-    const failure = client.putNote("note.txt", "body", { baseVersion: "v" });
+    const failure = client.putNote(MAIN_VAULT, "note.txt", "body", {
+      baseVersion: "v",
+    });
 
     await expect(failure).rejects.toBeInstanceOf(client.ApiError);
     await expect(failure).rejects.not.toBeInstanceOf(client.NoteConflictError);
@@ -608,7 +619,7 @@ describe("getLiveNote()", () => {
     const client = await freshClient();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(note)));
 
-    await expect(client.getLiveNote("note.md")).resolves.toEqual(note);
+    await expect(client.getLiveNote(MAIN_VAULT, "note.md")).resolves.toEqual(note);
   });
 
   it("refuses the service worker's cached copy, which may be older than the file", async () => {
@@ -624,7 +635,7 @@ describe("getLiveNote()", () => {
         ),
     );
 
-    await expect(client.getLiveNote("note.md")).rejects.toBeInstanceOf(
+    await expect(client.getLiveNote(MAIN_VAULT, "note.md")).rejects.toBeInstanceOf(
       client.CachedNoteError,
     );
     // Still reported as offline, like every other cache-served answer.
@@ -640,7 +651,7 @@ describe("getLiveNote()", () => {
         .mockResolvedValue(jsonResponse({ detail: "Note not found" }, { status: 404 })),
     );
 
-    await expect(client.getLiveNote("note.md")).rejects.toMatchObject({
+    await expect(client.getLiveNote(MAIN_VAULT, "note.md")).rejects.toMatchObject({
       status: 404,
       message: "Note not found",
     });
@@ -661,7 +672,7 @@ describe("setTaskDone()", () => {
       date: "2026-10-26",
     };
 
-    await expect(client.setTaskDone(body)).resolves.toEqual(written);
+    await expect(client.setTaskDone(MAIN_VAULT, body)).resolves.toEqual(written);
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toMatch(/\/api\/tasks\/done$/);
@@ -685,7 +696,7 @@ describe("setTaskDone()", () => {
     );
 
     await expect(
-      client.setTaskDone({ path: "a.md", line: 1, text: "x", done: false }),
+      client.setTaskDone(MAIN_VAULT, { path: "a.md", line: 1, text: "x", done: false }),
     ).rejects.toMatchObject({ status: 409 });
   });
 });
@@ -696,7 +707,7 @@ describe("getDoneTasks()", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse([]));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(client.getDoneTasks("2026-10-13")).resolves.toEqual([]);
+    await expect(client.getDoneTasks(MAIN_VAULT, "2026-10-13")).resolves.toEqual([]);
 
     const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toMatch(/\/api\/tasks\/done\?since=2026-10-13$/);
@@ -711,8 +722,10 @@ describe("getLiveTasks() and getLiveDoneTasks()", () => {
     const fetchMock = vi.fn().mockImplementation(async () => jsonResponse(listed));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(client.getLiveTasks()).resolves.toEqual(listed);
-    await expect(client.getLiveDoneTasks("2026-10-13")).resolves.toEqual(listed);
+    await expect(client.getLiveTasks(MAIN_VAULT)).resolves.toEqual(listed);
+    await expect(client.getLiveDoneTasks(MAIN_VAULT, "2026-10-13")).resolves.toEqual(
+      listed,
+    );
 
     const urls = fetchMock.mock.calls.map(([url]) => url as string);
     expect(urls[0]).toMatch(/\/api\/tasks$/);
@@ -730,10 +743,12 @@ describe("getLiveTasks() and getLiveDoneTasks()", () => {
         ),
     );
 
-    await expect(client.getLiveTasks()).rejects.toBeInstanceOf(client.CachedNoteError);
-    await expect(client.getLiveDoneTasks("2026-10-13")).rejects.toBeInstanceOf(
+    await expect(client.getLiveTasks(MAIN_VAULT)).rejects.toBeInstanceOf(
       client.CachedNoteError,
     );
+    await expect(
+      client.getLiveDoneTasks(MAIN_VAULT, "2026-10-13"),
+    ).rejects.toBeInstanceOf(client.CachedNoteError);
   });
 });
 
@@ -749,12 +764,127 @@ describe("addTask()", () => {
       heading: "Monday, October 26, 2026",
     };
 
-    await expect(client.addTask(body)).resolves.toEqual(written);
+    await expect(client.addTask(MAIN_VAULT, body)).resolves.toEqual(written);
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toMatch(/\/api\/tasks$/);
     expect(init.method).toBe("POST");
     expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
     expect(JSON.parse(init.body as string)).toEqual(body);
+  });
+});
+
+describe("vault-scoped URLs (KTD8)", () => {
+  const file = new File(["x"], "cat.png", { type: "image/png" });
+
+  // Every vault-scoped function, called for `vault`, and the path it must
+  // reach under that vault's API base.
+  const calls: [
+    string,
+    (client: typeof import("./client"), vault: string | null) => Promise<unknown>,
+    string,
+  ][] = [
+    ["listNotes", (c, v) => c.listNotes(v), "/notes"],
+    ["getVaultSettings", (c, v) => c.getVaultSettings(v), "/vault-settings"],
+    ["getNote", (c, v) => c.getNote(v, "a b/c.md"), "/notes/a%20b/c.md"],
+    ["getLiveNote", (c, v) => c.getLiveNote(v, "a.md"), "/notes/a.md"],
+    ["putNote", (c, v) => c.putNote(v, "a.md", "x"), "/notes/a.md"],
+    ["deleteNote", (c, v) => c.deleteNote(v, "a.md"), "/notes/a.md"],
+    ["moveNote", (c, v) => c.moveNote(v, "a.md", "b.md"), "/notes/a.md/move"],
+    ["getGraph", (c, v) => c.getGraph(v), "/graph"],
+    ["getTasks", (c, v) => c.getTasks(v), "/tasks"],
+    [
+      "getDoneTasks",
+      (c, v) => c.getDoneTasks(v, "2026-12-01"),
+      "/tasks/done?since=2026-12-01",
+    ],
+    ["getLiveTasks", (c, v) => c.getLiveTasks(v), "/tasks"],
+    [
+      "getLiveDoneTasks",
+      (c, v) => c.getLiveDoneTasks(v, "2026-12-01"),
+      "/tasks/done?since=2026-12-01",
+    ],
+    [
+      "addTask",
+      (c, v) => c.addTask(v, { text: "t", date: "2026-12-01", heading: "h" }),
+      "/tasks",
+    ],
+    [
+      "setTaskDone",
+      (c, v) =>
+        c.setTaskDone(v, { path: "a.md", line: 1, text: "t", done: true, date: null }),
+      "/tasks/done",
+    ],
+    ["getBacklinks", (c, v) => c.getBacklinks(v, "a.md"), "/notes/a.md/backlinks"],
+    ["searchNotes", (c, v) => c.searchNotes(v, "q"), "/search?q=q"],
+    [
+      "uploadAttachment",
+      (c, v) => c.uploadAttachment(v, "a.md", file),
+      "/attachments?note_path=a.md",
+    ],
+    [
+      "findAttachment",
+      (c, v) => c.findAttachment(v, "cat.png", "a.md"),
+      "/attachments/find?name=cat.png&from=a.md",
+    ],
+    [
+      "fetchAttachmentBlobUrl",
+      (c, v) => c.fetchAttachmentBlobUrl(v, "img/cat.png"),
+      "/attachments/img/cat.png",
+    ],
+  ];
+
+  async function requestedUrl(
+    call: (client: typeof import("./client"), vault: string | null) => Promise<unknown>,
+    vault: string | null,
+  ): Promise<string> {
+    const client = await freshClient();
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+    await call(client, vault).catch(() => {});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    return fetchMock.mock.calls[0][0] as string;
+  }
+
+  it("covers all 19 vault-scoped functions", () => {
+    expect(calls).toHaveLength(19);
+  });
+
+  it.each(calls)(
+    "%s keeps the bare /api path for the main vault",
+    async (_n, call, path) => {
+      expect(await requestedUrl(call, null)).toBe(`/api${path}`);
+    },
+  );
+
+  it.each(calls)(
+    "%s goes under /api/v/<name> for an extra vault",
+    async (_n, call, path) => {
+      expect(await requestedUrl(call, "work")).toBe(`/api/v/work${path}`);
+    },
+  );
+
+  it("encodes the vault name in the prefix", async () => {
+    expect(await requestedUrl((c, v) => c.listNotes(v), "a b")).toBe(
+      "/api/v/a%20b/notes",
+    );
+  });
+
+  it("listVaults() GETs /api/vaults", async () => {
+    const client = await freshClient();
+    const vaults = [
+      {
+        name: "default",
+        is_default: true,
+        read_only: false,
+        link_format: "markdown",
+        ok: true,
+      },
+    ];
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(vaults));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(client.listVaults()).resolves.toEqual(vaults);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/vaults");
   });
 });

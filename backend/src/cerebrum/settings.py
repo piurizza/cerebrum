@@ -1,15 +1,25 @@
 from __future__ import annotations
 
+import json
 import logging
+import re
+from dataclasses import dataclass
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import SecretStr, ValidationInfo, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # JWTs and setup tokens are only as strong as the secret they're signed/
 # compared against; 32 bytes (256 bits) matches the minimum HMAC-SHA256
@@ -22,6 +32,17 @@ _MIN_AUTH_SECRET_BYTES = 32
 # falls back to.
 _DEFAULT_DAILY_NOTE_FOLDER = "daily"
 _DEFAULT_TEMPLATES_FOLDER = "templates"
+
+# A vault's name goes into addresses (`/v/<name>/`) and MCP arguments, so
+# it is kept to characters that need no escaping in either.
+_VAULT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_VAULT_NAME_RULE = (
+    "lowercase letters, digits, '-' and '_', starting with a letter or digit, "
+    "at most 64 characters"
+)
+_DEFAULT_VAULT_NAME = "default"
+
+LinkFormat = Literal["markdown", "wikilink"]
 
 # Defaults for the OpenID Connect settings below, also what a blank value
 # falls back to.
@@ -36,6 +57,116 @@ _OIDC_DEFAULTS = {
 _LOOPBACK_ISSUER_HOSTS = ("localhost", "127.0.0.1")
 
 logger = logging.getLogger(__name__)
+
+
+def _clean_vault_folder(value: str, setting: str) -> str:
+    """Trim whitespace and leading/trailing slashes; an empty result means
+    "use the default". A leading slash would otherwise make every path
+    built from the folder absolute. `.` and `..` segments fail startup
+    loudly instead of producing paths that every note write then rejects."""
+    folder = value.strip().strip("/")
+    if not folder:
+        return ""
+    if any(segment in ("", ".", "..") for segment in folder.split("/")):
+        raise ValueError(
+            f"{setting} must be a plain vault-relative folder like "
+            f"'daily' or 'journal/daily', got {value!r}"
+        )
+    # Same rule as `notes/wikilinks.py`'s `is_hidden_path`.
+    if any(segment.startswith(".") for segment in folder.split("/")):
+        raise ValueError(
+            f"{setting} can't be inside a hidden folder, got "
+            f"{value!r}: notes there are never indexed or listed"
+        )
+    return folder
+
+
+def _default_index_path(vault: Path) -> Path:
+    return vault / ".cerebrum" / "index.sqlite3"
+
+
+class ExtraVault(BaseModel):
+    """One entry of `CEREBRUM_VAULTS`. An omitted or blank optional key
+    means the main vault's setting, except `index_path`, which means
+    `<path>/.cerebrum/index.sqlite3` -- the main vault's own rule."""
+
+    # `forbid`: a misspelt key such as `readonly` must fail startup, not
+    # quietly serve a vault writable.
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    path: Path
+    read_only: bool = False
+    index_path: Path | None = None
+    daily_note_folder: str | None = None
+    templates_folder: str | None = None
+    link_format: LinkFormat | None = None
+
+    @staticmethod
+    def _label(info: ValidationInfo) -> str:
+        """`vault '<name>'` for error messages, once the name is valid."""
+        name = info.data.get("name")
+        return f"vault {name!r}" if name is not None else "vault"
+
+    @field_validator("name")
+    @classmethod
+    def _require_valid_name(cls, value: str) -> str:
+        if not _VAULT_NAME.match(value):
+            raise ValueError(
+                f"vault name {value!r} in CEREBRUM_VAULTS must be {_VAULT_NAME_RULE}"
+            )
+        return value
+
+    @field_validator("path", mode="before")
+    @classmethod
+    def _require_path(cls, value: object, info: ValidationInfo) -> object:
+        """A blank path would become `Path(".")`, the working folder."""
+        if isinstance(value, str) and not value.strip():
+            raise ValueError(f"{cls._label(info)} in CEREBRUM_VAULTS needs a path")
+        return value
+
+    @field_validator("index_path", mode="before")
+    @classmethod
+    def _blank_index_path_means_default(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("daily_note_folder", "templates_folder")
+    @classmethod
+    def _normalize_vault_folder(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
+        if value is None:
+            return None
+        setting = f"{cls._label(info)} {info.field_name}"
+        return _clean_vault_folder(value, setting) or None
+
+    @field_validator("link_format", mode="before")
+    @classmethod
+    def _normalize_link_format(cls, value: object) -> object:
+        """Ignore case and surrounding spaces; blank means the main
+        vault's format."""
+        if isinstance(value, str):
+            return value.strip().lower() or None
+        return value
+
+
+@dataclass(frozen=True)
+class VaultConfig:  # pylint: disable=too-many-instance-attributes
+    """One vault as the server runs it, with every inherited setting
+    filled in. `Settings.vault_configs()` builds these."""
+
+    name: str
+    root: Path
+    index_path: Path
+    read_only: bool
+    daily_note_folder: str
+    templates_folder: str
+    link_format: LinkFormat
+    # The main vault (`CEREBRUM_VAULT_PATH`), which keeps the bare
+    # addresses and is the one every account can use.
+    is_default: bool
 
 
 class Settings(BaseSettings):
@@ -55,6 +186,15 @@ class Settings(BaseSettings):
     # rename is indexed without relinking. Requires both paths above to be
     # outside the vault.
     cerebrum_vault_read_only: bool = False
+    # The main vault's name, shown in the vault switcher and used to pick
+    # it by name. Blank means `default`.
+    cerebrum_vault_name: str = _DEFAULT_VAULT_NAME
+    # Vaults served next to the main one, as a JSON list of objects with
+    # `name` and `path` and the optional per-vault keys of `ExtraVault`.
+    # Blank means none. `NoDecode`: pydantic-settings would otherwise
+    # JSON-decode the raw value itself, and fail on the blank a compose
+    # `${VAR:-}` passthrough gives, before `_parse_vault_list` sees it.
+    cerebrum_vaults: Annotated[list[ExtraVault], NoDecode] = []
 
     cors_origins: list[str] = ["http://localhost:5173"]
 
@@ -89,7 +229,7 @@ class Settings(BaseSettings):
     # How this vault's notes link to each other: the form the editor's `[[`
     # picker inserts and MCP tools ask agents to write. Both forms are
     # always read; this only picks which one gets written.
-    cerebrum_link_format: Literal["markdown", "wikilink"] = "markdown"
+    cerebrum_link_format: LinkFormat = "markdown"
 
     # The IANA time zone (e.g. `Europe/Rome`) whose today the MCP task
     # tools use when an assistant gives no date. Blank means the server's
@@ -130,30 +270,46 @@ class Settings(BaseSettings):
     @field_validator("cerebrum_daily_note_folder", "cerebrum_templates_folder")
     @classmethod
     def _normalize_vault_folder(cls, value: str, info: ValidationInfo) -> str:
-        """Trim whitespace and leading/trailing slashes, and fall back to
-        the default when nothing is left -- a leading slash would otherwise
-        make every path built from the folder absolute. `.` and `..`
-        segments fail startup loudly instead of producing paths that every
-        note write then rejects."""
-        folder = value.strip().strip("/")
-        if not folder:
-            return (
-                _DEFAULT_DAILY_NOTE_FOLDER
-                if info.field_name == "cerebrum_daily_note_folder"
-                else _DEFAULT_TEMPLATES_FOLDER
-            )
-        if any(segment in ("", ".", "..") for segment in folder.split("/")):
+        """See `_clean_vault_folder`; nothing left means the default."""
+        assert info.field_name is not None
+        return _clean_vault_folder(value, info.field_name) or (
+            _DEFAULT_DAILY_NOTE_FOLDER
+            if info.field_name == "cerebrum_daily_note_folder"
+            else _DEFAULT_TEMPLATES_FOLDER
+        )
+
+    @field_validator("cerebrum_vault_name")
+    @classmethod
+    def _require_valid_vault_name(cls, value: str) -> str:
+        """Trim surrounding spaces; blank means `default`."""
+        name = value.strip() or _DEFAULT_VAULT_NAME
+        if not _VAULT_NAME.match(name):
             raise ValueError(
-                f"{info.field_name} must be a plain vault-relative folder like "
-                f"'daily' or 'journal/daily', got {value!r}"
+                f"CEREBRUM_VAULT_NAME must be {_VAULT_NAME_RULE}, got {value!r}"
             )
-        # Same rule as `notes/wikilinks.py`'s `is_hidden_path`.
-        if any(segment.startswith(".") for segment in folder.split("/")):
+        return name
+
+    @field_validator("cerebrum_vaults", mode="before")
+    @classmethod
+    def _parse_vault_list(cls, value: object) -> object:
+        """Blank means no extra vaults; anything else must be a JSON list.
+        An already-parsed list (passed to the constructor) is kept."""
+        if not isinstance(value, str):
+            return value
+        if not value.strip():
+            return []
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError as exc:
             raise ValueError(
-                f"{info.field_name} can't be inside a hidden folder, got "
-                f"{value!r}: notes there are never indexed or listed"
+                f"CEREBRUM_VAULTS must be a JSON list of vaults, not valid JSON: {exc}"
+            ) from exc
+        if not isinstance(parsed, list):
+            raise ValueError(
+                'CEREBRUM_VAULTS must be a JSON list, like [{"name": "work", '
+                '"path": "/data/vaults/work"}]'
             )
-        return folder
+        return parsed
 
     @field_validator("cerebrum_index_path", "cerebrum_auth_db_path", mode="before")
     @classmethod
@@ -252,6 +408,78 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _keep_vaults_apart(self) -> Settings:
+        """Each vault is an island with its own name, folder and index.
+        Folders that overlap would index the same notes twice, and a
+        shared index would mix two vaults. Runs after the main vault's own
+        checks above, so those keep their messages."""
+        for extra in self.cerebrum_vaults:
+            if extra.read_only and extra.index_path is None:
+                raise ValueError(
+                    f"vault {extra.name!r} is read-only, so its index can't use "
+                    "the default location inside it -- set index_path for this "
+                    f"vault to a file outside {extra.path}"
+                )
+        configs = self.vault_configs()
+        auth_db = self.auth_db_path.resolve()
+        names: set[str] = set()
+        roots: list[tuple[str, Path]] = []
+        indexes: dict[Path, str] = {}
+        for config in configs:
+            if config.name in names:
+                raise ValueError(
+                    f"vault name {config.name!r} is used more than once (the main "
+                    f"vault is {self.cerebrum_vault_name!r}, see CEREBRUM_VAULT_NAME)"
+                )
+            names.add(config.name)
+            root = config.root.resolve()
+            for other_name, other_root in roots:
+                if root.is_relative_to(other_root) or other_root.is_relative_to(root):
+                    raise ValueError(
+                        f"vault {config.name!r} ({config.root}) and vault "
+                        f"{other_name!r} overlap: vault folders can't be the same "
+                        "folder or inside one another"
+                    )
+            roots.append((config.name, root))
+            index = config.index_path.resolve()
+            # The main vault's pair is `_keep_index_and_accounts_apart`'s.
+            if index == auth_db and not config.is_default:
+                raise ValueError(
+                    f"vault {config.name!r}: its index_path and "
+                    "CEREBRUM_AUTH_DB_PATH must be different files, both are "
+                    f"{config.index_path}"
+                )
+            if index in indexes:
+                raise ValueError(
+                    f"vault {config.name!r} shares its index file "
+                    f"({config.index_path}) with vault {indexes[index]!r}: each "
+                    "vault needs its own index_path"
+                )
+            indexes[index] = config.name
+        self._keep_state_out_of_read_only_vaults(configs)
+        return self
+
+    def _keep_state_out_of_read_only_vaults(self, configs: list[VaultConfig]) -> None:
+        """The rule of `_keep_state_out_of_a_read_only_vault`, for every
+        read-only vault and every database file."""
+        state = [
+            (config.name, f"vault {config.name!r}'s index", config.index_path)
+            for config in configs
+        ]
+        state.append(("", "CEREBRUM_AUTH_DB_PATH", self.auth_db_path))
+        for config in configs:
+            if not config.read_only:
+                continue
+            root = config.root.resolve()
+            for owner, what, path in state:
+                if path.resolve().is_relative_to(root):
+                    what = "its index" if owner == config.name else what
+                    raise ValueError(
+                        f"vault {config.name!r} is read-only, so {what} ({path}) "
+                        f"must be outside it ({config.root})"
+                    )
+
+    @model_validator(mode="after")
     def _require_strong_auth_secrets(self) -> Settings:
         for field_name in ("auth_jwt_secret", "auth_setup_token"):
             secret: SecretStr = getattr(self, field_name)
@@ -328,13 +556,40 @@ class Settings(BaseSettings):
     def index_path(self) -> Path:
         if self.cerebrum_index_path is not None:
             return self.cerebrum_index_path
-        return self.cerebrum_vault_path / ".cerebrum" / "index.sqlite3"
+        return _default_index_path(self.cerebrum_vault_path)
 
     @property
     def auth_db_path(self) -> Path:
         if self.cerebrum_auth_db_path is not None:
             return self.cerebrum_auth_db_path
         return self.cerebrum_vault_path / ".cerebrum" / "auth.sqlite3"
+
+    def vault_configs(self) -> list[VaultConfig]:
+        """Every vault this server serves, the main vault first."""
+        main = VaultConfig(
+            name=self.cerebrum_vault_name,
+            root=self.cerebrum_vault_path,
+            index_path=self.index_path,
+            read_only=self.cerebrum_vault_read_only,
+            daily_note_folder=self.cerebrum_daily_note_folder,
+            templates_folder=self.cerebrum_templates_folder,
+            link_format=self.cerebrum_link_format,
+            is_default=True,
+        )
+        extras = [
+            VaultConfig(
+                name=extra.name,
+                root=extra.path,
+                index_path=extra.index_path or _default_index_path(extra.path),
+                read_only=extra.read_only,
+                daily_note_folder=extra.daily_note_folder or main.daily_note_folder,
+                templates_folder=extra.templates_folder or main.templates_folder,
+                link_format=extra.link_format or main.link_format,
+                is_default=False,
+            )
+            for extra in self.cerebrum_vaults
+        ]
+        return [main, *extras]
 
 
 @lru_cache

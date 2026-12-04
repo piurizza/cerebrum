@@ -49,6 +49,13 @@ services:
       # another tool owns, e.g. a git checkout). Needs both paths above set
       # outside the vault -- see "Read-only vault and a second instance" in the docs.
       CEREBRUM_VAULT_READ_ONLY: ${CEREBRUM_VAULT_READ_ONLY:-false}
+      # The main vault's name in the vault switcher; empty means `default`.
+      CEREBRUM_VAULT_NAME: ${CEREBRUM_VAULT_NAME:-}
+      # Extra vaults next to the main one, as a JSON list such as
+      # [{"name": "work", "path": "/data/vaults/work"}]. Each path is a
+      # folder inside the container, so mount it under volumes below too.
+      # Empty means none.
+      CEREBRUM_VAULTS: ${CEREBRUM_VAULTS:-}
       # Sign in with an OpenID Connect provider (see the docs). Blank means
       # off; the issuer, client id and secret go together.
       OIDC_ISSUER: ${OIDC_ISSUER:-}

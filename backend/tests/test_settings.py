@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import logging
+import re
 import time
+from dataclasses import FrozenInstanceError
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -9,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from cerebrum.main import create_app
-from cerebrum.settings import Settings, get_settings
+from cerebrum.settings import Settings, VaultConfig, get_settings
 from tests.oidc_fake import pin_oidc_env_off
 
 # auth_jwt_secret/auth_setup_token are required settings with no default
@@ -565,3 +568,330 @@ def test_unknown_time_zone_fails_startup(
 ) -> None:
     with pytest.raises(ValidationError, match="CEREBRUM_TIMEZONE must be an IANA"):
         _timezone_settings(monkeypatch, raw)
+
+
+# Extra vaults (`CEREBRUM_VAULTS`) and the main vault's name.
+
+_MAIN = VaultConfig(
+    name="default",
+    root=Path("/notes"),
+    index_path=Path("/notes/.cerebrum/index.sqlite3"),
+    read_only=False,
+    daily_note_folder="daily",
+    templates_folder="templates",
+    link_format="markdown",
+    is_default=True,
+)
+
+
+def _vault_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    vaults: list[dict[str, object]] | str = "",
+    **env: str,
+) -> Settings:
+    """Settings for a main vault at `/notes` plus `vaults`, given as the
+    JSON list `CEREBRUM_VAULTS` holds or as its raw text."""
+    monkeypatch.setenv("CEREBRUM_VAULT_PATH", "/notes")
+    monkeypatch.setenv(
+        "CEREBRUM_VAULTS", vaults if isinstance(vaults, str) else json.dumps(vaults)
+    )
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    _set_valid_auth_env(monkeypatch)
+    get_settings.cache_clear()
+    try:
+        return get_settings()
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_vault_list_means_only_the_main_vault(
+    monkeypatch: pytest.MonkeyPatch, blank: str
+) -> None:
+    # Compose passes an unset `${CEREBRUM_VAULTS:-}` through as "".
+    settings = _vault_settings(monkeypatch, blank)
+    assert not settings.cerebrum_vaults
+    assert settings.vault_configs() == [_MAIN]
+
+
+def test_unset_vault_list_means_only_the_main_vault(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CEREBRUM_VAULTS", raising=False)
+    monkeypatch.delenv("CEREBRUM_VAULT_NAME", raising=False)
+    monkeypatch.setenv("CEREBRUM_VAULT_PATH", "/notes")
+    _set_valid_auth_env(monkeypatch)
+    assert Settings(_env_file=None).vault_configs() == [_MAIN]
+
+
+def test_vault_config_is_frozen(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = _vault_settings(monkeypatch).vault_configs()[0]
+    with pytest.raises(FrozenInstanceError):
+        config.name = "other"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("personal", "personal"), (" ", "default")]
+)
+def test_main_vault_name_reads_from_environment(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: str
+) -> None:
+    settings = _vault_settings(monkeypatch, CEREBRUM_VAULT_NAME=raw)
+    assert settings.cerebrum_vault_name == expected
+    assert settings.vault_configs()[0].name == expected
+
+
+@pytest.mark.parametrize("raw", ["Personal", "my notes", "a/b", "-x", "x" * 65])
+def test_bad_main_vault_name_fails_startup(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    # The name goes into addresses (`/v/<name>/`) and MCP arguments.
+    with pytest.raises(ValidationError, match="CEREBRUM_VAULT_NAME"):
+        _vault_settings(monkeypatch, CEREBRUM_VAULT_NAME=raw)
+
+
+def test_extra_vaults_follow_the_main_vault_in_order_and_inherit_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _vault_settings(
+        monkeypatch,
+        [
+            {"name": "work", "path": "/work"},
+            {
+                "name": "archive_2",
+                "path": "/archive",
+                "read_only": True,
+                "index_path": "/state/archive.sqlite3",
+                "daily_note_folder": "/log/",
+                "templates_folder": "tpl",
+                "link_format": " Markdown ",
+            },
+        ],
+        CEREBRUM_DAILY_NOTE_FOLDER="journal",
+        CEREBRUM_LINK_FORMAT="wikilink",
+    )
+    main, work, archive = settings.vault_configs()
+    assert main.name == "default"
+    assert main.is_default
+    assert work == VaultConfig(
+        name="work",
+        root=Path("/work"),
+        index_path=Path("/work/.cerebrum/index.sqlite3"),
+        read_only=False,
+        daily_note_folder="journal",
+        templates_folder="templates",
+        link_format="wikilink",
+        is_default=False,
+    )
+    assert archive == VaultConfig(
+        name="archive_2",
+        root=Path("/archive"),
+        index_path=Path("/state/archive.sqlite3"),
+        read_only=True,
+        daily_note_folder="log",
+        templates_folder="tpl",
+        link_format="markdown",
+        is_default=False,
+    )
+
+
+@pytest.mark.parametrize("name", ["Work", "a/b", "", "-work", "x" * 65, "wörk"])
+def test_bad_extra_vault_name_fails_naming_it(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    with pytest.raises(ValidationError, match=re.escape(repr(name))):
+        _vault_settings(monkeypatch, [{"name": name, "path": "/work"}])
+
+
+@pytest.mark.parametrize(
+    ("vaults", "env"),
+    [
+        ([{"name": "work", "path": "/a"}, {"name": "work", "path": "/b"}], {}),
+        ([{"name": "default", "path": "/a"}], {}),
+        ([{"name": "personal", "path": "/a"}], {"CEREBRUM_VAULT_NAME": "personal"}),
+    ],
+)
+def test_duplicate_vault_name_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    vaults: list[dict[str, object]],
+    env: dict[str, str],
+) -> None:
+    name = str(vaults[-1]["name"])
+    with pytest.raises(ValidationError, match=f"'{name}'.*more than once"):
+        _vault_settings(monkeypatch, vaults, **env)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        # Equal roots, also when `..` disguises one.
+        ["/work", "/work"],
+        ["/work", "/elsewhere/../work"],
+        # Nested either way round.
+        ["/work", "/work/sub"],
+        ["/work/sub", "/work"],
+        # Equal to, inside, or containing the main vault at `/notes`.
+        ["/notes"],
+        ["/notes/work"],
+        ["/"],
+    ],
+)
+def test_overlapping_vault_folders_fail(
+    monkeypatch: pytest.MonkeyPatch, paths: list[str]
+) -> None:
+    vaults = [{"name": f"v{i}", "path": path} for i, path in enumerate(paths)]
+    with pytest.raises(ValidationError, match=f"'v{len(paths) - 1}'.*overlap"):
+        _vault_settings(monkeypatch, vaults)
+
+
+def test_sibling_vault_folders_sharing_a_name_prefix_are_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # `/notes-work` starts with the string `/notes` but is not inside it.
+    settings = _vault_settings(monkeypatch, [{"name": "work", "path": "/notes-work"}])
+    assert [config.name for config in settings.vault_configs()] == ["default", "work"]
+
+
+@pytest.mark.parametrize(
+    ("vaults", "env"),
+    [
+        (
+            [
+                {"name": "a", "path": "/a", "index_path": "/state/shared.sqlite3"},
+                {"name": "b", "path": "/b", "index_path": "/state/shared.sqlite3"},
+            ],
+            {},
+        ),
+        (
+            [
+                {
+                    "name": "b",
+                    "path": "/b",
+                    "index_path": "/notes/.cerebrum/index.sqlite3",
+                }
+            ],
+            {},
+        ),
+        (
+            [{"name": "b", "path": "/b", "index_path": "/state/../state/main.sqlite3"}],
+            {"CEREBRUM_INDEX_PATH": "/state/main.sqlite3"},
+        ),
+    ],
+)
+def test_vaults_sharing_an_index_fail(
+    monkeypatch: pytest.MonkeyPatch,
+    vaults: list[dict[str, object]],
+    env: dict[str, str],
+) -> None:
+    with pytest.raises(ValidationError, match="'b'.*index"):
+        _vault_settings(monkeypatch, vaults, **env)
+
+
+def test_extra_vault_index_must_not_be_the_accounts_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The index is safe to delete; the accounts database is not.
+    with pytest.raises(ValidationError, match="'work'.*CEREBRUM_AUTH_DB_PATH"):
+        _vault_settings(
+            monkeypatch,
+            [{"name": "work", "path": "/work", "index_path": "/state/auth.sqlite3"}],
+            CEREBRUM_AUTH_DB_PATH="/state/auth.sqlite3",
+        )
+
+
+def test_read_only_extra_vault_needs_an_index_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Its default index would sit inside it.
+    with pytest.raises(ValidationError, match="'archive'.*set index_path"):
+        _vault_settings(
+            monkeypatch, [{"name": "archive", "path": "/archive", "read_only": True}]
+        )
+
+
+@pytest.mark.parametrize(
+    ("index_path", "auth_db_path"),
+    [
+        ("/archive/state/index.sqlite3", "/state/auth.sqlite3"),
+        ("/state/archive.sqlite3", "/archive/auth.sqlite3"),
+        # Resolved before comparing, so `..` can't hide a path in the vault.
+        ("/state/../archive/index.sqlite3", "/state/auth.sqlite3"),
+    ],
+)
+def test_read_only_extra_vault_refuses_state_inside_it(
+    monkeypatch: pytest.MonkeyPatch, index_path: str, auth_db_path: str
+) -> None:
+    with pytest.raises(ValidationError, match="'archive'.*read-only"):
+        _vault_settings(
+            monkeypatch,
+            [
+                {
+                    "name": "archive",
+                    "path": "/archive",
+                    "read_only": True,
+                    "index_path": index_path,
+                }
+            ],
+            CEREBRUM_AUTH_DB_PATH=auth_db_path,
+        )
+
+
+def test_read_only_main_vault_refuses_an_extra_vault_index_inside_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(ValidationError, match="'default'.*read-only"):
+        _vault_settings(
+            monkeypatch,
+            [{"name": "work", "path": "/work", "index_path": "/notes/work.sqlite3"}],
+            CEREBRUM_VAULT_READ_ONLY="true",
+            CEREBRUM_INDEX_PATH="/state/index.sqlite3",
+            CEREBRUM_AUTH_DB_PATH="/state/auth.sqlite3",
+        )
+
+
+@pytest.mark.parametrize(
+    ("entry", "named"),
+    [
+        ({"name": "work", "path": "/work", "daily_note_folder": "../x"}, "'work'"),
+        ({"name": "work", "path": "/work", "templates_folder": ".hidden"}, "'work'"),
+        ({"name": "work", "path": "/work", "link_format": "html"}, "link_format"),
+        ({"name": "work", "path": " "}, "'work'"),
+        ({"name": "work"}, "path"),
+        # A misspelt key must not silently drop a setting such as read-only.
+        ({"name": "work", "path": "/work", "readonly": True}, "readonly"),
+    ],
+)
+def test_bad_extra_vault_entry_fails(
+    monkeypatch: pytest.MonkeyPatch, entry: dict[str, object], named: str
+) -> None:
+    with pytest.raises(ValidationError, match=named):
+        _vault_settings(monkeypatch, [entry])
+
+
+@pytest.mark.parametrize("raw", ["work", "[{", '{"name": "work", "path": "/work"}'])
+def test_vault_list_that_is_not_a_json_list_fails(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    with pytest.raises(ValidationError, match="CEREBRUM_VAULTS"):
+        _vault_settings(monkeypatch, raw)
+
+
+def test_blank_extra_vault_folders_and_index_inherit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (_, work) = _vault_settings(
+        monkeypatch,
+        [
+            {
+                "name": "work",
+                "path": "/work",
+                "index_path": " ",
+                "daily_note_folder": "",
+                "link_format": "",
+            }
+        ],
+    ).vault_configs()
+    assert work.index_path == Path("/work/.cerebrum/index.sqlite3")
+    assert work.daily_note_folder == "daily"
+    assert work.link_format == "markdown"

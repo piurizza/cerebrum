@@ -131,7 +131,7 @@ def test_files_vault_routes_under_their_kind() -> None:
 
 
 def test_says_bare_paths_mean_the_main_vault() -> None:
-    assert "serve the main\nvault" in render(SCHEMA)
+    assert "always serve the\nmain vault" in render(SCHEMA)
 
 
 def test_output_is_stable() -> None:

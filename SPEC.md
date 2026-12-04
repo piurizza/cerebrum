@@ -73,6 +73,29 @@ deliberate simplification; see [Known Gaps](#10-known-gaps--future-work).
   files would still be writes), and does not create a missing vault folder.
   Every write path is closed twice: the REST and MCP layers refuse it, and
   the note and attachment write functions themselves raise as a backstop.
+  Read-only is per vault: an extra vault sets it with its own `read_only`.
+- **Several vaults.** The main vault (`CEREBRUM_VAULT_PATH`) can be joined
+  by extra vaults listed in `CEREBRUM_VAULTS`, a JSON list of
+  `{name, path, read_only?, index_path?, daily_note_folder?,
+  templates_folder?, link_format?}` (unknown keys are refused). An omitted
+  optional key inherits the main vault's setting; `index_path` defaults to
+  `<path>/.cerebrum/index.sqlite3`, the main vault's own rule. The main vault
+  is named by `CEREBRUM_VAULT_NAME` (default `default`) and keeps
+  `CEREBRUM_INDEX_PATH` and the accounts database default
+  (`<main vault>/.cerebrum/auth.sqlite3`): there is one accounts database for
+  every vault. `Settings.vault_configs()` builds the registry, main vault
+  first, and the lifespan gives each vault its own index connection, file
+  watcher and backstop rescan (`VaultRuntime` in `vaults.py`, kept in
+  `app.state.vaults` by name). Time zone, attachment size and watcher timing
+  stay global. Startup refuses, naming the vault: a name that isn't
+  `[a-z0-9][a-z0-9_-]{0,63}` or is used twice (the main vault's included),
+  folders that are the same or nested, two vaults sharing an index file, an
+  index that is the accounts database, and a read-only vault holding any
+  index or the accounts database (so a read-only extra vault must set
+  `index_path`). A writable vault's missing folder is created; a read-only
+  one's is not, and that vault serves nothing until it appears. With
+  `CEREBRUM_VAULTS` unset, behavior, addresses and storage are those of a
+  single-vault install.
 
 ## 3. Note format
 
@@ -98,7 +121,8 @@ See [Related Note](../other-folder/related-note.md) for more.
   overriding any client-supplied value (server-authoritative, to avoid
   clock skew across devices).
 - No `id`/`uid` field — **the note's path, relative to the vault root, is
-  its canonical identity.**
+  its canonical identity.** With several vaults, a note is identified by
+  its vault plus that path.
 - Any other key (e.g. Obsidian's `aliases`, `cssclasses`, custom
   properties) is kept as it is on every save, move and link rewrite. A
   note without a `title` key keeps having none, so its title keeps
@@ -126,6 +150,10 @@ inline code is an example, not a link: it is neither indexed nor rewritten,
 as with wikilinks. The
 backend (`notes/parser.py`) and the preview (`frontend/src/lib/noteContent.ts`)
 both run the cases in `fixtures/markdown-link-targets.json`.
+
+Links never cross vaults. Each vault's index resolves links, markdown and
+wikilinks alike, among its own notes only, so the same target names a note
+in the linking note's vault or nothing.
 
 A link may point to a `.md` path that doesn't exist yet — this is a valid
 "broken link" / unresolved reference, same as Obsidian, and is preserved
@@ -246,9 +274,19 @@ best-effort and self-heals via the next rescan if it ever drifts.
 
 All endpoints under `/api`.
 
+Every vault-scoped route (notes, graph, backlinks, search, tasks,
+attachments, vault settings) is served twice: under `/api/v/{vault}/`, the
+only copy in the OpenAPI schema, and bare, as the paths below, which serve
+the main vault. On a bare path an optional `?vault=<name>` picks another
+vault and goes through the same access check (`api/deps.py`'s
+`get_vault_access`, asking `vault_role`). An unknown vault and one the
+caller may not use both answer 404, so a caller learns no names of vaults
+it can't use. Writes to a vault the caller may only read answer 403.
+
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/health` | Liveness + vault-path reachability |
+| GET | `/api/health` | Liveness, unauthenticated: `ok`, or 503 `degraded` when any served vault's folder is missing. It never names the vault; the startup log does |
+| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, link_format, ok }` each, where `read_only` is the caller's role and `ok` is false when the folder is missing. Vaults the caller may not use are left out |
 | GET | `/api/notes` | List notes (path, title, tags, updated) from the index |
 | GET | `/api/notes/{path:path}` | Fetch one note: raw markdown + parsed metadata + `version` (sha256 of the file's bytes on disk) |
 | PUT | `/api/notes/{path:path}` | Create or update a note (body = raw markdown). Optional conditions, checked under the same per-file lock as the write: `X-Base-Version: <version>` refuses with 412 if the file changed or was deleted since that version was loaded; `X-Create-Only: 1` refuses with 412 if a note already exists. Custom headers rather than `If-Match`/`If-None-Match`, which nginx's not-modified filter evaluates itself. Without them, the save is unconditional as before |
@@ -276,9 +314,9 @@ Sign-in routes live outside the authenticated API (no bearer token needed unless
 | GET | `/api/account/identity` | `{ linked, provider_name, display_name, has_password, password_usable }` for the caller (authenticated) |
 | DELETE | `/api/account/identity` | Unlink the caller's provider identity; 409 when their password can't sign them in, since unlinking would lock them out |
 
-In read-only mode (`CEREBRUM_VAULT_READ_ONLY`) the vault-writing routes -- `PUT` and `DELETE /api/notes/{path}`, `POST /api/notes/{path}/move`, `POST /api/attachments`, `POST /api/tasks` and `POST /api/tasks/done` -- answer 403 "This vault is read-only" (the upload before its body is read). Account, token and admin routes keep working: they write the accounts database, not the vault.
+In a read-only vault (`CEREBRUM_VAULT_READ_ONLY`, or `read_only` for an extra vault) the vault-writing routes -- `PUT` and `DELETE /api/notes/{path}`, `POST /api/notes/{path}/move`, `POST /api/attachments`, `POST /api/tasks` and `POST /api/tasks/done` -- answer 403 "This vault is read-only" (the upload before its body is read). Account, token and admin routes keep working: they write the accounts database, not the vault.
 
-The MCP server at `/api/mcp/` exposes the same vault as tools, authenticated with a personal API token:
+The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated with a personal API token. Every vault-scoped tool takes an optional `vault` (a name); without it the tool uses the main vault. Each call resolves the vault through `vault_role`, as REST does: an unknown vault and one the caller may not use fail with the same message, and a write to a vault the caller may only read fails without writing. With more than one vault, a `list-vaults` tool returns what `GET /api/vaults` returns; with one, it isn't registered, so a single-vault server's tool list is unchanged.
 
 | Tool | Purpose |
 |---|---|
@@ -298,7 +336,7 @@ The MCP server at `/api/mcp/` exposes the same vault as tools, authenticated wit
 
 The task tools take an optional strict `date` (`YYYY-MM-DD`). Without it they use today in `CEREBRUM_TIMEZONE` (an IANA name validated with `zoneinfo` at startup; blank means the server's zone, UTC in the Docker image), and results echo the `date_used`. The web app never relies on this: it sends the device's local date.
 
-In read-only mode only the read tools (`list-notes`, `get-note`, `search-notes`, `get-graph`, `get-backlinks`, `list-tasks`) are registered, so `tools/list` shows exactly those. A client holding a tool list from before the switch gets "Unknown tool" for the others.
+When every vault is read-only, only the read tools (`list-notes`, `get-note`, `search-notes`, `get-graph`, `get-backlinks`, `list-tasks`, and `list-vaults` with several vaults) are registered, so `tools/list` shows exactly those. With at least one writable vault the write tools are registered and refused per call for a read-only one. A client holding a tool list from before the switch gets "Unknown tool" for the others.
 
 `append-to-note` and `edit-note` read and write under the same per-file lock (`modify_note` in `notes/service.py`), so a concurrent write to the same note can't be lost between the read and the write; a client calling `get-note` and then `update-note` has no such guarantee.
 
@@ -642,6 +680,18 @@ reason.
       [Storage model](#2-storage-model)): everyone can read, search and
       graph it, and the web app hides its write controls behind a "This
       vault is read-only" banner.
+- use several vaults behind one login (`CEREBRUM_VAULTS`, see
+      [Storage model](#2-storage-model)). One function decides access,
+      `accounts/vault_access.py`'s `vault_role(auth_db, user_id, vault)`,
+      answering `write`, `read` or nothing; REST and MCP both ask it. Every
+      account may use the main vault; only admins may use the others; a
+      read-only vault caps the answer at `read`. `is_admin` is read fresh
+      on every call, so a demoted admin (including by `OIDC_ADMIN_GROUP`)
+      loses the extra vaults on their next request, and every API token an
+      admin creates reaches every vault. The web app shows a vault switcher
+      only when the account sees more than one vault; the main vault keeps
+      its addresses and the others live under `/v/<name>/`. Per-user grants
+      are a future iteration that replaces only the body of `vault_role`.
 - sign in with one OpenID Connect provider (Keycloak, Authentik, Pocket
       ID, Google, ...) configured by `OIDC_*` variables. The provider only
       proves identity: Cerebrum still issues its own sessions, and API
@@ -874,6 +924,15 @@ how consistently each was cited as high-value across that research.
   instance keeps its accounts database in the vault, create the second
   one's as an empty file first: startup otherwise reads the in-vault
   database as one that was never moved, and refuses.
+- **Vault access is admin or nothing.** There are no per-user grants per
+  vault, no admin screen for them and no invites that carry them: every
+  account uses the main vault, and only admins use the extra ones. An API
+  token reaches every vault its account can use; there is no per-token
+  vault scope. Search, the graph and tasks show one vault at a time, with
+  no combined view across vaults. Adding or removing a vault is
+  configuration and needs a restart. A removed vault's offline copy stays
+  on a device until that device's next online sync deletes it, including
+  after logging out there.
 - **The watcher still watches hidden folders.** `watchfiles` filters events
   in Python after its native watcher has seen them, so inotify watches
   (or polling) still cover `.git/objects` in a git checkout; only the

@@ -7,6 +7,10 @@ and read every note, with a banner that says how old the copy is.
 ![A note opened offline on a phone](../assets/screenshots/phone-offline.webp){ width="320" }
 
 - The copy refreshes each time you open Cerebrum with a connection.
+- On a server with [several vaults](../running/several-vaults.md), every vault
+  you can see is copied, each with its own last-synced time. A vault you can
+  no longer see is deleted from the device at the next sync with a
+  connection.
 - Offline, you can read notes, browse the folder tree, filter by
   [tag](tags-and-search.md#filtering-by-tag) and see the [task](tasks.md)
   lists. Searching for words needs the server.

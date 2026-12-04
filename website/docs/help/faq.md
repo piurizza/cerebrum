@@ -37,8 +37,9 @@ the server, with no conflicts to resolve.
 ## Can several people share one Cerebrum?
 
 Yes: invite them from **Settings**. Everyone with an account sees and edits
-the same vault; there are no private notes or per-folder permissions. For
-separate notes, run a separate Cerebrum, each with its own vault.
+the main vault; there are no per-folder permissions. Only admins can use
+[extra vaults](../running/several-vaults.md), so keep notes meant to stay
+private there.
 
 ## Does it work with Obsidian?
 

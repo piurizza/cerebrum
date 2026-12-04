@@ -9,6 +9,7 @@ Everything about operating a Cerebrum server once it's installed.
 | [Backups](backups.md) | What to back up, and how to restore. |
 | [Sign in with an identity provider](identity-provider.md) | Keycloak, Authentik, Pocket ID, Google and other OpenID Connect providers. |
 | [Read-only vault and a second instance](read-only-and-second-instance.md) | Serving a vault another tool owns; keeping Cerebrum's state out of the vault. |
+| [Several vaults](several-vaults.md) | Serving extra vaults next to the main one, behind one login. |
 | [Security](security.md) | The settings that affect who can reach Cerebrum and how sessions work. |
 
 All settings are in [Configuration](../reference/configuration.md). After

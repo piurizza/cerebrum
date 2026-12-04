@@ -84,6 +84,10 @@ What changes:
 
 ## A read-only second instance
 
+If the second vault is just for you, such as separate notes or a read-only
+folder another tool owns, you don't need a second instance: serve it as an
+extra vault behind your own login. See [Several vaults](several-vaults.md).
+
 To give people read-only access to a vault that your main Cerebrum writes to,
 run a second Cerebrum over the same vault folder in read-only mode. It has its
 own folder for state, its own ports, its own accounts and its **own secrets**:

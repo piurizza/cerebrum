@@ -189,8 +189,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         main = vaults[settings.vault_configs()[0].name]
         app.state.vaults = vaults
         app.state.default_vault = main.config.name
-        # The main vault's index, which the REST routes and MCP tools still
-        # reach through `app.state.db`.
+        # The main vault's index, which the MCP tools still reach through
+        # `app.state.db`. REST routes resolve a vault from `app.state.vaults`.
         app.state.db = main.conn
 
         # Separate database, separate connection, same open/close shape as

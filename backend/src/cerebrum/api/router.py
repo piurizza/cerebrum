@@ -12,6 +12,7 @@ from cerebrum.api import (
     tasks,
     tokens,
     vault_settings,
+    vaults,
 )
 from cerebrum.api.deps import get_current_identity
 
@@ -23,32 +24,40 @@ from cerebrum.api.deps import get_current_identity
 # since it must stay reachable with no `Authorization` header at all
 # (Docker healthcheck).
 api_router = APIRouter(dependencies=[Depends(get_current_identity)])
-api_router.include_router(search.router)
+
+# The routes that read or write one vault. Each resolves the vault it
+# serves through `deps.get_vault` (which also applies the access rule), so
+# none may read the main vault's folder or settings from `get_settings()`.
+vault_router = APIRouter()
+vault_router.include_router(search.router)
 # graph.router registers `/notes/{path:path}/backlinks` — it must be
 # included before notes.router's catch-all `/notes/{path:path}`, or the
 # generic route swallows the request first (Starlette matches in order).
-api_router.include_router(graph.router)
-api_router.include_router(notes.router)
-# No route-ordering hazard with `/tokens` vs. any of the above (no shared
-# path prefix, unlike graph.router/notes.router's `/notes/{path:path}`
-# collision above) -- inclusion order here doesn't matter.
+vault_router.include_router(graph.router)
+vault_router.include_router(notes.router)
+# `/attachments`, `/tasks` and `/vault-settings` share no path prefix with
+# anything above, so their inclusion order doesn't matter.
+vault_router.include_router(attachments.router)
+vault_router.include_router(tasks.router)
+vault_router.include_router(vault_settings.router)
+
+# Included twice (KTD6): under `/v/{vault}` for any vault by name, and
+# bare as the permanent alias for the main vault. Only the first is in the
+# OpenAPI schema; on the bare copy `vault` becomes an optional query
+# parameter. Neither copy can shadow the other: every bare path starts
+# with one of the prefixes above, never `/v/`.
+api_router.include_router(vault_router, prefix="/v/{vault}")
+api_router.include_router(vault_router, include_in_schema=False)
+
+# `/vaults`, `/tokens`, `/admin`..., `/account` share no path prefix with
+# each other or with the vault routes above (`{vault}` never spans a
+# slash, so `/vaults` can't reach `/v/{vault}/...`), so inclusion order
+# doesn't matter.
+api_router.include_router(vaults.router)
 api_router.include_router(tokens.router)
 # `admin.router`'s own routes each additionally depend on `require_admin`
 # (see admin.py) -- this router-level `get_current_identity` still runs
 # first as `api_router`'s default, `require_admin` layers the `is_admin`
-# check on top. No shared path prefix with anything above, same as
-# `tokens.router` -- inclusion order doesn't matter here either.
+# check on top.
 api_router.include_router(admin.router)
-# attachments.router's own prefix (`/attachments`) is disjoint from every
-# path prefix above (`/search`, `/notes`, `/tokens`, `/admin`/...), so
-# there's no route-ordering hazard here either -- inclusion order doesn't
-# matter, same as tokens.router/admin.router above.
-api_router.include_router(attachments.router)
-# `/tasks` shares no path prefix with any router above (`/search`,
-# `/notes`, `/graph`, `/tokens`, `/admin`, `/attachments`), so -- like
-# tokens.router/admin.router -- inclusion order doesn't matter here.
-api_router.include_router(tasks.router)
-# `/account` shares no path prefix with any router above either.
 api_router.include_router(account.router)
-# `/vault-settings` shares no path prefix with any router above either.
-api_router.include_router(vault_settings.router)

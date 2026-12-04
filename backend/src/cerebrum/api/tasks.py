@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from cerebrum.api.deps import get_db, require_writable_vault
+from cerebrum.api.deps import get_vault, require_writable_vault
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import InvalidNotePathError, NoteNotFoundError
-from cerebrum.settings import get_settings
 from cerebrum.tasks.models import (
     AddTaskRequest,
     IsoDay,
@@ -26,13 +24,14 @@ from cerebrum.tasks.service import (
     list_open_tasks,
     set_task_done,
 )
+from cerebrum.vaults import VaultRuntime
 
 router = APIRouter()
 
 
 @router.get("/tasks", response_model=list[TaskItem])
-def tasks_endpoint(db: sqlite3.Connection = Depends(get_db)) -> list[TaskItem]:
-    return list_open_tasks(db, get_settings().cerebrum_templates_folder)
+def tasks_endpoint(vault: VaultRuntime = Depends(get_vault)) -> list[TaskItem]:
+    return list_open_tasks(vault.conn, vault.config.templates_folder)
 
 
 @router.get("/tasks/done", response_model=list[TaskItem])
@@ -40,9 +39,9 @@ def done_tasks_endpoint(
     since: IsoDay = Query(
         description="The earliest done date to list, as YYYY-MM-DD.",
     ),
-    db: sqlite3.Connection = Depends(get_db),
+    vault: VaultRuntime = Depends(get_vault),
 ) -> list[TaskItem]:
-    return list_done_tasks(db, since, get_settings().cerebrum_templates_folder)
+    return list_done_tasks(vault.conn, since, vault.config.templates_folder)
 
 
 @router.post(
@@ -52,18 +51,17 @@ def done_tasks_endpoint(
     dependencies=[Depends(require_writable_vault)],
 )
 def add_task_endpoint(
-    body: AddTaskRequest, db: sqlite3.Connection = Depends(get_db)
+    body: AddTaskRequest, vault: VaultRuntime = Depends(get_vault)
 ) -> TaskWriteResponse:
-    settings = get_settings()
     with _refusals_as_http_errors():
         note, task = add_task(
-            settings.cerebrum_vault_path,
-            settings.cerebrum_daily_note_folder,
+            vault.config.root,
+            vault.config.daily_note_folder,
             body.date,
             body.text,
             body.heading,
         )
-    sync_note_in_index(db, settings.cerebrum_vault_path, note.path)
+    sync_note_in_index(vault.conn, vault.config.root, note.path)
     return TaskWriteResponse(note=note, task=task)
 
 
@@ -73,13 +71,12 @@ def add_task_endpoint(
     dependencies=[Depends(require_writable_vault)],
 )
 def set_task_done_endpoint(
-    body: SetTaskDoneRequest, db: sqlite3.Connection = Depends(get_db)
+    body: SetTaskDoneRequest, vault: VaultRuntime = Depends(get_vault)
 ) -> TaskWriteResponse:
-    settings = get_settings()
     with _refusals_as_http_errors():
         try:
             note, task = set_task_done(
-                settings.cerebrum_vault_path,
+                vault.config.root,
                 body.path,
                 body.line,
                 body.text,
@@ -90,9 +87,9 @@ def set_task_done_endpoint(
             # The index listed the task where it no longer is: bring the
             # note's rows up to date, so the list the client fetches next
             # is right.
-            sync_note_in_index(db, settings.cerebrum_vault_path, body.path)
+            sync_note_in_index(vault.conn, vault.config.root, body.path)
             raise
-    sync_note_in_index(db, settings.cerebrum_vault_path, body.path)
+    sync_note_in_index(vault.conn, vault.config.root, body.path)
     return TaskWriteResponse(note=note, task=task)
 
 

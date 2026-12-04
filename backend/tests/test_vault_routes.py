@@ -1,0 +1,460 @@
+"""Vault-addressed REST: `/api/v/<name>/...`, the bare alias for the main
+vault, the access rule (`vault_role`) and `GET /api/vaults`."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from cerebrum.accounts.vault_access import vault_role
+from cerebrum.settings import VaultConfig
+from tests.mcp_test_support import issue_test_access_token
+
+_PASSWORD = "correct horse battery staple"
+_PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"rest-of-file-does-not-matter-for-this-test"
+_NOT_FOUND = {"detail": "Vault not found"}
+_READ_ONLY = {"detail": "This vault is read-only"}
+
+_MAIN_A = "---\ntitle: Alpha\n---\nalphaword, see [B](b.md).\n\n- [ ] main task\n"
+_MAIN_B = "---\ntitle: Bravo\n---\nBravo body\n"
+_WORK_PLAN = "---\ntitle: Plan\n---\nworkword, see [Alpha](a.md).\n\n- [ ] work task\n"
+_ARCHIVE_OLD = "---\ntitle: Old\n---\nOld body\n\n- [ ] old task\n"
+
+
+def _snapshot(root: Path) -> dict[str, str]:
+    """Every file and folder under `root` except its `.cerebrum/` state,
+    files mapped to their SHA-256 -- any write, new folder or deletion
+    changes it."""
+    return {
+        entry.relative_to(root).as_posix(): (
+            hashlib.sha256(entry.read_bytes()).hexdigest() if entry.is_file() else "/"
+        )
+        for entry in root.rglob("*")
+        if ".cerebrum" not in entry.relative_to(root).parts
+    }
+
+
+def _index_dump(index_path: Path) -> list[str]:
+    """Every row of the index at `index_path`, read on a connection of its
+    own so the test never shares the lifespan's."""
+    conn = sqlite3.connect(index_path)
+    try:
+        return list(conn.iterdump())
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def vault_dirs(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Path]:
+    """The main vault plus a writable `work` and a read-only `archive`,
+    seeded before the app starts so the startup scan indexes them. Request
+    it before `client` so the app is built with all three."""
+    work = tmp_path / "work"
+    archive = tmp_path / "archive"
+    work.mkdir()
+    archive.mkdir()
+    (vault / "a.md").write_text(_MAIN_A, encoding="utf-8")
+    (vault / "b.md").write_text(_MAIN_B, encoding="utf-8")
+    (work / "plan.md").write_text(_WORK_PLAN, encoding="utf-8")
+    (work / "a.md").write_text("---\ntitle: Work A\n---\nwork a\n", encoding="utf-8")
+    (archive / "old.md").write_text(_ARCHIVE_OLD, encoding="utf-8")
+    # A read-only vault's index must live outside it.
+    archive_index = tmp_path / "state" / "archive.sqlite3"
+    extras = [
+        {"name": "work", "path": str(work)},
+        {"name": "archive", "path": str(archive), "read_only": True},
+    ]
+    extras[1]["index_path"] = str(archive_index)
+    monkeypatch.setenv("CEREBRUM_VAULTS", json.dumps(extras))
+    return {"default": vault, "work": work, "archive": archive}
+
+
+@pytest.fixture
+def admin(vault_dirs: dict[str, Path], client: TestClient) -> TestClient:
+    """`client` signed in as the first account, which is an admin."""
+    del vault_dirs
+    token = issue_test_access_token(client)
+    client.headers.update({"Authorization": f"Bearer {token}"})
+    return client
+
+
+@pytest.fixture
+def member_headers(admin: TestClient) -> dict[str, str]:
+    """A bearer header for a second, non-admin account, invited by the
+    admin."""
+    invite = admin.post("/api/invites")
+    assert invite.status_code == 201, invite.text
+    registered = admin.post(
+        "/api/auth/register",
+        json={
+            "username": "member",
+            "password": _PASSWORD,
+            "token": invite.json()["token"],
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    assert registered.json()["is_admin"] is False
+    login = admin.post(
+        "/api/auth/login", json={"username": "member", "password": _PASSWORD}
+    )
+    assert login.status_code == 200, login.text
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
+def _paths(response: httpx.Response) -> set[str]:
+    assert response.status_code == 200, response.text
+    return {item["path"] for item in response.json()}
+
+
+# AE1 and the access rule.
+
+
+def test_non_admin_gets_404_on_another_vault_like_an_unknown_one(
+    admin: TestClient, member_headers: dict[str, str]
+) -> None:
+    work = admin.get("/api/v/work/notes", headers=member_headers)
+    unknown = admin.get("/api/v/nope/notes", headers=member_headers)
+
+    assert work.status_code == 404
+    assert unknown.status_code == 404
+    assert work.json() == unknown.json() == _NOT_FOUND
+
+
+def test_admin_reaches_every_vault(admin: TestClient) -> None:
+    assert _paths(admin.get("/api/v/work/notes")) == {"plan.md", "a.md"}
+    assert _paths(admin.get("/api/v/archive/notes")) == {"old.md"}
+    assert admin.get("/api/v/nope/notes").json() == _NOT_FOUND
+
+
+def test_non_admin_reaches_the_main_vault_by_name_and_bare(
+    admin: TestClient, member_headers: dict[str, str]
+) -> None:
+    by_name = admin.get("/api/v/default/notes", headers=member_headers)
+    bare = admin.get("/api/notes", headers=member_headers)
+
+    assert _paths(by_name) == _paths(bare) == {"a.md", "b.md"}
+
+
+def test_non_admin_is_refused_other_vaults_on_every_route(
+    admin: TestClient, member_headers: dict[str, str]
+) -> None:
+    requests = [
+        ("GET", "/api/v/work/notes/plan.md"),
+        ("GET", "/api/v/work/search?q=workword"),
+        ("GET", "/api/v/work/graph"),
+        ("GET", "/api/v/work/tasks"),
+        ("GET", "/api/v/work/vault-settings"),
+        ("PUT", "/api/v/work/notes/plan.md"),
+        ("DELETE", "/api/v/work/notes/plan.md"),
+    ]
+    for method, url in requests:
+        response = admin.request(method, url, headers=member_headers, content="x")
+        assert response.status_code == 404, f"{method} {url}"
+        assert response.json() == _NOT_FOUND
+    assert (admin.get("/api/v/work/notes/plan.md")).status_code == 200
+
+
+def test_vault_query_on_a_bare_route_follows_the_same_rule(
+    admin: TestClient, member_headers: dict[str, str]
+) -> None:
+    refused = admin.get("/api/notes", params={"vault": "work"}, headers=member_headers)
+    assert refused.status_code == 404
+    assert refused.json() == _NOT_FOUND
+    assert _paths(admin.get("/api/notes", params={"vault": "work"})) == {
+        "plan.md",
+        "a.md",
+    }
+
+
+def _config(*, is_default: bool, read_only: bool) -> VaultConfig:
+    return VaultConfig(
+        name="default" if is_default else "work",
+        root=Path("/nowhere"),
+        index_path=Path("/nowhere/index.sqlite3"),
+        read_only=read_only,
+        daily_note_folder="daily",
+        templates_folder="templates",
+        link_format="markdown",
+        is_default=is_default,
+    )
+
+
+@pytest.mark.parametrize(
+    ("is_admin", "is_default", "read_only", "role"),
+    [
+        (True, True, False, "write"),
+        (True, False, False, "write"),
+        (True, False, True, "read"),
+        (True, True, True, "read"),
+        (False, True, False, "write"),
+        (False, True, True, "read"),
+        (False, False, False, None),
+        (False, False, True, None),
+    ],
+)
+def test_vault_role(
+    auth_db: sqlite3.Connection,
+    is_admin: bool,
+    is_default: bool,
+    read_only: bool,
+    role: str | None,
+) -> None:
+    with auth_db:
+        auth_db.execute(
+            "INSERT INTO users (id, username, password_hash, is_admin, created_at)"
+            " VALUES (1, 'someone', 'x', ?, '2026-01-01T00:00:00Z')",
+            (int(is_admin),),
+        )
+    config = _config(is_default=is_default, read_only=read_only)
+
+    assert vault_role(auth_db, "1", config) == role
+
+
+def test_vault_role_of_a_missing_account_is_main_vault_only(
+    auth_db: sqlite3.Connection,
+) -> None:
+    assert vault_role(auth_db, "99", _config(is_default=False, read_only=False)) is None
+
+
+# Bare paths and `/v/default` are the same vault.
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        "/notes",
+        "/notes/a.md",
+        "/notes/b.md/backlinks",
+        "/search?q=alphaword",
+        "/graph",
+        "/tasks",
+        "/tasks/done?since=2026-01-01",
+        "/vault-settings",
+    ],
+)
+def test_bare_and_default_answer_the_same(admin: TestClient, rest: str) -> None:
+    bare = admin.get(f"/api{rest}")
+    by_name = admin.get(f"/api/v/default{rest}")
+
+    assert bare.status_code == 200, bare.text
+    assert by_name.status_code == 200
+    assert bare.json() == by_name.json()
+
+
+# A note in `work` stays out of the main vault, and the other way round.
+
+
+def test_a_work_note_is_absent_from_the_main_vault(admin: TestClient) -> None:
+    assert "plan.md" not in _paths(admin.get("/api/notes"))
+    assert _paths(admin.get("/api/search", params={"q": "workword"})) == set()
+    graph = admin.get("/api/graph").json()
+    assert "plan.md" not in {node["path"] for node in graph["nodes"]}
+    assert {task["text"] for task in admin.get("/api/tasks").json()} == {"main task"}
+    assert admin.get("/api/notes/plan.md").status_code == 404
+
+    assert _paths(admin.get("/api/v/work/search", params={"q": "workword"})) == {
+        "plan.md"
+    }
+    work_graph = admin.get("/api/v/work/graph").json()
+    assert {edge["source"] for edge in work_graph["edges"]} == {"plan.md"}
+    assert {task["text"] for task in admin.get("/api/v/work/tasks").json()} == {
+        "work task"
+    }
+    assert _paths(admin.get("/api/v/work/notes/a.md/backlinks")) == {"plan.md"}
+    work_a = admin.get("/api/v/work/notes/a.md").json()
+    assert work_a["title"] == "Work A"
+
+
+def test_vault_settings_describe_the_addressed_vault(admin: TestClient) -> None:
+    assert admin.get("/api/vault-settings").json()["read_only"] is False
+    assert admin.get("/api/v/archive/vault-settings").json()["read_only"] is True
+
+
+# Writes.
+
+
+def test_read_only_extra_vault_refuses_writes(
+    admin: TestClient, vault_dirs: dict[str, Path]
+) -> None:
+    before = _snapshot(vault_dirs["archive"])
+    responses = [
+        admin.put("/api/v/archive/notes/old.md", content="overwritten"),
+        admin.put(
+            "/api/v/archive/notes/old.md",
+            content="mine",
+            headers={"X-Base-Version": "stale"},
+        ),
+        admin.delete("/api/v/archive/notes/old.md"),
+        admin.post("/api/v/archive/notes/old.md/move", json={"new_path": "c.md"}),
+        admin.post(
+            "/api/v/archive/attachments",
+            params={"note_path": "old.md"},
+            content=_PNG_BYTES,
+            headers={"Content-Type": "image/png"},
+        ),
+        admin.post("/api/v/archive/tasks", json={"text": "New", "date": "2026-10-26"}),
+        admin.post(
+            "/api/v/archive/tasks/done",
+            json={
+                "path": "old.md",
+                "line": 6,
+                "text": "old task",
+                "done": True,
+                "date": "2026-10-26",
+            },
+        ),
+    ]
+
+    for response in responses:
+        assert response.status_code == 403, response.text
+        assert response.json() == _READ_ONLY
+    assert _snapshot(vault_dirs["archive"]) == before
+    assert (
+        admin.put("/api/notes/new.md", content="main still writes").status_code == 200
+    )
+
+
+def test_conditional_put_under_a_vault_refuses_a_stale_version(
+    admin: TestClient, vault_dirs: dict[str, Path]
+) -> None:
+    response = admin.put(
+        "/api/v/work/notes/plan.md",
+        content="mine",
+        headers={"X-Base-Version": "stale"},
+    )
+
+    assert response.status_code == 412
+    assert (vault_dirs["work"] / "plan.md").read_text(encoding="utf-8") == _WORK_PLAN
+
+
+def _put_conditionally(client: TestClient) -> httpx.Response:
+    version = client.get("/api/v/work/notes/plan.md").json()["version"]
+    return client.put(
+        "/api/v/work/notes/plan.md",
+        content="---\ntitle: Plan\n---\nrewritten\n",
+        headers={"X-Base-Version": version},
+    )
+
+
+_WORK_WRITES: dict[str, Callable[[TestClient], httpx.Response]] = {
+    "put": lambda c: c.put("/api/v/work/notes/a.md", content="replaced in work"),
+    "put_new": lambda c: c.put("/api/v/work/notes/b.md", content="new in work"),
+    "put_conditional": _put_conditionally,
+    "move": lambda c: c.post("/api/v/work/notes/a.md/move", json={"new_path": "b.md"}),
+    "delete": lambda c: c.delete("/api/v/work/notes/a.md"),
+    "upload": lambda c: c.post(
+        "/api/v/work/attachments",
+        params={"note_path": "a.md"},
+        content=_PNG_BYTES,
+        headers={"Content-Type": "image/png"},
+    ),
+    "add_task": lambda c: c.post(
+        "/api/v/work/tasks", json={"text": "New", "date": "2026-10-26"}
+    ),
+    "tick": lambda c: c.post(
+        "/api/v/work/tasks/done",
+        json={
+            "path": "plan.md",
+            "line": 6,
+            "text": "work task",
+            "done": True,
+            "date": "2026-10-26",
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("write", _WORK_WRITES.values(), ids=_WORK_WRITES)
+def test_a_work_write_leaves_the_main_vault_and_its_index_alone(
+    admin: TestClient,
+    vault_dirs: dict[str, Path],
+    write: Callable[[TestClient], httpx.Response],
+) -> None:
+    # `work` shares `a.md` and `b.md` names with the main vault, so a write
+    # that resolved the wrong folder or index would show up here.
+    main_index = vault_dirs["default"] / ".cerebrum" / "index.sqlite3"
+    main_files = _snapshot(vault_dirs["default"])
+    main_rows = _index_dump(main_index)
+    work_files = _snapshot(vault_dirs["work"])
+
+    response = write(admin)
+
+    assert response.status_code in (200, 201, 204), response.text
+    assert _snapshot(vault_dirs["work"]) != work_files
+    assert _snapshot(vault_dirs["default"]) == main_files
+    assert _index_dump(main_index) == main_rows
+
+
+# `GET /api/vaults`.
+
+
+def test_vaults_lists_only_the_main_vault_for_a_non_admin(
+    admin: TestClient, member_headers: dict[str, str]
+) -> None:
+    response = admin.get("/api/vaults", headers=member_headers)
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "name": "default",
+            "is_default": True,
+            "read_only": False,
+            "link_format": "markdown",
+            "ok": True,
+        }
+    ]
+
+
+def test_vaults_lists_every_vault_for_an_admin_main_first(
+    admin: TestClient, vault_dirs: dict[str, Path]
+) -> None:
+    vault_dirs["work"].rename(vault_dirs["work"].with_name("gone"))
+
+    response = admin.get("/api/vaults")
+
+    assert response.status_code == 200
+    assert [
+        (v["name"], v["is_default"], v["read_only"], v["ok"]) for v in response.json()
+    ] == [
+        ("default", True, False, True),
+        ("work", False, False, False),
+        ("archive", False, True, True),
+    ]
+
+
+def test_vaults_needs_a_credential(client: TestClient) -> None:
+    assert client.get("/api/vaults").status_code == 401
+
+
+# No vault-scoped route may read the main vault's settings directly: one
+# that did would read or write the main vault whatever the address said.
+
+_MAIN_VAULT_SETTINGS = (
+    "cerebrum_vault_path",
+    "cerebrum_vault_read_only",
+    "cerebrum_daily_note_folder",
+    "cerebrum_templates_folder",
+    "cerebrum_link_format",
+)
+
+
+def test_no_api_module_reads_main_vault_settings() -> None:
+    api_dir = Path(__file__).parent.parent / "src" / "cerebrum" / "api"
+    pattern = re.compile(r"\b(" + "|".join(_MAIN_VAULT_SETTINGS) + r")\b")
+    offenders = [
+        f"{module.name}: {match.group(1)}"
+        for module in sorted(api_dir.glob("*.py"))
+        for match in pattern.finditer(module.read_text(encoding="utf-8"))
+    ]
+
+    assert offenders == []

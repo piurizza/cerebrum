@@ -57,8 +57,23 @@ def base_schema() -> dict:
 
 def test_no_env_vars_set_produces_valid_schema_json(base_schema: dict) -> None:
     assert "openapi" in base_schema
-    assert "/api/notes" in base_schema["paths"]
-    assert "/api/graph" in base_schema["paths"]
+    assert "/api/v/{vault}/notes" in base_schema["paths"]
+    assert "/api/v/{vault}/graph" in base_schema["paths"]
+    assert "/api/vaults" in base_schema["paths"]
+
+
+def test_schema_lists_vault_routes_only_under_their_vault_prefix(
+    base_schema: dict,
+) -> None:
+    # The bare paths are the main vault's alias, served but not listed.
+    paths = base_schema["paths"]
+    assert not any(
+        path.startswith(("/api/notes", "/api/search", "/api/graph")) for path in paths
+    )
+    vault_param = paths["/api/v/{vault}/notes"]["get"]["parameters"][0]
+    assert vault_param["name"] == "vault"
+    assert vault_param["in"] == "path"
+    assert vault_param["required"] is True
 
 
 def test_real_env_vars_already_set_does_not_raise() -> None:
@@ -87,7 +102,7 @@ def test_attachment_upload_response_schema_names_path_field(
 def test_upload_attachments_response_uses_named_schema_not_generic_object(
     base_schema: dict,
 ) -> None:
-    responses = base_schema["paths"]["/api/attachments"]["post"]["responses"]
+    responses = base_schema["paths"]["/api/v/{vault}/attachments"]["post"]["responses"]
     content = responses["200"]["content"]["application/json"]["schema"]
     assert content["$ref"].endswith("AttachmentUploadResponse")
 

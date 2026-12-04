@@ -116,6 +116,24 @@ def test_lists_schemas_with_required_fields() -> None:
     assert "| `updated` | string or null | no |" in page
 
 
+def test_files_vault_routes_under_their_kind() -> None:
+    schema: dict[str, Any] = {
+        "paths": {
+            "/api/v/{vault}/tasks": {"get": {"summary": "Tasks Endpoint"}},
+            "/api/vaults": {"get": {"summary": "List Vaults"}},
+        }
+    }
+    page = render(schema)
+    assert "## Tasks\n\nTasks collected from every note." in page
+    assert "### `GET /api/v/{vault}/tasks`" in page
+    assert "## Vaults\n\nThe vaults you can use" in page
+    assert "## V\n" not in page
+
+
+def test_says_bare_paths_mean_the_main_vault() -> None:
+    assert "serve the main\nvault" in render(SCHEMA)
+
+
 def test_output_is_stable() -> None:
     assert render(SCHEMA) == render(SCHEMA)
 

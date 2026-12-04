@@ -1,17 +1,15 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from typing import cast
 
 from fastapi import Depends, HTTPException, Request
 
+from cerebrum.accounts.vault_access import VaultRole, vault_role
 from cerebrum.auth import AuthenticationError, verify_credential
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import get_settings
-
-
-def get_db(request: Request) -> sqlite3.Connection:
-    return cast(sqlite3.Connection, request.app.state.db)
+from cerebrum.vaults import VaultRuntime
 
 
 def get_auth_db(request: Request) -> sqlite3.Connection:
@@ -86,12 +84,52 @@ def require_admin(
     return identity
 
 
-def require_writable_vault() -> None:
-    """Refuse a vault write when CEREBRUM_VAULT_READ_ONLY is on. Attached as
-    a route-level dependency, which runs before the handler reads the
-    request body -- so an upload is refused without being received.
+@dataclass(frozen=True)
+class VaultAccess:
+    """The vault a request addresses, and what the caller may do there."""
+
+    runtime: VaultRuntime
+    role: VaultRole
+
+
+def get_vault_access(
+    request: Request,
+    vault: str = "",
+    identity: str = Depends(get_current_identity),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> VaultAccess:
+    """Resolve the vault a vault-scoped route addresses and check the
+    caller may use it (`vault_role`, the one access rule).
+
+    `router.py` includes the vault-scoped routes twice: under
+    `/v/{vault}`, where `vault` is the path segment, and bare, where
+    FastAPI makes it an optional `?vault=` query parameter and its
+    absence means the main vault. (A plain `str` with a blank default,
+    not `str | None`, so the schema shows the path parameter as a string.)
+
+    An unknown vault and one the caller may not use give the same 404,
+    so an account learns no names of vaults it can't use."""
+    vaults: dict[str, VaultRuntime] = request.app.state.vaults
+    runtime = vaults.get(vault or request.app.state.default_vault)
+    role = vault_role(auth_db, identity, runtime.config) if runtime else None
+    if runtime is None or role is None:
+        raise HTTPException(status_code=404, detail="Vault not found")
+    return VaultAccess(runtime=runtime, role=role)
+
+
+def get_vault(access: VaultAccess = Depends(get_vault_access)) -> VaultRuntime:
+    """The addressed vault's runtime: its folder and settings (`config`)
+    and its index connection (`conn`)."""
+    return access.runtime
+
+
+def require_writable_vault(access: VaultAccess = Depends(get_vault_access)) -> None:
+    """Refuse a write to a vault the caller may only read -- a read-only
+    vault. Attached as a route-level dependency, which runs before the
+    handler reads the request body -- so an upload is refused without
+    being received.
 
     403, like `require_admin`: a policy refusal the frontend shows
     verbatim, not a missing route (405) or a session problem (401)."""
-    if get_settings().cerebrum_vault_read_only:
+    if access.role != "write":
         raise HTTPException(status_code=403, detail="This vault is read-only")

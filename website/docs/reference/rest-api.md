@@ -13,6 +13,13 @@ the access token returned by `POST /api/auth/login`, or a personal API token
 created in **Settings** (it starts with `cbm_pat_`). Agents usually connect
 through [MCP](../agents/index.md) instead.
 
+A server can serve several vaults. Routes that read or write a vault are
+listed under `/api/v/{vault}/`, where `{vault}` is a name from
+`GET /api/vaults`. The same routes without `/v/{vault}` serve the main
+vault, so `GET /api/notes` lists the main vault's notes; on those bare
+paths, `?vault=<name>` picks another vault instead. A vault you can't use
+answers 404, the same as a vault that doesn't exist.
+
 ## Account
 
 The signed-in account: its password and its sign-in provider link.
@@ -57,34 +64,37 @@ Deactivate account
 
 Images embedded in notes.
 
-### `POST /api/attachments`
+### `POST /api/v/{vault}/attachments`
 
 Upload attachment
 
 | Parameter | In | Required | Type |
 |---|---|---|---|
+| `vault` | path | yes | string |
 | `note_path` | query | yes | string |
 
 Returns: [`AttachmentUploadResponse`](#attachmentuploadresponse)
 
-### `GET /api/attachments/find`
+### `GET /api/v/{vault}/attachments/find`
 
 Find attachment
 
 | Parameter | In | Required | Type |
 |---|---|---|---|
+| `vault` | path | yes | string |
 | `name` | query | yes | string |
 | `from` | query | no | string |
 
 Returns: [`AttachmentLocation`](#attachmentlocation)
 
-### `GET /api/attachments/{path}`
+### `GET /api/v/{vault}/attachments/{path}`
 
 Get attachment
 
 | Parameter | In | Required | Type |
 |---|---|---|---|
 | `path` | path | yes | string |
+| `vault` | path | yes | string |
 
 Returns: any
 
@@ -142,9 +152,13 @@ Returns: [`User`](#user)
 
 The link graph between notes.
 
-### `GET /api/graph`
+### `GET /api/v/{vault}/graph`
 
 Graph
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
 
 Returns: [`GraphResponse`](#graphresponse)
 
@@ -172,59 +186,68 @@ Returns: [`CreateInviteResponse`](#createinviteresponse)
 
 Read, create, update, move and delete notes, and list backlinks.
 
-### `GET /api/notes`
+### `GET /api/v/{vault}/notes`
 
 List all notes
 
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
 Returns: array of [`NoteMeta`](#notemeta)
 
-### `GET /api/notes/{path}`
+### `GET /api/v/{vault}/notes/{path}`
 
 Get note
 
 | Parameter | In | Required | Type |
 |---|---|---|---|
 | `path` | path | yes | string |
+| `vault` | path | yes | string |
 
 Returns: [`Note`](#note)
 
-### `PUT /api/notes/{path}`
+### `PUT /api/v/{vault}/notes/{path}`
 
 Put note
 
 | Parameter | In | Required | Type |
 |---|---|---|---|
 | `path` | path | yes | string |
+| `vault` | path | yes | string |
 | `X-Base-Version` | header | no | string or null |
 | `X-Create-Only` | header | no | string or null |
 
 Returns: [`Note`](#note)
 
-### `DELETE /api/notes/{path}`
+### `DELETE /api/v/{vault}/notes/{path}`
 
 Delete note
 
 | Parameter | In | Required | Type |
 |---|---|---|---|
 | `path` | path | yes | string |
+| `vault` | path | yes | string |
 
-### `GET /api/notes/{path}/backlinks`
+### `GET /api/v/{vault}/notes/{path}/backlinks`
 
 Backlinks
 
 | Parameter | In | Required | Type |
 |---|---|---|---|
 | `path` | path | yes | string |
+| `vault` | path | yes | string |
 
 Returns: array of [`NoteMeta`](#notemeta)
 
-### `POST /api/notes/{path}/move`
+### `POST /api/v/{vault}/notes/{path}/move`
 
 Move note
 
 | Parameter | In | Required | Type |
 |---|---|---|---|
 | `path` | path | yes | string |
+| `vault` | path | yes | string |
 
 Request body: `application/json` ([`MoveNoteRequest`](#movenoterequest))
 
@@ -234,12 +257,13 @@ Returns: [`Note`](#note)
 
 Full-text search with the `#tag` syntax described in [Tags and search](../features/index.md).
 
-### `GET /api/search`
+### `GET /api/v/{vault}/search`
 
 Search
 
 | Parameter | In | Required | Type |
 |---|---|---|---|
+| `vault` | path | yes | string |
 | `q` | query | no | string |
 
 Returns: array of [`NoteMeta`](#notemeta)
@@ -248,33 +272,46 @@ Returns: array of [`NoteMeta`](#notemeta)
 
 Tasks collected from every note.
 
-### `GET /api/tasks`
+### `GET /api/v/{vault}/tasks`
 
 Tasks
 
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
 Returns: array of [`TaskItem`](#taskitem)
 
-### `POST /api/tasks`
+### `POST /api/v/{vault}/tasks`
 
 Add task
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
 
 Request body: `application/json` ([`AddTaskRequest`](#addtaskrequest))
 
 Returns: [`TaskWriteResponse`](#taskwriteresponse)
 
-### `GET /api/tasks/done`
+### `GET /api/v/{vault}/tasks/done`
 
 Done tasks
 
 | Parameter | In | Required | Type |
 |---|---|---|---|
+| `vault` | path | yes | string |
 | `since` | query | yes | string |
 
 Returns: array of [`TaskItem`](#taskitem)
 
-### `POST /api/tasks/done`
+### `POST /api/v/{vault}/tasks/done`
 
 Set task done
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
 
 Request body: `application/json` ([`SetTaskDoneRequest`](#settaskdonerequest))
 
@@ -310,11 +347,25 @@ Delete token
 
 The vault's folder conventions, link format and read-only flag.
 
-### `GET /api/vault-settings`
+### `GET /api/v/{vault}/vault-settings`
 
 Get vault settings
 
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
 Returns: [`VaultSettings`](#vaultsettings)
+
+## Vaults
+
+The vaults you can use, the main vault first.
+
+### `GET /api/vaults`
+
+List vaults
+
+Returns: array of [`VaultInfo`](#vaultinfo)
 
 ## Schemas
 
@@ -552,6 +603,16 @@ Returns: [`VaultSettings`](#vaultsettings)
 | `type` | string | yes |
 | `input` | any | no |
 | `ctx` | object | no |
+
+### VaultInfo
+
+| Field | Type | Required |
+|---|---|---|
+| `name` | string | yes |
+| `is_default` | boolean | yes |
+| `read_only` | boolean | yes |
+| `link_format` | `markdown` or `wikilink` | yes |
+| `ok` | boolean | yes |
 
 ### VaultSettings
 

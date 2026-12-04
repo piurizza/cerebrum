@@ -11,10 +11,11 @@ INDEX_LAG_WARNING = (
 
 
 def get_db(app: FastAPI) -> sqlite3.Connection:
-    """The same `app.state.db` connection `api/deps.py`'s `get_db` exposes to
-    REST routes via `Depends()`, reached here through closure capture
-    instead (KTD8): FastMCP tool functions are plain callables, not FastAPI
-    endpoints, so they have no access to `Depends()`-injected values."""
+    """The main vault's index connection (`app.state.db`), reached through
+    closure capture (KTD8): FastMCP tool functions are plain callables, not
+    FastAPI endpoints, so they have no access to `Depends()`-injected
+    values the way REST routes reach a vault through `api/deps.py`'s
+    `get_vault`."""
     return cast(sqlite3.Connection, app.state.db)
 
 

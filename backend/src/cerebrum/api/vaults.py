@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+import sqlite3
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
+
+from cerebrum.accounts.vault_access import vault_role
+from cerebrum.api.deps import get_auth_db, get_current_identity
+from cerebrum.settings import LinkFormat
+from cerebrum.vaults import VaultRuntime
+
+router = APIRouter()
+
+
+class VaultInfo(BaseModel):
+    name: str
+    # The main vault, served on the bare `/api/...` paths too.
+    is_default: bool
+    # True when the caller may only read this vault.
+    read_only: bool
+    link_format: LinkFormat
+    # False when the vault's folder is missing (the health check's 503).
+    ok: bool
+
+
+@router.get("/vaults", response_model=list[VaultInfo])
+def list_vaults(
+    request: Request,
+    identity: str = Depends(get_current_identity),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> list[VaultInfo]:
+    """The vaults the caller may use, the main vault first. Vaults the
+    caller may not use are left out, so their names never reach it."""
+    vaults: dict[str, VaultRuntime] = request.app.state.vaults
+    listed = []
+    for runtime in vaults.values():
+        role = vault_role(auth_db, identity, runtime.config)
+        if role is None:
+            continue
+        listed.append(
+            VaultInfo(
+                name=runtime.config.name,
+                is_default=runtime.config.is_default,
+                read_only=role != "write",
+                link_format=runtime.config.link_format,
+                ok=runtime.config.root.exists(),
+            )
+        )
+    return listed

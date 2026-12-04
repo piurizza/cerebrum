@@ -34,16 +34,20 @@ def test_vault_settings_returns_defaults(authenticated_client: TestClient) -> No
     }
 
 
-def test_vault_settings_follows_server_environment(
-    authenticated_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Read at request time, not at startup -- clearing the cached Settings
-    # is enough for a new environment to take effect.
+@pytest.fixture
+def conventions_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Non-default vault conventions. Request it before `client`: the app
+    reads them into each vault's config at startup."""
     monkeypatch.setenv("CEREBRUM_DAILY_NOTE_FOLDER", "/journal/daily/")
     monkeypatch.setenv("CEREBRUM_TEMPLATES_FOLDER", "meta/templates")
     monkeypatch.setenv("CEREBRUM_LINK_FORMAT", "wikilink")
     get_settings.cache_clear()
 
+
+def test_vault_settings_follows_server_environment(
+    conventions_env: None, authenticated_client: TestClient
+) -> None:
+    del conventions_env
     response = authenticated_client.get("/api/vault-settings")
 
     assert response.json() == {

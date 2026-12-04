@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-import sqlite3
-
 from fastapi import APIRouter, Depends
 
-from cerebrum.api.deps import get_db
+from cerebrum.api.deps import get_vault
 from cerebrum.index.db import search_notes
 from cerebrum.notes.models import NoteMeta
+from cerebrum.vaults import VaultRuntime
 
 router = APIRouter()
 
 
 @router.get("/search", response_model=list[NoteMeta])
-def search(q: str = "", db: sqlite3.Connection = Depends(get_db)) -> list[NoteMeta]:
-    return search_notes(db, q)
+def search(q: str = "", vault: VaultRuntime = Depends(get_vault)) -> list[NoteMeta]:
+    return search_notes(vault.conn, q)

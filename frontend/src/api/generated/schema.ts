@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/api/search": {
+    "/api/v/{vault}/search": {
         parameters: {
             query?: never;
             header?: never;
@@ -12,7 +12,7 @@ export interface paths {
             cookie?: never;
         };
         /** Search */
-        get: operations["search_api_search_get"];
+        get: operations["search_api_v__vault__search_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21,7 +21,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/graph": {
+    "/api/v/{vault}/graph": {
         parameters: {
             query?: never;
             header?: never;
@@ -29,7 +29,7 @@ export interface paths {
             cookie?: never;
         };
         /** Graph Endpoint */
-        get: operations["graph_endpoint_api_graph_get"];
+        get: operations["graph_endpoint_api_v__vault__graph_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -38,7 +38,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/notes/{path}/backlinks": {
+    "/api/v/{vault}/notes/{path}/backlinks": {
         parameters: {
             query?: never;
             header?: never;
@@ -46,7 +46,7 @@ export interface paths {
             cookie?: never;
         };
         /** Backlinks Endpoint */
-        get: operations["backlinks_endpoint_api_notes__path__backlinks_get"];
+        get: operations["backlinks_endpoint_api_v__vault__notes__path__backlinks_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -55,7 +55,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/notes": {
+    "/api/v/{vault}/notes": {
         parameters: {
             query?: never;
             header?: never;
@@ -63,7 +63,7 @@ export interface paths {
             cookie?: never;
         };
         /** List All Notes */
-        get: operations["list_all_notes_api_notes_get"];
+        get: operations["list_all_notes_api_v__vault__notes_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -72,7 +72,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/notes/{path}": {
+    "/api/v/{vault}/notes/{path}": {
         parameters: {
             query?: never;
             header?: never;
@@ -80,18 +80,18 @@ export interface paths {
             cookie?: never;
         };
         /** Get Note */
-        get: operations["get_note_api_notes__path__get"];
+        get: operations["get_note_api_v__vault__notes__path__get"];
         /** Put Note */
-        put: operations["put_note_api_notes__path__put"];
+        put: operations["put_note_api_v__vault__notes__path__put"];
         post?: never;
         /** Delete Note Endpoint */
-        delete: operations["delete_note_endpoint_api_notes__path__delete"];
+        delete: operations["delete_note_endpoint_api_v__vault__notes__path__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/notes/{path}/move": {
+    "/api/v/{vault}/notes/{path}/move": {
         parameters: {
             query?: never;
             header?: never;
@@ -101,7 +101,155 @@ export interface paths {
         get?: never;
         put?: never;
         /** Move Note Endpoint */
-        post: operations["move_note_endpoint_api_notes__path__move_post"];
+        post: operations["move_note_endpoint_api_v__vault__notes__path__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Attachment
+         * @description Accept a raw image body (no multipart/`UploadFile`) for an existing
+         *     note and persist it via `attachments/service.py`'s `save_attachment`.
+         *
+         *     Deliberately reads the body as a raw stream rather than binding an
+         *     `UploadFile`/`File()` parameter: FastAPI's multipart binding fully
+         *     parses/spools the request body before any application code (and
+         *     therefore any size check) runs, which would defeat
+         *     `max_attachment_size_bytes` for exactly the oversized-upload case this
+         *     endpoint exists to reject.
+         */
+        post: operations["upload_attachment_api_v__vault__attachments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/attachments/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Attachment
+         * @description Locate the image an Obsidian-style embed (`![[cat.png]]`) in the
+         *     note at `from` refers to, anywhere in the vault outside hidden
+         *     folders. Returns its vault-relative path, servable by the route
+         *     below.
+         */
+        get: operations["find_attachment_api_v__vault__attachments_find_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/attachments/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Attachment */
+        get: operations["get_attachment_api_v__vault__attachments__path__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tasks Endpoint */
+        get: operations["tasks_endpoint_api_v__vault__tasks_get"];
+        put?: never;
+        /** Add Task Endpoint */
+        post: operations["add_task_endpoint_api_v__vault__tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/tasks/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Done Tasks Endpoint */
+        get: operations["done_tasks_endpoint_api_v__vault__tasks_done_get"];
+        put?: never;
+        /** Set Task Done Endpoint */
+        post: operations["set_task_done_endpoint_api_v__vault__tasks_done_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/vault-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Vault Settings
+         * @description Server-side vault conventions the web app needs, already normalized
+         *     by `Settings` (no leading/trailing slashes, never empty), and the link
+         *     form the editor's `[[` picker inserts, and whether the caller may only
+         *     read the vault.
+         */
+        get: operations["get_vault_settings_api_v__vault__vault_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Vaults
+         * @description The vaults the caller may use, the main vault first. Vaults the
+         *     caller may not use are left out, so their names never reach it.
+         */
+        get: operations["list_vaults_api_vaults_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -194,110 +342,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/attachments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Upload Attachment
-         * @description Accept a raw image body (no multipart/`UploadFile`) for an existing
-         *     note and persist it via `attachments/service.py`'s `save_attachment`.
-         *
-         *     Deliberately reads the body as a raw stream rather than binding an
-         *     `UploadFile`/`File()` parameter: FastAPI's multipart binding fully
-         *     parses/spools the request body before any application code (and
-         *     therefore any size check) runs, which would defeat
-         *     `max_attachment_size_bytes` for exactly the oversized-upload case this
-         *     endpoint exists to reject.
-         */
-        post: operations["upload_attachment_api_attachments_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/attachments/find": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Find Attachment
-         * @description Locate the image an Obsidian-style embed (`![[cat.png]]`) in the
-         *     note at `from` refers to, anywhere in the vault outside hidden
-         *     folders. Returns its vault-relative path, servable by the route
-         *     below.
-         */
-        get: operations["find_attachment_api_attachments_find_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/attachments/{path}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Attachment */
-        get: operations["get_attachment_api_attachments__path__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tasks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Tasks Endpoint */
-        get: operations["tasks_endpoint_api_tasks_get"];
-        put?: never;
-        /** Add Task Endpoint */
-        post: operations["add_task_endpoint_api_tasks_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tasks/done": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Done Tasks Endpoint */
-        get: operations["done_tasks_endpoint_api_tasks_done_get"];
-        put?: never;
-        /** Set Task Done Endpoint */
-        post: operations["set_task_done_endpoint_api_tasks_done_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/account/password": {
         parameters: {
             query?: never;
@@ -354,29 +398,6 @@ export interface paths {
          *     sign in with.
          */
         delete: operations["unlink_own_identity_api_account_identity_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/vault-settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Vault Settings
-         * @description Server-side vault conventions the web app needs, already normalized
-         *     by `Settings` (no leading/trailing slashes, never empty), and the link
-         *     form the editor's `[[` picker inserts, and whether the vault is
-         *     read-only.
-         */
-        get: operations["get_vault_settings_api_vault_settings_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -496,7 +517,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Health Check */
+        /**
+         * Health Check
+         * @description Degraded (503) when any served vault's folder is missing. Unsigned
+         *     callers reach this, so it never says which vault (KTD11); the startup
+         *     log names it.
+         */
         get: operations["health_check_api_health_get"];
         put?: never;
         post?: never;
@@ -812,6 +838,22 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** VaultInfo */
+        VaultInfo: {
+            /** Name */
+            name: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Read Only */
+            read_only: boolean;
+            /**
+             * Link Format
+             * @enum {string}
+             */
+            link_format: "markdown" | "wikilink";
+            /** Ok */
+            ok: boolean;
+        };
         /** VaultSettings */
         VaultSettings: {
             /** Daily Note Folder */
@@ -835,13 +877,15 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    search_api_search_get: {
+    search_api_v__vault__search_get: {
         parameters: {
             query?: {
                 q?: string;
             };
             header?: never;
-            path?: never;
+            path: {
+                vault: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -866,11 +910,13 @@ export interface operations {
             };
         };
     };
-    graph_endpoint_api_graph_get: {
+    graph_endpoint_api_v__vault__graph_get: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                vault: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -884,14 +930,24 @@ export interface operations {
                     "application/json": components["schemas"]["GraphResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
-    backlinks_endpoint_api_notes__path__backlinks_get: {
+    backlinks_endpoint_api_v__vault__notes__path__backlinks_get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 path: string;
+                vault: string;
             };
             cookie?: never;
         };
@@ -917,11 +973,13 @@ export interface operations {
             };
         };
     };
-    list_all_notes_api_notes_get: {
+    list_all_notes_api_v__vault__notes_get: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                vault: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -935,14 +993,24 @@ export interface operations {
                     "application/json": components["schemas"]["NoteMeta"][];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
-    get_note_api_notes__path__get: {
+    get_note_api_v__vault__notes__path__get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 path: string;
+                vault: string;
             };
             cookie?: never;
         };
@@ -968,7 +1036,7 @@ export interface operations {
             };
         };
     };
-    put_note_api_notes__path__put: {
+    put_note_api_v__vault__notes__path__put: {
         parameters: {
             query?: never;
             header?: {
@@ -979,6 +1047,7 @@ export interface operations {
             };
             path: {
                 path: string;
+                vault: string;
             };
             cookie?: never;
         };
@@ -1004,12 +1073,13 @@ export interface operations {
             };
         };
     };
-    delete_note_endpoint_api_notes__path__delete: {
+    delete_note_endpoint_api_v__vault__notes__path__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 path: string;
+                vault: string;
             };
             cookie?: never;
         };
@@ -1033,12 +1103,13 @@ export interface operations {
             };
         };
     };
-    move_note_endpoint_api_notes__path__move_post: {
+    move_note_endpoint_api_v__vault__notes__path__move_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 path: string;
+                vault: string;
             };
             cookie?: never;
         };
@@ -1064,6 +1135,291 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_attachment_api_v__vault__attachments_post: {
+        parameters: {
+            query: {
+                note_path: string;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentUploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    find_attachment_api_v__vault__attachments_find_get: {
+        parameters: {
+            query: {
+                name: string;
+                from?: string;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentLocation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_attachment_api_v__vault__attachments__path__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tasks_endpoint_api_v__vault__tasks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_task_endpoint_api_v__vault__tasks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskWriteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    done_tasks_endpoint_api_v__vault__tasks_done_get: {
+        parameters: {
+            query: {
+                /** @description The earliest done date to list, as YYYY-MM-DD. */
+                since: string;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_task_done_endpoint_api_v__vault__tasks_done_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTaskDoneRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskWriteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_vault_settings_api_v__vault__vault_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_vaults_api_vaults_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultInfo"][];
                 };
             };
         };
@@ -1219,218 +1575,6 @@ export interface operations {
             };
         };
     };
-    upload_attachment_api_attachments_post: {
-        parameters: {
-            query: {
-                note_path: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttachmentUploadResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    find_attachment_api_attachments_find_get: {
-        parameters: {
-            query: {
-                name: string;
-                from?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttachmentLocation"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_attachment_api_attachments__path__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                path: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    tasks_endpoint_api_tasks_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskItem"][];
-                };
-            };
-        };
-    };
-    add_task_endpoint_api_tasks_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AddTaskRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskWriteResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    done_tasks_endpoint_api_tasks_done_get: {
-        parameters: {
-            query: {
-                /** @description The earliest done date to list, as YYYY-MM-DD. */
-                since: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskItem"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_task_done_endpoint_api_tasks_done_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetTaskDoneRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskWriteResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     change_own_password_api_account_password_post: {
         parameters: {
             query?: never;
@@ -1499,26 +1643,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-        };
-    };
-    get_vault_settings_api_vault_settings_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VaultSettings"];
-                };
             };
         };
     };

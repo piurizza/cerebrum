@@ -17,7 +17,7 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
     so tests can construct a fresh instance per test the way `conftest.py`'s
     `client` fixture already rebuilds `create_app()`. Takes `app` so tool
     registration can close over it (KTD8) to reach `app.state.db` and
-    settings the same way REST routes do via `api/deps.py`'s `get_db`.
+    settings, as REST routes reach a vault via `api/deps.py`'s `get_vault`.
     """
     settings = get_settings()
     verifier = SharedFunctionTokenVerifier(app=app)

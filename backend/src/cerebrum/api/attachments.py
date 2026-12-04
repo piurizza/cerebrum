@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from cerebrum.api.deps import require_writable_vault
+from cerebrum.api.deps import get_vault, require_writable_vault
 from cerebrum.attachments.service import (
     AttachmentTooLargeError,
     InvalidAttachmentPathError,
@@ -15,6 +15,7 @@ from cerebrum.attachments.service import (
 )
 from cerebrum.notes.service import InvalidNotePathError, resolve_note_path
 from cerebrum.settings import get_settings
+from cerebrum.vaults import VaultRuntime
 
 router = APIRouter(prefix="/attachments")
 
@@ -36,7 +37,7 @@ class AttachmentUploadResponse(BaseModel):
     dependencies=[Depends(require_writable_vault)],
 )
 async def upload_attachment(
-    note_path: str, request: Request
+    note_path: str, request: Request, vault: VaultRuntime = Depends(get_vault)
 ) -> AttachmentUploadResponse:
     """Accept a raw image body (no multipart/`UploadFile`) for an existing
     note and persist it via `attachments/service.py`'s `save_attachment`.
@@ -51,7 +52,7 @@ async def upload_attachment(
     settings = get_settings()
 
     try:
-        note_file = resolve_note_path(settings.cerebrum_vault_path, note_path)
+        note_file = resolve_note_path(vault.config.root, note_path)
     except InvalidNotePathError as exc:
         raise HTTPException(status_code=400, detail="Invalid note path") from exc
     if not note_file.is_file():
@@ -78,7 +79,7 @@ async def upload_attachment(
 
     try:
         relative_path = await save_attachment(
-            settings.cerebrum_vault_path,
+            vault.config.root,
             note_path,
             content_type,
             request.stream(),
@@ -102,24 +103,24 @@ class AttachmentLocation(BaseModel):
 # otherwise match `/find` as a file name.
 @router.get("/find", response_model=AttachmentLocation)
 def find_attachment(
-    name: str, from_note: str = Query("", alias="from")
+    name: str,
+    from_note: str = Query("", alias="from"),
+    vault: VaultRuntime = Depends(get_vault),
 ) -> AttachmentLocation:
     """Locate the image an Obsidian-style embed (`![[cat.png]]`) in the
     note at `from` refers to, anywhere in the vault outside hidden
     folders. Returns its vault-relative path, servable by the route
     below."""
-    settings = get_settings()
-    found = find_vault_image(settings.cerebrum_vault_path, name, from_note)
+    found = find_vault_image(vault.config.root, name, from_note)
     if found is None:
         raise HTTPException(status_code=404, detail="Attachment not found")
     return AttachmentLocation(path=found)
 
 
 @router.get("/{path:path}")
-def get_attachment(path: str) -> FileResponse:
-    settings = get_settings()
+def get_attachment(path: str, vault: VaultRuntime = Depends(get_vault)) -> FileResponse:
     try:
-        resolved = resolve_attachment_path(settings.cerebrum_vault_path, path)
+        resolved = resolve_attachment_path(vault.config.root, path)
     except InvalidAttachmentPathError as exc:
         raise HTTPException(status_code=404, detail="Attachment not found") from exc
     if not resolved.is_file():

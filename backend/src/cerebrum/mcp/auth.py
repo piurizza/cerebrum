@@ -27,7 +27,7 @@ class SharedFunctionTokenVerifier(TokenVerifier):
     `app` is needed so `verify_credential()` can reach `app.state.auth_db`
     -- see `cerebrum.auth.verify_credential()`'s own docstring for why that
     parameter exists. Closed over the same way `mcp/notes_tools.py`/
-    `mcp/graph_tools.py` already reach `app.state.db` (KTD8), rather than
+    `mcp/graph_tools.py` reach `app.state.vaults` (KTD8), rather than
     being read from a request object FastMCP's `TokenVerifier` interface
     doesn't give this method access to.
     """

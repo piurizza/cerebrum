@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+import json
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from fastmcp import FastMCP
 
+from cerebrum.index.db import connect
+from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.main import create_app
+from cerebrum.mcp.server import create_mcp_server
 from cerebrum.settings import get_settings
+from cerebrum.vaults import VaultRuntime
 
 INITIALIZE_PAYLOAD = {
     "jsonrpc": "2.0",
@@ -106,3 +116,141 @@ def issue_test_api_token(
     if response.status_code != 201:
         raise AssertionError(f"unexpected POST /api/tokens response: {response.text}")
     return str(response.json()["token"])
+
+
+def call_tool_over_http(
+    client: TestClient, token: str, tool: str, arguments: dict[str, object]
+) -> dict[str, Any]:
+    """Call `tool` through the live `/api/mcp` mount as the account
+    `token` belongs to -- a full initialize, initialized, tools/call
+    exchange -- and return the JSON-RPC `result` of the call."""
+    headers = {**MCP_HEADERS, "Authorization": f"Bearer {token}"}
+    initialized = client.post("/api/mcp", json=INITIALIZE_PAYLOAD, headers=headers)
+    assert initialized.status_code == 200, initialized.text
+    session_id = initialized.headers.get("mcp-session-id")
+    if session_id:
+        headers["mcp-session-id"] = session_id
+    notified = client.post(
+        "/api/mcp",
+        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+        headers=headers,
+    )
+    assert notified.status_code in (200, 202), notified.text
+    response = client.post(
+        "/api/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments},
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    return dict(_json_rpc_message(response.text)["result"])
+
+
+def _json_rpc_message(body: str) -> dict[str, Any]:
+    """The JSON-RPC message in a response body, whether sent as plain
+    JSON or as one server-sent event."""
+    if body.lstrip().startswith("{"):
+        return dict(json.loads(body))
+    data = [
+        line.removeprefix("data:").strip()
+        for line in body.splitlines()
+        if line.startswith("data:")
+    ]
+    return dict(json.loads(data[-1]))
+
+
+# In-memory MCP servers over a vault registry, for `fastmcp.Client(mcp)`
+# calls signed in through conftest.py's `mcp_caller`.
+
+
+def vault_runtime(position: int, conn: sqlite3.Connection) -> VaultRuntime:
+    """The runtime of the settings' vault at `position` (0 is the main
+    vault), indexed in `conn`."""
+    return VaultRuntime(
+        config=get_settings().vault_configs()[position],
+        conn=conn,
+        pending_renames=PendingRenameCache(window_seconds=30),
+    )
+
+
+# Several vaults: the main one, a writable `work` keeping its daily notes
+# and templates in folders of its own, and a read-only `archive`.
+
+WORK_DAILY_FOLDER = "journal"
+WORK_TEMPLATES_FOLDER = "blueprints"
+
+
+def extra_vaults_env(
+    vault: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    names: tuple[str, ...] = ("work", "archive"),
+) -> dict[str, Path]:
+    """Point the settings at `vault` plus the extra vaults `names`, in
+    folders next to it, and return every vault's folder by name."""
+    entries: dict[str, dict[str, object]] = {
+        "work": {
+            "daily_note_folder": WORK_DAILY_FOLDER,
+            "templates_folder": WORK_TEMPLATES_FOLDER,
+        },
+        "archive": {
+            "read_only": True,
+            # A read-only vault's index must live outside it.
+            "index_path": str(vault.parent / "state" / "archive.sqlite3"),
+        },
+    }
+    dirs = {"default": vault}
+    extras = []
+    for name in names:
+        dirs[name] = vault.parent / name
+        dirs[name].mkdir()
+        extras.append({"name": name, "path": str(dirs[name]), **entries[name]})
+    monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
+    monkeypatch.setenv("CEREBRUM_VAULTS", json.dumps(extras))
+    get_settings.cache_clear()
+    return dirs
+
+
+def add_accounts(auth_db: sqlite3.Connection) -> tuple[str, str]:
+    """An admin and a plain account, as the ids a token would carry."""
+    created = datetime.now(UTC).isoformat()
+    ids = []
+    for username, is_admin in (("admin", 1), ("member", 0)):
+        cursor = auth_db.execute(
+            "INSERT INTO users (username, password_hash, is_admin, created_at) "
+            "VALUES (?, 'unused', ?, ?)",
+            (username, is_admin, created),
+        )
+        ids.append(str(cursor.lastrowid))
+    auth_db.commit()
+    return ids[0], ids[1]
+
+
+@contextmanager
+def multi_vault_mcp(
+    db: sqlite3.Connection, auth_db: sqlite3.Connection
+) -> Iterator[FastMCP]:
+    """The MCP server over every vault the settings describe, each
+    indexed from its folder -- the main one in `db`."""
+    configs = get_settings().vault_configs()
+    app = FastAPI()
+    app.state.vaults = {}
+    app.state.default_vault = configs[0].name
+    app.state.auth_db = auth_db
+    extra_conns: list[sqlite3.Connection] = []
+    try:
+        for position, config in enumerate(configs):
+            if config.is_default:
+                conn = db
+            else:
+                conn = connect(config.index_path)
+                extra_conns.append(conn)
+            rebuild_index(conn, config.root)
+            app.state.vaults[config.name] = vault_runtime(position, conn)
+        yield create_mcp_server(app)
+    finally:
+        for conn in extra_conns:
+            conn.close()

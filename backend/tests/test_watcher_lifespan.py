@@ -181,9 +181,10 @@ def test_watcher_task_creation_failure_still_starts_app(
         mcp_test_client(vault, monkeypatch) as client,
     ):
         assert client.get("/api/health").status_code == 200
-        # app.state.db still functions -- proves the failure was
+        # The main vault's index still functions -- proves the failure was
         # contained to watcher-task startup, not the whole lifespan.
-        client.app.state.db.execute("SELECT 1")
+        app_state = client.app.state
+        app_state.vaults[app_state.default_vault].conn.execute("SELECT 1")
     assert "watcher task creation boom" in caplog.text
 
 

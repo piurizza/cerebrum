@@ -85,8 +85,9 @@ def test_lifespan_teardown_on_startup_failure(
             assert any("boom" in str(exc) for exc in raised.exceptions)
         else:
             assert "boom" in str(raised)
+        main = app.state.vaults[app.state.default_vault]
         with pytest.raises(sqlite3.ProgrammingError):
-            app.state.db.execute("SELECT 1")
+            main.conn.execute("SELECT 1")
     finally:
         get_settings.cache_clear()
 

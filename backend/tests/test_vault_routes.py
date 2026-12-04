@@ -1,5 +1,6 @@
 """Vault-addressed REST: `/api/v/<name>/...`, the bare alias for the main
-vault, the access rule (`vault_role`) and `GET /api/vaults`."""
+vault, the access rule (`vault_role`) and `GET /api/vaults` -- and the
+MCP tools' `vault` argument over the same live app."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from cerebrum.accounts.vault_access import vault_role
 from cerebrum.settings import VaultConfig
-from tests.mcp_test_support import issue_test_access_token
+from tests.mcp_test_support import call_tool_over_http, issue_test_access_token
 
 _PASSWORD = "correct horse battery staple"
 _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"rest-of-file-does-not-matter-for-this-test"
@@ -448,13 +449,94 @@ _MAIN_VAULT_SETTINGS = (
 )
 
 
-def test_no_api_module_reads_main_vault_settings() -> None:
-    api_dir = Path(__file__).parent.parent / "src" / "cerebrum" / "api"
+@pytest.mark.parametrize("package", ["api", "mcp"])
+def test_no_vault_scoped_module_reads_main_vault_settings(package: str) -> None:
+    package_dir = Path(__file__).parent.parent / "src" / "cerebrum" / package
     pattern = re.compile(r"\b(" + "|".join(_MAIN_VAULT_SETTINGS) + r")\b")
     offenders = [
         f"{module.name}: {match.group(1)}"
-        for module in sorted(api_dir.glob("*.py"))
+        for module in sorted(package_dir.glob("*.py"))
         for match in pattern.finditer(module.read_text(encoding="utf-8"))
     ]
 
     assert offenders == []
+
+
+# MCP over the live app: the token's account decides, as for REST.
+
+_MCP_WORK_WRITES: dict[str, tuple[str, dict[str, object]]] = {
+    "create": ("create-note", {"path": "b.md", "content": "new in work"}),
+    "update": ("update-note", {"path": "a.md", "content": "replaced in work"}),
+    "append": ("append-to-note", {"path": "a.md", "content": "more"}),
+    "edit": (
+        "edit-note",
+        {"path": "plan.md", "old_text": "workword", "new_text": "changed"},
+    ),
+    "delete": ("delete-note", {"path": "a.md"}),
+    "add_task": ("add-task", {"text": "New", "date": "2026-10-26"}),
+    "tick": (
+        "set-task-done",
+        {
+            "path": "plan.md",
+            "line": 6,
+            "text": "work task",
+            "done": True,
+            "date": "2026-10-26",
+        },
+    ),
+}
+
+
+def _bearer(headers: httpx.Headers | dict[str, str]) -> str:
+    return str(headers["Authorization"]).removeprefix("Bearer ")
+
+
+@pytest.mark.parametrize("write", _MCP_WORK_WRITES.values(), ids=_MCP_WORK_WRITES)
+def test_an_mcp_write_to_work_leaves_the_main_vault_and_its_index_alone(
+    admin: TestClient,
+    vault_dirs: dict[str, Path],
+    write: tuple[str, dict[str, object]],
+) -> None:
+    # `work` shares `a.md` and `b.md` names with the main vault, so a write
+    # that resolved the wrong folder or index would show up here.
+    main_index = vault_dirs["default"] / ".cerebrum" / "index.sqlite3"
+    work_index = vault_dirs["work"] / ".cerebrum" / "index.sqlite3"
+    main_files = _snapshot(vault_dirs["default"])
+    main_rows = _index_dump(main_index)
+    work_files = _snapshot(vault_dirs["work"])
+    work_rows = _index_dump(work_index)
+    tool, arguments = write
+
+    result = call_tool_over_http(
+        admin, _bearer(admin.headers), tool, {**arguments, "vault": "work"}
+    )
+
+    assert not result["isError"], result
+    assert _snapshot(vault_dirs["work"]) != work_files
+    assert _index_dump(work_index) != work_rows
+    assert _snapshot(vault_dirs["default"]) == main_files
+    assert _index_dump(main_index) == main_rows
+
+
+def test_mcp_list_vaults_over_http_follows_the_tokens_account(
+    admin: TestClient, member_headers: dict[str, str]
+) -> None:
+    def names(token: str) -> list[str]:
+        result = call_tool_over_http(admin, token, "list-vaults", {})
+        return [vault["name"] for vault in result["structuredContent"]["result"]]
+
+    assert names(_bearer(admin.headers)) == ["default", "work", "archive"]
+    assert names(_bearer(member_headers)) == ["default"]
+
+
+def test_mcp_member_naming_work_over_http_gets_the_unknown_vault_error(
+    admin: TestClient, member_headers: dict[str, str]
+) -> None:
+    def error(vault: str) -> str:
+        result = call_tool_over_http(
+            admin, _bearer(member_headers), "list-notes", {"vault": vault}
+        )
+        assert result["isError"], result
+        return str(result["content"][0]["text"]).replace(vault, "X")
+
+    assert error("work") == error("nope")

@@ -32,10 +32,17 @@ def list_vaults(
 ) -> list[VaultInfo]:
     """The vaults the caller may use, the main vault first. Vaults the
     caller may not use are left out, so their names never reach it."""
-    vaults: dict[str, VaultRuntime] = request.app.state.vaults
+    return vaults_for(auth_db, identity, request.app.state.vaults)
+
+
+def vaults_for(
+    auth_db: sqlite3.Connection, user_id: str, vaults: dict[str, VaultRuntime]
+) -> list[VaultInfo]:
+    """The vaults in `vaults` the account `user_id` may use, in order,
+    as `GET /api/vaults` and MCP's `list-vaults` both report them."""
     listed = []
     for runtime in vaults.values():
-        role = vault_role(auth_db, identity, runtime.config)
+        role = vault_role(auth_db, user_id, runtime.config)
         if role is None:
             continue
         listed.append(

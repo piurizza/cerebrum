@@ -6,7 +6,7 @@ from fastmcp import FastMCP
 from cerebrum.graph.models import GraphResponse
 from cerebrum.graph.service import get_backlinks as get_backlinks_from_graph
 from cerebrum.graph.service import get_graph as get_graph_from_service
-from cerebrum.mcp.context import INDEX_LAG_WARNING, get_db
+from cerebrum.mcp.context import INDEX_LAG_WARNING, VaultArg, resolve_vault
 from cerebrum.notes.models import NoteMeta
 
 _READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "idempotentHint": True}
@@ -14,8 +14,8 @@ _READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "idempotentHint": True}
 
 def register_graph_tools(mcp: FastMCP, app: FastAPI) -> None:
     """Register `get-graph` and `get-backlinks` (R2) against `mcp`, closing
-    over `app` (KTD8) to reach the shared index connection the same way
-    REST routes do. Split from `notes_tools.py` to mirror the existing
+    over `app` (KTD8) to reach each call's vault (`resolve_vault`) the way
+    REST routes reach theirs. Split from `notes_tools.py` to mirror the existing
     `api/notes.py` vs. `api/graph.py` split."""
 
     @mcp.tool(
@@ -30,8 +30,8 @@ def register_graph_tools(mcp: FastMCP, app: FastAPI) -> None:
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def get_graph() -> GraphResponse:
-        return get_graph_from_service(get_db(app))
+    def get_graph(vault: VaultArg = None) -> GraphResponse:
+        return get_graph_from_service(resolve_vault(app, vault, "read").conn)
 
     @mcp.tool(
         name="get-backlinks",
@@ -43,5 +43,5 @@ def register_graph_tools(mcp: FastMCP, app: FastAPI) -> None:
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def get_backlinks(path: str) -> list[NoteMeta]:
-        return get_backlinks_from_graph(get_db(app), path)
+    def get_backlinks(path: str, vault: VaultArg = None) -> list[NoteMeta]:
+        return get_backlinks_from_graph(resolve_vault(app, vault, "read").conn, path)

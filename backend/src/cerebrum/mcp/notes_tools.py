@@ -11,7 +11,13 @@ from cerebrum.index.db import list_notes as list_notes_in_index
 from cerebrum.index.db import search_notes as search_notes_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
-from cerebrum.mcp.context import INDEX_LAG_WARNING, get_db
+from cerebrum.mcp.context import (
+    INDEX_LAG_WARNING,
+    VaultArg,
+    link_guidance,
+    offers_writes,
+    resolve_vault,
+)
 from cerebrum.notes.models import Note, NoteMeta
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import (
@@ -23,7 +29,8 @@ from cerebrum.notes.service import (
     read_note,
     write_note,
 )
-from cerebrum.settings import get_settings
+from cerebrum.settings import VaultConfig
+from cerebrum.vaults import VaultRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -60,37 +67,20 @@ _WHOLE_DOCUMENT_WARNING = (
 )
 
 
-_LINK_GUIDANCE = {
-    "markdown": (
-        "Link to other notes with markdown links to their path relative to "
-        "this note, e.g. [Shown text](other-note.md); write a space in the "
-        "path as %20, e.g. [Plan](My%20Plan.md). [[wikilinks]] also work."
-    ),
-    "wikilink": (
-        "Link to other notes with wikilinks by file name, not title: "
-        "[[file-name]] or [[file-name|Shown text]]; add a folder only when "
-        "two notes share a name ([[folder/file-name]]). Markdown links to a "
-        ".md path also work."
-    ),
-}
-
-
 def _invalid_path_error(path: str) -> ToolError:
     return ToolError(f"'{path}' is not a valid note path")
 
 
-def register_notes_tools(mcp: FastMCP, app: FastAPI) -> None:
+def register_notes_tools(
+    mcp: FastMCP, app: FastAPI, configs: list[VaultConfig]
+) -> None:
     """Register the note tools against `mcp`, closing over `app` (KTD8) to
-    reach the shared index connection and vault path the same way REST
-    routes do. A read-only vault gets only the read tools, so `tools/list`
-    never offers an agent a write it would be refused."""
-    # Read once at registration: changing either setting needs a restart.
-    settings = get_settings()
+    reach each call's vault (`resolve_vault`) the way REST routes reach
+    theirs. The write tools are offered only when some vault in `configs`
+    can be written (`offers_writes`)."""
     _register_notes_read_tools(mcp, app)
-    if not settings.cerebrum_vault_read_only:
-        _register_notes_write_tools(
-            mcp, app, _LINK_GUIDANCE[settings.cerebrum_link_format]
-        )
+    if offers_writes(configs):
+        _register_notes_write_tools(mcp, app, link_guidance(configs))
 
 
 def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
@@ -103,8 +93,8 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def list_notes() -> list[NoteMeta]:
-        return list_notes_in_index(get_db(app))
+    def list_notes(vault: VaultArg = None) -> list[NoteMeta]:
+        return list_notes_in_index(resolve_vault(app, vault, "read").conn)
 
     @mcp.tool(
         name="get-note",
@@ -115,10 +105,10 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def get_note(path: str) -> Note:
-        settings = get_settings()
+    def get_note(path: str, vault: VaultArg = None) -> Note:
+        root = resolve_vault(app, vault, "read").config.root
         try:
-            return read_note(settings.cerebrum_vault_path, path)
+            return read_note(root, path)
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
@@ -143,8 +133,8 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def search_notes(query: str = "") -> list[NoteMeta]:
-        return search_notes_in_index(get_db(app), query)
+    def search_notes(query: str = "", vault: VaultArg = None) -> list[NoteMeta]:
+        return search_notes_in_index(resolve_vault(app, vault, "read").conn, query)
 
 
 def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) -> None:
@@ -159,9 +149,10 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         ),
         annotations=_CREATE_ANNOTATIONS,
     )
-    def create_note(path: str, content: str) -> Note:
+    def create_note(path: str, content: str, vault: VaultArg = None) -> Note:
+        runtime = resolve_vault(app, vault, "write")
         try:
-            return _write_and_sync_index(app, path, content, must_not_exist=True)
+            return _write_and_sync_index(runtime, path, content, must_not_exist=True)
         except NoteAlreadyExistsError as exc:
             raise ToolError(f"A note already exists at '{path}'") from exc
 
@@ -175,9 +166,10 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         ),
         annotations=_UPDATE_ANNOTATIONS,
     )
-    def update_note(path: str, content: str) -> Note:
+    def update_note(path: str, content: str, vault: VaultArg = None) -> Note:
+        runtime = resolve_vault(app, vault, "write")
         try:
-            return _write_and_sync_index(app, path, content, must_exist=True)
+            return _write_and_sync_index(runtime, path, content, must_exist=True)
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
 
@@ -193,7 +185,8 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         ),
         annotations=_APPEND_ANNOTATIONS,
     )
-    def append_to_note(path: str, content: str) -> Note:
+    def append_to_note(path: str, content: str, vault: VaultArg = None) -> Note:
+        runtime = resolve_vault(app, vault, "write")
         addition = content.strip("\n")
         if not addition.strip():
             raise ToolError("Nothing to append: content is empty")
@@ -201,7 +194,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         def append(raw: str) -> str:
             return f"{raw.rstrip()}\n\n{addition}\n"
 
-        return _modify_and_sync_index(app, path, append)
+        return _modify_and_sync_index(runtime, path, append)
 
     @mcp.tool(
         name="edit-note",
@@ -216,7 +209,10 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         ),
         annotations=_EDIT_ANNOTATIONS,
     )
-    def edit_note(path: str, old_text: str, new_text: str) -> Note:
+    def edit_note(
+        path: str, old_text: str, new_text: str, vault: VaultArg = None
+    ) -> Note:
+        runtime = resolve_vault(app, vault, "write")
         if not old_text:
             raise ToolError("old_text is empty: pass the exact text to replace")
 
@@ -234,7 +230,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
                 )
             return raw.replace(old_text, new_text, 1)
 
-        return _modify_and_sync_index(app, path, edit)
+        return _modify_and_sync_index(runtime, path, edit)
 
     @mcp.tool(
         name="delete-note",
@@ -246,10 +242,10 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         ),
         annotations=_DELETE_ANNOTATIONS,
     )
-    def delete_note_tool(path: str) -> str:
-        settings = get_settings()
+    def delete_note_tool(path: str, vault: VaultArg = None) -> str:
+        runtime = resolve_vault(app, vault, "write")
         try:
-            delete_note(settings.cerebrum_vault_path, path)
+            delete_note(runtime.config.root, path)
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
@@ -257,7 +253,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         # Same reasoning as the upsert in _sync_index: the file is gone, so a
         # failed index update must not report the delete as failed.
         try:
-            remove_note_from_index(get_db(app), path)
+            remove_note_from_index(runtime.conn, path)
         except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
             logger.exception(
                 "Failed to update index for %s after a successful delete", path
@@ -266,7 +262,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
 
 
 def _write_and_sync_index(
-    app: FastAPI,
+    runtime: VaultRuntime,
     path: str,
     content: str,
     *,
@@ -286,10 +282,9 @@ def _write_and_sync_index(
     # NoteNotFoundError raised by that check are intentionally NOT caught
     # here; they propagate to create_note/update_note, which translate them
     # to the same ToolError messages the old pre-check produced.
-    settings = get_settings()
     try:
         note = write_note(
-            settings.cerebrum_vault_path,
+            runtime.config.root,
             path,
             content,
             must_not_exist=must_not_exist,
@@ -299,32 +294,31 @@ def _write_and_sync_index(
         raise _invalid_path_error(path) from exc
     except InvalidNoteContentError as exc:
         raise ToolError(str(exc)) from exc
-    _sync_index(app, path)
+    _sync_index(runtime, path)
     return note
 
 
 def _modify_and_sync_index(
-    app: FastAPI, path: str, change: Callable[[str], str]
+    runtime: VaultRuntime, path: str, change: Callable[[str], str]
 ) -> Note:
-    settings = get_settings()
     try:
-        note = modify_note(settings.cerebrum_vault_path, path, change)
+        note = modify_note(runtime.config.root, path, change)
     except NoteNotFoundError as exc:
         raise ToolError(f"No note exists at '{path}'") from exc
     except InvalidNotePathError as exc:
         raise _invalid_path_error(path) from exc
     except InvalidNoteContentError as exc:
         raise ToolError(str(exc)) from exc
-    _sync_index(app, path)
+    _sync_index(runtime, path)
     return note
 
 
-def _sync_index(app: FastAPI, path: str) -> None:
+def _sync_index(runtime: VaultRuntime, path: str) -> None:
     # The file (source of truth) is already saved. An index-write failure
     # here must not turn a successful save into a misleading tool error --
     # the index is a disposable cache and self-heals on the next startup
     # rescan (see SPEC.md), mirroring `api/notes.py`'s `put_note` idiom.
     try:
-        upsert_note_in_index(get_db(app), get_settings().cerebrum_vault_path, path)
+        upsert_note_in_index(runtime.conn, runtime.config.root, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index for %s after a successful write", path)

@@ -92,8 +92,16 @@ deliberate simplification; see [Known Gaps](#10-known-gaps--future-work).
   folders that are the same or nested, two vaults sharing an index file, an
   index that is the accounts database, and a read-only vault holding any
   index or the accounts database (so a read-only extra vault must set
-  `index_path`). A writable vault's missing folder is created; a read-only
-  one's is not, and that vault serves nothing until it appears. With
+  `index_path`). After each vault's startup scan, startup also refuses two
+  vaults whose folders are one folder, or nested, on disk (compared by
+  `st_dev`/`st_ino`, which catches bind mounts of `~/notes` and
+  `~/notes/work` at unrelated container paths). Only the main vault's
+  missing folder is created, when writable; any other missing folder is
+  not: that vault serves nothing, its writes are refused (REST 503, MCP
+  tool error, `read_only.py`'s net) and its watcher isn't started until a
+  restart, while the backstop rescan picks its notes up once it appears.
+  When its index would live inside the missing folder, it is kept in
+  memory instead. With
   `CEREBRUM_VAULTS` unset, behavior, addresses and storage are those of a
   single-vault install.
 
@@ -277,16 +285,18 @@ All endpoints under `/api`.
 Every vault-scoped route (notes, graph, backlinks, search, tasks,
 attachments, vault settings) is served twice: under `/api/v/{vault}/`, the
 only copy in the OpenAPI schema, and bare, as the paths below, which serve
-the main vault. On a bare path an optional `?vault=<name>` picks another
-vault and goes through the same access check (`api/deps.py`'s
-`get_vault_access`, asking `vault_role`). An unknown vault and one the
-caller may not use both answer 404, so a caller learns no names of vaults
-it can't use. Writes to a vault the caller may only read answer 403.
+the main vault. Only the `/v/{vault}` path picks a vault: a bare path
+always means the main vault, and a `?vault=` on it is ignored, so each
+vault has one address. Every request goes through the same access check
+(`api/deps.py`'s `get_vault_access`, asking `vault_role`). An unknown
+vault and one the caller may not use both answer 404, so a caller learns
+no names of vaults it can't use. Writes to a vault the caller may only
+read answer 403, and writes to a vault whose folder is missing 503.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/health` | Liveness, unauthenticated: `ok`, or 503 `degraded` when any served vault's folder is missing. It never names the vault; the startup log does |
-| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, link_format, ok }` each, where `read_only` is the caller's role and `ok` is false when the folder is missing. Vaults the caller may not use are left out |
+| GET | `/api/health` | Liveness, unauthenticated: `ok`, or `degraded` when any served vault's folder is missing -- with a 503 only when it is the main vault's, so a missing extra vault doesn't keep the frontend container or the desktop app from starting. Same keys either way; it never names the vault; the startup log does |
+| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, role, link_format, ok }` each, where `role` is the caller's `vault_role` (`write` or `read`), `read_only` the same answer as a boolean, and `ok` is false when the folder is missing. Vaults the caller may not use are left out |
 | GET | `/api/notes` | List notes (path, title, tags, updated) from the index |
 | GET | `/api/notes/{path:path}` | Fetch one note: raw markdown + parsed metadata + `version` (sha256 of the file's bytes on disk) |
 | PUT | `/api/notes/{path:path}` | Create or update a note (body = raw markdown). Optional conditions, checked under the same per-file lock as the write: `X-Base-Version: <version>` refuses with 412 if the file changed or was deleted since that version was loaded; `X-Create-Only: 1` refuses with 412 if a note already exists. Custom headers rather than `If-Match`/`If-None-Match`, which nginx's not-modified filter evaluates itself. Without them, the save is unconditional as before |

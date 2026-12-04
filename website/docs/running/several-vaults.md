@@ -73,9 +73,9 @@ In the install folder (`~/cerebrum-server` for the install script):
 4. Apply it with `docker compose up -d`.
 
 !!! warning "Mount every extra vault"
-    If a writable vault's folder isn't mounted, Cerebrum creates it inside
-    the container, and notes written there are lost when the container is
-    recreated.
+    Cerebrum never creates an extra vault's folder. If one isn't mounted, that
+    vault shows empty and refuses every write until it is; see
+    [When a vault folder is missing](#when-a-vault-folder-is-missing).
 
 Each entry in `CEREBRUM_VAULTS` takes these keys:
 
@@ -149,22 +149,31 @@ For scripts, the [REST API](../reference/rest-api.md) serves each vault under
 
 Cerebrum checks the vaults when it starts, and stops with an error that names
 the vault when something is wrong. See it with `docker compose logs backend`.
+The host folders you mount must not nest either: Cerebrum stops when one
+vault's folder turns out to be inside another's on disk.
 
 | Problem | Fix |
 |---|---|
 | A name breaks the rule above, or two vaults share one. The main vault counts, under `CEREBRUM_VAULT_NAME`. | Pick another name. |
 | Two vault folders are the same, or one is inside another, such as `/data/vault/work`. | Mount each vault in its own folder, under `/data/vaults/<name>`. |
+| Two vaults are the same folder, or one is inside another, on the host, such as mounts of `~/notes` and `~/notes/work`. | Mount each vault from a host folder of its own. |
 | Two vaults use the same `index_path`, or an index is the accounts database. | Give each vault its own index file. |
 | A read-only vault would hold its own index, another vault's index or the accounts database. | Set `index_path` to a file outside the vault, as for `archive` above. |
 | `CEREBRUM_VAULTS` isn't valid JSON, or an entry has an unknown key such as `readonly`. | Fix the line in `.env`. |
 
 ## When a vault folder is missing
 
-Cerebrum creates a missing folder for a writable vault. It never creates one
-for a read-only vault: it starts anyway, shows that vault empty, and logs a
-warning. While any vault's folder is missing, the
+Cerebrum creates the main vault's folder when it is missing and writable, as
+before. It never creates an extra vault's folder, writable or not: it starts
+anyway, shows that vault empty, refuses every write to it (the REST API
+answers 503, an assistant gets an error) and logs a warning naming it.
+`GET /api/vaults` and `list-vaults` show it with `ok: false`.
+
+While any vault's folder is missing, the
 [health check](../reference/rest-api.md) answers `degraded` instead of `ok`.
-It doesn't say which vault; the log does.
+It answers with a 503 only when the main vault's folder is missing, so one
+missing extra vault doesn't stop the web app or the desktop app from
+connecting. It doesn't say which vault; the log does.
 
 Once the folder is back, its notes show up at the next full rescan, within
 five minutes by default (`WATCHER_BACKSTOP_INTERVAL_SECONDS`). Restart

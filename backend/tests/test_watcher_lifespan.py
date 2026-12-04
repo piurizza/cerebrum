@@ -9,13 +9,18 @@ import time
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from cerebrum import main as main_module
 from cerebrum.index.db import connect, list_notes
-from cerebrum.main import _run_backstop_rescan
-from cerebrum.settings import Settings
-from tests.mcp_test_support import issue_test_access_token, mcp_test_client
+from cerebrum.main import _run_backstop_rescan, create_app
+from cerebrum.settings import Settings, get_settings
+from tests.mcp_test_support import (
+    issue_test_access_token,
+    mcp_test_client,
+    set_test_app_env,
+)
 
 
 def _wait_until(check, timeout: float = 5.0, interval: float = 0.05) -> None:
@@ -377,6 +382,7 @@ def test_each_vault_gets_its_own_index_and_watcher(
     vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     work = tmp_path / "work"
+    work.mkdir()
     monkeypatch.setenv("WATCHER_DEBOUNCE_MS", "50")
     _set_extra_vaults(monkeypatch, [{"name": "work", "path": work}])
 
@@ -400,6 +406,7 @@ def test_each_vault_gets_its_own_index_and_watcher(
 def test_shutdown_cancels_every_vaults_tasks(
     vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    (tmp_path / "work").mkdir()
     _set_extra_vaults(monkeypatch, [{"name": "work", "path": tmp_path / "work"}])
 
     with mcp_test_client(vault, monkeypatch) as client:
@@ -475,6 +482,64 @@ def test_missing_read_only_extra_vault_is_not_created_and_still_starts(
         caplog.at_level(logging.WARNING, logger="cerebrum.main"),
         mcp_test_client(vault, monkeypatch) as client,
     ):
-        assert client.get("/api/health").status_code == 503
+        assert client.get("/api/health").json()["status"] == "degraded"
     assert not archive.exists()
     assert "'archive'" in caplog.text
+
+
+def test_missing_writable_extra_vault_is_not_created_and_still_starts(
+    vault: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Its index defaults to `<work>/.cerebrum/`, which must not create the
+    # folder either: an unmounted bind mount would otherwise gain a folder
+    # inside the container whose notes are lost on recreate.
+    work = tmp_path / "work"
+    monkeypatch.setenv("WATCHER_BACKSTOP_INTERVAL_SECONDS", "1")
+    _set_extra_vaults(monkeypatch, [{"name": "work", "path": work}])
+
+    with (
+        caplog.at_level(logging.WARNING, logger="cerebrum.main"),
+        mcp_test_client(vault, monkeypatch) as client,
+    ):
+        runtime = client.app.state.vaults["work"]  # type: ignore[attr-defined]
+        assert client.get("/api/health").status_code == 200
+        # No live watcher on a missing folder; the backstop idles until
+        # the folder appears, then indexes it.
+        assert runtime.watcher_task is None
+        time.sleep(0.2)
+        assert not runtime.backstop_task.done()
+        assert not work.exists()
+
+        work.mkdir()
+        (work / "plan.md").write_text("---\ntitle: Plan\n---\nbody", encoding="utf-8")
+        _wait_until(lambda: [n.path for n in list_notes(runtime.conn)] == ["plan.md"])
+    assert sum("'work'" in record.getMessage() for record in caplog.records) == 1
+
+
+@pytest.mark.parametrize("target", ["sub/work", ""], ids=["nested", "same"])
+def test_vaults_nested_on_the_host_refuse_to_start(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """Two bind mounts (`~/notes/work` and `~/notes`, or one folder twice)
+    can nest on the host while their container paths don't, which the
+    settings can't see. A symlink made after the settings are checked
+    stands in for that."""
+    (vault / "sub" / "work").mkdir(parents=True)
+    work = tmp_path / "work"
+    _set_extra_vaults(monkeypatch, [{"name": "work", "path": work}])
+    set_test_app_env(vault, monkeypatch)
+    try:
+        app = create_app()
+        work.symlink_to(vault / target, target_is_directory=True)
+        # Raised inside the MCP session manager's task group, which wraps
+        # it (see test_mcp_mount.py).
+        with pytest.raises(ExceptionGroup) as exc_info, TestClient(app):
+            pass
+    finally:
+        get_settings.cache_clear()
+    assert exc_info.group_contains(
+        RuntimeError, match=r"vault '(default|work)' .* vault '(default|work)'"
+    )

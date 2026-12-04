@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.accounts.vault_access import vault_role
+from cerebrum.read_only import VaultFolderMissingError
 from cerebrum.settings import VaultConfig
 from tests.mcp_test_support import call_tool_over_http, issue_test_access_token
 
@@ -23,6 +24,7 @@ _PASSWORD = "correct horse battery staple"
 _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"rest-of-file-does-not-matter-for-this-test"
 _NOT_FOUND = {"detail": "Vault not found"}
 _READ_ONLY = {"detail": "This vault is read-only"}
+_FOLDER_MISSING = {"detail": "This vault's folder is missing, so nothing was written"}
 
 _MAIN_A = "---\ntitle: Alpha\n---\nalphaword, see [B](b.md).\n\n- [ ] main task\n"
 _MAIN_B = "---\ntitle: Bravo\n---\nBravo body\n"
@@ -165,16 +167,39 @@ def test_non_admin_is_refused_other_vaults_on_every_route(
     assert (admin.get("/api/v/work/notes/plan.md")).status_code == 200
 
 
-def test_vault_query_on_a_bare_route_follows_the_same_rule(
+def test_a_vault_query_on_a_bare_route_is_ignored(
     admin: TestClient, member_headers: dict[str, str]
 ) -> None:
-    refused = admin.get("/api/notes", params={"vault": "work"}, headers=member_headers)
-    assert refused.status_code == 404
-    assert refused.json() == _NOT_FOUND
-    assert _paths(admin.get("/api/notes", params={"vault": "work"})) == {
-        "plan.md",
-        "a.md",
-    }
+    """Only the `/v/{vault}` path picks a vault: a bare route always
+    serves the main vault, whatever `?vault=` says."""
+    main = {"a.md", "b.md"}
+
+    as_member = admin.get(
+        "/api/notes", params={"vault": "work"}, headers=member_headers
+    )
+
+    assert _paths(admin.get("/api/notes", params={"vault": "work"})) == main
+    assert _paths(as_member) == main
+    assert _paths(admin.get("/api/notes", params={"vault": "nope"})) == main
+    assert admin.get("/api/notes/plan.md", params={"vault": "work"}).status_code == 404
+
+
+def test_the_schema_has_the_vault_path_parameter_and_no_vault_query(
+    admin: TestClient,
+) -> None:
+    paths = admin.get("/openapi.json").json()["paths"]
+    vault_scoped = {path: item for path, item in paths.items() if "/v/{vault}" in path}
+
+    assert "/api/v/{vault}/notes" in vault_scoped
+    assert not any(path.startswith("/api/notes") for path in paths)
+    for path, item in vault_scoped.items():
+        for method, operation in item.items():
+            vault_params = [
+                (p["in"], p["required"])
+                for p in operation.get("parameters", [])
+                if p["name"] == "vault"
+            ]
+            assert vault_params == [("path", True)], f"{method} {path}"
 
 
 def _config(*, is_default: bool, read_only: bool) -> VaultConfig:
@@ -396,6 +421,45 @@ def test_a_work_write_leaves_the_main_vault_and_its_index_alone(
     assert _index_dump(main_index) == main_rows
 
 
+# A vault whose folder is missing: never created, every write refused.
+
+
+@pytest.mark.parametrize(
+    "write",
+    [w for name, w in _WORK_WRITES.items() if name != "put_conditional"],
+    ids=[name for name in _WORK_WRITES if name != "put_conditional"],
+)
+def test_a_write_to_a_vault_whose_folder_is_missing_is_refused(
+    admin: TestClient,
+    vault_dirs: dict[str, Path],
+    write: Callable[[TestClient], httpx.Response],
+) -> None:
+    vault_dirs["work"].rename(vault_dirs["work"].with_name("gone"))
+
+    response = write(admin)
+
+    assert response.status_code == 503, response.text
+    assert response.json() == _FOLDER_MISSING
+    assert not vault_dirs["work"].exists()
+
+
+def test_the_nets_missing_folder_refusal_is_a_503_too(
+    admin: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write path that skipped `require_writable_vault` still answers
+    with the net's refusal, not a 500."""
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise VaultFolderMissingError
+
+    monkeypatch.setattr("cerebrum.api.notes.write_note", refuse)
+
+    response = admin.put("/api/v/work/notes/a.md", content="x")
+
+    assert response.status_code == 503
+    assert response.json() == _FOLDER_MISSING
+
+
 # `GET /api/vaults`.
 
 
@@ -410,6 +474,7 @@ def test_vaults_lists_only_the_main_vault_for_a_non_admin(
             "name": "default",
             "is_default": True,
             "read_only": False,
+            "role": "write",
             "link_format": "markdown",
             "ok": True,
         }
@@ -425,11 +490,12 @@ def test_vaults_lists_every_vault_for_an_admin_main_first(
 
     assert response.status_code == 200
     assert [
-        (v["name"], v["is_default"], v["read_only"], v["ok"]) for v in response.json()
+        (v["name"], v["is_default"], v["read_only"], v["role"], v["ok"])
+        for v in response.json()
     ] == [
-        ("default", True, False, True),
-        ("work", False, False, False),
-        ("archive", False, True, True),
+        ("default", True, False, "write", True),
+        ("work", False, False, "write", False),
+        ("archive", False, True, "read", True),
     ]
 
 
@@ -540,3 +606,23 @@ def test_mcp_member_naming_work_over_http_gets_the_unknown_vault_error(
         return str(result["content"][0]["text"]).replace(vault, "X")
 
     assert error("work") == error("nope")
+
+
+@pytest.mark.parametrize("write", _MCP_WORK_WRITES.values(), ids=_MCP_WORK_WRITES)
+def test_an_mcp_write_to_a_vault_whose_folder_is_missing_is_refused(
+    admin: TestClient,
+    vault_dirs: dict[str, Path],
+    write: tuple[str, dict[str, object]],
+) -> None:
+    vault_dirs["work"].rename(vault_dirs["work"].with_name("gone"))
+    tool, arguments = write
+
+    result = call_tool_over_http(
+        admin, _bearer(admin.headers), tool, {**arguments, "vault": "work"}
+    )
+
+    assert result["isError"], result
+    assert result["content"][0]["text"] == (
+        "The vault 'work' has no folder right now; nothing was written"
+    )
+    assert not vault_dirs["work"].exists()

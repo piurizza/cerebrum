@@ -97,7 +97,9 @@ def _write_raw(file_path: Path, raw_content: str) -> str:
     return note_version(raw_bytes)
 
 
-def iter_note_paths(vault_root: Path) -> Iterator[str]:
+def iter_note_paths(
+    vault_root: Path, folder_ids: set[tuple[int, int]] | None = None
+) -> Iterator[str]:
     """Every note in the vault, as sorted vault-relative posix paths.
 
     Hidden folders (`.git/`, `.obsidian/`, `.trash/`, `.cerebrum/`) are
@@ -105,10 +107,16 @@ def iter_note_paths(vault_root: Path) -> Iterator[str]:
     A `.md` symlink resolving outside the vault, to a non-`.md` file, or
     in a loop is left out, since `resolve_note_path` would refuse to read
     it -- one bad link must never stop the whole scan, and with it startup.
-    """
+
+    `folder_ids`, when given, collects the `(st_dev, st_ino)` of every
+    folder entered, the vault's own included, so startup can tell two
+    vaults that are one folder on the host (`main.py`)."""
     vault_resolved = vault_root.resolve()
     paths: list[str] = []
     for directory, folders, files in os.walk(vault_resolved):
+        if folder_ids is not None:
+            stat = os.stat(directory)
+            folder_ids.add((stat.st_dev, stat.st_ino))
         # os.walk doesn't descend into symlinked folders by default.
         folders[:] = [folder for folder in folders if not folder.startswith(".")]
         for file_name in files:

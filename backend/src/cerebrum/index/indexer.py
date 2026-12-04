@@ -254,6 +254,8 @@ def rebuild_index(
     conn: sqlite3.Connection,
     vault_root: Path,
     pending_renames: PendingRenameCache | None = None,
+    *,
+    folder_ids: set[tuple[int, int]] | None = None,
 ) -> None:
     """Full rescan: upsert changed/new notes, drop rows for deleted ones.
 
@@ -281,8 +283,11 @@ def rebuild_index(
     already-indexed, merely-*changed* path never consults the cache
     either way -- only a path with no prior row at all is eligible,
     mirroring R4.
+
+    `folder_ids` is passed on to `iter_note_paths`, which fills it with
+    the folders the scan entered.
     """
-    current_paths = set(iter_note_paths(vault_root))
+    current_paths = set(iter_note_paths(vault_root, folder_ids))
     if pending_renames is not None:
         _prepare_pending_renames(pending_renames, current_paths, time.monotonic())
 

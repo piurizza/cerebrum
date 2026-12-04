@@ -62,18 +62,31 @@ def test_health_ok_when_every_vault_folder_exists(
     assert response.json()["status"] == "ok"
 
 
-def test_health_degraded_when_an_extra_vault_is_missing(
+def test_health_degraded_but_200_when_only_an_extra_vault_is_missing(
     vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # `work` is writable, so startup creates it; `archive` is read-only
-    # and stays missing.
+    # 200, not 503: compose starts the frontend only once the backend is
+    # healthy, and the desktop app refuses a non-2xx answer, so one missing
+    # extra vault must not take every vault offline.
     with _client_with_extra_vaults(
         vault, tmp_path, monkeypatch, create=False
     ) as client:
         response = client.get("/api/health")
 
-    assert response.status_code == 503
+    assert response.status_code == 200
     assert set(response.json()) == {"status", "app_name"}
     assert response.json()["status"] == "degraded"
     assert "archive" not in response.text
     assert "work" not in response.text
+
+
+def test_health_is_503_when_the_main_vault_is_missing_whatever_the_extras(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _client_with_extra_vaults(vault, tmp_path, monkeypatch, create=True) as client:
+        shutil.rmtree(vault)
+        response = client.get("/api/health")
+
+    assert response.status_code == 503
+    assert set(response.json()) == {"status", "app_name"}
+    assert response.json()["status"] == "degraded"

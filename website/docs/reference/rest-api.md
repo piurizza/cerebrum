@@ -15,10 +15,10 @@ through [MCP](../agents/index.md) instead.
 
 A server can serve several vaults. Routes that read or write a vault are
 listed under `/api/v/{vault}/`, where `{vault}` is a name from
-`GET /api/vaults`. The same routes without `/v/{vault}` serve the main
-vault, so `GET /api/notes` lists the main vault's notes; on those bare
-paths, `?vault=<name>` picks another vault instead. A vault you can't use
-answers 404, the same as a vault that doesn't exist.
+`GET /api/vaults`. The same routes without `/v/{vault}` always serve the
+main vault, so `GET /api/notes` lists the main vault's notes. A vault you
+can't use answers 404, the same as a vault that doesn't exist, and a write
+to a vault whose folder is missing answers 503.
 
 ## Account
 
@@ -164,7 +164,7 @@ Returns: [`GraphResponse`](#graphresponse)
 
 ## Health
 
-Whether the server and its vault are up. Needs no token.
+Whether the server and its vaults are up: `degraded` when a vault's folder is missing, with a 503 only for the main vault's. Needs no token.
 
 ### `GET /api/health`
 
@@ -611,6 +611,7 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `name` | string | yes |
 | `is_default` | boolean | yes |
 | `read_only` | boolean | yes |
+| `role` | `write` or `read` | yes |
 | `link_format` | `markdown` or `wikilink` | yes |
 | `ok` | boolean | yes |
 

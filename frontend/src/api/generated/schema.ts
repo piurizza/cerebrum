@@ -519,9 +519,12 @@ export interface paths {
         };
         /**
          * Health Check
-         * @description Degraded (503) when any served vault's folder is missing. Unsigned
-         *     callers reach this, so it never says which vault (KTD11); the startup
-         *     log names it.
+         * @description `degraded` when any served vault's folder is missing, but 503 only
+         *     when it's the main vault's. Compose starts the frontend once this
+         *     answers 2xx and the desktop app refuses anything else, so a missing
+         *     extra vault must not take every vault offline; `GET /api/vaults` says
+         *     which one. Unsigned callers reach this, so it never names a vault
+         *     (KTD11); the startup log does.
          */
         get: operations["health_check_api_health_get"];
         put?: never;
@@ -846,6 +849,11 @@ export interface components {
             is_default: boolean;
             /** Read Only */
             read_only: boolean;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "write" | "read";
             /**
              * Link Format
              * @enum {string}

@@ -103,7 +103,14 @@ def test_list_vaults_gives_a_member_the_main_vault_and_an_admin_every_vault(
         result = _call(vaults.mcp, "list-vaults", {})
         assert result.structured_content is not None
         return [
-            (v["name"], v["is_default"], v["read_only"], v["link_format"], v["ok"])
+            (
+                v["name"],
+                v["is_default"],
+                v["read_only"],
+                v["role"],
+                v["link_format"],
+                v["ok"],
+            )
             for v in result.structured_content["result"]
         ]
 
@@ -112,11 +119,11 @@ def test_list_vaults_gives_a_member_the_main_vault_and_an_admin_every_vault(
     member_view = listed()
 
     assert admin_view == [
-        ("default", True, False, "markdown", True),
-        ("work", False, False, "markdown", True),
-        ("archive", False, True, "markdown", True),
+        ("default", True, False, "write", "markdown", True),
+        ("work", False, False, "write", "markdown", True),
+        ("archive", False, True, "read", "markdown", True),
     ]
-    assert member_view == [("default", True, False, "markdown", True)]
+    assert member_view == [("default", True, False, "write", "markdown", True)]
 
 
 def test_read_tools_read_the_vault_they_name(vaults: _Vaults) -> None:

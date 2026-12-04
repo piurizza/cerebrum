@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastmcp.server.http import StarletteWithLifespan
 
 from cerebrum.api import health
@@ -17,11 +19,12 @@ from cerebrum.api.auth import unauthenticated_router
 from cerebrum.api.oidc import oidc_router
 from cerebrum.api.router import api_router
 from cerebrum.auth_db import connect as connect_auth_db
-from cerebrum.index.db import connect
+from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.index.watcher import watch_vault
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.server import create_mcp_server
+from cerebrum.read_only import VaultFolderMissingError
 from cerebrum.settings import Settings, VaultConfig, get_settings
 from cerebrum.vaults import VaultRuntime
 
@@ -90,22 +93,61 @@ def _refuse_unmoved_accounts_db(settings: Settings) -> None:
     )
 
 
-def _prepare_vault_folder(config: VaultConfig) -> None:
-    """Create a writable vault's folder. A read-only vault's folder is
-    never created here: it is someone else's folder. The app still starts,
-    with nothing to show for that vault, and the health check reports it
-    degraded. The live watcher can't watch a missing folder, so only the
-    backstop rescan picks the vault up once it appears."""
-    if not config.read_only:
+def _prepare_vault_folder(config: VaultConfig) -> bool:
+    """Create the main vault's folder when it is writable, as a
+    single-vault install always has. Any other missing folder is never
+    created: a read-only vault's is someone else's, and an extra vault's
+    is usually a bind mount that isn't there, so creating it would hide
+    notes inside the container. The app still starts, with nothing to
+    show for that vault, writes to it refused, and a warning naming it.
+    Returns whether the folder exists."""
+    if config.is_default and not config.read_only:
         config.root.mkdir(parents=True, exist_ok=True)
-    elif not config.root.is_dir():
-        logger.warning(
-            "read-only vault %r at %s does not exist; once it appears, notes "
-            "show up at the next backstop rescan, and live updates start "
-            "after a restart",
-            config.name,
-            config.root,
-        )
+    if config.root.is_dir():
+        return True
+    logger.warning(
+        "vault %r at %s does not exist; it serves nothing and refuses "
+        "writes until it appears, then its notes show up at the next "
+        "backstop rescan, and live updates start after a restart",
+        config.name,
+        config.root,
+    )
+    return False
+
+
+def _open_index(config: VaultConfig, folder_exists: bool) -> sqlite3.Connection:
+    """The vault's index connection. When the folder is missing and the
+    index file would live inside it, the index is kept in memory instead,
+    since opening the file would create the folder."""
+    if not folder_exists and config.index_path.resolve().is_relative_to(
+        config.root.resolve()
+    ):
+        return connect_in_memory()
+    return connect(config.index_path)
+
+
+def _refuse_vaults_nested_on_the_host(
+    vaults: dict[str, VaultRuntime], walked: dict[str, set[tuple[int, int]]]
+) -> None:
+    """Stop startup when one vault's folder is another vault's folder, or
+    a folder inside it, on disk. The settings already refuse paths that
+    nest; this catches what paths can't show, such as Docker bind mounts
+    of `~/notes` and `~/notes/work` at unrelated container paths. `walked`
+    holds, per vault, the `(st_dev, st_ino)` of every folder its startup
+    scan entered. A missing folder can't nest."""
+    for name, runtime in vaults.items():
+        try:
+            stat = os.stat(runtime.config.root)
+        except OSError:
+            continue
+        for other, folder_ids in walked.items():
+            if other != name and (stat.st_dev, stat.st_ino) in folder_ids:
+                raise RuntimeError(
+                    f"vault {name!r} ({runtime.config.root}) is the same folder "
+                    f"as vault {other!r} ({vaults[other].config.root}), or a "
+                    "folder inside it, on the host: mount each vault from a "
+                    "host folder of its own, none inside another"
+                )
 
 
 def _start_background_tasks(
@@ -120,11 +162,15 @@ def _start_background_tasks(
     path is never a rename target."""
     root = runtime.config.root
     try:
-        runtime.watcher_task = asyncio.create_task(
-            watch_vault(
-                runtime.conn, root, settings, stop_event, runtime.pending_renames
+        # No live watcher on a missing folder: `awatch()` would only fail
+        # and stop. The backstop below rescans an empty vault until the
+        # folder appears, then indexes it.
+        if root.is_dir():
+            runtime.watcher_task = asyncio.create_task(
+                watch_vault(
+                    runtime.conn, root, settings, stop_event, runtime.pending_renames
+                )
             )
-        )
         runtime.backstop_task = asyncio.create_task(
             _run_backstop_rescan(runtime.conn, root, settings, runtime.pending_renames)
         )
@@ -174,8 +220,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # rewriting the notes that link to them (see PendingRenameCache).
         vaults: dict[str, VaultRuntime] = {}
         for config in settings.vault_configs():
-            _prepare_vault_folder(config)
-            conn = connect(config.index_path)
+            conn = _open_index(config, _prepare_vault_folder(config))
             stack.callback(conn.close)
             vaults[config.name] = VaultRuntime(
                 config=config,
@@ -216,8 +261,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if mcp_app is not None:
             await stack.enter_async_context(mcp_app.lifespan(mcp_app))
 
+        walked: dict[str, set[tuple[int, int]]] = {}
         for runtime in vaults.values():
-            rebuild_index(runtime.conn, runtime.config.root)
+            walked[runtime.config.name] = set()
+            rebuild_index(
+                runtime.conn,
+                runtime.config.root,
+                folder_ids=walked[runtime.config.name],
+            )
+        _refuse_vaults_nested_on_the_host(vaults, walked)
 
         # Started after rebuild_index (not before): the tasks assume each
         # index already reflects an initial full scan, and they all stop
@@ -253,6 +305,13 @@ def _configure_logging(level: str) -> None:
         package_logger.addHandler(handler)
 
 
+async def _vault_folder_missing(_request: Request, exc: Exception) -> JSONResponse:
+    """The write net's missing-folder refusal (`read_only.py`) as the same
+    503 `require_writable_vault` gives, for a folder that vanished after
+    that check ran."""
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     _configure_logging(settings.log_level)
@@ -266,6 +325,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(api_router, prefix="/api")
+    app.add_exception_handler(VaultFolderMissingError, _vault_folder_missing)
     # Mounted directly on `app`, not through `api_router` (see api/auth.py):
     # this router carries routes -- register, login, refresh -- that must
     # work with no `Authorization` header, so it must never end up behind

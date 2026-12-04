@@ -37,6 +37,17 @@ _SETUP_TOKEN = "y" * 32
 _PASSWORD = "correct horse battery staple"
 
 
+def set_test_app_env(vault: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point the next `create_app()` at `vault`, with `get_settings()`'s
+    cache cleared; the caller clears it again when done."""
+    monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
+    # See conftest.py's `client` fixture -- these two are required
+    # settings with no default, so app construction fails without them.
+    monkeypatch.setenv("AUTH_JWT_SECRET", "x" * 32)
+    monkeypatch.setenv("AUTH_SETUP_TOKEN", "y" * 32)
+    get_settings.cache_clear()
+
+
 @contextmanager
 def mcp_test_client(
     vault: Path,
@@ -46,12 +57,7 @@ def mcp_test_client(
     `TestClient`, with `get_settings()`'s cache cleared on both sides --
     shared by `test_mcp_mount.py` and `test_mcp_auth.py`, which otherwise
     repeat this same setup for each of the app-level MCP request tests."""
-    monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
-    # See conftest.py's `client` fixture -- these two are required
-    # settings with no default, so app construction fails without them.
-    monkeypatch.setenv("AUTH_JWT_SECRET", "x" * 32)
-    monkeypatch.setenv("AUTH_SETUP_TOKEN", "y" * 32)
-    get_settings.cache_clear()
+    set_test_app_env(vault, monkeypatch)
     try:
         app = create_app()
         with TestClient(app) as client:

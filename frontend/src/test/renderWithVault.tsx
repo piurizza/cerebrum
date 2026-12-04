@@ -7,7 +7,7 @@ import { VaultProvider } from "../context/VaultContext";
 import type { VaultInfo } from "../types/vault";
 
 /** A vault as `GET /api/vaults` lists it: writable, markdown links, folder
- * present, unless overridden. */
+ * present, unless overridden. `role` follows `read_only` unless given. */
 export function makeVaultInfo(
   name: string,
   overrides: Partial<VaultInfo> = {},
@@ -16,6 +16,7 @@ export function makeVaultInfo(
     name,
     is_default: false,
     read_only: false,
+    role: overrides.read_only ? "read" : "write",
     link_format: "markdown",
     ok: true,
     ...overrides,

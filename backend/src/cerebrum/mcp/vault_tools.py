@@ -24,9 +24,11 @@ def register_vault_tools(
         description=(
             "Call this to see the vaults you can use, to pass one's name as "
             "another tool's `vault`. Tools left without `vault` use the main "
-            "vault (is_default). Returns each vault's name, whether you may "
-            "only read it, the link_format its notes use ('markdown' or "
-            "'wikilink'), and ok false when its folder is missing."
+            "vault (is_default). Returns each vault's name, your role in it "
+            "('write', or 'read' when you may only read it; read_only says "
+            "the same), the link_format its notes use ('markdown' or "
+            "'wikilink'), and ok false when its folder is missing, which "
+            "refuses writes."
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )

@@ -14,7 +14,7 @@ from cerebrum.api import (
     vault_settings,
     vaults,
 )
-from cerebrum.api.deps import get_current_identity
+from cerebrum.api.deps import get_current_identity, vault_path_parameter
 
 # `dependencies=[Depends(get_current_identity)]` makes every route included
 # below protected by default -- new routes must opt out explicitly rather
@@ -43,10 +43,15 @@ vault_router.include_router(vault_settings.router)
 
 # Included twice (KTD6): under `/v/{vault}` for any vault by name, and
 # bare as the permanent alias for the main vault. Only the first is in the
-# OpenAPI schema; on the bare copy `vault` becomes an optional query
-# parameter. Neither copy can shadow the other: every bare path starts
-# with one of the prefixes above, never `/v/`.
-api_router.include_router(vault_router, prefix="/v/{vault}")
+# OpenAPI schema, where `vault_path_parameter` declares its `{vault}`
+# segment; the bare copy takes no vault name at all (`get_vault_access`
+# reads it from the path only). Neither copy can shadow the other: every
+# bare path starts with one of the prefixes above, never `/v/`.
+api_router.include_router(
+    vault_router,
+    prefix="/v/{vault}",
+    dependencies=[Depends(vault_path_parameter)],
+)
 api_router.include_router(vault_router, include_in_schema=False)
 
 # `/vaults`, `/tokens`, `/admin`..., `/account` share no path prefix with

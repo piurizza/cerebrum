@@ -22,7 +22,11 @@ from cerebrum.notes.service import (
     retarget_note_links,
     write_note,
 )
-from cerebrum.read_only import VaultReadOnlyError, ensure_vault_writable
+from cerebrum.read_only import (
+    VaultFolderMissingError,
+    VaultReadOnlyError,
+    ensure_vault_writable,
+)
 from cerebrum.settings import get_settings
 from cerebrum.tasks.service import add_task, set_task_done
 
@@ -270,3 +274,13 @@ def test_the_net_refuses_a_read_only_extra_vault_by_its_folder(
         write_note(vault, "new.md", "body")
     finally:
         get_settings.cache_clear()
+
+
+def test_the_net_refuses_a_vault_whose_folder_is_missing(tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+
+    with pytest.raises(VaultFolderMissingError):
+        ensure_vault_writable(missing)
+    with pytest.raises(VaultFolderMissingError):
+        write_note(missing, "folder/new.md", "body")
+    assert not missing.exists()

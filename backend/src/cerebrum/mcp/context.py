@@ -85,7 +85,8 @@ def resolve_vault(
     like it decided by `vault_role`, the one access rule.
 
     An unknown vault and one the caller may not use fail with the same
-    message, so an account learns no names of vaults it can't use."""
+    message, so an account learns no names of vaults it can't use. A
+    write to a vault whose folder is missing is refused."""
     user_id = require_caller()
     vaults: dict[str, VaultRuntime] = app.state.vaults
     runtime = vaults.get(name or app.state.default_vault)
@@ -97,6 +98,13 @@ def resolve_vault(
     if need == "write" and role != "write":
         raise ToolError(
             f"The vault '{runtime.config.name}' is read-only; nothing was written"
+        )
+    if need == "write" and not runtime.config.root.is_dir():
+        # Never created on write: see `read_only.py`'s
+        # `VaultFolderMissingError`.
+        raise ToolError(
+            f"The vault '{runtime.config.name}' has no folder right now; "
+            "nothing was written"
         )
     return runtime
 

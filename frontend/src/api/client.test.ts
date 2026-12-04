@@ -877,6 +877,7 @@ describe("vault-scoped URLs (KTD8)", () => {
         name: "default",
         is_default: true,
         read_only: false,
+        role: "write",
         link_format: "markdown",
         ok: true,
       },

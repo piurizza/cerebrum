@@ -11,7 +11,7 @@ way as one that doesn't exist.
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, whether it is read-only, its link format, and whether its folder is there. |
+| `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, the account's role in it (`write` or `read`), whether it is read-only, its link format, and whether its folder is there. A vault without its folder refuses writes. |
 
 `list-vaults` appears only when the server has more than one vault. Only
 admins can use the extra vaults, so an assistant connected with an admin's

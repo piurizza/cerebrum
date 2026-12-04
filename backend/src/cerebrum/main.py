@@ -22,7 +22,8 @@ from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.index.watcher import watch_vault
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.server import create_mcp_server
-from cerebrum.settings import Settings, get_settings
+from cerebrum.settings import Settings, VaultConfig, get_settings
+from cerebrum.vaults import VaultRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -89,39 +90,120 @@ def _refuse_unmoved_accounts_db(settings: Settings) -> None:
     )
 
 
+def _prepare_vault_folder(config: VaultConfig) -> None:
+    """Create a writable vault's folder. A read-only vault's folder is
+    never created here: it is someone else's folder. The app still starts,
+    with nothing to show for that vault, and the health check reports it
+    degraded. The live watcher can't watch a missing folder, so only the
+    backstop rescan picks the vault up once it appears."""
+    if not config.read_only:
+        config.root.mkdir(parents=True, exist_ok=True)
+    elif not config.root.is_dir():
+        logger.warning(
+            "read-only vault %r at %s does not exist; once it appears, notes "
+            "show up at the next backstop rescan, and live updates start "
+            "after a restart",
+            config.name,
+            config.root,
+        )
+
+
+def _start_background_tasks(
+    runtime: VaultRuntime, settings: Settings, stop_event: asyncio.Event
+) -> None:
+    """Start one vault's watcher and backstop rescan. Both get the
+    vault's own `pending_renames` (R9), so a rename whose delete and
+    create land in separate watcher debounce batches also survives a
+    backstop tick landing between them -- passing each task its own
+    instance would let the backstop index the new path first and
+    permanently defeat pairing for that rename, since an already-indexed
+    path is never a rename target."""
+    root = runtime.config.root
+    try:
+        runtime.watcher_task = asyncio.create_task(
+            watch_vault(
+                runtime.conn, root, settings, stop_event, runtime.pending_renames
+            )
+        )
+        runtime.backstop_task = asyncio.create_task(
+            _run_backstop_rescan(runtime.conn, root, settings, runtime.pending_renames)
+        )
+    except Exception as exc:  # noqa: BLE001 -- see comment below
+        # Defensive backstop only -- task creation raising synchronously
+        # is not the primary protection R4 asks for. A missing/unreadable
+        # vault path surfaces asynchronously instead, on watch_vault's
+        # first awatch() iteration inside its own task, which watch_vault
+        # already catches internally (see watcher.py).
+        logger.warning(
+            "failed to start watcher/backstop tasks for vault %r: %s",
+            runtime.config.name,
+            exc,
+        )
+
+
+async def _stop_background_tasks(
+    runtimes: list[VaultRuntime], stop_event: asyncio.Event
+) -> None:
+    """Stop every vault's watcher and backstop, and wait for them."""
+    stop_event.set()
+    tasks = [
+        task
+        for runtime in runtimes
+        for task in (runtime.watcher_task, runtime.backstop_task)
+        if task is not None
+    ]
+    for task in tasks:
+        task.cancel()
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException) and not isinstance(
+            result, asyncio.CancelledError
+        ):
+            logger.warning(
+                "watcher/backstop task did not shut down cleanly: %s", result
+            )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     _refuse_unmoved_accounts_db(settings)
     async with AsyncExitStack() as stack:
-        if not settings.cerebrum_vault_read_only:
-            settings.cerebrum_vault_path.mkdir(parents=True, exist_ok=True)
-        elif not settings.cerebrum_vault_path.is_dir():
-            # Never created here: a read-only vault is someone else's
-            # folder. The app still starts, with nothing to show, and the
-            # health check reports it degraded. The live watcher can't
-            # watch a missing folder, so only the backstop rescan picks
-            # the vault up once it appears.
-            logger.warning(
-                "read-only vault %s does not exist; once it appears, notes "
-                "show up at the next backstop rescan, and live updates "
-                "start after a restart",
-                settings.cerebrum_vault_path,
+        # One runtime per served vault (KTD3), each with its own index.
+        # `retarget=False` keeps a read-only vault's renames from
+        # rewriting the notes that link to them (see PendingRenameCache).
+        vaults: dict[str, VaultRuntime] = {}
+        for config in settings.vault_configs():
+            _prepare_vault_folder(config)
+            conn = connect(config.index_path)
+            stack.callback(conn.close)
+            vaults[config.name] = VaultRuntime(
+                config=config,
+                conn=conn,
+                pending_renames=PendingRenameCache(
+                    settings.watcher_rename_pairing_window_seconds,
+                    retarget=not config.read_only,
+                ),
             )
-        app.state.db = connect(settings.index_path)
-        stack.callback(app.state.db.close)
+        # `vault_configs()` lists the main vault first.
+        main = vaults[settings.vault_configs()[0].name]
+        app.state.vaults = vaults
+        app.state.default_vault = main.config.name
+        # The main vault's index, which the REST routes and MCP tools still
+        # reach through `app.state.db`.
+        app.state.db = main.conn
 
         # Separate database, separate connection, same open/close shape as
-        # app.state.db above -- see auth_db.py for why this can't just be
-        # another table in the index db (that one is a disposable cache;
-        # this one is the sole record of accounts/sessions/tokens).
+        # the index connections above -- see auth_db.py for why this can't
+        # just be another table in an index db (that one is a disposable
+        # cache; this one is the sole record of accounts/sessions/tokens).
         app.state.auth_db = connect_auth_db(settings.auth_db_path)
         stack.callback(app.state.auth_db.close)
 
         # FastMCP's ASGI sub-app has its own lifespan (managing its internal
         # task group/session manager) that is never invoked just by being
         # Mount()-ed -- it must be explicitly entered here, through the same
-        # AsyncExitStack as the db connection, so both tear down cleanly (in
+        # AsyncExitStack as the db connections, so both tear down cleanly (in
         # LIFO order) if startup fails partway through (KTD3). Read off
         # `app.state` rather than a closure: `create_mcp_server(app)` (KTD8)
         # needs `app` to already exist, which happens after `FastAPI(...)`
@@ -131,85 +213,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Entered before rebuild_index() (not after) so that a rebuild_index
         # failure -- this lifespan's only other failure-prone step -- exercises
         # the AsyncExitStack's unwind through an *already-entered* MCP session
-        # manager, not just the db connection; the two steps don't depend on
+        # manager, not just the db connections; the two steps don't depend on
         # each other, so this ordering is free.
         mcp_app: StarletteWithLifespan | None = getattr(app.state, "mcp_app", None)
         if mcp_app is not None:
             await stack.enter_async_context(mcp_app.lifespan(mcp_app))
 
-        rebuild_index(app.state.db, settings.cerebrum_vault_path)
+        for runtime in vaults.values():
+            rebuild_index(runtime.conn, runtime.config.root)
 
-        # Started after rebuild_index (not before): both tasks assume the
-        # index already reflects an initial full scan, and both stop via
-        # a single stack.push_async_callback registered last, below --
-        # after MCP and rebuild_index -- so they stop before app.state.db/
-        # auth_db close on shutdown (KTD2).
+        # Started after rebuild_index (not before): the tasks assume each
+        # index already reflects an initial full scan, and they all stop
+        # via a single stack.push_async_callback registered last, below --
+        # after MCP and rebuild_index -- so they stop before the index and
+        # accounts connections close on shutdown (KTD2).
         if settings.watcher_enabled:
             stop_event = asyncio.Event()
-            watcher_task: asyncio.Task[None] | None = None
-            backstop_task: asyncio.Task[None] | None = None
-            # Shared across both tasks (R9) so a rename whose delete and
-            # create land in separate watcher debounce batches also
-            # survives a backstop tick landing between them -- passing
-            # each task its own instance would let the backstop index the
-            # new path first and permanently defeat pairing for that
-            # rename, since an already-indexed path is never a rename
-            # target.
-            # `retarget=False` keeps a read-only vault's renames from
-            # rewriting the notes that link to them (see PendingRenameCache).
-            pending_renames = PendingRenameCache(
-                settings.watcher_rename_pairing_window_seconds,
-                retarget=not settings.cerebrum_vault_read_only,
+            for runtime in vaults.values():
+                _start_background_tasks(runtime, settings, stop_event)
+            # Exposed so tests can check the main vault's tasks are alive.
+            app.state.watcher_task = main.watcher_task
+            app.state.backstop_task = main.backstop_task
+            stack.push_async_callback(
+                _stop_background_tasks, list(vaults.values()), stop_event
             )
-            try:
-                watcher_task = asyncio.create_task(
-                    watch_vault(
-                        app.state.db,
-                        settings.cerebrum_vault_path,
-                        settings,
-                        stop_event,
-                        pending_renames,
-                    )
-                )
-                backstop_task = asyncio.create_task(
-                    _run_backstop_rescan(
-                        app.state.db,
-                        settings.cerebrum_vault_path,
-                        settings,
-                        pending_renames,
-                    )
-                )
-            except Exception as exc:  # noqa: BLE001 -- see comment below
-                # Defensive backstop only -- task creation raising
-                # synchronously is not the primary protection R4 asks for.
-                # A missing/unreadable vault path surfaces asynchronously
-                # instead, on watch_vault's first awatch() iteration inside
-                # its own task, which watch_vault already catches
-                # internally (see watcher.py).
-                logger.warning("failed to start watcher/backstop tasks: %s", exc)
-            # Exposed so tests can check both tasks are still alive.
-            app.state.watcher_task = watcher_task
-            app.state.backstop_task = backstop_task
-
-            async def _stop_background_tasks() -> None:
-                stop_event.set()
-                for task in (watcher_task, backstop_task):
-                    if task is not None:
-                        task.cancel()
-                results = await asyncio.gather(
-                    *(t for t in (watcher_task, backstop_task) if t is not None),
-                    return_exceptions=True,
-                )
-                for result in results:
-                    if isinstance(result, BaseException) and not isinstance(
-                        result, asyncio.CancelledError
-                    ):
-                        logger.warning(
-                            "watcher/backstop task did not shut down cleanly: %s",
-                            result,
-                        )
-
-            stack.push_async_callback(_stop_background_tasks)
 
         yield
 

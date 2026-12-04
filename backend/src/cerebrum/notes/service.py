@@ -180,7 +180,7 @@ def write_note(  # pylint: disable=too-many-arguments
                 raise NoteVersionConflictError(path) from exc
             if current_version != expected_version:
                 raise NoteVersionConflictError(path)
-        return _render_and_write(file_path, path, raw_content)
+        return _render_and_write(vault_root, file_path, path, raw_content)
 
 
 def modify_note(vault_root: Path, path: str, change: Callable[[str], str]) -> Note:
@@ -199,7 +199,7 @@ def modify_note(vault_root: Path, path: str, change: Callable[[str], str]) -> No
             raw_content = file_path.read_text(encoding="utf-8")
         except FileNotFoundError as exc:
             raise NoteNotFoundError(path) from exc
-        return _render_and_write(file_path, path, change(raw_content))
+        return _render_and_write(vault_root, file_path, path, change(raw_content))
 
 
 def edit_note_text(
@@ -222,7 +222,7 @@ def edit_note_text(
     every other save is, when given; otherwise it raises
     NoteNotFoundError. The create, the read and the write all happen
     under one `file_lock` critical section, like `modify_note`'s."""
-    ensure_vault_writable()
+    ensure_vault_writable(vault_root)
     file_path = resolve_note_path(vault_root, path)
     with file_lock(file_path):
         try:
@@ -230,7 +230,7 @@ def edit_note_text(
         except FileNotFoundError as exc:
             if create_with is None:
                 raise NoteNotFoundError(path) from exc
-            _render_and_write(file_path, path, create_with)
+            _render_and_write(vault_root, file_path, path, create_with)
             raw_bytes = file_path.read_bytes()
         try:
             text = raw_bytes.decode("utf-8")
@@ -247,9 +247,11 @@ def edit_note_text(
         return note
 
 
-def _render_and_write(file_path: Path, path: str, raw_content: str) -> Note:
+def _render_and_write(
+    vault_root: Path, file_path: Path, path: str, raw_content: str
+) -> Note:
     """Parse, stamp `created`/`updated` and save. Callers hold `file_path`'s lock."""
-    ensure_vault_writable()
+    ensure_vault_writable(vault_root)
     parsed = parse_note(path, raw_content)
 
     now = datetime.now(UTC)
@@ -273,7 +275,7 @@ def _render_and_write(file_path: Path, path: str, raw_content: str) -> Note:
 
 
 def delete_note(vault_root: Path, path: str) -> None:
-    ensure_vault_writable()
+    ensure_vault_writable(vault_root)
     file_path = resolve_note_path(vault_root, path)
     with file_lock(file_path):
         if not file_path.is_file():
@@ -466,7 +468,7 @@ def move_note(
     notes whose link text was rewritten, so the caller can keep the
     index in sync for those too.
     """
-    ensure_vault_writable()
+    ensure_vault_writable(vault_root)
     source = resolve_note_path(vault_root, path)
     destination = resolve_note_path(vault_root, new_path)
     is_relocation = source != destination
@@ -574,7 +576,7 @@ def retarget_note_links(
     vault-relative paths of any OTHER notes whose link text was
     rewritten, so the caller can keep the index in sync for those too.
     """
-    ensure_vault_writable()
+    ensure_vault_writable(vault_root)
     destination = resolve_note_path(vault_root, new_path)
 
     with file_lock(destination):

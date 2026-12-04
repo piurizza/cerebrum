@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 from collections.abc import AsyncIterator, Callable
 from datetime import date
 from pathlib import Path
@@ -21,7 +22,7 @@ from cerebrum.notes.service import (
     retarget_note_links,
     write_note,
 )
-from cerebrum.read_only import VaultReadOnlyError
+from cerebrum.read_only import VaultReadOnlyError, ensure_vault_writable
 from cerebrum.settings import get_settings
 from cerebrum.tasks.service import add_task, set_task_done
 
@@ -224,11 +225,48 @@ def test_service_layer_refuses_vault_writes(
     read_only_env: Path,
     vault: Path,
     write: Callable[[Path], object],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The net under the 403s and the missing MCP tools: a write path that
-    # forgets both still can't touch the vault.
+    # forgets both still can't touch the vault. The net is keyed by vault
+    # folder, so the settings must name this one.
     del read_only_env
+    monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
+    get_settings.cache_clear()
     with pytest.raises(VaultReadOnlyError):
         write(vault)
 
     assert _snapshot(vault) == seeded_vault
+
+
+def test_the_net_refuses_a_read_only_extra_vault_by_its_folder(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
+    monkeypatch.setenv(
+        "CEREBRUM_VAULTS",
+        json.dumps(
+            [
+                {
+                    "name": "archive",
+                    "path": str(archive),
+                    "read_only": True,
+                    "index_path": str(tmp_path / "state" / "archive.sqlite3"),
+                }
+            ]
+        ),
+    )
+    get_settings.cache_clear()
+    try:
+        ensure_vault_writable(vault)
+        # A spelling of the same folder that isn't the configured one.
+        with pytest.raises(VaultReadOnlyError):
+            ensure_vault_writable(tmp_path / "state" / ".." / "archive")
+        with pytest.raises(VaultReadOnlyError):
+            write_note(archive, "new.md", "body")
+        assert not list(archive.iterdir())
+        write_note(vault, "new.md", "body")
+    finally:
+        get_settings.cache_clear()

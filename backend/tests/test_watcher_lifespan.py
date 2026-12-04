@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import sqlite3
@@ -11,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from cerebrum import main as main_module
-from cerebrum.index.db import list_notes
+from cerebrum.index.db import connect, list_notes
 from cerebrum.main import _run_backstop_rescan
 from cerebrum.settings import Settings
 from tests.mcp_test_support import issue_test_access_token, mcp_test_client
@@ -350,3 +351,129 @@ def test_read_only_mode_refuses_to_start_with_the_index_in_the_vault(
         mcp_test_client(vault, monkeypatch),
     ):
         pass
+
+
+# Several vaults: each one gets its own index, watcher and backstop.
+
+
+def _indexed_paths(index_path: Path) -> list[str]:
+    """The note paths in the index at `index_path`, read on a connection
+    of its own so the test never shares the lifespan's."""
+    conn = connect(index_path)
+    try:
+        return [note.path for note in list_notes(conn)]
+    finally:
+        conn.close()
+
+
+def _set_extra_vaults(
+    monkeypatch: pytest.MonkeyPatch, vaults: list[dict[str, object]]
+) -> None:
+    monkeypatch.setenv("CEREBRUM_VAULTS", json.dumps(vaults, default=str))
+
+
+def test_each_vault_gets_its_own_index_and_watcher(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "work"
+    monkeypatch.setenv("WATCHER_DEBOUNCE_MS", "50")
+    _set_extra_vaults(monkeypatch, [{"name": "work", "path": work}])
+
+    with mcp_test_client(vault, monkeypatch) as client:
+        state = client.app.state  # type: ignore[attr-defined]
+        assert state.default_vault == "default"
+        assert set(state.vaults) == {"default", "work"}
+        main_index = vault / ".cerebrum" / "index.sqlite3"
+        work_index = work / ".cerebrum" / "index.sqlite3"
+        assert main_index.is_file()
+        assert work_index.is_file()
+        for runtime in state.vaults.values():
+            assert not runtime.watcher_task.done()
+            assert not runtime.backstop_task.done()
+
+        (work / "plan.md").write_text("---\ntitle: Plan\n---\nbody", encoding="utf-8")
+        _wait_until(lambda: "plan.md" in _indexed_paths(work_index))
+        assert _indexed_paths(main_index) == []
+
+
+def test_shutdown_cancels_every_vaults_tasks(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_extra_vaults(monkeypatch, [{"name": "work", "path": tmp_path / "work"}])
+
+    with mcp_test_client(vault, monkeypatch) as client:
+        runtimes = list(client.app.state.vaults.values())  # type: ignore[attr-defined]
+        tasks = [
+            task
+            for runtime in runtimes
+            for task in (runtime.watcher_task, runtime.backstop_task)
+        ]
+        assert len(tasks) == 4
+
+    for task in tasks:
+        assert task.done()
+        if not task.cancelled():
+            assert task.exception() is None
+
+
+def test_read_only_extra_vault_rename_leaves_linking_notes_alone(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    linker = "---\ntitle: Linker\n---\nSee [Old](old.md).\n"
+    (archive / "linker.md").write_text(linker, encoding="utf-8")
+    (archive / "old.md").write_text("shared body", encoding="utf-8")
+    archive_index = tmp_path / "state" / "archive.sqlite3"
+    monkeypatch.setenv("WATCHER_DEBOUNCE_MS", "50")
+    _set_extra_vaults(
+        monkeypatch,
+        [
+            {
+                "name": "archive",
+                "path": archive,
+                "read_only": True,
+                "index_path": archive_index,
+            }
+        ],
+    )
+
+    with mcp_test_client(vault, monkeypatch) as client:
+        runtime = client.app.state.vaults["archive"]  # type: ignore[attr-defined]
+        assert runtime.pending_renames.retarget is False
+        assert sorted(_indexed_paths(archive_index)) == ["linker.md", "old.md"]
+
+        (archive / "old.md").unlink()
+        _wait_until(lambda: "old.md" not in _indexed_paths(archive_index))
+        (archive / "new.md").write_text("shared body", encoding="utf-8")
+        _wait_until(lambda: "new.md" in _indexed_paths(archive_index))
+
+    assert (archive / "linker.md").read_text(encoding="utf-8") == linker
+
+
+def test_missing_read_only_extra_vault_is_not_created_and_still_starts(
+    vault: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    archive = tmp_path / "archive"
+    _set_extra_vaults(
+        monkeypatch,
+        [
+            {
+                "name": "archive",
+                "path": archive,
+                "read_only": True,
+                "index_path": tmp_path / "state" / "archive.sqlite3",
+            }
+        ],
+    )
+
+    with (
+        caplog.at_level(logging.WARNING, logger="cerebrum.main"),
+        mcp_test_client(vault, monkeypatch) as client,
+    ):
+        assert client.get("/api/health").status_code == 503
+    assert not archive.exists()
+    assert "'archive'" in caplog.text

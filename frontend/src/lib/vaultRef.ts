@@ -14,3 +14,8 @@ export const MAIN_VAULT = null;
 export function vaultKey(vault: VaultRef): string {
   return vault ?? "";
 }
+
+/** The last vault list the server sent (`localStorage`), for opening a
+ * `/v/<name>/` page before this session's list arrives, or without a
+ * connection. Written by `VaultProvider`, deleted on logout. */
+export const VAULTS_KEY = "cerebrum:vaults";

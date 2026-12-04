@@ -49,8 +49,12 @@ vi.mock("../lib/sessionEstablished", () => ({
 // login()'s own syncAllVaults() call (2026-09-08 fix) is mocked so tests can
 // assert it fires without exercising the real fetch chain.
 const mockSyncAllVaults = vi.fn<() => Promise<void>>(() => Promise.resolve());
+const mockForgetOtherVaultsOffline = vi.fn<() => Promise<void>>(() =>
+  Promise.resolve(),
+);
 vi.mock("../offline/sync", () => ({
   syncAllVaults: () => mockSyncAllVaults(),
+  forgetOtherVaultsOffline: () => mockForgetOtherVaultsOffline(),
 }));
 
 import { setNavigatorOnLine } from "../test/factories";
@@ -420,6 +424,9 @@ describe("AuthProvider login / logout", () => {
     expect(mockSetAccessToken).toHaveBeenCalledWith(null);
     expect(mockClearSessionEstablished).toHaveBeenCalled();
     expect(mockMarkLoggedOut).toHaveBeenCalled();
+    // Other vaults' offline copies and the vault list go with the session;
+    // the main vault's stay, as in v0.5.0 (see sync.test.ts).
+    expect(mockForgetOtherVaultsOffline).toHaveBeenCalledTimes(1);
   });
 
   // Regression coverage for review finding #1 (2026-09-07 code review):

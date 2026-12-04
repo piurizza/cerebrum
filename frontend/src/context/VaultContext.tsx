@@ -9,14 +9,12 @@ import {
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { listVaults } from "../api/client";
 import { parseVaultPath, vaultRoute } from "../lib/routes";
-import { MAIN_VAULT, type VaultRef } from "../lib/vaultRef";
+import { MAIN_VAULT, VAULTS_KEY, type VaultRef } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
 import type { VaultInfo } from "../types/vault";
 import { useOffline } from "./OfflineContext";
 
-/** The last vault list the server sent, for opening a `/v/<name>/` page
- * before this session's list arrives, or without a connection. */
-export const VAULTS_KEY = "cerebrum:vaults";
+export { VAULTS_KEY };
 
 interface VaultContextValue {
   /** The vault the page is about. */

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VaultRef } from "./lib/vaultRef";
 import { resetVaultFoldersForTests } from "./lib/vaultSettings";
-import { makeNoteMeta } from "./test/factories";
+import { makeNoteMeta, setNavigatorOnLine } from "./test/factories";
 import { makeVaultInfo, renderWithVault } from "./test/renderWithVault";
 import type { Note, NoteMeta } from "./types/note";
 import type { VaultInfo } from "./types/vault";
@@ -117,6 +117,7 @@ beforeEach(() => {
 afterEach(() => {
   window.localStorage.clear();
   setViewport(false);
+  setNavigatorOnLine(true);
 });
 
 describe("a single vault (AE2)", () => {
@@ -167,6 +168,43 @@ describe("several vaults", () => {
       "archive (read-only)",
     ]);
     expect(switcher()).toHaveValue("default");
+  });
+
+  it("marks nothing as unavailable offline while online, synced or not", async () => {
+    window.localStorage.setItem("cerebrum:lastSyncedAt", "2026-12-01T00:00:00.000Z");
+    mockListVaults.mockResolvedValue([MAIN, WORK, ARCHIVE]);
+
+    renderWithVault(<VaultShell />, { path: "/" });
+
+    await waitFor(() => expect(switcher()).not.toBeNull());
+    const options = within(switcher() as HTMLElement).getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual([
+      "default",
+      "work",
+      "archive (read-only)",
+    ]);
+  });
+
+  it("offline, marks the vaults never synced on this device", async () => {
+    setNavigatorOnLine(false);
+    window.localStorage.setItem("cerebrum:lastSyncedAt", "2026-12-01T00:00:00.000Z");
+    window.localStorage.setItem(
+      "cerebrum:lastSyncedAt:work",
+      "2026-12-01T00:00:00.000Z",
+    );
+    const notes = makeVaultInfo("notes");
+    mockListVaults.mockResolvedValue([MAIN, WORK, ARCHIVE, notes]);
+
+    renderWithVault(<VaultShell />, { path: "/" });
+
+    await waitFor(() => expect(switcher()).not.toBeNull());
+    const options = within(switcher() as HTMLElement).getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual([
+      "default",
+      "work",
+      "archive (read-only) (not available offline)",
+      "notes (not available offline)",
+    ]);
   });
 
   it("goes to the picked vault's front page, and back to the bare one for main", async () => {
@@ -227,7 +265,23 @@ describe("several vaults", () => {
     renderWithVault(<VaultShell />, { path: "/v/archive/notes/a.md" });
 
     expect(await screen.findByText("This vault is read-only")).toBeInTheDocument();
-    expect(mockGetVaultSettings).toHaveBeenCalledWith("archive");
+    // The vault list's role can show the banner before the settings load
+    // is even asked for (the provider's effect).
+    await waitFor(() => expect(mockGetVaultSettings).toHaveBeenCalledWith("archive"));
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "+ New note" })).toBeNull();
+  });
+
+  it("hides the write controls in a vault this account can only read", async () => {
+    const shared = makeVaultInfo("shared", { role: "read" });
+    mockListVaults.mockResolvedValue([MAIN, shared]);
+
+    renderWithVault(<VaultShell />, { path: "/v/shared/notes/a.md" });
+
+    expect(await screen.findByText("This vault is read-only")).toBeInTheDocument();
+    // The vault list's role can show the banner before the settings load
+    // is even asked for (the provider's effect).
+    await waitFor(() => expect(mockGetVaultSettings).toHaveBeenCalledWith("shared"));
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "+ New note" })).toBeNull();
   });

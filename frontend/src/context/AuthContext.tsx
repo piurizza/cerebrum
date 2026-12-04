@@ -23,7 +23,7 @@ import {
 } from "../lib/sessionEstablished";
 import { MAIN_VAULT } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
-import { syncAllVaults } from "../offline/sync";
+import { forgetOtherVaultsOffline, syncAllVaults } from "../offline/sync";
 
 // This context deliberately does NOT track `isAdmin`, and only tracks
 // `username` when a login form directly supplied it for this session.
@@ -248,6 +248,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // still-pending mount-time refresh's eventual resolution instead of
     // letting it silently re-authenticate this tab.
     loggedOutDuringMountRefreshRef.current = true;
+    // Other vaults' offline copies and the vault list go with the session.
+    // The main vault's stay, as they did before vaults (v0.5.0).
+    void forgetOtherVaultsOffline();
   }, []);
 
   return (

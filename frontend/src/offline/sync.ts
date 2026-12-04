@@ -1,8 +1,12 @@
 import { getDoneTasks, getNote, getTasks, listNotes, listVaults } from "../api/client";
 import { doneListSince } from "../lib/taskList";
-import { MAIN_VAULT, type VaultRef, vaultKey } from "../lib/vaultRef";
+import { MAIN_VAULT, VAULTS_KEY, type VaultRef, vaultKey } from "../lib/vaultRef";
 import { VAULT_SETTINGS_KEY } from "../lib/vaultSettings";
-import { VAULT_SCOPED_API_CACHES, vaultNameOfApiUrl } from "./cacheRoutes";
+import {
+  API_VAULTS_CACHE,
+  VAULT_SCOPED_API_CACHES,
+  vaultNameOfApiUrl,
+} from "./cacheRoutes";
 
 /** localStorage key this module owns -- read at mount by U4's offline
  * banner as its initial "last known good" timestamp, which is why this
@@ -123,6 +127,26 @@ async function forgetHiddenVaults(visible: Set<string>): Promise<void> {
     // No Cache API (an insecure origin, some private modes) or a storage
     // error: the next sync tries again.
     console.warn("Vault sync: could not clear removed vaults' offline copies", err);
+  }
+}
+
+/** On logout: deletes what is kept offline for every vault but the main
+ * one -- their cached `/api/v/<name>/` responses, stored settings and
+ * last-synced times -- and the vault list, cached and stored. The main
+ * vault's offline copy stays, as logout left it in v0.5.0. Never throws:
+ * called fire-and-forget from `AuthContext.logout()`. */
+export async function forgetOtherVaultsOffline(): Promise<void> {
+  try {
+    window.localStorage.removeItem(VAULTS_KEY);
+  } catch {
+    // Storage unavailable: nothing was stored there to delete.
+  }
+  await forgetHiddenVaults(new Set());
+  try {
+    const storage = typeof window.caches === "undefined" ? undefined : window.caches;
+    await storage?.delete(API_VAULTS_CACHE);
+  } catch (err) {
+    console.warn("Logout: could not clear the cached vault list", err);
   }
 }
 

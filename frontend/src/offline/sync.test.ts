@@ -22,11 +22,16 @@ vi.mock("../api/client", async () => {
 });
 
 import { doneListSince } from "../lib/taskList";
-import { MAIN_VAULT } from "../lib/vaultRef";
+import { MAIN_VAULT, VAULTS_KEY } from "../lib/vaultRef";
 import { VAULT_SETTINGS_KEY } from "../lib/vaultSettings";
 import { makeVaultInfo } from "../test/renderWithVault";
 import { VAULT_SCOPED_API_CACHES } from "./cacheRoutes";
-import { LAST_SYNCED_AT_KEY, syncAllVaults, syncVault } from "./sync";
+import {
+  forgetOtherVaultsOffline,
+  LAST_SYNCED_AT_KEY,
+  syncAllVaults,
+  syncVault,
+} from "./sync";
 
 beforeEach(() => {
   mockListNotes.mockReset();
@@ -171,6 +176,10 @@ class FakeCacheStorage {
 
   async has(cacheName: string): Promise<boolean> {
     return this.stores.has(cacheName);
+  }
+
+  async delete(cacheName: string): Promise<boolean> {
+    return this.stores.delete(cacheName);
   }
 
   async open(cacheName: string) {
@@ -333,5 +342,88 @@ describe("syncAllVaults", () => {
     await expect(syncAllVaults()).resolves.toBeUndefined();
 
     keySpy.mockRestore();
+  });
+});
+
+describe("forgetOtherVaultsOffline (on logout)", () => {
+  const origin = "https://cerebrum.test";
+
+  beforeEach(() => {
+    installCaches(undefined);
+  });
+
+  it("deletes every other vault's offline data and the vault list, keeping only the main vault's", async () => {
+    const fake = new FakeCacheStorage();
+    fake.seed(
+      "api-notes",
+      `${origin}/api/notes`,
+      `${origin}/api/notes/a.md`,
+      `${origin}/api/v/work/notes`,
+      `${origin}/api/v/work/notes/a.md`,
+      `${origin}/api/v/archive/notes/b.md`,
+    );
+    fake.seed("api-graph", `${origin}/api/graph`, `${origin}/api/v/work/graph`);
+    fake.seed(
+      "api-tasks",
+      `${origin}/api/tasks`,
+      `${origin}/api/tasks/done?since=2026-11-01`,
+      `${origin}/api/v/archive/tasks`,
+    );
+    fake.seed("api-vaults", `${origin}/api/vaults`);
+    fake.seed("lazy-chunks", `${origin}/assets/v/work/chunk.js`);
+    installCaches(fake);
+    window.localStorage.setItem(VAULT_SETTINGS_KEY, "{}");
+    window.localStorage.setItem(LAST_SYNCED_AT_KEY, "2026-12-01T00:00:00.000Z");
+    window.localStorage.setItem(`${VAULT_SETTINGS_KEY}:work`, "{}");
+    window.localStorage.setItem(`${VAULT_SETTINGS_KEY}:archive`, "{}");
+    window.localStorage.setItem(
+      `${LAST_SYNCED_AT_KEY}:work`,
+      "2026-12-01T00:00:00.000Z",
+    );
+    window.localStorage.setItem(VAULTS_KEY, "[]");
+    window.localStorage.setItem("cerebrum:theme", "dark");
+
+    await forgetOtherVaultsOffline();
+
+    expect(fake.urls("api-notes")).toEqual([
+      `${origin}/api/notes`,
+      `${origin}/api/notes/a.md`,
+    ]);
+    expect(fake.urls("api-graph")).toEqual([`${origin}/api/graph`]);
+    expect(fake.urls("api-tasks")).toEqual([
+      `${origin}/api/tasks`,
+      `${origin}/api/tasks/done?since=2026-11-01`,
+    ]);
+    expect(fake.stores.has("api-vaults")).toBe(false);
+    // Only the API caches are this clean-up's business.
+    expect(fake.urls("lazy-chunks")).toEqual([`${origin}/assets/v/work/chunk.js`]);
+    expect(Object.keys(window.localStorage).sort()).toEqual(
+      [LAST_SYNCED_AT_KEY, VAULT_SETTINGS_KEY, "cerebrum:theme"].sort(),
+    );
+  });
+
+  it("never throws when the Cache API is missing or storage throws", async () => {
+    const keySpy = vi.spyOn(Storage.prototype, "key").mockImplementation(() => {
+      throw new Error("SecurityError");
+    });
+    const removeSpy = vi
+      .spyOn(Storage.prototype, "removeItem")
+      .mockImplementation(() => {
+        throw new Error("SecurityError");
+      });
+
+    await expect(forgetOtherVaultsOffline()).resolves.toBeUndefined();
+
+    keySpy.mockRestore();
+    removeSpy.mockRestore();
+  });
+
+  it("never throws when a cache operation fails", async () => {
+    const fake = new FakeCacheStorage();
+    fake.seed("api-vaults", `${origin}/api/vaults`);
+    fake.delete = () => Promise.reject(new Error("SecurityError"));
+    installCaches(fake);
+
+    await expect(forgetOtherVaultsOffline()).resolves.toBeUndefined();
   });
 });

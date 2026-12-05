@@ -1,6 +1,12 @@
 import { getDoneTasks, getNote, getTasks, listNotes, listVaults } from "../api/client";
 import { doneListSince } from "../lib/taskList";
-import { MAIN_VAULT, VAULTS_KEY, type VaultRef, vaultKey } from "../lib/vaultRef";
+import {
+  MAIN_VAULT,
+  VAULTS_KEY,
+  type VaultRef,
+  vaultKey,
+  vaultRefOf,
+} from "../lib/vaultRef";
 import { VAULT_SETTINGS_KEY } from "../lib/vaultSettings";
 import {
   API_VAULTS_CACHE,
@@ -101,7 +107,7 @@ export async function syncAllVaults(): Promise<void> {
   let vaults: VaultRef[];
   try {
     const listed = await listVaults();
-    vaults = listed.map((info) => (info.is_default ? MAIN_VAULT : info.name));
+    vaults = listed.map(vaultRefOf);
     visible = listed.filter((info) => !info.is_default).map((info) => info.name);
   } catch (err) {
     console.warn("Vault sync: could not list vaults", err);
@@ -143,8 +149,7 @@ export async function forgetOtherVaultsOffline(): Promise<void> {
   }
   await forgetHiddenVaults(new Set());
   try {
-    const storage = typeof window.caches === "undefined" ? undefined : window.caches;
-    await storage?.delete(API_VAULTS_CACHE);
+    await cacheStorage()?.delete(API_VAULTS_CACHE);
   } catch (err) {
     console.warn("Logout: could not clear the cached vault list", err);
   }
@@ -167,8 +172,14 @@ function removeStoredKeys(visible: Set<string>): void {
   }
 }
 
+/** The Cache API, or undefined where there is none (an insecure origin,
+ * some private modes). */
+function cacheStorage(): CacheStorage | undefined {
+  return typeof window.caches === "undefined" ? undefined : window.caches;
+}
+
 async function deleteCachedRequests(visible: Set<string>): Promise<void> {
-  const storage = typeof window.caches === "undefined" ? undefined : window.caches;
+  const storage = cacheStorage();
   if (!storage) return;
   for (const cacheName of VAULT_SCOPED_API_CACHES) {
     // `open()` would create a cache that isn't there.

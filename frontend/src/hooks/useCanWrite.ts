@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { useOffline } from "../context/OfflineContext";
 import { useVaults } from "../context/VaultContext";
-import { MAIN_VAULT } from "../lib/vaultRef";
+import { currentVaultInfo } from "../lib/vaultRef";
 import { subscribeVaultSettings, vaultReadOnly } from "../lib/vaultSettings";
 
 /** Whether the server refuses this account's writes to the current vault:
@@ -17,10 +17,7 @@ export function useVaultReadOnly(): boolean {
   const readOnly = useSyncExternalStore(subscribeVaultSettings, () =>
     vaultReadOnly(vault),
   );
-  const info =
-    vault === MAIN_VAULT
-      ? vaults.find((v) => v.is_default)
-      : vaults.find((v) => v.name === vault);
+  const info = currentVaultInfo(vaults, vault);
   return readOnly || info?.role === "read";
 }
 

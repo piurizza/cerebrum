@@ -1,7 +1,7 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { VaultRef } from "../lib/vaultRef";
+import { VAULTS_KEY, type VaultRef } from "../lib/vaultRef";
 import { resetVaultFoldersForTests } from "../lib/vaultSettings";
 import { setNavigatorOnLine } from "../test/factories";
 import { makeVaultInfo, renderWithVault } from "../test/renderWithVault";
@@ -18,7 +18,7 @@ vi.mock("../api/client", async () => {
   };
 });
 
-import { useVault, useVaults, VAULTS_KEY } from "./VaultContext";
+import { useVault, useVaults } from "./VaultContext";
 
 const MAIN = makeVaultInfo("default", { is_default: true });
 const WORK = makeVaultInfo("work");

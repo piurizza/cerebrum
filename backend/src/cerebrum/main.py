@@ -218,8 +218,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # One runtime per served vault (KTD3), each with its own index.
         # `retarget=False` keeps a read-only vault's renames from
         # rewriting the notes that link to them (see PendingRenameCache).
+        configs = settings.vault_configs()
         vaults: dict[str, VaultRuntime] = {}
-        for config in settings.vault_configs():
+        for config in configs:
             conn = _open_index(config, _prepare_vault_folder(config))
             stack.callback(conn.close)
             vaults[config.name] = VaultRuntime(
@@ -231,7 +232,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 ),
             )
         # `vault_configs()` lists the main vault first.
-        main = vaults[settings.vault_configs()[0].name]
+        main = vaults[configs[0].name]
         app.state.vaults = vaults
         app.state.default_vault = main.config.name
 

@@ -1,3 +1,5 @@
+import type { VaultInfo } from "../types/vault";
+
 /** Which vault a page, request or stored setting is about.
  *
  * `MAIN_VAULT` is the main vault. It keeps the bare addresses (`/notes/...`
@@ -19,3 +21,20 @@ export function vaultKey(vault: VaultRef): string {
  * `/v/<name>/` page before this session's list arrives, or without a
  * connection. Written by `VaultProvider`, deleted on logout. */
 export const VAULTS_KEY = "cerebrum:vaults";
+
+/** The `VaultRef` a listed vault is reached by: `MAIN_VAULT` for the main
+ * vault, its name for any other. */
+export function vaultRefOf(info: VaultInfo): VaultRef {
+  return info.is_default ? MAIN_VAULT : info.name;
+}
+
+/** `vault`'s entry in `vaults`, if the list has it. The main vault is found
+ * by its flag, as `MAIN_VAULT` carries no name. */
+export function currentVaultInfo(
+  vaults: VaultInfo[],
+  vault: VaultRef,
+): VaultInfo | undefined {
+  return vault === MAIN_VAULT
+    ? vaults.find((v) => v.is_default)
+    : vaults.find((v) => v.name === vault);
+}

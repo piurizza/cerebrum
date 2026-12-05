@@ -36,6 +36,18 @@ interface OfflineContextValue {
 
 const OfflineContext = createContext<OfflineContextValue | null>(null);
 
+/** Every vault's last-synced time as stored now, or `prev` itself when
+ * nothing changed, so a connectivity flip alone doesn't hand every
+ * `useOffline()` consumer a new `lastSyncedAt`. */
+function rereadLastSyncedAt(prev: Record<string, string>): Record<string, string> {
+  const next = readAllLastSyncedAt();
+  const keys = Object.keys(next);
+  const unchanged =
+    keys.length === Object.keys(prev).length &&
+    keys.every((key) => Object.hasOwn(prev, key) && prev[key] === next[key]);
+  return unchanged ? prev : next;
+}
+
 export function OfflineProvider({ children }: { children: ReactNode }) {
   const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
   // Every vault's time, by `vaultKey()`: this provider sits above the
@@ -60,7 +72,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       // (another tab, or this tab's own main.tsx sync firing again on a
       // later load) -- re-read so the banner/auth-restore logic always see
       // the freshest known-good timestamp, not a stale mount-time snapshot.
-      setSyncedAt(readAllLastSyncedAt());
+      setSyncedAt(rereadLastSyncedAt);
     }
     function handleOffline() {
       if (isOfflineRef.current) return;
@@ -72,7 +84,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       // but without also reading here, going offline for the first time
       // in a session that saw a sync land after mount would show the
       // banner a sync behind the data actually cached.
-      setSyncedAt(readAllLastSyncedAt());
+      setSyncedAt(rereadLastSyncedAt);
     }
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);

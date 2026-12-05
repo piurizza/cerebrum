@@ -9,12 +9,15 @@ import {
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { listVaults } from "../api/client";
 import { parseVaultPath, vaultRoute } from "../lib/routes";
-import { MAIN_VAULT, VAULTS_KEY, type VaultRef } from "../lib/vaultRef";
+import {
+  currentVaultInfo,
+  MAIN_VAULT,
+  VAULTS_KEY,
+  type VaultRef,
+} from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
 import type { VaultInfo } from "../types/vault";
 import { useOffline } from "./OfflineContext";
-
-export { VAULTS_KEY };
 
 interface VaultContextValue {
   /** The vault the page is about. */
@@ -105,10 +108,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [resolved, vault]);
 
   const vaults = known ?? NO_VAULTS;
-  const current =
-    vault === MAIN_VAULT
-      ? vaults.find((v) => v.is_default)
-      : vaults.find((v) => v.name === vault);
+  const current = currentVaultInfo(vaults, vault);
   const shownName = vaults.length > 1 ? (current?.name ?? null) : null;
 
   useEffect(() => {

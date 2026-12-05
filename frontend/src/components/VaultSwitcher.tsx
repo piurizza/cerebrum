@@ -2,7 +2,7 @@ import { useNavigate } from "react-router-dom";
 import { useOffline } from "../context/OfflineContext";
 import { useVaults } from "../context/VaultContext";
 import { vaultRoute } from "../lib/routes";
-import { MAIN_VAULT } from "../lib/vaultRef";
+import { vaultRefOf } from "../lib/vaultRef";
 import type { VaultInfo } from "../types/vault";
 
 /** Picks the vault to work in (R9). Only there when the account can see
@@ -36,12 +36,12 @@ function VaultSelect({
       onChange={(event) => {
         const target = vaults.find((v) => v.name === event.target.value);
         if (!target) return;
-        navigate(vaultRoute(target.is_default ? MAIN_VAULT : target.name, "/"));
+        navigate(vaultRoute(vaultRefOf(target), "/"));
       }}
     >
       {vaults.map((v) => {
         let label = v.read_only ? `${v.name} (read-only)` : v.name;
-        if (isOffline && lastSyncedAt(v.is_default ? MAIN_VAULT : v.name) === null) {
+        if (isOffline && lastSyncedAt(vaultRefOf(v)) === null) {
           label += " (not available offline)";
         }
         return (

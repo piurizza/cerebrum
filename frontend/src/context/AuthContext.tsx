@@ -175,6 +175,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // re-seeding and re-flashing the authenticated shell.
           clearSessionEstablished();
           setIsAuthenticated(false);
+          // A session that ended without a logout: other vaults' offline
+          // copies go with it, as on logout. With none on record there is
+          // nothing of a session to forget.
+          if (established) void forgetOtherVaultsOffline();
         }
       })
       .finally(() => {
@@ -194,10 +198,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // feature removes. Only a definitive 401/403 (or no marker at all)
     // clears the marker and flips `isAuthenticated` so `RequireAuth`
     // redirects to `/login`.
+    //
+    // A session that ends this way, without a logout, takes other vaults'
+    // offline copies with it, as logout does. Only one on record: a failed
+    // refresh with none (a request on the /login page) has nothing to
+    // forget, and forgetting there would stop the sync `login()` starts.
     setOnRefreshFailure(() => {
-      if (wasSessionEstablished() && !refreshFailureWasAuthRejection()) return;
+      const established = wasSessionEstablished();
+      if (established && !refreshFailureWasAuthRejection()) return;
       clearSessionEstablished();
       setIsAuthenticated(false);
+      if (established) void forgetOtherVaultsOffline();
     });
     return () => setOnRefreshFailure(null);
   }, []);

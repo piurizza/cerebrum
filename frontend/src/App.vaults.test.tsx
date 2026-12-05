@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VaultRef } from "./lib/vaultRef";
@@ -362,5 +362,65 @@ describe("switching with unsaved changes (AE4)", () => {
     expect(switcher()).toHaveValue("default");
     expect(screen.getByLabelText("Note text")).toHaveValue("Changed");
     expect(mockPutNote).not.toHaveBeenCalled();
+  });
+});
+
+describe("a write that lands after switching vaults", () => {
+  it("leaves the user in the vault they switched to when Today's note is created", async () => {
+    mockListVaults.mockResolvedValue([MAIN, WORK]);
+    let finishPut: () => void = () => {};
+    mockPutNote.mockImplementation(
+      (_vault, path, content) =>
+        new Promise((resolve) => {
+          finishPut = () => resolve({ ...makeNote(path), content });
+        }),
+    );
+    const { router } = renderWithVault(<VaultShell />, { path: "/v/work/" });
+    await waitFor(() => expect(switcher()).not.toBeNull());
+
+    await userEvent.click(await screen.findByRole("button", { name: "Today" }));
+    await waitFor(() => expect(mockPutNote).toHaveBeenCalled());
+    expect(mockPutNote.mock.calls[0][0]).toBe("work");
+    await userEvent.selectOptions(switcher() as HTMLElement, "default");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+
+    await act(async () => finishPut());
+
+    expect(router.state.location.pathname).toBe("/");
+  });
+});
+
+describe("the open vault dropped from a refetched list", () => {
+  it("keeps a dirty note mounted and guarded, with a banner back to the main vault", async () => {
+    mockListVaults.mockResolvedValue([MAIN, WORK]);
+    const { router } = renderWithVault(<VaultShell />, { path: "/v/work/notes/a.md" });
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Note text"), {
+      target: { value: "Changed" },
+    });
+
+    // The connection drops and comes back; the list asked for again no
+    // longer has `work` (removed from the configuration meanwhile).
+    mockListVaults.mockResolvedValue([MAIN]);
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent("This vault is no longer available");
+    expect(screen.queryByRole("heading", { name: "Vault not found" })).toBeNull();
+    expect(screen.getByLabelText("Note text")).toHaveValue("Changed");
+    // Nothing to dismiss it with: the vault stays gone.
+    expect(within(banner).queryByRole("button")).toBeNull();
+
+    await userEvent.click(within(banner).getByRole("link", { name: /main vault/ }));
+
+    expect(
+      await screen.findByRole("dialog", { name: "Unsaved changes" }),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/v/work/notes/a.md");
   });
 });

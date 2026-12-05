@@ -7,7 +7,11 @@ import {
   vaultKey,
   vaultRefOf,
 } from "../lib/vaultRef";
-import { VAULT_SETTINGS_KEY } from "../lib/vaultSettings";
+import {
+  forgetOtherVaultSettings,
+  loadVaultSettings,
+  VAULT_SETTINGS_KEY,
+} from "../lib/vaultSettings";
 import {
   API_VAULTS_CACHE,
   VAULT_SCOPED_API_CACHES,
@@ -36,6 +40,20 @@ export function lastSyncedAtKey(vault: VaultRef): string {
 // enough to finish a sync in reasonable time" and "polite to the server".
 const SYNC_CONCURRENCY = 5;
 
+// Bumped by `forgetOtherVaultsOffline()` when the session ends. A sync
+// started before it stops at its next step: the service worker caches
+// every response a sync fetches, so one that kept going after logout
+// would put another vault's offline copy back right after it was deleted.
+let syncGeneration = 0;
+// The `syncAllVaults()` runs in flight (one from `main.tsx`, one from
+// `login()` can overlap), awaited by `forgetOtherVaultsOffline()` before it
+// deletes anything, so nothing a run was already fetching lands after.
+const runningSyncs = new Set<Promise<void>>();
+
+function isCurrent(generation: number): boolean {
+  return generation === syncGeneration;
+}
+
 /**
  * Proactively fetches the entire vault -- the note list and every note's
  * content -- while the app has a live connection (R1: the offline snapshot
@@ -56,7 +74,14 @@ const SYNC_CONCURRENCY = 5;
  * to know whether it actually completed should check `lastSyncedAt()`
  * (via `LAST_SYNCED_AT_KEY`) instead.
  */
-export async function syncVault(vault: VaultRef): Promise<void> {
+export function syncVault(vault: VaultRef): Promise<void> {
+  return syncVaultIn(vault, syncGeneration);
+}
+
+/** `syncVault()` for a run started in `generation`, stopping before each
+ * further request, and without recording a last-synced time, once the
+ * session has ended since. */
+async function syncVaultIn(vault: VaultRef, generation: number): Promise<void> {
   let notePaths: string[];
   try {
     notePaths = (await listNotes(vault)).map((note) => note.path);
@@ -75,6 +100,7 @@ export async function syncVault(vault: VaultRef): Promise<void> {
   const taskLists = syncTaskLists(vault);
 
   await runWithConcurrency(notePaths, SYNC_CONCURRENCY, async (path) => {
+    if (!isCurrent(generation)) return;
     try {
       await getNote(vault, path);
     } catch (err) {
@@ -88,7 +114,7 @@ export async function syncVault(vault: VaultRef): Promise<void> {
 
   await taskLists;
 
-  persistLastSyncedAt(vault);
+  if (isCurrent(generation)) persistLastSyncedAt(vault);
 }
 
 /**
@@ -99,10 +125,26 @@ export async function syncVault(vault: VaultRef): Promise<void> {
  * main vault is synced and nothing is deleted: without a list nothing is
  * known to be gone.
  *
+ * Also loads each other vault's settings (folders, link format, read-only),
+ * so Today, templates and the `[[` picker follow them in a vault not
+ * opened yet. The main vault's load runs next to this call already.
+ *
+ * Stops at its next step once the session ends (`forgetOtherVaultsOffline()`).
+ *
  * Never throws, like `syncVault()`: called fire-and-forget from `main.tsx`
  * on load and from `AuthContext.login()`.
  */
 export async function syncAllVaults(): Promise<void> {
+  const run = syncAllVaultsIn(syncGeneration);
+  runningSyncs.add(run);
+  try {
+    await run;
+  } finally {
+    runningSyncs.delete(run);
+  }
+}
+
+async function syncAllVaultsIn(generation: number): Promise<void> {
   let visible: string[];
   let vaults: VaultRef[];
   try {
@@ -111,15 +153,22 @@ export async function syncAllVaults(): Promise<void> {
     visible = listed.filter((info) => !info.is_default).map((info) => info.name);
   } catch (err) {
     console.warn("Vault sync: could not list vaults", err);
-    await syncVault(MAIN_VAULT);
+    if (isCurrent(generation)) await syncVaultIn(MAIN_VAULT, generation);
     return;
   }
+  if (!isCurrent(generation)) return;
+
+  // Alongside the notes: `loadVaultSettings()` never throws, and drops an
+  // answer that lands after the session ended.
+  const settings = Promise.all(visible.map((name) => loadVaultSettings(name)));
 
   for (const vault of vaults) {
-    await syncVault(vault);
+    if (!isCurrent(generation)) break;
+    await syncVaultIn(vault, generation);
   }
+  await settings;
 
-  await forgetHiddenVaults(new Set(visible));
+  if (isCurrent(generation)) await forgetHiddenVaults(new Set(visible));
 }
 
 /** Deletes another vault's cached `/api/v/<name>/` responses and its stored
@@ -139,9 +188,16 @@ async function forgetHiddenVaults(visible: Set<string>): Promise<void> {
 /** On logout: deletes what is kept offline for every vault but the main
  * one -- their cached `/api/v/<name>/` responses, stored settings and
  * last-synced times -- and the vault list, cached and stored. The main
- * vault's offline copy stays, as logout left it in v0.5.0. Never throws:
- * called fire-and-forget from `AuthContext.logout()`. */
+ * vault's offline copy stays, as logout left it in v0.5.0. Also forgets
+ * their settings held in memory, and stops any sync still running, waiting
+ * for the requests it already sent before deleting anything. Never throws:
+ * called fire-and-forget from `AuthContext` when the session ends, by
+ * logout or not. */
 export async function forgetOtherVaultsOffline(): Promise<void> {
+  syncGeneration += 1;
+  forgetOtherVaultSettings();
+  // Never rejects (see `syncAllVaults()`); `allSettled` only to be sure.
+  await Promise.allSettled([...runningSyncs]);
   try {
     window.localStorage.removeItem(VAULTS_KEY);
   } catch {

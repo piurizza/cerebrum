@@ -16,6 +16,7 @@ import { OfflineBanner } from "./components/OfflineBanner";
 import { ReadOnlyBanner } from "./components/ReadOnlyBanner";
 import { ReloadPrompt } from "./components/ReloadPrompt";
 import { VaultSwitcher } from "./components/VaultSwitcher";
+import { VaultUnavailableBanner } from "./components/VaultUnavailableBanner";
 import { useAuth } from "./context/AuthContext";
 import { NotesProvider } from "./context/NotesContext";
 import { TagSelectionProvider } from "./context/TagSelectionContext";
@@ -214,6 +215,7 @@ export function AppShell() {
           </button>
         </aside>
         <main className="app-main" inert={isMobile && drawerOpen}>
+          <VaultUnavailableBanner />
           <OfflineBanner />
           <ReadOnlyBanner />
           <IosInstallHint />

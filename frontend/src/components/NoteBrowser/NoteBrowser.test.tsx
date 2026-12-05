@@ -263,6 +263,27 @@ describe("NoteBrowser + New note / templates", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/notes/note1.md");
   });
 
+  // Switching vaults remounts the shell (VaultShell's key): a create that
+  // lands after that must not pull the user back into the vault it was in.
+  it("does not navigate back when the vault is switched before the create lands", async () => {
+    const user = userEvent.setup();
+    setNotesState([makeNoteMeta("other.md")]);
+    let finishPut: () => void = () => {};
+    mockPutNote.mockReturnValue(
+      new Promise((resolve) => {
+        finishPut = () => resolve({});
+      }),
+    );
+
+    const { unmount } = renderBrowser();
+    await createNoteViaPicker(user, "note1.md");
+    await waitFor(() => expect(mockPutNote).toHaveBeenCalledWith("note1.md", ""));
+    unmount();
+    await act(async () => finishPut());
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it("creates a blank note when every template is other-scope for the target folder (R3 skip rule)", async () => {
     const user = userEvent.setup();
     // A scoped-only template, created at the vault root -- root has no

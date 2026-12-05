@@ -1538,7 +1538,8 @@ a {
    isn't a failure state, it's an expected mode the user needs to notice
    at a glance without it reading as alarming. */
 .offline-banner,
-.read-only-banner {
+.read-only-banner,
+.vault-unavailable-banner {
   color: var(--text);
   background: var(--bg-subtle);
   border: 1px solid var(--border);
@@ -1546,6 +1547,11 @@ a {
   border-radius: var(--radius);
   font-size: 0.9rem;
   margin-bottom: 0.75rem;
+}
+
+/* Unlike the two above, this one is a failure: the open vault is gone. */
+.vault-unavailable-banner {
+  border-color: var(--danger);
 }
 
 /* Service-worker update / offline-ready toast (ReloadPrompt, U8). Bottom-

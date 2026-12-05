@@ -100,6 +100,7 @@ beforeEach(() => {
   mockMarkLoggedOut.mockReset();
   mockSyncAllVaults.mockReset();
   mockSyncAllVaults.mockResolvedValue(undefined);
+  mockForgetOtherVaultsOffline.mockClear();
   setNavigatorOnLine(true);
 });
 
@@ -173,6 +174,9 @@ describe("AuthProvider mount restore", () => {
     );
     expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
     expect(mockClearSessionEstablished).toHaveBeenCalled();
+    // The session ended without a logout: other vaults' offline copies go
+    // with it, as they do on logout.
+    expect(mockForgetOtherVaultsOffline).toHaveBeenCalledTimes(1);
   });
 
   it("consumes a logout tombstone before any refresh -- straight to unauthenticated", async () => {
@@ -340,6 +344,7 @@ describe("AuthProvider mid-session refresh failure", () => {
 
     expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("true");
     expect(mockClearSessionEstablished).not.toHaveBeenCalled();
+    expect(mockForgetOtherVaultsOffline).not.toHaveBeenCalled();
   });
 
   it("logs out and clears the marker on a definitive 401/403 mid-session", async () => {
@@ -362,6 +367,9 @@ describe("AuthProvider mid-session refresh failure", () => {
 
     expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
     expect(mockClearSessionEstablished).toHaveBeenCalled();
+    // The session ended without a logout: other vaults' offline copies go
+    // with it, as they do on logout.
+    expect(mockForgetOtherVaultsOffline).toHaveBeenCalledTimes(1);
   });
 });
 

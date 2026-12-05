@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAIN_VAULT } from "../lib/vaultRef";
+import { MAIN_VAULT, type VaultRef } from "../lib/vaultRef";
 import {
   loadVaultSettings,
   resetVaultFoldersForTests,
@@ -10,12 +10,34 @@ import {
 const { mockGetVaultSettings } = vi.hoisted(() => ({ mockGetVaultSettings: vi.fn() }));
 vi.mock("../api/client", () => ({ getVaultSettings: mockGetVaultSettings }));
 
+// Shaped like the real context: `lastSyncedAt` is a per-vault lookup.
 const mockUseOffline =
-  vi.fn<() => { isOffline: boolean; lastSyncedAt: string | null }>();
+  vi.fn<
+    () => { isOffline: boolean; lastSyncedAt: (vault: VaultRef) => string | null }
+  >();
 vi.mock("../context/OfflineContext", () => ({
   useOffline: () => mockUseOffline(),
 }));
 
+// The main vault with no list loaded yet, as outside a provider, unless a
+// test gives one.
+const mockUseVaults =
+  vi.fn<
+    () => {
+      vault: VaultRef;
+      vaults: VaultInfo[];
+      shownName: string | null;
+      unavailable: boolean;
+    }
+  >();
+vi.mock("../context/VaultContext", () => ({
+  useVaults: () => mockUseVaults(),
+}));
+
+const neverSynced = () => null;
+
+import { makeVaultInfo } from "../test/renderWithVault";
+import type { VaultInfo } from "../types/vault";
 import { useCanWrite, useVaultReadOnly } from "./useCanWrite";
 
 type VaultState = "writable" | "read-only" | "unknown";
@@ -35,6 +57,13 @@ beforeEach(() => {
   resetVaultFoldersForTests();
   mockGetVaultSettings.mockReset();
   mockUseOffline.mockReset();
+  mockUseVaults.mockReset();
+  mockUseVaults.mockReturnValue({
+    vault: MAIN_VAULT,
+    vaults: [],
+    shownName: null,
+    unavailable: false,
+  });
 });
 
 afterEach(() => {
@@ -54,7 +83,7 @@ describe("useCanWrite", () => {
     [true, "read-only", false],
     [true, "unknown", false],
   ])("isOffline=%s, vault %s -> canWrite=%s", (isOffline, vault, expected) => {
-    mockUseOffline.mockReturnValue({ isOffline, lastSyncedAt: null });
+    mockUseOffline.mockReturnValue({ isOffline, lastSyncedAt: neverSynced });
     seedVault(vault);
 
     const { result } = renderHook(() => useCanWrite());
@@ -63,7 +92,7 @@ describe("useCanWrite", () => {
   });
 
   it("re-renders when the vault settings load reports read-only", async () => {
-    mockUseOffline.mockReturnValue({ isOffline: false, lastSyncedAt: null });
+    mockUseOffline.mockReturnValue({ isOffline: false, lastSyncedAt: neverSynced });
     mockGetVaultSettings.mockResolvedValue({ read_only: true });
 
     const { result } = renderHook(() => ({
@@ -77,5 +106,47 @@ describe("useCanWrite", () => {
     });
 
     expect(result.current).toEqual({ canWrite: false, vaultReadOnly: true });
+  });
+});
+
+describe("useVaultReadOnly", () => {
+  function openVault(vaults: VaultInfo[]) {
+    mockUseVaults.mockReturnValue({
+      vault: "work",
+      vaults,
+      shownName: "work",
+      unavailable: false,
+    });
+  }
+
+  it("is true when the list says this account may only read the vault", () => {
+    openVault([
+      makeVaultInfo("default", { is_default: true }),
+      makeVaultInfo("work", { role: "read" }),
+    ]);
+
+    const { result } = renderHook(() => useVaultReadOnly());
+
+    // The vault itself is writable (`read_only` false): the role decides.
+    expect(result.current).toBe(true);
+  });
+
+  it("is false while the vault list isn't loaded yet", () => {
+    openVault([]);
+
+    const { result } = renderHook(() => useVaultReadOnly());
+
+    expect(result.current).toBe(false);
+  });
+
+  it("is false for a vault this account may write", () => {
+    openVault([
+      makeVaultInfo("default", { is_default: true }),
+      makeVaultInfo("work", { role: "write" }),
+    ]);
+
+    const { result } = renderHook(() => useVaultReadOnly());
+
+    expect(result.current).toBe(false);
   });
 });

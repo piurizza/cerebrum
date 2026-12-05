@@ -27,6 +27,7 @@ import {
 } from "../../lib/tagQuery";
 import type { TemplateOption } from "../../lib/templates";
 import { hasRelevantTemplate, listTemplateOptions } from "../../lib/templates";
+import type { VaultRef } from "../../lib/vaultRef";
 import type { NoteMeta } from "../../types/note";
 import { FolderPickerModal } from "../FolderPicker/FolderPickerModal";
 import { TemplatePickerModal } from "../TemplatePicker/TemplatePickerModal";
@@ -53,6 +54,21 @@ export function NoteBrowser() {
   // read-only (vault settings landing) mid-await just the same.
   const canWriteRef = useRef(canWrite);
   canWriteRef.current = canWrite;
+  // The vault on screen now, for the same post-`await` code: a create or
+  // Today that lands after the user switched vaults must not pull them
+  // back into the vault the click was in. Switching remounts this sidebar
+  // (VaultShell's key), so an unmounted one counts as switched away.
+  const shownVaultRef = useRef<VaultRef | undefined>(vault);
+  shownVaultRef.current = vault;
+  useEffect(() => {
+    shownVaultRef.current = vault;
+    return () => {
+      shownVaultRef.current = undefined;
+    };
+  }, [vault]);
+  function navigateIfStillIn(clickVault: VaultRef, to: string) {
+    if (shownVaultRef.current === clickVault) navigate(to);
+  }
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [todayError, setTodayError] = useState<string | null>(null);
@@ -189,7 +205,7 @@ export function NoteBrowser() {
     await putNote(vault, path, content);
     await refreshNotes();
     onSuccess();
-    navigate(noteRoute(vault, path));
+    navigateIfStillIn(vault, noteRoute(vault, path));
   }
 
   // If no template is relevant to this folder (R3's skip rule), this is
@@ -295,7 +311,7 @@ export function NoteBrowser() {
       // "notes list actually reflects the new note" would re-run this
       // branch and overwrite whatever the user just started typing.
       await refreshNotes();
-      navigate(noteRoute(vault, path));
+      navigateIfStillIn(vault, noteRoute(vault, path));
     } catch (err) {
       setTodayError(errorMessage(err));
     } finally {

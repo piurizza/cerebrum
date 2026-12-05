@@ -9,6 +9,7 @@ const mockGetNote = vi.fn();
 const mockGetTasks = vi.fn();
 const mockGetDoneTasks = vi.fn();
 const mockListVaults = vi.fn();
+const mockGetVaultSettings = vi.fn();
 vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
   return {
@@ -18,12 +19,19 @@ vi.mock("../api/client", async () => {
     getNote: (vault: unknown, path: string) => mockGetNote(path, vault),
     getTasks: (vault: unknown) => mockGetTasks(vault),
     getDoneTasks: (vault: unknown, since: string) => mockGetDoneTasks(since, vault),
+    getVaultSettings: (vault: unknown) => mockGetVaultSettings(vault),
   };
 });
 
 import { doneListSince } from "../lib/taskList";
 import { MAIN_VAULT, VAULTS_KEY } from "../lib/vaultRef";
-import { VAULT_SETTINGS_KEY } from "../lib/vaultSettings";
+import {
+  loadVaultSettings,
+  resetVaultFoldersForTests,
+  VAULT_SETTINGS_KEY,
+  vaultFolders,
+  vaultLinkFormat,
+} from "../lib/vaultSettings";
 import { makeVaultInfo } from "../test/renderWithVault";
 import { VAULT_SCOPED_API_CACHES } from "./cacheRoutes";
 import {
@@ -39,7 +47,10 @@ beforeEach(() => {
   mockGetTasks.mockReset().mockResolvedValue([]);
   mockGetDoneTasks.mockReset().mockResolvedValue([]);
   mockListVaults.mockReset();
+  // No server settings unless a test sends some, so nothing is stored.
+  mockGetVaultSettings.mockReset().mockRejectedValue(new Error("not mocked"));
   window.localStorage.clear();
+  resetVaultFoldersForTests();
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
@@ -333,6 +344,89 @@ describe("syncAllVaults", () => {
     ]);
   });
 
+  // A Today, template or `[[` pick in a vault not opened yet must already
+  // follow that vault's own settings, not the frontend defaults.
+  it("loads every other visible vault's settings", async () => {
+    mockListVaults.mockResolvedValue([
+      makeVaultInfo("default", { is_default: true }),
+      makeVaultInfo("work"),
+    ]);
+    mockGetVaultSettings.mockImplementation((vault: string | null) =>
+      vault === "work"
+        ? Promise.resolve({
+            daily_note_folder: "journal",
+            templates_folder: "meta/templates",
+            link_format: "wikilink",
+            read_only: false,
+          })
+        : Promise.reject(new Error("only work's settings are expected")),
+    );
+
+    await syncAllVaults();
+
+    expect(mockGetVaultSettings).toHaveBeenCalledWith("work");
+    expect(vaultFolders("work")).toEqual({
+      dailyNoteFolder: "journal",
+      templatesFolder: "meta/templates",
+    });
+    expect(vaultLinkFormat("work")).toBe("wikilink");
+  });
+
+  // Logging out while a sync is still fetching: the service worker caches
+  // each response as it lands, so a sync that kept going would put another
+  // vault's notes and last-synced time back after logout cleared them.
+  it("stops when logout clears the other vaults mid-sync, leaving nothing of theirs behind", async () => {
+    const fake = new FakeCacheStorage();
+    installCaches(fake);
+    mockListVaults.mockResolvedValue([
+      makeVaultInfo("default", { is_default: true }),
+      makeVaultInfo("work"),
+      makeVaultInfo("archive"),
+    ]);
+    mockListNotes.mockImplementation((vault: string | null) =>
+      Promise.resolve(
+        vault === "work"
+          ? Array.from({ length: 8 }, (_, i) => makeNoteMeta(`w${i}.md`))
+          : [makeNoteMeta(vault === MAIN_VAULT ? "main.md" : `${vault}.md`)],
+      ),
+    );
+    // Stands in for the service worker: a note fetch caches its response
+    // when it succeeds.
+    const pending: Array<() => void> = [];
+    mockGetNote.mockImplementation((path: string, vault: string | null) => {
+      if (vault !== "work") return Promise.resolve({});
+      return new Promise((resolve) => {
+        pending.push(() => {
+          fake.seed("api-notes", `${origin}/api/v/work/notes/${path}`);
+          resolve({});
+        });
+      });
+    });
+
+    const syncing = syncAllVaults();
+    await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0));
+    const calledBeforeLogout = mockGetNote.mock.calls.length;
+
+    const forgetting = forgetOtherVaultsOffline();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (const finish of pending.splice(0)) finish();
+    await forgetting;
+    // Lets anything the sync still fetches after logout finish too.
+    let synced = false;
+    void syncing.then(() => {
+      synced = true;
+    });
+    while (!synced) {
+      for (const finish of pending.splice(0)) finish();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    expect(fake.urls("api-notes")).toEqual([]);
+    expect(window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:work`)).toBeNull();
+    expect(mockGetNote).toHaveBeenCalledTimes(calledBeforeLogout);
+    expect(mockListNotes).not.toHaveBeenCalledWith("archive");
+  });
+
   it("never throws when the Cache API is missing or storage throws", async () => {
     mockListVaults.mockResolvedValue([makeVaultInfo("default", { is_default: true })]);
     const keySpy = vi.spyOn(Storage.prototype, "key").mockImplementation(() => {
@@ -416,6 +510,40 @@ describe("forgetOtherVaultsOffline (on logout)", () => {
 
     keySpy.mockRestore();
     removeSpy.mockRestore();
+  });
+
+  it("forgets other vaults' settings held in memory, keeping the main vault's", async () => {
+    mockGetVaultSettings.mockResolvedValue({
+      daily_note_folder: "journal",
+      templates_folder: "tpl",
+      link_format: "wikilink",
+      read_only: false,
+    });
+    await loadVaultSettings(MAIN_VAULT);
+    await loadVaultSettings("work");
+
+    await forgetOtherVaultsOffline();
+
+    expect(vaultLinkFormat("work")).toBe("markdown");
+    expect(vaultFolders("work").dailyNoteFolder).toBe("daily");
+    expect(vaultLinkFormat(MAIN_VAULT)).toBe("wikilink");
+  });
+
+  it("drops another vault's settings load still in flight at logout", async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockGetVaultSettings.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const loading = loadVaultSettings("work");
+
+    await forgetOtherVaultsOffline();
+    answer({ link_format: "wikilink" });
+    await loading;
+
+    expect(vaultLinkFormat("work")).toBe("markdown");
+    expect(window.localStorage.getItem(`${VAULT_SETTINGS_KEY}:work`)).toBeNull();
   });
 
   it("never throws when a cache operation fails", async () => {

@@ -14,7 +14,8 @@ import { MAIN_VAULT, type VaultRef } from "./vaultRef";
  * `dailyNote.ts`, `templates.ts` and the link picker only need them
  * inside click handlers, by which time
  * `loadVaultSettings()` (fired for the main vault on app load and on
- * login, next to `syncAllVaults()`, and for another vault when it is opened)
+ * login, next to `syncAllVaults()`, for every other vault by that sync,
+ * and again for another vault when it is opened)
  * has normally finished. Until it has, and whenever the
  * server can't be reached, the last values the server sent are used
  * from `localStorage`, then the defaults. `vaultReadOnly()` also drives
@@ -47,6 +48,9 @@ interface CurrentSettings {
 // By storage key, so a vault's entry and its stored copy share a name.
 const current = new Map<string, CurrentSettings>();
 const listeners = new Set<() => void>();
+// Bumped by `forgetOtherVaultSettings()`, so a load started before it
+// can tell its answer belongs to a session that has ended.
+let othersGeneration = 0;
 
 function toSettings(
   raw: Partial<Record<keyof VaultSettings, unknown>> | null,
@@ -125,18 +129,35 @@ export function subscribeVaultSettings(listener: () => void): () => void {
  * logged out, or an older server without the endpoint all just keep the
  * values already in use. Fire-and-forget, like `syncVault()`. */
 export async function loadVaultSettings(vault: VaultRef): Promise<void> {
+  const generation = othersGeneration;
   let settings: VaultSettings;
   try {
     settings = await getVaultSettings(vault);
   } catch {
     return;
   }
+  // The session ended while this was in flight: another vault's settings
+  // must not come back after logout forgot them.
+  if (vault !== MAIN_VAULT && generation !== othersGeneration) return;
   const key = vaultSettingsKey(vault);
   current.set(key, toSettings(settings));
   try {
     window.localStorage.setItem(key, JSON.stringify(settings));
   } catch {
     // Storage unavailable: the in-memory copy still serves this session.
+  }
+  for (const listener of listeners) listener();
+}
+
+/** On logout or when the session ends: forgets every vault's settings held
+ * in memory but the main vault's, which stay as they did before vaults
+ * (v0.5.0), and drops another vault's load still in flight. The stored
+ * copies are deleted by `forgetOtherVaultsOffline()`, the caller. */
+export function forgetOtherVaultSettings(): void {
+  othersGeneration += 1;
+  const mainKey = vaultSettingsKey(MAIN_VAULT);
+  for (const key of [...current.keys()]) {
+    if (key !== mainKey) current.delete(key);
   }
   for (const listener of listeners) listener();
 }

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
@@ -28,6 +29,10 @@ interface VaultContextValue {
   /** The vault's name when there is more than one vault to tell apart,
    * otherwise null: a single-vault install shows no vault name (R2, R9). */
   shownName: string | null;
+  /** The vault opened earlier in this session, but the list the server
+   * just sent no longer has it (removed, or this account's access to it).
+   * The page stays (an editor may hold unsaved text) under a banner. */
+  unavailable: boolean;
 }
 
 // Outside a provider (most component tests, and nothing in the app) the
@@ -36,6 +41,7 @@ const VaultContext = createContext<VaultContextValue>({
   vault: MAIN_VAULT,
   vaults: [],
   shownName: null,
+  unavailable: false,
 });
 
 const NO_VAULTS: VaultInfo[] = [];
@@ -64,7 +70,10 @@ function writeCachedVaults(vaults: VaultInfo[]): void {
  * offline or not, behaves as before (R2). A `/v/<name>/` address needs the
  * list: this session's, or the last one cached while it loads or when it
  * can't. "Vault not found" is only said when a list the server just sent
- * lacks the name, so a slow or offline start never claims a vault is gone.
+ * lacks the name, so a slow or offline start never claims a vault is gone,
+ * and only for a vault not opened earlier in this session: one dropped
+ * from a later list keeps its page (and an editor's unsaved text, with
+ * its guard) under a banner instead.
  * `/v/<main-name>/...` redirects to the bare address (KTD8). */
 export function VaultProvider({ children }: { children: ReactNode }) {
   const { pathname, search, hash } = useLocation();
@@ -74,6 +83,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState<VaultInfo[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Every `/v/<name>/` vault opened in this session, by name.
+  const opened = useRef(new Set<string>());
 
   // Asked again on Retry and when the connection comes back. A failure
   // keeps a list already loaded.
@@ -99,7 +110,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const { name, rest } = parseVaultPath(pathname);
   const info = name === null ? null : (known?.find((v) => v.name === name) ?? null);
   const vault: VaultRef = name === null || info?.is_default ? MAIN_VAULT : name;
-  const resolved = name === null || info !== null;
+  if (name !== null && info !== null) opened.current.add(name);
+  // Unmounting the page here would drop an editor's unsaved text past its
+  // unsaved-changes guard: a vault already open stays, under a banner.
+  const unavailable =
+    name !== null && info === null && loaded !== null && opened.current.has(name);
+  const resolved = name === null || info !== null || unavailable;
 
   // Another vault's own conventions (folders, link format, read-only).
   // The main vault's load on app start and on login stays as it was.
@@ -121,8 +137,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [shownName]);
 
   const value = useMemo(
-    () => ({ vault, vaults, shownName }),
-    [vault, vaults, shownName],
+    () => ({ vault, vaults, shownName, unavailable }),
+    [vault, vaults, shownName, unavailable],
   );
 
   if (name !== null && info?.is_default) {
@@ -183,8 +199,9 @@ export function useVault(): VaultRef {
   return useContext(VaultContext).vault;
 }
 
-/** The vaults this account can see and the name to show for the current
- * one (null with a single vault). */
+/** The vaults this account can see, the name to show for the current
+ * one (null with a single vault), and whether it has stopped being
+ * available since it was opened. */
 export function useVaults(): VaultContextValue {
   return useContext(VaultContext);
 }

@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastmcp import FastMCP
 
 from cerebrum.mcp.auth import SharedFunctionTokenVerifier
+from cerebrum.mcp.context import OneVaultArgument
 from cerebrum.mcp.graph_tools import register_graph_tools
 from cerebrum.mcp.notes_tools import register_notes_tools
 from cerebrum.mcp.task_tools import register_task_tools
@@ -21,9 +22,10 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
     (`app.state.vaults`) at call time, as REST routes reach a vault via
     `api/deps.py`'s `get_vault`.
 
-    Which tools are offered, and their link guidance, depend on the
-    vaults the settings describe -- read here because the registry itself
-    is only built when the lifespan starts. Changing them needs a restart.
+    Which tools are offered, their link guidance and how their `vault`
+    argument is described depend on the vaults the settings describe --
+    read here because the registry itself is only built when the lifespan
+    starts. Changing them needs a restart.
     """
     settings = get_settings()
     configs = settings.vault_configs()
@@ -33,4 +35,6 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
     register_notes_tools(mcp, app, configs)
     register_graph_tools(mcp, app)
     register_task_tools(mcp, app, configs)
+    if len(configs) < 2:
+        mcp.add_middleware(OneVaultArgument())
     return mcp

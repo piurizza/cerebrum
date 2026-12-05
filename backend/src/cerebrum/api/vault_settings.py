@@ -5,7 +5,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from cerebrum.api.deps import VaultAccess, get_vault_access
+from cerebrum.api.deps import get_vault_access
+from cerebrum.vaults import VaultAccess
 
 router = APIRouter()
 

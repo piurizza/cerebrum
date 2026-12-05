@@ -14,6 +14,7 @@ from cerebrum.index.indexer import upsert_note as upsert_note_in_index
 from cerebrum.mcp.context import (
     INDEX_LAG_WARNING,
     VaultArg,
+    folder_refusals_as_tool_errors,
     link_guidance,
     offers_writes,
     resolve_vault,
@@ -245,7 +246,8 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
     def delete_note_tool(path: str, vault: VaultArg = None) -> str:
         runtime = resolve_vault(app, vault, "write")
         try:
-            delete_note(runtime.config.root, path)
+            with folder_refusals_as_tool_errors(runtime):
+                delete_note(runtime.config.root, path)
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
@@ -283,13 +285,14 @@ def _write_and_sync_index(
     # here; they propagate to create_note/update_note, which translate them
     # to the same ToolError messages the old pre-check produced.
     try:
-        note = write_note(
-            runtime.config.root,
-            path,
-            content,
-            must_not_exist=must_not_exist,
-            must_exist=must_exist,
-        )
+        with folder_refusals_as_tool_errors(runtime):
+            note = write_note(
+                runtime.config.root,
+                path,
+                content,
+                must_not_exist=must_not_exist,
+                must_exist=must_exist,
+            )
     except InvalidNotePathError as exc:
         raise _invalid_path_error(path) from exc
     except InvalidNoteContentError as exc:
@@ -302,7 +305,8 @@ def _modify_and_sync_index(
     runtime: VaultRuntime, path: str, change: Callable[[str], str]
 ) -> Note:
     try:
-        note = modify_note(runtime.config.root, path, change)
+        with folder_refusals_as_tool_errors(runtime):
+            note = modify_note(runtime.config.root, path, change)
     except NoteNotFoundError as exc:
         raise ToolError(f"No note exists at '{path}'") from exc
     except InvalidNotePathError as exc:

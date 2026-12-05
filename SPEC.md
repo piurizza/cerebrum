@@ -90,18 +90,27 @@ deliberate simplification; see [Known Gaps](#10-known-gaps--future-work).
   stay global. Startup refuses, naming the vault: a name that isn't
   `[a-z0-9][a-z0-9_-]{0,63}` or is used twice (the main vault's included),
   folders that are the same or nested, two vaults sharing an index file, an
-  index that is the accounts database, and a read-only vault holding any
+  index that is the accounts database, an extra vault's `index_path` inside
+  another vault's folder (its own is fine), and a read-only vault holding any
   index or the accounts database (so a read-only extra vault must set
   `index_path`). After each vault's startup scan, startup also refuses two
   vaults whose folders are one folder, or nested, on disk (compared by
   `st_dev`/`st_ino`, which catches bind mounts of `~/notes` and
-  `~/notes/work` at unrelated container paths). Only the main vault's
-  missing folder is created, when writable; any other missing folder is
-  not: that vault serves nothing, its writes are refused (REST 503, MCP
-  tool error, `read_only.py`'s net) and its watcher isn't started until a
-  restart, while the backstop rescan picks its notes up once it appears.
-  When its index would live inside the missing folder, it is kept in
-  memory instead. With
+  `~/notes/work` at unrelated container paths; a folder deleted during the
+  scan is skipped). Only the main vault's missing folder is created, when
+  writable, at startup and again by a write that finds it gone, as a
+  single-vault install always has; any other missing folder is not: that
+  vault serves nothing, its writes are refused (REST 503, MCP tool error,
+  `read_only.py`'s net) and its watcher isn't started until a restart,
+  while the backstop rescan picks its notes up once it appears. When its
+  index would live inside the missing folder, it is kept in memory instead.
+  A path that exists but isn't a folder counts as missing. An extra vault
+  whose index can't be opened or built at startup (an unwritable index
+  folder, a corrupt file) doesn't stop startup: an error naming it is
+  logged, and it is served unavailable until a restart -- empty, from an
+  in-memory index, with `ok: false`, writes refused as for a missing folder
+  and no watcher or backstop. The main vault's failure still stops startup.
+  With
   `CEREBRUM_VAULTS` unset, behavior, addresses and storage are those of a
   single-vault install.
 
@@ -288,15 +297,18 @@ only copy in the OpenAPI schema, and bare, as the paths below, which serve
 the main vault. Only the `/v/{vault}` path picks a vault: a bare path
 always means the main vault, and a `?vault=` on it is ignored, so each
 vault has one address. Every request goes through the same access check
-(`api/deps.py`'s `get_vault_access`, asking `vault_role`). An unknown
-vault and one the caller may not use both answer 404, so a caller learns
-no names of vaults it can't use. Writes to a vault the caller may only
-read answer 403, and writes to a vault whose folder is missing 503.
+(`api/deps.py`'s `get_vault_access`, a dependency of the whole vault-scoped
+router, asking `vaults.py`'s `access_vault`, which asks `vault_role`; MCP's
+`resolve_vault` asks the same function). An unknown vault and one the
+caller may not use both answer 404, so a caller learns no names of vaults
+it can't use. Writes to a vault the caller may only read answer 403, and
+writes to an extra vault that isn't `ok` 503; the main vault's write
+recreates its missing folder.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/health` | Liveness, unauthenticated: `ok`, or `degraded` when any served vault's folder is missing -- with a 503 only when it is the main vault's, so a missing extra vault doesn't keep the frontend container or the desktop app from starting. Same keys either way; it never names the vault; the startup log does |
-| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, role, link_format, ok }` each, where `role` is the caller's `vault_role` (`write` or `read`), `read_only` the same answer as a boolean, and `ok` is false when the folder is missing. Vaults the caller may not use are left out |
+| GET | `/api/health` | Liveness, unauthenticated: `ok`, or `degraded` when any served vault isn't `ok` (its folder is missing or not a folder, or it failed to start) -- with a 503 only when it is the main vault, so a missing extra vault doesn't keep the frontend container or the desktop app from starting. Same keys either way; it never names the vault; the startup log does |
+| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, role, link_format, ok }` each, where `role` is the caller's `vault_role` (`write` or `read`), `read_only` the same answer as a boolean, and `ok` is false when the folder is missing or not a folder, or the vault failed to start. Vaults the caller may not use are left out |
 | GET | `/api/notes` | List notes (path, title, tags, updated) from the index |
 | GET | `/api/notes/{path:path}` | Fetch one note: raw markdown + parsed metadata + `version` (sha256 of the file's bytes on disk) |
 | PUT | `/api/notes/{path:path}` | Create or update a note (body = raw markdown). Optional conditions, checked under the same per-file lock as the write: `X-Base-Version: <version>` refuses with 412 if the file changed or was deleted since that version was loaded; `X-Create-Only: 1` refuses with 412 if a note already exists. Custom headers rather than `If-Match`/`If-None-Match`, which nginx's not-modified filter evaluates itself. Without them, the save is unconditional as before |
@@ -326,7 +338,7 @@ Sign-in routes live outside the authenticated API (no bearer token needed unless
 
 In a read-only vault (`CEREBRUM_VAULT_READ_ONLY`, or `read_only` for an extra vault) the vault-writing routes -- `PUT` and `DELETE /api/notes/{path}`, `POST /api/notes/{path}/move`, `POST /api/attachments`, `POST /api/tasks` and `POST /api/tasks/done` -- answer 403 "This vault is read-only" (the upload before its body is read). Account, token and admin routes keep working: they write the accounts database, not the vault.
 
-The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated with a personal API token. Every vault-scoped tool takes an optional `vault` (a name); without it the tool uses the main vault. Each call resolves the vault through `vault_role`, as REST does: an unknown vault and one the caller may not use fail with the same message, and a write to a vault the caller may only read fails without writing. With more than one vault, a `list-vaults` tool returns what `GET /api/vaults` returns; with one, it isn't registered, so a single-vault server's tool list is unchanged.
+The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated with a personal API token. Every vault-scoped tool takes an optional `vault` (a name); without it the tool uses the main vault. Each call resolves the vault through `vault_role`, as REST does: an unknown vault and one the caller may not use fail with the same message, and a write to a vault the caller may only read fails without writing. With more than one vault, a `list-vaults` tool returns what `GET /api/vaults` returns, and the `vault` argument and the unknown-vault error point to it; with one, it isn't registered, so a single-vault server's tool list is unchanged, and the argument and the error say to leave `vault` out.
 
 | Tool | Purpose |
 |---|---|

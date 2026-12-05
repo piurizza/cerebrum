@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
 from typing import cast
 
 from fastapi import Depends, HTTPException, Request
 
-from cerebrum.accounts.vault_access import VaultRole, vault_role
 from cerebrum.auth import AuthenticationError, verify_credential
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.read_only import VAULT_FOLDER_MISSING
-from cerebrum.vaults import VaultRuntime
+from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
+from cerebrum.vaults import (
+    VaultAccess,
+    VaultNotFoundError,
+    VaultRuntime,
+    access_vault,
+    check_writable,
+)
 
 
 def get_auth_db(request: Request) -> sqlite3.Connection:
@@ -85,14 +89,6 @@ def require_admin(
     return identity
 
 
-@dataclass(frozen=True)
-class VaultAccess:
-    """The vault a request addresses, and what the caller may do there."""
-
-    runtime: VaultRuntime
-    role: VaultRole
-
-
 def vault_path_parameter(vault: str) -> None:
     """Declares the `{vault}` segment of the `/v/{vault}` routes, so the
     schema shows it as a path parameter. `router.py` attaches it to that
@@ -107,7 +103,9 @@ def get_vault_access(
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> VaultAccess:
     """Resolve the vault a vault-scoped route addresses and check the
-    caller may use it (`vault_role`, the one access rule).
+    caller may use it (`access_vault`, which asks `vault_role`, the one
+    access rule). `router.py` runs it for every vault-scoped route, so a
+    route that never asks for its vault is still access-checked.
 
     `router.py` includes the vault-scoped routes twice: under
     `/v/{vault}`, where the path segment names the vault, and bare, which
@@ -118,13 +116,16 @@ def get_vault_access(
 
     An unknown vault and one the caller may not use give the same 404,
     so an account learns no names of vaults it can't use."""
-    vaults: dict[str, VaultRuntime] = request.app.state.vaults
-    name = request.path_params.get("vault") or request.app.state.default_vault
-    runtime = vaults.get(name)
-    role = vault_role(auth_db, identity, runtime.config) if runtime else None
-    if runtime is None or role is None:
-        raise HTTPException(status_code=404, detail="Vault not found")
-    return VaultAccess(runtime=runtime, role=role)
+    try:
+        return access_vault(
+            request.app.state,
+            auth_db,
+            identity,
+            request.path_params.get("vault"),
+            "read",
+        )
+    except VaultNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Vault not found") from exc
 
 
 def get_vault(access: VaultAccess = Depends(get_vault_access)) -> VaultRuntime:
@@ -134,18 +135,19 @@ def get_vault(access: VaultAccess = Depends(get_vault_access)) -> VaultRuntime:
 
 
 def require_writable_vault(access: VaultAccess = Depends(get_vault_access)) -> None:
-    """Refuse a write to a vault the caller may only read -- a read-only
-    vault -- or whose folder is missing. Attached as a route-level
-    dependency, which runs before the handler reads the request body -- so
-    an upload is refused without being received.
+    """Refuse a write `check_writable` refuses: to a vault the caller may
+    only read, or to an extra vault whose folder is missing. Attached as a
+    route-level dependency, which runs before the handler reads the
+    request body -- so an upload is refused without being received.
 
     403, like `require_admin`: a policy refusal the frontend shows
     verbatim, not a missing route (405) or a session problem (401). A
-    vault whose folder is missing refuses every write too, with a 503."""
-    if access.role != "write":
-        raise HTTPException(status_code=403, detail="This vault is read-only")
-    # 503, like the health check for a missing main vault: the server
-    # can't serve this write right now, and it works again once the folder
-    # is back. Never created here -- see `main.py`'s `_prepare_vault_folder`.
-    if not access.runtime.config.root.is_dir():
-        raise HTTPException(status_code=503, detail=VAULT_FOLDER_MISSING)
+    missing folder is a 503, like the health check for a missing main
+    vault: the server can't serve this write right now, and it works
+    again once the folder is back."""
+    try:
+        check_writable(access)
+    except VaultReadOnlyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except VaultFolderMissingError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

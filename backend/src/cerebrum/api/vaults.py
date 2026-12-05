@@ -24,8 +24,10 @@ class VaultInfo(BaseModel):
     # gives it.
     role: VaultRole
     link_format: LinkFormat
-    # False when the vault's folder is missing: it shows nothing and
-    # refuses writes (the health check answers `degraded`).
+    # False when the vault's folder is missing (or not a folder), or it
+    # failed to start: it shows nothing and refuses writes (the health
+    # check answers `degraded`). The main vault's write recreates its
+    # missing folder instead.
     ok: bool
 
 
@@ -57,7 +59,7 @@ def vaults_for(
                 read_only=role != "write",
                 role=role,
                 link_format=runtime.config.link_format,
-                ok=runtime.config.root.exists(),
+                ok=runtime.ok,
             )
         )
     return listed

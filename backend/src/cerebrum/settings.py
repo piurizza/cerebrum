@@ -457,7 +457,29 @@ class Settings(BaseSettings):
                 )
             indexes[index] = config.name
         self._keep_state_out_of_read_only_vaults(configs)
+        self._keep_indexes_out_of_other_vaults(configs, roots)
         return self
+
+    @staticmethod
+    def _keep_indexes_out_of_other_vaults(
+        configs: list[VaultConfig], roots: list[tuple[str, Path]]
+    ) -> None:
+        """An extra vault's index may sit in its own folder (the default)
+        but not in another vault's, whose scan and watcher would then see
+        every index write. Runs after the read-only check, which keeps its
+        own message for a read-only vault."""
+        for config in configs:
+            if config.is_default:
+                continue
+            index = config.index_path.resolve()
+            for other_name, other_root in roots:
+                if other_name != config.name and index.is_relative_to(other_root):
+                    raise ValueError(
+                        f"vault {config.name!r}: its index_path "
+                        f"({config.index_path}) is inside vault {other_name!r} "
+                        f"({other_root}) -- put it in vault {config.name!r}'s own "
+                        "folder or outside every vault"
+                    )
 
     def _keep_state_out_of_read_only_vaults(self, configs: list[VaultConfig]) -> None:
         """The rule of `_keep_state_out_of_a_read_only_vault`, for every

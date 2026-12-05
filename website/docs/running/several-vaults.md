@@ -84,7 +84,7 @@ Each entry in `CEREBRUM_VAULTS` takes these keys:
 | `name` | yes | Lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. It shows in the switcher and in addresses. |
 | `path` | yes | The vault's folder, inside the container. |
 | `read_only` | no | `true` serves the vault without ever writing to it. See [Read-only vault](read-only-and-second-instance.md). |
-| `index_path` | no | Where the vault's search index lives. Default: `<path>/.cerebrum/index.sqlite3`. A read-only vault must set it, to a file outside its folder. |
+| `index_path` | no | Where the vault's search index lives. Default: `<path>/.cerebrum/index.sqlite3`. A read-only vault must set it, to a file outside its folder. It can't be inside another vault's folder. |
 | `daily_note_folder` | no | Default: the main vault's `CEREBRUM_DAILY_NOTE_FOLDER`. |
 | `templates_folder` | no | Default: the main vault's `CEREBRUM_TEMPLATES_FOLDER`. |
 | `link_format` | no | `markdown` or `wikilink`. Default: the main vault's `CEREBRUM_LINK_FORMAT`. |
@@ -158,16 +158,19 @@ vault's folder turns out to be inside another's on disk.
 | Two vault folders are the same, or one is inside another, such as `/data/vault/work`. | Mount each vault in its own folder, under `/data/vaults/<name>`. |
 | Two vaults are the same folder, or one is inside another, on the host, such as mounts of `~/notes` and `~/notes/work`. | Mount each vault from a host folder of its own. |
 | Two vaults use the same `index_path`, or an index is the accounts database. | Give each vault its own index file. |
+| An extra vault's `index_path` is inside another vault's folder. | Put the index in the vault's own folder (the default) or outside every vault, such as in `/data/cerebrum`. |
 | A read-only vault would hold its own index, another vault's index or the accounts database. | Set `index_path` to a file outside the vault, as for `archive` above. |
 | `CEREBRUM_VAULTS` isn't valid JSON, or an entry has an unknown key such as `readonly`. | Fix the line in `.env`. |
 
 ## When a vault folder is missing
 
 Cerebrum creates the main vault's folder when it is missing and writable, as
-before. It never creates an extra vault's folder, writable or not: it starts
-anyway, shows that vault empty, refuses every write to it (the REST API
-answers 503, an assistant gets an error) and logs a warning naming it.
-`GET /api/vaults` and `list-vaults` show it with `ok: false`.
+before: at startup, and again when a write finds it gone. It never creates an
+extra vault's folder, writable or not: it starts anyway, shows that vault
+empty, refuses every write to it (the REST API answers 503, an assistant gets
+an error) and logs a warning naming it. `GET /api/vaults` and `list-vaults`
+show it with `ok: false`. A file where the folder should be counts as
+missing.
 
 While any vault's folder is missing, the
 [health check](../reference/rest-api.md) answers `degraded` instead of `ok`.
@@ -178,6 +181,16 @@ connecting. It doesn't say which vault; the log does.
 Once the folder is back, its notes show up at the next full rescan, within
 five minutes by default (`WATCHER_BACKSTOP_INTERVAL_SECONDS`). Restart
 Cerebrum to see changes made outside it at once again.
+
+## When an extra vault can't start
+
+If an extra vault's search index can't be opened or built when Cerebrum
+starts, for example because its `index_path` folder isn't writable or the
+file is damaged, Cerebrum starts anyway and logs an error naming the vault.
+That vault shows empty, refuses every write and is listed with `ok: false`
+until you fix the cause and restart Cerebrum; the health check answers
+`degraded`. An index is rebuilt from the notes, so deleting a damaged one is
+safe. The same problem with the main vault's index still stops Cerebrum.
 
 ## Backups
 

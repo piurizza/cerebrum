@@ -14,7 +14,11 @@ from cerebrum.api import (
     vault_settings,
     vaults,
 )
-from cerebrum.api.deps import get_current_identity, vault_path_parameter
+from cerebrum.api.deps import (
+    get_current_identity,
+    get_vault_access,
+    vault_path_parameter,
+)
 
 # `dependencies=[Depends(get_current_identity)]` makes every route included
 # below protected by default -- new routes must opt out explicitly rather
@@ -28,7 +32,10 @@ api_router = APIRouter(dependencies=[Depends(get_current_identity)])
 # The routes that read or write one vault. Each resolves the vault it
 # serves through `deps.get_vault` (which also applies the access rule), so
 # none may read the main vault's folder or settings from `get_settings()`.
-vault_router = APIRouter()
+# The router-level `get_vault_access` checks access for every route even
+# so, a route added later that forgets to ask for its vault included;
+# FastAPI runs it once per request however many dependencies ask for it.
+vault_router = APIRouter(dependencies=[Depends(get_vault_access)])
 vault_router.include_router(search.router)
 # graph.router registers `/notes/{path:path}/backlinks` — it must be
 # included before notes.router's catch-all `/notes/{path:path}`, or the

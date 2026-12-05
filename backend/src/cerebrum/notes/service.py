@@ -115,7 +115,13 @@ def iter_note_paths(
     paths: list[str] = []
     for directory, folders, files in os.walk(vault_resolved):
         if folder_ids is not None:
-            stat = os.stat(directory)
+            try:
+                stat = os.stat(directory)
+            except OSError:
+                # Deleted (or made unreadable) since `os.walk` listed it:
+                # leave it out, as `os.walk` itself does.
+                folders[:] = []
+                continue
             folder_ids.add((stat.st_dev, stat.st_ino))
         # os.walk doesn't descend into symlinked folders by default.
         folders[:] = [folder for folder in folders if not folder.startswith(".")]

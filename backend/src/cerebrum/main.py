@@ -126,6 +126,26 @@ def _open_index(config: VaultConfig, folder_exists: bool) -> sqlite3.Connection:
     return connect(config.index_path)
 
 
+def _unavailable_index(
+    config: VaultConfig, step: str, exc: Exception
+) -> sqlite3.Connection:
+    """An empty in-memory index for an extra vault whose own index failed
+    to `step` (open or build) at startup -- an unwritable folder, a
+    corrupt file. One extra vault must not take the server and the other
+    vaults down with it, so it is served unavailable instead: empty,
+    `ok: false`, refusing writes, without a watcher (`VaultRuntime`).
+    The main vault's failure still stops startup."""
+    logger.error(
+        "vault %r: could not %s its index at %s (%s); it is served empty and "
+        "refuses writes until Cerebrum restarts with this fixed",
+        config.name,
+        step,
+        config.index_path,
+        exc,
+    )
+    return connect_in_memory()
+
+
 def _refuse_vaults_nested_on_the_host(
     vaults: dict[str, VaultRuntime], walked: dict[str, set[tuple[int, int]]]
 ) -> None:
@@ -221,7 +241,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configs = settings.vault_configs()
         vaults: dict[str, VaultRuntime] = {}
         for config in configs:
-            conn = _open_index(config, _prepare_vault_folder(config))
+            folder_exists = _prepare_vault_folder(config)
+            available = True
+            try:
+                conn = _open_index(config, folder_exists)
+            except Exception as exc:
+                if config.is_default:
+                    raise
+                conn = _unavailable_index(config, "open", exc)
+                available = False
             stack.callback(conn.close)
             vaults[config.name] = VaultRuntime(
                 config=config,
@@ -230,6 +258,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     settings.watcher_rename_pairing_window_seconds,
                     retarget=not config.read_only,
                 ),
+                available=available,
             )
         # `vault_configs()` lists the main vault first.
         main = vaults[configs[0].name]
@@ -265,11 +294,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         walked: dict[str, set[tuple[int, int]]] = {}
         for runtime in vaults.values():
             walked[runtime.config.name] = set()
-            rebuild_index(
-                runtime.conn,
-                runtime.config.root,
-                folder_ids=walked[runtime.config.name],
-            )
+            if not runtime.available:
+                continue
+            try:
+                rebuild_index(
+                    runtime.conn,
+                    runtime.config.root,
+                    folder_ids=walked[runtime.config.name],
+                )
+            except Exception as exc:
+                if runtime.config.is_default:
+                    raise
+                runtime.conn.close()
+                runtime.conn = _unavailable_index(runtime.config, "build", exc)
+                stack.callback(runtime.conn.close)
+                runtime.available = False
         _refuse_vaults_nested_on_the_host(vaults, walked)
 
         # Started after rebuild_index (not before): the tasks assume each
@@ -280,7 +319,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.watcher_enabled:
             stop_event = asyncio.Event()
             for runtime in vaults.values():
-                _start_background_tasks(runtime, settings, stop_event)
+                # An unavailable vault stays empty until a restart: its
+                # backstop would only fail the same way every tick.
+                if runtime.available:
+                    _start_background_tasks(runtime, settings, stop_event)
             # Exposed so tests can check the main vault's tasks are alive.
             app.state.watcher_task = main.watcher_task
             app.state.backstop_task = main.backstop_task

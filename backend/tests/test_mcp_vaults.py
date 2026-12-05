@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
 
+from cerebrum.read_only import VaultFolderMissingError
 from cerebrum.settings import get_settings
 from tests.mcp_test_support import add_accounts, extra_vaults_env, multi_vault_mcp
 from tests.test_mcp_tools import _call, _mcp_server, _write_note
@@ -210,3 +212,122 @@ def test_a_multi_vault_server_with_only_read_only_vaults_offers_no_writes(
             asyncio.run(run())
     finally:
         get_settings.cache_clear()
+
+
+# The `vault` argument and the unknown-vault error say what this server
+# offers: list-vaults only exists with more than one vault.
+
+_SEVERAL_VAULTS_ARG = (
+    "The vault to use, by name as list-vaults gives it. Leave it out for the "
+    "main vault."
+)
+_ONE_VAULT_ARG = "Leave it out; this server has one vault."
+
+
+def _vault_argument_descriptions(mcp: FastMCP) -> set[str]:
+    async def run() -> set[str]:
+        async with Client(mcp) as client:
+            tools = await client.list_tools()
+        with_vault = [t for t in tools if "vault" in t.inputSchema["properties"]]
+        assert len(with_vault) > 5
+        return {t.inputSchema["properties"]["vault"]["description"] for t in with_vault}
+
+    return asyncio.run(run())
+
+
+def test_the_vault_argument_points_to_list_vaults_with_several_vaults(
+    vaults: _Vaults,
+) -> None:
+    unknown = _call(vaults.mcp, "list-notes", {"vault": "nope"}, raise_on_error=False)
+
+    assert _vault_argument_descriptions(vaults.mcp) == {_SEVERAL_VAULTS_ARG}
+    assert _error(unknown) == (
+        "No vault named 'nope'; call list-vaults to see the vaults you can use"
+    )
+
+
+def test_a_single_vault_says_to_leave_the_vault_argument_out(
+    db: sqlite3.Connection,
+) -> None:
+    mcp = _mcp_server(db)
+
+    unknown = _call(mcp, "list-notes", {"vault": "nope"}, raise_on_error=False)
+
+    assert _vault_argument_descriptions(mcp) == {_ONE_VAULT_ARG}
+    assert _error(unknown) == (
+        "No vault named 'nope'; this server has one vault, so leave `vault` out"
+    )
+
+
+def test_the_unknown_vault_error_names_the_main_vault_when_vault_is_left_out(
+    vaults: _Vaults, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`vault_role` never refuses the main vault today, but the error must
+    name the vault that was looked up, not `None`, if a rule ever does."""
+    monkeypatch.setattr("cerebrum.vaults.vault_role", lambda *args: None)
+
+    result = _call(vaults.mcp, "list-notes", {}, raise_on_error=False)
+
+    assert _error(result) == (
+        "No vault named 'default'; call list-vaults to see the vaults you can use"
+    )
+
+
+# A folder that disappears after `resolve_vault` checked it: the write
+# net's refusal (`read_only.py`) reaches the agent as the same error.
+
+_MCP_WRITES: dict[str, dict[str, object]] = {
+    "create-note": {"path": "b.md", "content": "x"},
+    "update-note": {"path": "a.md", "content": "x"},
+    "append-to-note": {"path": "a.md", "content": "x"},
+    "edit-note": {"path": "a.md", "old_text": "body", "new_text": "x"},
+    "delete-note": {"path": "a.md"},
+    "add-task": {"text": "New", "date": "2026-10-26"},
+    "set-task-done": {
+        "path": "a.md",
+        "line": 4,
+        "text": "t",
+        "done": True,
+        "date": "2026-10-26",
+    },
+}
+
+
+@pytest.mark.parametrize(("tool", "arguments"), _MCP_WRITES.items(), ids=_MCP_WRITES)
+def test_a_folder_vanishing_during_a_write_gives_the_missing_folder_error(
+    vaults: _Vaults,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    arguments: dict[str, object],
+) -> None:
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise VaultFolderMissingError
+
+    for service in (
+        "cerebrum.mcp.notes_tools.write_note",
+        "cerebrum.mcp.notes_tools.modify_note",
+        "cerebrum.mcp.notes_tools.delete_note",
+        "cerebrum.mcp.task_tools.add_task",
+        "cerebrum.mcp.task_tools.set_task_done",
+    ):
+        monkeypatch.setattr(service, refuse)
+
+    result = _call(
+        vaults.mcp, tool, {**arguments, "vault": "work"}, raise_on_error=False
+    )
+
+    assert _error(result) == (
+        "The vault 'work' has no folder right now; nothing was written"
+    )
+
+
+def test_a_write_to_the_main_vault_recreates_its_missing_folder(
+    vaults: _Vaults,
+) -> None:
+    main = vaults.dirs["default"]
+    shutil.rmtree(main)
+
+    created = _call(vaults.mcp, "create-note", {"path": "new.md", "content": "hi"})
+
+    assert created.data.content.endswith("hi\n")
+    assert (main / "new.md").exists()

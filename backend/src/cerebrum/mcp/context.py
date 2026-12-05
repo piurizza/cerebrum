@@ -1,22 +1,30 @@
 from __future__ import annotations
 
+import copy
 import sqlite3
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Annotated, Literal, cast
 
+import mcp.types as mt
 from fastapi import FastAPI
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import Tool
 from pydantic import Field
 
-from cerebrum.accounts.vault_access import vault_role
+from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.settings import LinkFormat, VaultConfig
-from cerebrum.vaults import VaultRuntime
+from cerebrum.vaults import VaultNotFoundError, VaultRuntime, access_vault
 
 INDEX_LAG_WARNING = (
     "Reads from the search index, which can lag slightly behind a just-completed write."
 )
 
-# The `vault` argument every vault-scoped tool takes.
+# The `vault` argument every vault-scoped tool takes, described for a
+# server with several vaults. With one, `OneVaultArgument` swaps the
+# description: there is no list-vaults to point to.
 VaultArg = Annotated[
     str | None,
     Field(
@@ -26,6 +34,7 @@ VaultArg = Annotated[
         )
     ),
 ]
+_ONE_VAULT_ARG = "Leave it out; this server has one vault."
 
 _LINK_GUIDANCE: dict[LinkFormat, str] = {
     "markdown": (
@@ -81,32 +90,69 @@ def resolve_vault(
 ) -> VaultRuntime:
     """The vault a tool call addresses -- `name`, or the main vault when
     it is left out -- after checking the caller may use it the way `need`
-    asks. The MCP counterpart of `api/deps.py`'s `get_vault_access`, and
-    like it decided by `vault_role`, the one access rule.
+    asks. The MCP counterpart of `api/deps.py`'s `get_vault_access`: both
+    ask `access_vault`, which asks `vault_role`, the one access rule, and
+    map its refusals to their own answers.
 
     An unknown vault and one the caller may not use fail with the same
     message, so an account learns no names of vaults it can't use. A
-    write to a vault whose folder is missing is refused."""
+    write to a read-only vault, or to an extra vault whose folder is
+    missing, is refused."""
     user_id = require_caller()
-    vaults: dict[str, VaultRuntime] = app.state.vaults
-    runtime = vaults.get(name or app.state.default_vault)
-    role = vault_role(get_auth_db(app), user_id, runtime.config) if runtime else None
-    if runtime is None or role is None:
+    resolved = name or app.state.default_vault
+    try:
+        return access_vault(app.state, get_auth_db(app), user_id, name, need).runtime
+    except VaultNotFoundError as exc:
+        if len(app.state.vaults) > 1:
+            hint = "call list-vaults to see the vaults you can use"
+        else:
+            hint = "this server has one vault, so leave `vault` out"
+        raise ToolError(f"No vault named '{exc.name}'; {hint}") from exc
+    except VaultReadOnlyError as exc:
         raise ToolError(
-            f"No vault named '{name}'; call list-vaults to see the vaults you can use"
-        )
-    if need == "write" and role != "write":
-        raise ToolError(
-            f"The vault '{runtime.config.name}' is read-only; nothing was written"
-        )
-    if need == "write" and not runtime.config.root.is_dir():
-        # Never created on write: see `read_only.py`'s
-        # `VaultFolderMissingError`.
-        raise ToolError(
-            f"The vault '{runtime.config.name}' has no folder right now; "
-            "nothing was written"
-        )
-    return runtime
+            f"The vault '{resolved}' is read-only; nothing was written"
+        ) from exc
+    except VaultFolderMissingError as exc:
+        raise _folder_missing(resolved) from exc
+
+
+def _folder_missing(name: str) -> ToolError:
+    return ToolError(f"The vault '{name}' has no folder right now; nothing was written")
+
+
+@contextmanager
+def folder_refusals_as_tool_errors(runtime: VaultRuntime) -> Iterator[None]:
+    """Around a write tool's service call: the folder `resolve_vault` found
+    can vanish before the write reaches it, and the write net
+    (`read_only.py`) then refuses with `VaultFolderMissingError` -- the
+    same refusal `resolve_vault` gives, as REST's app-level 503 handler
+    (`main.py`) gives the same 503 as `require_writable_vault`."""
+    try:
+        yield
+    except VaultFolderMissingError as exc:
+        raise _folder_missing(runtime.config.name) from exc
+
+
+class OneVaultArgument(Middleware):
+    """On a server with one vault, describe every tool's `vault` argument
+    as one to leave out: `VaultArg`'s description points to list-vaults,
+    which only a server with several vaults offers. Rewrites the listed
+    tools only; calls never read the description."""
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        return [_describe_vault_argument(tool) for tool in await call_next(context)]
+
+
+def _describe_vault_argument(tool: Tool) -> Tool:
+    if "vault" not in tool.parameters.get("properties", {}):
+        return tool
+    parameters = copy.deepcopy(tool.parameters)
+    parameters["properties"]["vault"]["description"] = _ONE_VAULT_ARG
+    return tool.model_copy(update={"parameters": parameters})
 
 
 def offers_writes(configs: list[VaultConfig]) -> bool:

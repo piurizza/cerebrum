@@ -851,6 +851,38 @@ def test_read_only_main_vault_refuses_an_extra_vault_index_inside_it(
 
 
 @pytest.mark.parametrize(
+    ("index_path", "inside"),
+    [
+        ("/notes/work.sqlite3", "'default'"),
+        ("/notes/deep/../state/work.sqlite3", "'default'"),
+        ("/archive/work.sqlite3", "'archive'"),
+    ],
+)
+def test_extra_vault_index_must_not_be_inside_another_vault(
+    monkeypatch: pytest.MonkeyPatch, index_path: str, inside: str
+) -> None:
+    # The other vault's scan and watcher would see every index write.
+    with pytest.raises(ValidationError, match=f"'work'.*inside vault {inside}"):
+        _vault_settings(
+            monkeypatch,
+            [
+                {"name": "work", "path": "/work", "index_path": index_path},
+                {"name": "archive", "path": "/archive"},
+            ],
+        )
+
+
+def test_extra_vault_index_may_be_inside_its_own_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _vault_settings(
+        monkeypatch,
+        [{"name": "work", "path": "/work", "index_path": "/work/state/i.sqlite3"}],
+    )
+    assert settings.vault_configs()[1].index_path == Path("/work/state/i.sqlite3")
+
+
+@pytest.mark.parametrize(
     ("entry", "named"),
     [
         ({"name": "work", "path": "/work", "daily_note_folder": "../x"}, "'work'"),

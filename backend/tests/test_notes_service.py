@@ -131,6 +131,32 @@ def test_iter_note_paths_skips_symlink_loops_and_non_markdown_targets(
     assert list(iter_note_paths(vault)) == ["real.md"]
 
 
+def test_iter_note_paths_skips_a_folder_deleted_while_it_is_walked(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The startup scan collects folder ids for the nesting check; a
+    folder deleted between being listed and being entered must be left
+    out, not stop the scan and with it startup."""
+    write_note(vault, "a.md", "a")
+    write_note(vault, "gone/b.md", "b")
+    real_walk = notes_service_module.os.walk
+
+    def walk_deleting_gone(top: str) -> object:
+        for directory, folders, files in real_walk(top):
+            if Path(directory).name == "gone":
+                (Path(directory) / "b.md").unlink()
+                Path(directory).rmdir()
+            yield directory, folders, files
+
+    monkeypatch.setattr(notes_service_module.os, "walk", walk_deleting_gone)
+    folder_ids: set[tuple[int, int]] = set()
+
+    paths = list(iter_note_paths(vault, folder_ids))
+
+    assert paths == ["a.md"]
+    assert len(folder_ids) == 1
+
+
 def test_move_note_relocates_file_and_preserves_content(vault: Path) -> None:
     written = write_note(vault, "a.md", "---\ntitle: A\n---\nBody.\n")
 

@@ -6,19 +6,35 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 import re
+import shutil
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from starlette.datastructures import State
 
+import cerebrum.main as main_module
 from cerebrum.accounts.vault_access import vault_role
-from cerebrum.read_only import VaultFolderMissingError
+from cerebrum.api.deps import get_vault_access
+from cerebrum.api.router import vault_router
+from cerebrum.index.indexer import PendingRenameCache
+from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.settings import VaultConfig
-from tests.mcp_test_support import call_tool_over_http, issue_test_access_token
+from cerebrum.vaults import VaultNotFoundError, VaultRuntime, access_vault
+from tests.mcp_test_support import (
+    add_accounts,
+    call_tool_over_http,
+    issue_test_access_token,
+    mcp_test_client,
+)
+from tests.route_test_support import iter_routes
 
 _PASSWORD = "correct horse battery staple"
 _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"rest-of-file-does-not-matter-for-this-test"
@@ -167,6 +183,64 @@ def test_non_admin_is_refused_other_vaults_on_every_route(
     assert (admin.get("/api/v/work/notes/plan.md")).status_code == 200
 
 
+def test_every_vault_scoped_route_refuses_a_non_admin_another_vault(
+    admin: TestClient, member_headers: dict[str, str]
+) -> None:
+    """Walks the vault-scoped router itself, so a route added later is
+    covered without being listed here. The router-level `get_vault_access`
+    is what refuses a route that forgets to ask for its vault."""
+    routes = sorted(set(iter_routes(vault_router.routes, "/api/v/work")))
+    covered = {
+        ("GET", "/api/v/work/attachments/{path:path}"),
+        ("GET", "/api/v/work/attachments/find"),
+        ("POST", "/api/v/work/attachments"),
+        ("POST", "/api/v/work/notes/{path:path}/move"),
+        ("POST", "/api/v/work/tasks"),
+        ("GET", "/api/v/work/tasks/done"),
+        ("POST", "/api/v/work/tasks/done"),
+        ("GET", "/api/v/work/notes"),
+        ("GET", "/api/v/work/notes/{path:path}/backlinks"),
+    }
+
+    assert covered <= set(routes)
+    assert any(dep.dependency is get_vault_access for dep in vault_router.dependencies)
+    for method, path in routes:
+        url = path.replace("{path:path}", "plan.md")
+        response = admin.request(method, url, headers=member_headers, content="x")
+        assert response.status_code == 404, f"{method} {path}"
+        assert response.json() == _NOT_FOUND, f"{method} {path}"
+
+
+def test_a_demoted_admin_loses_other_vaults_on_the_next_call(
+    admin: TestClient, vault_dirs: dict[str, Path]
+) -> None:
+    """`vault_role` reads `is_admin` fresh on every call, never from the
+    token: the same token loses `work` as soon as the account is demoted."""
+    token = _bearer(admin.headers)
+    assert admin.get("/api/v/work/notes").status_code == 200
+    assert not call_tool_over_http(admin, token, "list-notes", {"vault": "work"})[
+        "isError"
+    ]
+
+    auth_db = sqlite3.connect(vault_dirs["default"] / ".cerebrum" / "auth.sqlite3")
+    try:
+        with auth_db:
+            auth_db.execute("UPDATE users SET is_admin = 0")
+    finally:
+        auth_db.close()
+
+    rest = admin.get("/api/v/work/notes")
+    mcp = call_tool_over_http(admin, token, "list-notes", {"vault": "work"})
+
+    assert rest.status_code == 404
+    assert rest.json() == _NOT_FOUND
+    assert mcp["isError"], mcp
+    assert mcp["content"][0]["text"] == (
+        "No vault named 'work'; call list-vaults to see the vaults you can use"
+    )
+    assert admin.get("/api/notes").status_code == 200
+
+
 def test_a_vault_query_on_a_bare_route_is_ignored(
     admin: TestClient, member_headers: dict[str, str]
 ) -> None:
@@ -250,6 +324,79 @@ def test_vault_role_of_a_missing_account_is_main_vault_only(
     auth_db: sqlite3.Connection,
 ) -> None:
     assert vault_role(auth_db, "99", _config(is_default=False, read_only=False)) is None
+
+
+# `access_vault`: the one decision REST (`api/deps.py`) and MCP
+# (`mcp/context.py`) both map to their own refusals.
+
+
+def _registry(tmp_path: Path, *, read_only: bool = False) -> State:
+    state = State()
+    state.default_vault = "default"
+    state.vaults = {}
+    for is_default in (True, False):
+        config = replace(
+            _config(is_default=is_default, read_only=read_only and not is_default),
+            root=tmp_path / ("default" if is_default else "work"),
+        )
+        state.vaults[config.name] = VaultRuntime(
+            config=config,
+            conn=sqlite3.connect(":memory:"),
+            pending_renames=PendingRenameCache(window_seconds=30),
+        )
+    return state
+
+
+def test_access_vault_resolves_a_name_or_the_main_vault(
+    auth_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    state = _registry(tmp_path)
+    (tmp_path / "work").mkdir()
+    admin_id, _ = add_accounts(auth_db)
+
+    work = access_vault(state, auth_db, admin_id, "work", need="write")
+    main = access_vault(state, auth_db, admin_id, None, need="read")
+
+    assert (work.runtime.config.name, work.role) == ("work", "write")
+    assert (main.runtime.config.name, main.role) == ("default", "write")
+
+
+def test_access_vault_refuses_unknown_and_forbidden_vaults_alike(
+    auth_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    state = _registry(tmp_path)
+    _, member_id = add_accounts(auth_db)
+
+    for name in ("work", "nope"):
+        with pytest.raises(VaultNotFoundError) as refused:
+            access_vault(state, auth_db, member_id, name, need="read")
+        assert refused.value.name == name
+
+
+def test_access_vault_refuses_a_write_to_a_read_only_vault(
+    auth_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    state = _registry(tmp_path, read_only=True)
+    (tmp_path / "work").mkdir()
+    admin_id, _ = add_accounts(auth_db)
+
+    assert access_vault(state, auth_db, admin_id, "work", need="read").role == "read"
+    with pytest.raises(VaultReadOnlyError):
+        access_vault(state, auth_db, admin_id, "work", need="write")
+
+
+def test_access_vault_refuses_a_write_only_to_a_missing_extra_vault_folder(
+    auth_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """The main vault's folder is recreated on write, as a single-vault
+    install always has; an extra vault's never is."""
+    state = _registry(tmp_path)
+    admin_id, _ = add_accounts(auth_db)
+
+    main = access_vault(state, auth_db, admin_id, "default", need="write")
+    with pytest.raises(VaultFolderMissingError):
+        access_vault(state, auth_db, admin_id, "work", need="write")
+    assert main.runtime.config.is_default
 
 
 # Bare paths and `/v/default` are the same vault.
@@ -441,6 +588,157 @@ def test_a_write_to_a_vault_whose_folder_is_missing_is_refused(
     assert response.status_code == 503, response.text
     assert response.json() == _FOLDER_MISSING
     assert not vault_dirs["work"].exists()
+    assert _ok_by_vault(admin) == {"default": True, "work": False, "archive": True}
+
+
+def _ok_by_vault(client: TestClient) -> dict[str, bool]:
+    response = client.get("/api/vaults")
+    assert response.status_code == 200, response.text
+    return {vault["name"]: vault["ok"] for vault in response.json()}
+
+
+def test_a_vault_whose_path_is_a_file_is_not_ok(
+    admin: TestClient, vault_dirs: dict[str, Path]
+) -> None:
+    """A folder is what a vault needs: a regular file at its path counts
+    as missing everywhere -- `GET /api/vaults`, the health check and the
+    write refusal agree."""
+    shutil.rmtree(vault_dirs["work"])
+    vault_dirs["work"].write_text("not a folder", encoding="utf-8")
+
+    write = admin.put("/api/v/work/notes/a.md", content="x")
+    health = admin.get("/api/health")
+
+    assert _ok_by_vault(admin) == {"default": True, "work": False, "archive": True}
+    assert write.status_code == 503
+    assert write.json() == _FOLDER_MISSING
+    assert (health.status_code, health.json()["status"]) == (200, "degraded")
+
+
+def test_a_write_to_the_main_vault_recreates_its_missing_folder(
+    admin: TestClient, vault_dirs: dict[str, Path]
+) -> None:
+    """Only an extra vault's missing folder refuses writes: the main
+    vault's is recreated, as on a single-vault install before 0.6.0."""
+    main = vault_dirs["default"]
+    main.rename(main.with_name("moved-away"))
+
+    bare = admin.put("/api/notes/new.md", content="hello")
+    by_name = admin.put("/api/v/default/notes/other.md", content="hi")
+    mcp = call_tool_over_http(
+        admin,
+        _bearer(admin.headers),
+        "create-note",
+        {"path": "third.md", "content": "hey"},
+    )
+
+    assert bare.status_code in (200, 201), bare.text
+    assert by_name.status_code in (200, 201), by_name.text
+    assert not mcp["isError"], mcp
+    assert sorted(p.name for p in main.glob("*.md")) == [
+        "new.md",
+        "other.md",
+        "third.md",
+    ]
+
+
+def test_an_extra_vault_whose_index_cannot_open_is_served_unavailable(
+    vault: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One extra vault failing to start must not take the server, and the
+    other vaults, down with it: it is served empty, `ok: false`, with
+    writes refused and no watcher, and the log says which vault."""
+    if os.geteuid() == 0:
+        pytest.skip("root writes through folder permissions")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "plan.md").write_text(_WORK_PLAN, encoding="utf-8")
+    (vault / "a.md").write_text(_MAIN_A, encoding="utf-8")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    monkeypatch.setenv(
+        "CEREBRUM_VAULTS",
+        json.dumps(
+            [{"name": "work", "path": str(work), "index_path": str(locked / "w.db")}]
+        ),
+    )
+    try:
+        with (
+            caplog.at_level(logging.ERROR, logger="cerebrum"),
+            mcp_test_client(vault, monkeypatch) as client,
+        ):
+            client.headers["Authorization"] = (
+                f"Bearer {issue_test_access_token(client)}"
+            )
+            notes = client.get("/api/v/work/notes")
+            write = client.put("/api/v/work/notes/plan.md", content="x")
+            mcp = call_tool_over_http(
+                client,
+                _bearer(client.headers),
+                "update-note",
+                {"path": "plan.md", "content": "x", "vault": "work"},
+            )
+            health = client.get("/api/health")
+            ok = _ok_by_vault(client)
+            main_notes = client.get("/api/notes")
+            runtime = client.app.state.vaults["work"]  # type: ignore[attr-defined]
+            tasks = (runtime.watcher_task, runtime.backstop_task)
+    finally:
+        locked.chmod(0o700)
+
+    assert ok == {"default": True, "work": False}
+    assert (notes.status_code, notes.json()) == (200, [])
+    assert write.status_code == 503
+    assert write.json() == _FOLDER_MISSING
+    assert mcp["isError"], mcp
+    assert (work / "plan.md").read_text(encoding="utf-8") == _WORK_PLAN
+    assert (health.status_code, health.json()["status"]) == (200, "degraded")
+    assert _paths(main_notes) == {"a.md"}
+    assert tasks == (None, None)
+    assert any(
+        record.levelno == logging.ERROR and "'work'" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+@pytest.mark.parametrize("failing", ["work", "default"])
+def test_a_failed_index_build_makes_an_extra_vault_unavailable_and_the_main_fatal(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "plan.md").write_text(_WORK_PLAN, encoding="utf-8")
+    monkeypatch.setenv(
+        "CEREBRUM_VAULTS", json.dumps([{"name": "work", "path": str(work)}])
+    )
+    failing_root = (work if failing == "work" else vault).resolve()
+    real_rebuild = main_module.rebuild_index
+
+    def rebuild(conn: sqlite3.Connection, root: Path, **kwargs: object) -> None:
+        if root.resolve() == failing_root:
+            raise sqlite3.DatabaseError("database disk image is malformed")
+        real_rebuild(conn, root, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(main_module, "rebuild_index", rebuild)
+
+    if failing == "default":
+        with (
+            pytest.raises((sqlite3.DatabaseError, ExceptionGroup)),
+            mcp_test_client(vault, monkeypatch),
+        ):
+            pass
+        return
+    with mcp_test_client(vault, monkeypatch) as client:
+        client.headers["Authorization"] = f"Bearer {issue_test_access_token(client)}"
+        ok = _ok_by_vault(client)
+        notes = client.get("/api/v/work/notes")
+
+    assert ok == {"default": True, "work": False}
+    assert (notes.status_code, notes.json()) == (200, [])
 
 
 def test_the_nets_missing_folder_refusal_is_a_503_too(

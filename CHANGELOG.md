@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0](https://github.com/piurizza/cerebrum/compare/v0.5.0...v0.6.0) (2026-12-06)
+
+
+### Features
+
+* serve several vaults from one server behind one login ([#89](https://github.com/piurizza/cerebrum/issues/89)) ([7cc03ff](https://github.com/piurizza/cerebrum/commit/7cc03ffb4e3af969672baf1816a9bec9a001633e))
+
+
+### Bug Fixes
+
+* **deps:** update every dependency with a known vulnerability ([#91](https://github.com/piurizza/cerebrum/issues/91)) ([756c9d3](https://github.com/piurizza/cerebrum/commit/756c9d3aa9135e09112921543cb319065dfe64d5))
+
 ## [0.5.0](https://github.com/piurizza/cerebrum/compare/v0.4.0...v0.5.0) (2026-10-27)
 
 

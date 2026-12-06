@@ -19,8 +19,8 @@ ignoreUntil = 2027-04-30T00:00:00Z
 reason = "block-buffer 0.10 comes from digest 0.10 in Tauri's stack; no caught panics in hashing"
 
 # Unmaintained-crate notices (no vulnerability, no fixed version): a build-time
-# proc macro under glib, and the unic-* crates under urlpattern
-# (tauri-plugin-http, tauri-utils).
+# proc macro under glib, the unic-* crates under urlpattern
+# (tauri-plugin-http, tauri-utils), and chrono under serde_with.
 [[IgnoredVulns]]
 id = "RUSTSEC-2024-0370"
 ignoreUntil = 2027-04-30T00:00:00Z
@@ -50,3 +50,8 @@ reason = "unic-ucd-version is unmaintained; via urlpattern in Tauri"
 id = "RUSTSEC-2025-0100"
 ignoreUntil = 2027-04-30T00:00:00Z
 reason = "unic-ucd-ident is unmaintained; via urlpattern in Tauri"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-04-30T00:00:00Z
+reason = "chrono is unmaintained; via serde_with in Tauri's config types"

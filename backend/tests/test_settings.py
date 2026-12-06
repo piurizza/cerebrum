@@ -872,6 +872,22 @@ def test_extra_vault_index_must_not_be_inside_another_vault(
         )
 
 
+def test_main_vault_index_must_not_be_inside_an_extra_vault(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Same reason as above: `work`'s scan and watcher would see every
+    # write to the main vault's index.
+    with pytest.raises(
+        ValidationError,
+        match=r"'default'.*CEREBRUM_INDEX_PATH.*inside vault 'work'",
+    ):
+        _vault_settings(
+            monkeypatch,
+            [{"name": "work", "path": "/work"}],
+            CEREBRUM_INDEX_PATH="/work/state/index.sqlite3",
+        )
+
+
 def test_extra_vault_index_may_be_inside_its_own_folder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -140,6 +140,29 @@ describe("AuthProvider mount restore", () => {
     expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
   });
 
+  // With none on record there is no session to forget (`main.tsx` already
+  // cleared other vaults' copies on this load), and forgetting here would
+  // stop the sync a login started meanwhile.
+  it.each([false, true])(
+    "forgets no vault's offline copy when the refresh fails with no session on record (auth rejection: %s)",
+    async (rejected) => {
+      mockRefreshAccessToken.mockResolvedValue(null);
+      mockRefreshFailureWasAuthRejection.mockReturnValue(rejected);
+
+      render(
+        <AuthProvider>
+          <Consumer />
+        </AuthProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId("loading")).toHaveTextContent("false"),
+      );
+      expect(mockClearSessionEstablished).toHaveBeenCalled();
+      expect(mockForgetOtherVaultsOffline).not.toHaveBeenCalled();
+    },
+  );
+
   it("restores from cache when refresh fails without an auth rejection (5xx / timeout / network) and a session is on record", async () => {
     mockWasSessionEstablished.mockReturnValue(true);
     mockRefreshAccessToken.mockResolvedValue(null);
@@ -370,6 +393,29 @@ describe("AuthProvider mid-session refresh failure", () => {
     // The session ended without a logout: other vaults' offline copies go
     // with it, as they do on logout.
     expect(mockForgetOtherVaultsOffline).toHaveBeenCalledTimes(1);
+  });
+
+  // A failed refresh on the /login page: forgetting here would stop the
+  // sync a login in progress just started.
+  it("forgets no vault's offline copy when no session is on record", async () => {
+    mockRefreshAccessToken.mockResolvedValue(null);
+
+    render(
+      <AuthProvider>
+        <Consumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("loading")).toHaveTextContent("false"),
+    );
+
+    mockRefreshFailureWasAuthRejection.mockReturnValue(true);
+    act(() => {
+      capturedRefreshFailureCallback?.();
+    });
+
+    expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
+    expect(mockForgetOtherVaultsOffline).not.toHaveBeenCalled();
   });
 });
 

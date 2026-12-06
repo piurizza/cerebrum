@@ -152,7 +152,9 @@ export async function loadVaultSettings(vault: VaultRef): Promise<void> {
 /** On logout or when the session ends: forgets every vault's settings held
  * in memory but the main vault's, which stay as they did before vaults
  * (v0.5.0), and drops another vault's load still in flight. The stored
- * copies are deleted by `forgetOtherVaultsOffline()`, the caller. */
+ * copies are deleted by `forgetOtherVaultsOffline()`, the caller, before
+ * this runs: a listener re-reading a vault's settings here must not find
+ * them in storage and put them back. */
 export function forgetOtherVaultSettings(): void {
   othersGeneration += 1;
   const mainKey = vaultSettingsKey(MAIN_VAULT);

@@ -464,18 +464,18 @@ class Settings(BaseSettings):
     def _keep_indexes_out_of_other_vaults(
         configs: list[VaultConfig], roots: list[tuple[str, Path]]
     ) -> None:
-        """An extra vault's index may sit in its own folder (the default)
-        but not in another vault's, whose scan and watcher would then see
-        every index write. Runs after the read-only check, which keeps its
-        own message for a read-only vault."""
+        """A vault's index may sit in its own folder (the default) but not
+        in another vault's, whose scan and watcher would then see every
+        index write -- the main vault's index (CEREBRUM_INDEX_PATH)
+        included. Runs after the read-only check, which keeps its own
+        message for a read-only vault."""
         for config in configs:
-            if config.is_default:
-                continue
             index = config.index_path.resolve()
+            setting = "CEREBRUM_INDEX_PATH" if config.is_default else "index_path"
             for other_name, other_root in roots:
                 if other_name != config.name and index.is_relative_to(other_root):
                     raise ValueError(
-                        f"vault {config.name!r}: its index_path "
+                        f"vault {config.name!r}: its {setting} "
                         f"({config.index_path}) is inside vault {other_name!r} "
                         f"({other_root}) -- put it in vault {config.name!r}'s own "
                         "folder or outside every vault"

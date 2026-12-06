@@ -10,6 +10,7 @@ from cerebrum.auth_db import auth_write_lock
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.vaults import (
     VaultAccess,
+    VaultFailedToStartError,
     VaultNotFoundError,
     VaultRuntime,
     access_vault,
@@ -136,7 +137,8 @@ def get_vault(access: VaultAccess = Depends(get_vault_access)) -> VaultRuntime:
 
 def require_writable_vault(access: VaultAccess = Depends(get_vault_access)) -> None:
     """Refuse a write `check_writable` refuses: to a vault the caller may
-    only read, or to an extra vault whose folder is missing. Attached as a
+    only read, or to an extra vault whose folder is missing or whose index
+    failed to start. Attached as a
     route-level dependency, which runs before the handler reads the
     request body -- so an upload is refused without being received.
 
@@ -144,10 +146,13 @@ def require_writable_vault(access: VaultAccess = Depends(get_vault_access)) -> N
     verbatim, not a missing route (405) or a session problem (401). A
     missing folder is a 503, like the health check for a missing main
     vault: the server can't serve this write right now, and it works
-    again once the folder is back."""
+    again once the folder is back. A vault that failed to start is a 503
+    too, with a message of its own pointing to the server log: the folder
+    is there, so the folder-missing text would send the user looking in
+    the wrong place."""
     try:
         check_writable(access)
     except VaultReadOnlyError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except VaultFolderMissingError as exc:
+    except (VaultFolderMissingError, VaultFailedToStartError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

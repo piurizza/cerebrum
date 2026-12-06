@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
-import os
 import re
 import shutil
 import sqlite3
@@ -20,19 +18,22 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import State
 
-import cerebrum.main as main_module
 from cerebrum.accounts.vault_access import vault_role
 from cerebrum.api.deps import get_vault_access
 from cerebrum.api.router import vault_router
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.settings import VaultConfig
-from cerebrum.vaults import VaultNotFoundError, VaultRuntime, access_vault
+from cerebrum.vaults import (
+    VaultFailedToStartError,
+    VaultNotFoundError,
+    VaultRuntime,
+    access_vault,
+)
 from tests.mcp_test_support import (
     add_accounts,
     call_tool_over_http,
     issue_test_access_token,
-    mcp_test_client,
 )
 from tests.route_test_support import iter_routes
 
@@ -41,6 +42,10 @@ _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"rest-of-file-does-not-matter-for-this-test
 _NOT_FOUND = {"detail": "Vault not found"}
 _READ_ONLY = {"detail": "This vault is read-only"}
 _FOLDER_MISSING = {"detail": "This vault's folder is missing, so nothing was written"}
+_FAILED_TO_START = {
+    "detail": "This vault failed to start (its index could not be opened or "
+    "built); see the server log. Nothing was written."
+}
 
 _MAIN_A = "---\ntitle: Alpha\n---\nalphaword, see [B](b.md).\n\n- [ ] main task\n"
 _MAIN_B = "---\ntitle: Bravo\n---\nBravo body\n"
@@ -209,6 +214,39 @@ def test_every_vault_scoped_route_refuses_a_non_admin_another_vault(
         response = admin.request(method, url, headers=member_headers, content="x")
         assert response.status_code == 404, f"{method} {path}"
         assert response.json() == _NOT_FOUND, f"{method} {path}"
+
+
+@pytest.fixture
+def unscoped_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A throwaway route on the real `vault_router` whose handler never
+    asks for its vault, added before the app is built and removed after
+    the test. Request it before `admin`."""
+    monkeypatch.setattr(vault_router, "routes", list(vault_router.routes))
+
+    @vault_router.get("/unscoped-probe")
+    def unscoped_probe_route() -> dict[str, str]:
+        return {"reached": "yes"}
+
+
+def test_the_router_level_check_refuses_a_route_that_never_asks_for_its_vault(
+    unscoped_probe: None, admin: TestClient, member_headers: dict[str, str]
+) -> None:
+    """The guard behind every vault-scoped route: no handler opts in, so
+    a route that forgets `get_vault` is refused all the same -- on the
+    `/v/{vault}` copy; the bare copy is the main vault, which everyone
+    may read."""
+    del unscoped_probe
+    reached = {"reached": "yes"}
+
+    member_work = admin.get("/api/v/work/unscoped-probe", headers=member_headers)
+    member_nope = admin.get("/api/v/nope/unscoped-probe", headers=member_headers)
+    member_bare = admin.get("/api/unscoped-probe", headers=member_headers)
+    admin_work = admin.get("/api/v/work/unscoped-probe")
+
+    assert (member_work.status_code, member_work.json()) == (404, _NOT_FOUND)
+    assert (member_nope.status_code, member_nope.json()) == (404, _NOT_FOUND)
+    assert (member_bare.status_code, member_bare.json()) == (200, reached)
+    assert (admin_work.status_code, admin_work.json()) == (200, reached)
 
 
 def test_a_demoted_admin_loses_other_vaults_on_the_next_call(
@@ -397,6 +435,28 @@ def test_access_vault_refuses_a_write_only_to_a_missing_extra_vault_folder(
     with pytest.raises(VaultFolderMissingError):
         access_vault(state, auth_db, admin_id, "work", need="write")
     assert main.runtime.config.is_default
+
+
+def test_access_vault_tells_a_vault_that_failed_to_start_from_a_missing_folder(
+    auth_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """An extra vault whose index failed to start has its folder: the
+    folder-missing text would send the user looking in the wrong place.
+    With the folder gone as well, that text is the one that helps."""
+    state = _registry(tmp_path)
+    state.vaults["work"].available = False
+    (tmp_path / "work").mkdir()
+    admin_id, _ = add_accounts(auth_db)
+
+    with pytest.raises(VaultFailedToStartError) as failed:
+        access_vault(state, auth_db, admin_id, "work", need="write")
+    (tmp_path / "work").rmdir()
+    with pytest.raises(VaultFolderMissingError) as missing:
+        access_vault(state, auth_db, admin_id, "work", need="write")
+
+    assert str(failed.value) == _FAILED_TO_START["detail"]
+    assert str(missing.value) == _FOLDER_MISSING["detail"]
+    assert access_vault(state, auth_db, admin_id, "work", need="read").role == "write"
 
 
 # Bare paths and `/v/default` are the same vault.
@@ -640,105 +700,6 @@ def test_a_write_to_the_main_vault_recreates_its_missing_folder(
         "other.md",
         "third.md",
     ]
-
-
-def test_an_extra_vault_whose_index_cannot_open_is_served_unavailable(
-    vault: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """One extra vault failing to start must not take the server, and the
-    other vaults, down with it: it is served empty, `ok: false`, with
-    writes refused and no watcher, and the log says which vault."""
-    if os.geteuid() == 0:
-        pytest.skip("root writes through folder permissions")
-    work = tmp_path / "work"
-    work.mkdir()
-    (work / "plan.md").write_text(_WORK_PLAN, encoding="utf-8")
-    (vault / "a.md").write_text(_MAIN_A, encoding="utf-8")
-    locked = tmp_path / "locked"
-    locked.mkdir()
-    locked.chmod(0o500)
-    monkeypatch.setenv(
-        "CEREBRUM_VAULTS",
-        json.dumps(
-            [{"name": "work", "path": str(work), "index_path": str(locked / "w.db")}]
-        ),
-    )
-    try:
-        with (
-            caplog.at_level(logging.ERROR, logger="cerebrum"),
-            mcp_test_client(vault, monkeypatch) as client,
-        ):
-            client.headers["Authorization"] = (
-                f"Bearer {issue_test_access_token(client)}"
-            )
-            notes = client.get("/api/v/work/notes")
-            write = client.put("/api/v/work/notes/plan.md", content="x")
-            mcp = call_tool_over_http(
-                client,
-                _bearer(client.headers),
-                "update-note",
-                {"path": "plan.md", "content": "x", "vault": "work"},
-            )
-            health = client.get("/api/health")
-            ok = _ok_by_vault(client)
-            main_notes = client.get("/api/notes")
-            runtime = client.app.state.vaults["work"]  # type: ignore[attr-defined]
-            tasks = (runtime.watcher_task, runtime.backstop_task)
-    finally:
-        locked.chmod(0o700)
-
-    assert ok == {"default": True, "work": False}
-    assert (notes.status_code, notes.json()) == (200, [])
-    assert write.status_code == 503
-    assert write.json() == _FOLDER_MISSING
-    assert mcp["isError"], mcp
-    assert (work / "plan.md").read_text(encoding="utf-8") == _WORK_PLAN
-    assert (health.status_code, health.json()["status"]) == (200, "degraded")
-    assert _paths(main_notes) == {"a.md"}
-    assert tasks == (None, None)
-    assert any(
-        record.levelno == logging.ERROR and "'work'" in record.getMessage()
-        for record in caplog.records
-    )
-
-
-@pytest.mark.parametrize("failing", ["work", "default"])
-def test_a_failed_index_build_makes_an_extra_vault_unavailable_and_the_main_fatal(
-    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
-) -> None:
-    work = tmp_path / "work"
-    work.mkdir()
-    (work / "plan.md").write_text(_WORK_PLAN, encoding="utf-8")
-    monkeypatch.setenv(
-        "CEREBRUM_VAULTS", json.dumps([{"name": "work", "path": str(work)}])
-    )
-    failing_root = (work if failing == "work" else vault).resolve()
-    real_rebuild = main_module.rebuild_index
-
-    def rebuild(conn: sqlite3.Connection, root: Path, **kwargs: object) -> None:
-        if root.resolve() == failing_root:
-            raise sqlite3.DatabaseError("database disk image is malformed")
-        real_rebuild(conn, root, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(main_module, "rebuild_index", rebuild)
-
-    if failing == "default":
-        with (
-            pytest.raises((sqlite3.DatabaseError, ExceptionGroup)),
-            mcp_test_client(vault, monkeypatch),
-        ):
-            pass
-        return
-    with mcp_test_client(vault, monkeypatch) as client:
-        client.headers["Authorization"] = f"Bearer {issue_test_access_token(client)}"
-        ok = _ok_by_vault(client)
-        notes = client.get("/api/v/work/notes")
-
-    assert ok == {"default": True, "work": False}
-    assert (notes.status_code, notes.json()) == (200, [])
 
 
 def test_the_nets_missing_folder_refusal_is_a_503_too(

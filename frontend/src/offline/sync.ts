@@ -47,8 +47,11 @@ const SYNC_CONCURRENCY = 5;
 let syncGeneration = 0;
 // The `syncAllVaults()` runs in flight (one from `main.tsx`, one from
 // `login()` can overlap), awaited by `forgetOtherVaultsOffline()` before it
-// deletes anything, so nothing a run was already fetching lands after.
+// deletes a second time, so nothing a run was already fetching stays after.
 const runningSyncs = new Set<Promise<void>>();
+// How many `syncAllVaults()` runs have started, so `forgetOtherVaultsOffline()`
+// can tell a run started after it (a quick re-login) whose data it must keep.
+let syncStarts = 0;
 
 function isCurrent(generation: number): boolean {
   return generation === syncGeneration;
@@ -94,6 +97,9 @@ async function syncVaultIn(vault: VaultRef, generation: number): Promise<void> {
     console.warn("Vault sync: could not list notes", err);
     return;
   }
+  // The session ended while the list loaded: the task lists below would be
+  // cached too, putting another vault's offline copy back after logout.
+  if (!isCurrent(generation)) return;
 
   // Alongside the notes rather than after them: it never throws, so it is
   // only awaited before the sync counts as done.
@@ -135,6 +141,7 @@ async function syncVaultIn(vault: VaultRef, generation: number): Promise<void> {
  * on load and from `AuthContext.login()`.
  */
 export async function syncAllVaults(): Promise<void> {
+  syncStarts += 1;
   const run = syncAllVaultsIn(syncGeneration);
   runningSyncs.add(run);
   try {
@@ -149,7 +156,10 @@ async function syncAllVaultsIn(generation: number): Promise<void> {
   let vaults: VaultRef[];
   try {
     const listed = await listVaults();
-    vaults = listed.map(vaultRefOf);
+    // A vault the server can't serve right now (`ok: false`) answers with
+    // an empty index, which would replace the note list kept offline from
+    // its last good sync. It stays visible, so nothing of it is deleted.
+    vaults = listed.filter((info) => info.ok !== false).map(vaultRefOf);
     visible = listed.filter((info) => !info.is_default).map((info) => info.name);
   } catch (err) {
     console.warn("Vault sync: could not list vaults", err);
@@ -189,21 +199,58 @@ async function forgetHiddenVaults(visible: Set<string>): Promise<void> {
  * one -- their cached `/api/v/<name>/` responses, stored settings and
  * last-synced times -- and the vault list, cached and stored. The main
  * vault's offline copy stays, as logout left it in v0.5.0. Also forgets
- * their settings held in memory, and stops any sync still running, waiting
- * for the requests it already sent before deleting anything. Never throws:
- * called fire-and-forget from `AuthContext` when the session ends, by
- * logout or not. */
+ * their settings held in memory, and stops any sync still running.
+ *
+ * Deletes at once, so closing the tab right after logout leaves nothing
+ * behind, and storage goes before memory, so a component re-reading
+ * another vault's settings when told they changed gets the defaults rather
+ * than the stored copy back. A sync already running may still land
+ * responses it had requested, so once those are back everything is
+ * deleted again -- unless a sync started since (a quick re-login), whose
+ * data must stay; that sync deletes vaults its own list lacks when done.
+ *
+ * Never throws: called fire-and-forget from `AuthContext` when the session
+ * ends, by logout or not, and from `syncOnAppStart()`. */
 export async function forgetOtherVaultsOffline(): Promise<void> {
   syncGeneration += 1;
+  const startsBefore = syncStarts;
+  const draining = [...runningSyncs];
+  removeOtherVaultsStoredData();
   forgetOtherVaultSettings();
+  await deleteOtherVaultsCachedData();
   // Never rejects (see `syncAllVaults()`); `allSettled` only to be sure.
-  await Promise.allSettled([...runningSyncs]);
+  await Promise.allSettled(draining);
+  if (syncStarts !== startsBefore) return;
+  removeOtherVaultsStoredData();
+  await deleteOtherVaultsCachedData();
+}
+
+/** Starts the app's sync on load (`main.tsx`). With no session on record
+ * (logged out, or never logged in), first deletes what is kept offline for
+ * vaults but the main one, as logout does: a request made after logout (a
+ * page still open, the login page's own) can have cached another vault's
+ * responses again. Started before the sync, so the sync isn't stopped by
+ * it, which a provider sign-in landing on this load needs. Never throws. */
+export async function syncOnAppStart(sessionOnRecord: boolean): Promise<void> {
+  const forgetting = sessionOnRecord ? undefined : forgetOtherVaultsOffline();
+  await Promise.all([forgetting, syncAllVaults()]);
+}
+
+function removeOtherVaultsStoredData(): void {
+  removeStoredKeys(new Set());
   try {
     window.localStorage.removeItem(VAULTS_KEY);
   } catch {
     // Storage unavailable: nothing was stored there to delete.
   }
-  await forgetHiddenVaults(new Set());
+}
+
+async function deleteOtherVaultsCachedData(): Promise<void> {
+  try {
+    await deleteCachedRequests(new Set());
+  } catch (err) {
+    console.warn("Logout: could not clear other vaults' offline copies", err);
+  }
   try {
     await cacheStorage()?.delete(API_VAULTS_CACHE);
   } catch (err) {

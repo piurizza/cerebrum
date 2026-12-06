@@ -6,9 +6,10 @@ import { AuthProvider } from "./context/AuthContext";
 import { OfflineProvider } from "./context/OfflineContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import "./index.css";
+import { wasSessionEstablished } from "./lib/sessionEstablished";
 import { MAIN_VAULT } from "./lib/vaultRef";
 import { loadVaultSettings } from "./lib/vaultSettings";
-import { syncAllVaults } from "./offline/sync";
+import { syncOnAppStart } from "./offline/sync";
 
 // The service worker is now registered by `ReloadPrompt` (mounted in
 // RootLayout) via `useRegisterSW` -- `registerType: "prompt"` needs a
@@ -47,7 +48,11 @@ import { syncAllVaults } from "./offline/sync";
 // covers the case where this call turns out to be genuinely offline --
 // a fast, harmless failed fetch, not a real cost worth an early-exit
 // optimization that can silently disable the feature.
-void syncAllVaults();
+//
+// With no session on record it first deletes other vaults' offline copies,
+// as logout does: a request after a logout can have cached them again. The
+// main vault's copy, and a start with a session on record, are untouched.
+void syncOnAppStart(wasSessionEstablished());
 // The server's vault folder settings (lib/vaultSettings.ts) load the same
 // way, for the same reasons: fire-and-forget, never throws, re-fired by
 // `AuthContext.login()`, and harmlessly 401s on a fresh /login load.

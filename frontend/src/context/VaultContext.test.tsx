@@ -33,6 +33,16 @@ function Probe() {
   );
 }
 
+function UnavailableProbe() {
+  const vault = useVault();
+  const { unavailable } = useVaults();
+  return (
+    <p>
+      {vault ?? "main"}, unavailable: {unavailable ? "yes" : "no"}
+    </p>
+  );
+}
+
 function never<T>(): Promise<T> {
   return new Promise<T>(() => {});
 }
@@ -204,6 +214,47 @@ describe("VaultProvider on a /v/<name>/ address", () => {
     await act(async () => answer([MAIN, WORK]));
 
     expect(screen.getByText("vault: work, shown: work")).toBeInTheDocument();
+  });
+
+  // The cached list is from an earlier session: a vault only in it was
+  // never opened from the server's say-so in this one.
+  it("says Vault not found when only the cached list had it and the first loaded list lacks it", async () => {
+    cacheVaults([MAIN, WORK]);
+    let answer!: (vaults: VaultInfo[]) => void;
+    mockListVaults.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+
+    renderWithVault(<UnavailableProbe />, { path: "/v/work/" });
+    expect(screen.getByText("work, unavailable: no")).toBeInTheDocument();
+
+    await act(async () => answer([MAIN]));
+
+    expect(
+      screen.getByRole("heading", { name: "Vault not found" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/unavailable:/)).toBeNull();
+  });
+
+  it("marks a vault opened from a loaded list unavailable once a later list drops it", async () => {
+    mockListVaults.mockResolvedValue([MAIN, WORK]);
+
+    renderWithVault(<UnavailableProbe />, { path: "/v/work/" });
+    expect(await screen.findByText("work, unavailable: no")).toBeInTheDocument();
+
+    // Asked again when the connection comes back.
+    mockListVaults.mockResolvedValue([MAIN]);
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    expect(await screen.findByText("work, unavailable: yes")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Vault not found" })).toBeNull();
   });
 
   it("redirects the main vault's /v/ address to its bare one", async () => {

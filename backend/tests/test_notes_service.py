@@ -18,6 +18,7 @@ from cerebrum.notes.service import (
     move_note,
     read_note,
     retarget_note_links,
+    vault_folder_ids,
     write_note,
 )
 
@@ -155,6 +156,32 @@ def test_iter_note_paths_skips_a_folder_deleted_while_it_is_walked(
 
     assert paths == ["a.md"]
     assert len(folder_ids) == 1
+
+
+def test_vault_folder_ids_walks_like_the_scan_and_survives_a_vanishing_folder(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folders-only walk for a vault startup doesn't scan: the same
+    folders as the scan, hidden ones left out, and a folder deleted
+    mid-walk left out rather than raised."""
+    write_note(vault, "kept/a.md", "a")
+    write_note(vault, "gone/b.md", "b")
+    (vault / ".hidden").mkdir()
+    scanned: set[tuple[int, int]] = set()
+    list(iter_note_paths(vault, scanned))
+    assert vault_folder_ids(vault) == scanned
+    real_walk = notes_service_module.os.walk
+
+    def walk_deleting_gone(top: str) -> object:
+        for directory, folders, files in real_walk(top):
+            if Path(directory).name == "gone":
+                (Path(directory) / "b.md").unlink()
+                Path(directory).rmdir()
+            yield directory, folders, files
+
+    monkeypatch.setattr(notes_service_module.os, "walk", walk_deleting_gone)
+
+    assert len(vault_folder_ids(vault)) == 2  # the vault and kept/
 
 
 def test_move_note_relocates_file_and_preserves_content(vault: Path) -> None:

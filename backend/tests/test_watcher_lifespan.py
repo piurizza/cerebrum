@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -543,3 +544,69 @@ def test_vaults_nested_on_the_host_refuse_to_start(
     assert exc_info.group_contains(
         RuntimeError, match=r"vault '(default|work)' .* vault '(default|work)'"
     )
+
+
+@pytest.mark.parametrize("step", ["open", "build"])
+def test_a_vault_nested_on_the_host_in_an_unavailable_vault_refuses_to_start(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """An extra vault whose index failed to start is never scanned, but
+    its folder is still on disk, so another vault inside it would still
+    show its notes twice: startup walks its folders all the same. A
+    hidden folder is left out, as the scan leaves it out."""
+    work = tmp_path / "work"
+    (work / "sub" / "team").mkdir(parents=True)
+    (work / ".hidden" / "team").mkdir(parents=True)
+    team = tmp_path / "team"
+    _set_extra_vaults(
+        monkeypatch, [{"name": "work", "path": work}, {"name": "team", "path": team}]
+    )
+    set_test_app_env(vault, monkeypatch)
+    work_root = work.resolve()
+    if step == "open":
+        real_open = main_module._open_index  # pylint: disable=protected-access
+
+        def open_index(config, folder_exists):  # type: ignore[no-untyped-def]
+            if config.root.resolve() == work_root:
+                raise sqlite3.OperationalError("unable to open database file")
+            return real_open(config, folder_exists)
+
+        monkeypatch.setattr(main_module, "_open_index", open_index)
+    else:
+        real_rebuild = main_module.rebuild_index
+
+        def rebuild(conn, root, **kwargs):  # type: ignore[no-untyped-def]
+            if root.resolve() == work_root:
+                raise sqlite3.DatabaseError("database disk image is malformed")
+            real_rebuild(conn, root, **kwargs)
+
+        monkeypatch.setattr(main_module, "rebuild_index", rebuild)
+
+    def start(target: str) -> list[str]:
+        """The nesting refusals startup raised with `team` -> `work/target`."""
+        app = create_app()
+        team.symlink_to(work / target, target_is_directory=True)
+        try:
+            with TestClient(app):
+                return []
+        except ExceptionGroup as group:
+            matched, _ = group.split(RuntimeError)
+            return [str(exc) for exc in _leaves(matched)]
+        finally:
+            team.unlink()
+            get_settings.cache_clear()
+
+    assert start(".hidden/team") == []
+    refusals = start("sub/team")
+    assert len(refusals) == 1
+    assert re.search(r"vault 'team' .* vault 'work'", refusals[0])
+
+
+def _leaves(group: BaseExceptionGroup[BaseException] | None) -> list[BaseException]:
+    if group is None:
+        return []
+    return [
+        leaf
+        for exc in group.exceptions
+        for leaf in (_leaves(exc) if isinstance(exc, BaseExceptionGroup) else [exc])
+    ]

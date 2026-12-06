@@ -113,18 +113,7 @@ def iter_note_paths(
     vaults that are one folder on the host (`main.py`)."""
     vault_resolved = vault_root.resolve()
     paths: list[str] = []
-    for directory, folders, files in os.walk(vault_resolved):
-        if folder_ids is not None:
-            try:
-                stat = os.stat(directory)
-            except OSError:
-                # Deleted (or made unreadable) since `os.walk` listed it:
-                # leave it out, as `os.walk` itself does.
-                folders[:] = []
-                continue
-            folder_ids.add((stat.st_dev, stat.st_ino))
-        # os.walk doesn't descend into symlinked folders by default.
-        folders[:] = [folder for folder in folders if not folder.startswith(".")]
+    for directory, files in _walk_vault_folders(vault_resolved, folder_ids):
         for file_name in files:
             if file_name.startswith(".") or not file_name.endswith(".md"):
                 continue
@@ -137,6 +126,40 @@ def iter_note_paths(
                 continue
             paths.append(file_path.relative_to(vault_resolved).as_posix())
     yield from sorted(paths)
+
+
+def vault_folder_ids(vault_root: Path) -> set[tuple[int, int]]:
+    """The `(st_dev, st_ino)` of every folder `iter_note_paths` would
+    enter in the vault, without reading a note: for a vault startup
+    doesn't scan (`main.py`), so it can still tell two vaults that are
+    one folder on the host."""
+    folder_ids: set[tuple[int, int]] = set()
+    for _ in _walk_vault_folders(vault_root.resolve(), folder_ids):
+        pass
+    return folder_ids
+
+
+def _walk_vault_folders(
+    vault_resolved: Path, folder_ids: set[tuple[int, int]] | None
+) -> Iterator[tuple[str, list[str]]]:
+    """`(directory, file names)` for every folder in the vault but the
+    hidden ones, adding each one's `(st_dev, st_ino)` to `folder_ids`
+    when given. A folder that vanishes mid-walk is left out, never
+    raised: `os.walk` skips one it can't list, and one it listed but can
+    no longer stat is skipped here."""
+    for directory, folders, files in os.walk(vault_resolved):
+        if folder_ids is not None:
+            try:
+                stat = os.stat(directory)
+            except OSError:
+                # Deleted (or made unreadable) since `os.walk` listed it:
+                # leave it out, as `os.walk` itself does.
+                folders[:] = []
+                continue
+            folder_ids.add((stat.st_dev, stat.st_ino))
+        # os.walk doesn't descend into symlinked folders by default.
+        folders[:] = [folder for folder in folders if not folder.startswith(".")]
+        yield directory, files
 
 
 def read_note(vault_root: Path, path: str) -> Note:

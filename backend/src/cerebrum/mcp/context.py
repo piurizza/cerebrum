@@ -16,7 +16,12 @@ from pydantic import Field
 
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.settings import LinkFormat, VaultConfig
-from cerebrum.vaults import VaultNotFoundError, VaultRuntime, access_vault
+from cerebrum.vaults import (
+    VaultFailedToStartError,
+    VaultNotFoundError,
+    VaultRuntime,
+    access_vault,
+)
 
 INDEX_LAG_WARNING = (
     "Reads from the search index, which can lag slightly behind a just-completed write."
@@ -97,7 +102,7 @@ def resolve_vault(
     An unknown vault and one the caller may not use fail with the same
     message, so an account learns no names of vaults it can't use. A
     write to a read-only vault, or to an extra vault whose folder is
-    missing, is refused."""
+    missing or whose index failed to start, is refused."""
     user_id = require_caller()
     resolved = name or app.state.default_vault
     try:
@@ -114,6 +119,11 @@ def resolve_vault(
         ) from exc
     except VaultFolderMissingError as exc:
         raise _folder_missing(resolved) from exc
+    except VaultFailedToStartError as exc:
+        raise ToolError(
+            f"The vault '{resolved}' failed to start (its index could not be "
+            "opened or built); see the server log, nothing was written"
+        ) from exc
 
 
 def _folder_missing(name: str) -> ToolError:

@@ -158,7 +158,7 @@ vault's folder turns out to be inside another's on disk.
 | Two vault folders are the same, or one is inside another, such as `/data/vault/work`. | Mount each vault in its own folder, under `/data/vaults/<name>`. |
 | Two vaults are the same folder, or one is inside another, on the host, such as mounts of `~/notes` and `~/notes/work`. | Mount each vault from a host folder of its own. |
 | Two vaults use the same `index_path`, or an index is the accounts database. | Give each vault its own index file. |
-| An extra vault's `index_path` is inside another vault's folder. | Put the index in the vault's own folder (the default) or outside every vault, such as in `/data/cerebrum`. |
+| An extra vault's `index_path`, or the main vault's `CEREBRUM_INDEX_PATH`, is inside another vault's folder. | Put the index in the vault's own folder (the default) or outside every vault, such as in `/data/cerebrum`. |
 | A read-only vault would hold its own index, another vault's index or the accounts database. | Set `index_path` to a file outside the vault, as for `archive` above. |
 | `CEREBRUM_VAULTS` isn't valid JSON, or an entry has an unknown key such as `readonly`. | Fix the line in `.env`. |
 
@@ -187,8 +187,10 @@ Cerebrum to see changes made outside it at once again.
 If an extra vault's search index can't be opened or built when Cerebrum
 starts, for example because its `index_path` folder isn't writable or the
 file is damaged, Cerebrum starts anyway and logs an error naming the vault.
-That vault shows empty, refuses every write and is listed with `ok: false`
-until you fix the cause and restart Cerebrum; the health check answers
+That vault shows empty, refuses every write (with a message saying it failed
+to start and pointing to the log, not the missing-folder one) and is listed
+with `ok: false` until you fix the cause and restart Cerebrum; the health
+check answers
 `degraded`. An index is rebuilt from the notes, so deleting a damaged one is
 safe. The same problem with the main vault's index still stops Cerebrum.
 

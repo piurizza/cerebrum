@@ -24,6 +24,7 @@ from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.index.watcher import watch_vault
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.server import create_mcp_server
+from cerebrum.notes.service import vault_folder_ids
 from cerebrum.read_only import VaultFolderMissingError
 from cerebrum.settings import Settings, VaultConfig, get_settings
 from cerebrum.vaults import VaultRuntime
@@ -144,6 +145,18 @@ def _unavailable_index(
         exc,
     )
     return connect_in_memory()
+
+
+def _unscanned_folder_ids(config: VaultConfig) -> set[tuple[int, int]]:
+    """The folder ids `_refuse_vaults_nested_on_the_host` needs for an
+    extra vault served unavailable, which no startup scan entered (or one
+    that failed partway): its folder is still on disk, so another vault
+    inside it would still show its notes twice. A walk of its folders
+    only, with the scan's rules (`vault_folder_ids`); none for a missing
+    folder, which can't nest."""
+    if not config.root.is_dir():
+        return set()
+    return vault_folder_ids(config.root)
 
 
 def _refuse_vaults_nested_on_the_host(
@@ -294,21 +307,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         walked: dict[str, set[tuple[int, int]]] = {}
         for runtime in vaults.values():
             walked[runtime.config.name] = set()
+            if runtime.available:
+                try:
+                    rebuild_index(
+                        runtime.conn,
+                        runtime.config.root,
+                        folder_ids=walked[runtime.config.name],
+                    )
+                except Exception as exc:
+                    if runtime.config.is_default:
+                        raise
+                    runtime.conn.close()
+                    runtime.conn = _unavailable_index(runtime.config, "build", exc)
+                    stack.callback(runtime.conn.close)
+                    runtime.available = False
             if not runtime.available:
-                continue
-            try:
-                rebuild_index(
-                    runtime.conn,
-                    runtime.config.root,
-                    folder_ids=walked[runtime.config.name],
-                )
-            except Exception as exc:
-                if runtime.config.is_default:
-                    raise
-                runtime.conn.close()
-                runtime.conn = _unavailable_index(runtime.config, "build", exc)
-                stack.callback(runtime.conn.close)
-                runtime.available = False
+                walked[runtime.config.name] = _unscanned_folder_ids(runtime.config)
         _refuse_vaults_nested_on_the_host(vaults, walked)
 
         # Started after rebuild_index (not before): the tasks assume each

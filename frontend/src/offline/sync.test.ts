@@ -1,6 +1,8 @@
 // Uses the default jsdom environment (see vite.config.ts) for
 // `window.localStorage` -- this module writes to it directly, unlike
 // src/lib/'s pure-logic tests that opt out of jsdom entirely.
+import { act, renderHook } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeNoteMeta } from "../test/factories";
 
@@ -28,9 +30,11 @@ import { MAIN_VAULT, VAULTS_KEY } from "../lib/vaultRef";
 import {
   loadVaultSettings,
   resetVaultFoldersForTests,
+  subscribeVaultSettings,
   VAULT_SETTINGS_KEY,
   vaultFolders,
   vaultLinkFormat,
+  vaultReadOnly,
 } from "../lib/vaultSettings";
 import { makeVaultInfo } from "../test/renderWithVault";
 import { VAULT_SCOPED_API_CACHES } from "./cacheRoutes";
@@ -38,6 +42,7 @@ import {
   forgetOtherVaultsOffline,
   LAST_SYNCED_AT_KEY,
   syncAllVaults,
+  syncOnAppStart,
   syncVault,
 } from "./sync";
 
@@ -167,6 +172,26 @@ describe("syncVault", () => {
 
     expect(mockGetNote).toHaveBeenCalledWith("a.md", MAIN_VAULT);
     expect(window.localStorage.getItem(LAST_SYNCED_AT_KEY)).not.toBeNull();
+  });
+
+  // The service worker caches the task lists too: asked for after logout,
+  // another vault's would come back right after it was deleted.
+  it("asks for no task lists when the session ends while the note list loads", async () => {
+    let answer: (notes: unknown) => void = () => {};
+    mockListNotes.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const syncing = syncVault("work");
+
+    await forgetOtherVaultsOffline();
+    answer([makeNoteMeta("a.md")]);
+    await syncing;
+
+    expect(mockGetTasks).not.toHaveBeenCalled();
+    expect(mockGetDoneTasks).not.toHaveBeenCalled();
+    expect(mockGetNote).not.toHaveBeenCalled();
   });
 });
 
@@ -372,6 +397,41 @@ describe("syncAllVaults", () => {
     expect(vaultLinkFormat("work")).toBe("wikilink");
   });
 
+  // A vault the server lists but can't serve right now (`ok: false`) has
+  // an empty index: syncing it would cache an empty note list over the
+  // one kept offline from before.
+  it("skips a vault the server lists as unavailable, keeping what it has offline", async () => {
+    const fake = new FakeCacheStorage();
+    fake.seed(
+      "api-notes",
+      `${origin}/api/v/work/notes`,
+      `${origin}/api/v/work/notes/a.md`,
+    );
+    installCaches(fake);
+    window.localStorage.setItem(
+      `${LAST_SYNCED_AT_KEY}:work`,
+      "2026-12-01T00:00:00.000Z",
+    );
+    mockListVaults.mockResolvedValue([
+      makeVaultInfo("default", { is_default: true }),
+      makeVaultInfo("work", { ok: false }),
+      makeVaultInfo("archive"),
+    ]);
+
+    await syncAllVaults();
+
+    expect(mockListNotes).not.toHaveBeenCalledWith("work");
+    expect(mockGetTasks).not.toHaveBeenCalledWith("work");
+    expect(mockListNotes).toHaveBeenCalledWith("archive");
+    expect(window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:work`)).toBe(
+      "2026-12-01T00:00:00.000Z",
+    );
+    expect(fake.urls("api-notes")).toEqual([
+      `${origin}/api/v/work/notes`,
+      `${origin}/api/v/work/notes/a.md`,
+    ]);
+  });
+
   // Logging out while a sync is still fetching: the service worker caches
   // each response as it lands, so a sync that kept going would put another
   // vault's notes and last-synced time back after logout cleared them.
@@ -553,5 +613,206 @@ describe("forgetOtherVaultsOffline (on logout)", () => {
     installCaches(fake);
 
     await expect(forgetOtherVaultsOffline()).resolves.toBeUndefined();
+  });
+
+  describe("with a sync still running", () => {
+    // `work`'s note fetches hang until released, as on a slow link; every
+    // other request answers at once. A fetch that succeeds is cached, as
+    // the service worker does.
+    let pending: Array<() => void>;
+    let hang: boolean;
+
+    beforeEach(() => {
+      pending = [];
+      hang = true;
+      mockListVaults.mockResolvedValue([
+        makeVaultInfo("default", { is_default: true }),
+        makeVaultInfo("work"),
+      ]);
+      mockListNotes.mockImplementation((vault: string | null) =>
+        Promise.resolve([
+          makeNoteMeta(vault === MAIN_VAULT ? "main.md" : `${vault}.md`),
+        ]),
+      );
+    });
+
+    function cacheNoteFetches(fake: FakeCacheStorage): void {
+      mockGetNote.mockImplementation((path: string, vault: string | null) => {
+        const cache = () => {
+          if (vault !== MAIN_VAULT) {
+            fake.seed("api-notes", `${origin}/api/v/${vault}/notes/${path}`);
+          }
+          return {};
+        };
+        if (vault !== "work" || !hang) return Promise.resolve(cache());
+        return new Promise((resolve) => {
+          pending.push(() => resolve(cache()));
+        });
+      });
+    }
+
+    async function drain(...runs: Promise<void>[]): Promise<void> {
+      hang = false;
+      for (const finish of pending.splice(0)) finish();
+      await Promise.all(runs);
+    }
+
+    it("deletes at once, without waiting for the requests already sent", async () => {
+      const fake = new FakeCacheStorage();
+      fake.seed(
+        "api-notes",
+        `${origin}/api/notes/a.md`,
+        `${origin}/api/v/work/notes/a.md`,
+      );
+      fake.seed("api-vaults", `${origin}/api/vaults`);
+      installCaches(fake);
+      cacheNoteFetches(fake);
+      window.localStorage.setItem(`${VAULT_SETTINGS_KEY}:work`, "{}");
+      window.localStorage.setItem(
+        `${LAST_SYNCED_AT_KEY}:work`,
+        "2026-12-01T00:00:00.000Z",
+      );
+      window.localStorage.setItem(VAULTS_KEY, "[]");
+      const syncing = syncAllVaults();
+      await vi.waitFor(() => expect(pending.length).toBe(1));
+
+      let forgotten = false;
+      const forgetting = forgetOtherVaultsOffline().then(() => {
+        forgotten = true;
+      });
+
+      await vi.waitFor(() =>
+        expect(fake.urls("api-notes")).toEqual([`${origin}/api/notes/a.md`]),
+      );
+      expect(fake.stores.has("api-vaults")).toBe(false);
+      expect(window.localStorage.getItem(`${VAULT_SETTINGS_KEY}:work`)).toBeNull();
+      expect(window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:work`)).toBeNull();
+      expect(window.localStorage.getItem(VAULTS_KEY)).toBeNull();
+      expect(forgotten).toBe(false);
+
+      await drain(forgetting, syncing);
+      // What the stopped sync still fetched is deleted once it is done.
+      expect(fake.urls("api-notes")).toEqual([`${origin}/api/notes/a.md`]);
+    });
+
+    it("keeps what a quick re-login's sync fetches while the old one drains", async () => {
+      const fake = new FakeCacheStorage();
+      installCaches(fake);
+      cacheNoteFetches(fake);
+      mockGetVaultSettings.mockImplementation((vault: string | null) =>
+        vault === "work"
+          ? Promise.resolve({ link_format: "wikilink" })
+          : Promise.reject(new Error("only work's settings are expected")),
+      );
+      const oldSession = syncAllVaults();
+      await vi.waitFor(() => expect(pending.length).toBe(1));
+
+      const forgetting = forgetOtherVaultsOffline();
+      // Logged in again before the old session's requests are back.
+      hang = false;
+      await syncAllVaults();
+      await drain(forgetting, oldSession);
+
+      expect(fake.urls("api-notes")).toContain(`${origin}/api/v/work/notes/work.md`);
+      expect(window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:work`)).not.toBeNull();
+      expect(window.localStorage.getItem(`${VAULT_SETTINGS_KEY}:work`)).not.toBeNull();
+      expect(vaultLinkFormat("work")).toBe("wikilink");
+    });
+  });
+
+  // A component reading another vault's settings re-reads them when told
+  // they changed: storage still holding them then would put them back.
+  it("leaves a subscriber on another vault with its settings cleared, not refilled", async () => {
+    window.localStorage.setItem(
+      `${VAULT_SETTINGS_KEY}:work`,
+      JSON.stringify({ read_only: true }),
+    );
+    const { result } = renderHook(() =>
+      useSyncExternalStore(subscribeVaultSettings, () => vaultReadOnly("work")),
+    );
+    expect(result.current).toBe(true);
+
+    await act(async () => {
+      await forgetOtherVaultsOffline();
+    });
+
+    expect(result.current).toBe(false);
+    expect(vaultReadOnly("work")).toBe(false);
+  });
+});
+
+describe("syncOnAppStart", () => {
+  const origin = "https://cerebrum.test";
+  let fake: FakeCacheStorage;
+
+  beforeEach(() => {
+    fake = new FakeCacheStorage();
+    fake.seed(
+      "api-notes",
+      `${origin}/api/notes/a.md`,
+      `${origin}/api/v/work/notes/a.md`,
+    );
+    fake.seed("api-vaults", `${origin}/api/vaults`);
+    installCaches(fake);
+    window.localStorage.setItem(VAULT_SETTINGS_KEY, "{}");
+    window.localStorage.setItem(LAST_SYNCED_AT_KEY, "2026-12-01T00:00:00.000Z");
+    window.localStorage.setItem(`${VAULT_SETTINGS_KEY}:work`, "{}");
+    window.localStorage.setItem(
+      `${LAST_SYNCED_AT_KEY}:work`,
+      "2026-12-01T00:00:00.000Z",
+    );
+    window.localStorage.setItem(VAULTS_KEY, "[]");
+    mockListNotes.mockImplementation((vault: string | null) =>
+      Promise.resolve([makeNoteMeta(vault === MAIN_VAULT ? "main.md" : `${vault}.md`)]),
+    );
+    mockGetNote.mockResolvedValue({});
+  });
+
+  // A page request after logout (the login page's own, a stale tab's) can
+  // put another vault's responses back in the service worker's cache.
+  it("with no session on record, deletes other vaults' offline data, keeping the main vault's", async () => {
+    mockListVaults.mockRejectedValue(new Error("401"));
+    mockListNotes.mockRejectedValue(new Error("401"));
+
+    await syncOnAppStart(false);
+
+    expect(fake.urls("api-notes")).toEqual([`${origin}/api/notes/a.md`]);
+    expect(fake.stores.has("api-vaults")).toBe(false);
+    expect(Object.keys(window.localStorage).sort()).toEqual(
+      [LAST_SYNCED_AT_KEY, VAULT_SETTINGS_KEY].sort(),
+    );
+    expect(window.localStorage.getItem(LAST_SYNCED_AT_KEY)).toBe(
+      "2026-12-01T00:00:00.000Z",
+    );
+  });
+
+  // A provider sign-in lands on a fresh load with no session on record yet.
+  it("with no session on record, still syncs every vault when the server answers", async () => {
+    mockListVaults.mockResolvedValue([
+      makeVaultInfo("default", { is_default: true }),
+      makeVaultInfo("work"),
+    ]);
+
+    await syncOnAppStart(false);
+
+    expect(mockGetNote).toHaveBeenCalledWith("work.md", "work");
+    const synced = window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:work`);
+    expect(synced).not.toBeNull();
+    expect(synced).not.toBe("2026-12-01T00:00:00.000Z");
+  });
+
+  it("with a session on record, deletes nothing even when the server can't be reached", async () => {
+    mockListVaults.mockRejectedValue(new TypeError("Failed to fetch"));
+    mockListNotes.mockRejectedValue(new TypeError("Failed to fetch"));
+
+    await syncOnAppStart(true);
+
+    expect(fake.urls("api-notes")).toEqual([
+      `${origin}/api/notes/a.md`,
+      `${origin}/api/v/work/notes/a.md`,
+    ]);
+    expect(fake.urls("api-vaults")).toEqual([`${origin}/api/vaults`]);
+    expect(window.localStorage.getItem(`${VAULT_SETTINGS_KEY}:work`)).toBe("{}");
+    expect(window.localStorage.getItem(VAULTS_KEY)).toBe("[]");
   });
 });

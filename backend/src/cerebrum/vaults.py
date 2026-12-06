@@ -50,6 +50,24 @@ class VaultAccess:
     role: VaultRole
 
 
+# What a REST client is told when a write meets an extra vault whose
+# index failed to open or build at startup (`main.py`).
+VAULT_FAILED_TO_START = (
+    "This vault failed to start (its index could not be opened or built); "
+    "see the server log. Nothing was written."
+)
+
+
+class VaultFailedToStartError(Exception):
+    """A write was attempted on an extra vault whose folder is there but
+    whose index could not be opened or built at startup: unlike a missing
+    folder, nothing the user does to the folder fixes it -- the server log
+    says what failed, and a restart with that fixed does."""
+
+    def __init__(self, message: str = VAULT_FAILED_TO_START) -> None:
+        super().__init__(message)
+
+
 class VaultNotFoundError(LookupError):
     """No vault is named `name`, or the caller may not use it. One error
     for both, so an account learns no names of vaults it can't use."""
@@ -88,12 +106,18 @@ def access_vault(
 
 def check_writable(access: VaultAccess) -> None:
     """Refuse a write the caller may not make there (`VaultReadOnlyError`),
-    or to an extra vault that is not `ok` -- its folder is missing or it
-    failed to start (`VaultFolderMissingError`). The main vault's missing
-    folder is no refusal: its write recreates it, as a single-vault
-    install always has. An extra vault's never is -- see `main.py`'s
+    or to an extra vault that is not `ok`: its folder is missing
+    (`VaultFolderMissingError`) or its index failed to start
+    (`VaultFailedToStartError`). The main vault's missing folder is no
+    refusal: its write recreates it, as a single-vault install always
+    has. An extra vault's never is -- see `main.py`'s
     `_prepare_vault_folder`."""
     if access.role != "write":
         raise VaultReadOnlyError("This vault is read-only")
-    if not access.runtime.config.is_default and not access.runtime.ok:
+    runtime = access.runtime
+    if runtime.config.is_default:
+        return
+    if not runtime.config.root.is_dir():
         raise VaultFolderMissingError
+    if not runtime.available:
+        raise VaultFailedToStartError

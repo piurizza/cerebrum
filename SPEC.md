@@ -90,14 +90,17 @@ deliberate simplification; see [Known Gaps](#10-known-gaps--future-work).
   stay global. Startup refuses, naming the vault: a name that isn't
   `[a-z0-9][a-z0-9_-]{0,63}` or is used twice (the main vault's included),
   folders that are the same or nested, two vaults sharing an index file, an
-  index that is the accounts database, an extra vault's `index_path` inside
-  another vault's folder (its own is fine), and a read-only vault holding any
+  index that is the accounts database, any vault's index inside another
+  vault's folder (its own is fine; this covers the main vault's
+  `CEREBRUM_INDEX_PATH` inside an extra vault), and a read-only vault holding any
   index or the accounts database (so a read-only extra vault must set
   `index_path`). After each vault's startup scan, startup also refuses two
   vaults whose folders are one folder, or nested, on disk (compared by
   `st_dev`/`st_ino`, which catches bind mounts of `~/notes` and
   `~/notes/work` at unrelated container paths; a folder deleted during the
-  scan is skipped). Only the main vault's missing folder is created, when
+  scan is skipped). An extra vault served unavailable (below) has no scan,
+  so its folder, when present, is walked for folder ids alone, with the
+  scan's rules for hidden folders. Only the main vault's missing folder is created, when
   writable, at startup and again by a write that finds it gone, as a
   single-vault install always has; any other missing folder is not: that
   vault serves nothing, its writes are refused (REST 503, MCP tool error,
@@ -108,8 +111,10 @@ deliberate simplification; see [Known Gaps](#10-known-gaps--future-work).
   whose index can't be opened or built at startup (an unwritable index
   folder, a corrupt file) doesn't stop startup: an error naming it is
   logged, and it is served unavailable until a restart -- empty, from an
-  in-memory index, with `ok: false`, writes refused as for a missing folder
-  and no watcher or backstop. The main vault's failure still stops startup.
+  in-memory index, with `ok: false`, writes refused (REST 503, MCP tool
+  error) with a message of their own that points to the server log rather
+  than the folder-missing one, and no watcher or backstop. The main vault's
+  failure still stops startup.
   With
   `CEREBRUM_VAULTS` unset, behavior, addresses and storage are those of a
   single-vault install.

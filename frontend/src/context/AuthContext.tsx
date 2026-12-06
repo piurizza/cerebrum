@@ -120,7 +120,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // still-valid cookie. `history.replaceState` (not the router, which
     // this provider sits above) keeps the router's own entry state.
     const params = new URLSearchParams(window.location.search);
-    if (params.get("oidc") === "1") {
+    const providerLanding = params.get("oidc") === "1";
+    if (providerLanding) {
       consumeLoggedOut();
       params.delete("oidc");
       const query = params.toString();
@@ -162,6 +163,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (token !== null) {
           markSessionEstablished();
           setIsAuthenticated(true);
+          // With no session on record, the app start synced the main vault
+          // only (syncOnAppStart); a session restored here syncs every vault,
+          // as login() does. A provider landing already started that sync.
+          if (!established && !providerLanding) void syncAllVaults();
         } else if (established && !refreshFailureWasAuthRejection()) {
           // No server verdict (network failure / 5xx / own timeout) and a
           // session is on record -- authenticated-from-cache. U2's signal

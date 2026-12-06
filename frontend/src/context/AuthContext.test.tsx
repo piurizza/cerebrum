@@ -306,6 +306,56 @@ describe("AuthProvider after a provider sign-in (KTD13)", () => {
     expect(window.history.state).toEqual({ idx: 0 });
   });
 
+  // With no session on record the app start synced the main vault only;
+  // a session the refresh restores (a cookie that outlived a logout's
+  // one-shot tombstone) syncs every vault, as a login does.
+  it("syncs every vault when the refresh restores a session none was on record for", async () => {
+    mockRefreshAccessToken.mockResolvedValue("access-token");
+
+    render(
+      <AuthProvider>
+        <Consumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("true"),
+    );
+    expect(mockSyncAllVaults).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts no second sync when a session was on record (the app start synced every vault)", async () => {
+    mockWasSessionEstablished.mockReturnValue(true);
+    mockRefreshAccessToken.mockResolvedValue("access-token");
+
+    render(
+      <AuthProvider>
+        <Consumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("loading")).toHaveTextContent("false"),
+    );
+    expect(mockSyncAllVaults).not.toHaveBeenCalled();
+  });
+
+  it("leaves a provider landing's sync to the app start", async () => {
+    window.history.replaceState(null, "", "/?oidc=1");
+    mockRefreshAccessToken.mockResolvedValue("new-access-token");
+
+    render(
+      <AuthProvider>
+        <Consumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("true"),
+    );
+    expect(mockSyncAllVaults).not.toHaveBeenCalled();
+  });
+
   it("keeps other query parameters when stripping the marker", async () => {
     window.history.replaceState(null, "", "/?oidc=1&keep=yes");
     mockRefreshAccessToken.mockResolvedValue("new-access-token");

@@ -266,6 +266,6 @@ describe("VaultProvider on a /v/<name>/ address", () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/notes/a.md"));
     expect(router.state.location.search).toBe("?line=3");
-    expect(screen.getByText("vault: main, shown: default")).toBeInTheDocument();
+    expect(await screen.findByText("vault: main, shown: default")).toBeInTheDocument();
   });
 });

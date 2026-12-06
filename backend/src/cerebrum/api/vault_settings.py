@@ -15,6 +15,9 @@ class VaultSettings(BaseModel):
     daily_note_folder: str
     templates_folder: str
     link_format: Literal["markdown", "wikilink"]
+    # Path of the note to open at the vault's front address; "" when the
+    # vault has none and the tag browser is the front page.
+    home_note: str
     # True when the server refuses every note and attachment write to this
     # vault (a read-only vault); the web app hides its write controls.
     read_only: bool
@@ -33,5 +36,6 @@ def get_vault_settings(
         daily_note_folder=config.daily_note_folder,
         templates_folder=config.templates_folder,
         link_format=config.link_format,
+        home_note=config.home_note,
         read_only=access.role != "write",
     )

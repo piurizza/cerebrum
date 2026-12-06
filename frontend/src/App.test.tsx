@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setCachedVaultReadOnly } from "./test/factories";
+import { setCachedHomeNote, setCachedVaultReadOnly } from "./test/factories";
 
 const mockIsZen = vi.fn<() => boolean>(() => false);
 
@@ -28,7 +28,9 @@ vi.mock("./components/NoteBrowser/NoteBrowser", () => ({
 vi.mock("./pages/GraphViewPage", () => ({
   GraphViewPage: () => <div>graph page</div>,
 }));
-vi.mock("./pages/TasksPage", () => ({ TasksPage: () => <div>tasks page</div> }));
+vi.mock("./pages/TasksPage", () => ({
+  TasksPage: () => <div>tasks page</div>,
+}));
 vi.mock("./pages/SettingsPage", () => ({
   SettingsPage: () => <div>settings page</div>,
 }));
@@ -37,7 +39,8 @@ vi.mock("./pages/NoteViewPage", () => ({
 }));
 // The real front page reads useNotes(), and these tests mount no
 // NotesProvider.
-vi.mock("./pages/HomePage", () => ({ HomePage: () => <div>home page</div> }));
+vi.mock("./pages/HomePage", () => ({ HomePage: () => <div>tag browser page</div> }));
+vi.mock("./pages/StartPage", () => ({ StartPage: () => <div>home page</div> }));
 
 import { AppShell } from "./App";
 
@@ -66,6 +69,7 @@ const sidebar = () => document.getElementById("app-sidebar") as HTMLElement;
 const menu = () => screen.getByRole("button", { name: "Menu" });
 
 afterEach(() => {
+  setCachedHomeNote(null);
   mockIsZen.mockReturnValue(false);
   mockIsOffline.mockReturnValue(false);
   setCachedVaultReadOnly(null);
@@ -224,5 +228,33 @@ describe("AppShell way home", () => {
     const wordmarks = screen.getAllByRole("link", { name: "Cerebrum" });
     expect(wordmarks).toHaveLength(2);
     for (const link of wordmarks) expect(link).toHaveAttribute("href", "/");
+  });
+});
+
+describe("AppShell start note", () => {
+  it("has no Tags link when the vault has no home note", () => {
+    renderShell();
+
+    expect(screen.queryByRole("link", { name: "Tags" })).not.toBeInTheDocument();
+    expect(screen.getByText("home page")).toBeInTheDocument();
+  });
+
+  it("links Tags to the tag browser when the vault has a home note", async () => {
+    setCachedHomeNote("index.md");
+    renderShell();
+
+    const tags = screen.getByRole("link", { name: "Tags" });
+    expect(tags).toHaveAttribute("href", "/tags");
+
+    await userEvent.click(tags);
+
+    expect(screen.getByText("tag browser page")).toBeInTheDocument();
+    expect(tags).toHaveAttribute("aria-current", "page");
+  });
+
+  it("serves the tag browser at /tags without a home note too", () => {
+    renderShell("/tags");
+
+    expect(screen.getByText("tag browser page")).toBeInTheDocument();
   });
 });

@@ -19,8 +19,8 @@ import { MAIN_VAULT, type VaultRef } from "./vaultRef";
  * has normally finished. Until it has, and whenever the
  * server can't be reached, the last values the server sent are used
  * from `localStorage`, then the defaults. `vaultReadOnly()` also drives
- * rendering (`useCanWrite`), so `subscribeVaultSettings()` lets React
- * re-render when a load lands. */
+ * rendering (`useCanWrite`), as does `vaultHomeNote()` (`useHomeNote`), so
+ * `subscribeVaultSettings()` lets React re-render when a load lands. */
 export interface VaultFolders {
   dailyNoteFolder: string;
   templatesFolder: string;
@@ -42,6 +42,7 @@ const DEFAULT_TEMPLATES_FOLDER = "templates";
 interface CurrentSettings {
   folders: VaultFolders;
   linkFormat: LinkFormat;
+  homeNote: string;
   readOnly: boolean;
 }
 
@@ -70,6 +71,8 @@ function toSettings(
     // Anything unexpected (an older server without the field included)
     // means the long-standing default.
     linkFormat: raw?.link_format === "wikilink" ? "wikilink" : "markdown",
+    // Blank (none set, an older server) keeps the tag browser as the front page.
+    homeNote: text(raw?.home_note) ?? "",
     // Unknown (never fetched, an older server, anything but `true`) counts
     // as writable: a failed first request must not lock writes for the
     // session, and the server refuses writes with a 403 regardless.
@@ -106,6 +109,12 @@ export function vaultFolders(vault: VaultRef): VaultFolders {
  * server is set to `wikilink`. */
 export function vaultLinkFormat(vault: VaultRef): LinkFormat {
   return settingsOf(vault).linkFormat;
+}
+
+/** The vault-relative path of the note the front address opens instead of
+ * the tag browser, or `""` when the vault has none. */
+export function vaultHomeNote(vault: VaultRef): string {
+  return settingsOf(vault).homeNote;
 }
 
 /** Whether the server refuses this account's writes to `vault` (a

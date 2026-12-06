@@ -6,12 +6,15 @@ import {
   subscribeVaultSettings,
   VAULT_SETTINGS_KEY,
   vaultFolders,
+  vaultHomeNote,
   vaultLinkFormat,
   vaultReadOnly,
   vaultSettingsKey,
 } from "./vaultSettings";
 
-const { mockGetVaultSettings } = vi.hoisted(() => ({ mockGetVaultSettings: vi.fn() }));
+const { mockGetVaultSettings } = vi.hoisted(() => ({
+  mockGetVaultSettings: vi.fn(),
+}));
 vi.mock("../api/client", () => ({ getVaultSettings: mockGetVaultSettings }));
 
 const DEFAULTS = { dailyNoteFolder: "daily", templatesFolder: "templates" };
@@ -91,7 +94,10 @@ describe("loadVaultSettings", () => {
   it("keeps the values in use when the server can't be reached", async () => {
     window.localStorage.setItem(
       VAULT_SETTINGS_KEY,
-      JSON.stringify({ daily_note_folder: "journal", templates_folder: "templates" }),
+      JSON.stringify({
+        daily_note_folder: "journal",
+        templates_folder: "templates",
+      }),
     );
     mockGetVaultSettings.mockRejectedValue(new TypeError("Failed to fetch"));
 
@@ -259,5 +265,32 @@ describe("settings per vault (R10)", () => {
     expect(vaultReadOnly("archive")).toBe(true);
     expect(vaultReadOnly("work")).toBe(false);
     expect(vaultReadOnly(MAIN_VAULT)).toBe(false);
+  });
+});
+
+describe("vaultHomeNote", () => {
+  it("is blank until the server names one", () => {
+    expect(vaultHomeNote(MAIN_VAULT)).toBe("");
+  });
+
+  it("follows the server and is remembered across a reload", async () => {
+    mockGetVaultSettings.mockResolvedValue({
+      daily_note_folder: "daily",
+      templates_folder: "templates",
+      link_format: "markdown",
+      home_note: "indice.md",
+      read_only: false,
+    });
+
+    await loadVaultSettings(MAIN_VAULT);
+    expect(vaultHomeNote(MAIN_VAULT)).toBe("indice.md");
+
+    resetVaultFoldersForTests();
+    expect(vaultHomeNote(MAIN_VAULT)).toBe("indice.md");
+  });
+
+  it("treats a missing or non-text value as none", () => {
+    window.localStorage.setItem(VAULT_SETTINGS_KEY, JSON.stringify({ home_note: 7 }));
+    expect(vaultHomeNote(MAIN_VAULT)).toBe("");
   });
 });

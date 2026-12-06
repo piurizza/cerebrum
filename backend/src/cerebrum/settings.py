@@ -59,7 +59,12 @@ _LOOPBACK_ISSUER_HOSTS = ("localhost", "127.0.0.1")
 logger = logging.getLogger(__name__)
 
 
-def _clean_vault_folder(value: str, setting: str) -> str:
+def _clean_vault_folder(
+    value: str,
+    setting: str,
+    *,
+    example: str = "a plain vault-relative folder like 'daily' or 'journal/daily'",
+) -> str:
     """Trim whitespace and leading/trailing slashes; an empty result means
     "use the default". A leading slash would otherwise make every path
     built from the folder absolute. `.` and `..` segments fail startup
@@ -68,10 +73,7 @@ def _clean_vault_folder(value: str, setting: str) -> str:
     if not folder:
         return ""
     if any(segment in ("", ".", "..") for segment in folder.split("/")):
-        raise ValueError(
-            f"{setting} must be a plain vault-relative folder like "
-            f"'daily' or 'journal/daily', got {value!r}"
-        )
+        raise ValueError(f"{setting} must be {example}, got {value!r}")
     # Same rule as `notes/wikilinks.py`'s `is_hidden_path`.
     if any(segment.startswith(".") for segment in folder.split("/")):
         raise ValueError(
@@ -79,6 +81,19 @@ def _clean_vault_folder(value: str, setting: str) -> str:
             f"{value!r}: notes there are never indexed or listed"
         )
     return folder
+
+
+def _clean_home_note(value: str, setting: str) -> str:
+    """A vault-relative note path for the start page, `.md` added when
+    missing; empty means no start note. Same path rules as a folder."""
+    note = _clean_vault_folder(
+        value,
+        setting,
+        example="a plain vault-relative note path like 'index.md' or 'notes/home.md'",
+    )
+    if note and not note.endswith(".md"):
+        note += ".md"
+    return note
 
 
 def _default_index_path(vault: Path) -> Path:
@@ -101,6 +116,8 @@ class ExtraVault(BaseModel):
     daily_note_folder: str | None = None
     templates_folder: str | None = None
     link_format: LinkFormat | None = None
+    # Not inherited: a note path only means something inside its own vault.
+    home_note: str | None = None
 
     @staticmethod
     def _label(info: ValidationInfo) -> str:
@@ -142,6 +159,15 @@ class ExtraVault(BaseModel):
         setting = f"{cls._label(info)} {info.field_name}"
         return _clean_vault_folder(value, setting) or None
 
+    @field_validator("home_note")
+    @classmethod
+    def _normalize_home_note(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
+        if value is None:
+            return None
+        return _clean_home_note(value, f"{cls._label(info)} home_note") or None
+
     @field_validator("link_format", mode="before")
     @classmethod
     def _normalize_link_format(cls, value: object) -> object:
@@ -164,6 +190,9 @@ class VaultConfig:  # pylint: disable=too-many-instance-attributes
     daily_note_folder: str
     templates_folder: str
     link_format: LinkFormat
+    # Vault-relative path of the note the web app opens at the vault's
+    # front address; empty means the tag browser.
+    home_note: str
     # The main vault (`CEREBRUM_VAULT_PATH`), which keeps the bare
     # addresses and is the one every account can use.
     is_default: bool
@@ -231,6 +260,11 @@ class Settings(BaseSettings):
     # always read; this only picks which one gets written.
     cerebrum_link_format: LinkFormat = "markdown"
 
+    # Vault-relative path of the note the web app opens when the vault is
+    # opened (`index.md`); blank keeps the tag browser as the front page.
+    # Served by `GET /api/vault-settings`.
+    cerebrum_home_note: str = ""
+
     # The IANA time zone (e.g. `Europe/Rome`) whose today the MCP task
     # tools use when an assistant gives no date. Blank means the server's
     # local zone, which in the Docker image is UTC. The web app always
@@ -277,6 +311,11 @@ class Settings(BaseSettings):
             if info.field_name == "cerebrum_daily_note_folder"
             else _DEFAULT_TEMPLATES_FOLDER
         )
+
+    @field_validator("cerebrum_home_note")
+    @classmethod
+    def _normalize_home_note(cls, value: str) -> str:
+        return _clean_home_note(value, "CEREBRUM_HOME_NOTE")
 
     @field_validator("cerebrum_vault_name")
     @classmethod
@@ -596,6 +635,7 @@ class Settings(BaseSettings):
             daily_note_folder=self.cerebrum_daily_note_folder,
             templates_folder=self.cerebrum_templates_folder,
             link_format=self.cerebrum_link_format,
+            home_note=self.cerebrum_home_note,
             is_default=True,
         )
         extras = [
@@ -607,6 +647,7 @@ class Settings(BaseSettings):
                 daily_note_folder=extra.daily_note_folder or main.daily_note_folder,
                 templates_folder=extra.templates_folder or main.templates_folder,
                 link_format=extra.link_format or main.link_format,
+                home_note=extra.home_note or "",
                 is_default=False,
             )
             for extra in self.cerebrum_vaults

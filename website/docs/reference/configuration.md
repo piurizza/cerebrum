@@ -25,6 +25,7 @@ This is the one list of every variable.
 | `CEREBRUM_DAILY_NOTE_FOLDER` | `daily` | yes | Vault folder the **Today** button creates daily notes in. Applied on restart. |
 | `CEREBRUM_TEMPLATES_FOLDER` | `templates` | yes | Vault folder that holds note templates. Applied on restart. |
 | `CEREBRUM_LINK_FORMAT` | `markdown` | yes | `markdown` or `wikilink`: the link form the editor inserts and agents are asked to write. Both forms are always read. |
+| `CEREBRUM_HOME_NOTE` | *(unset)* | yes | A vault-relative note, such as `index.md` (`.md` is added if missing), that the web app opens when you open the vault, instead of the tag browser. The tag browser stays at `/tags`, with a **Tags** link in the sidebar. If the note does not exist, the tag browser is shown. Applied on restart. |
 | `CEREBRUM_TIMEZONE` | *(unset)* | yes | IANA time zone, such as `Europe/Rome`, whose today the MCP task tools use when an agent gives no date. Unset means the server's zone, which is UTC in Docker. The web app uses the device's date. |
 | `VITE_DAILY_NOTE_FOLDER` | *(unset)* | yes | Older name for `CEREBRUM_DAILY_NOTE_FOLDER`, still read as a fallback. |
 | `VITE_TEMPLATES_FOLDER` | *(unset)* | yes | Older name for `CEREBRUM_TEMPLATES_FOLDER`, still read as a fallback. |

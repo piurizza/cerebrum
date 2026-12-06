@@ -14,6 +14,9 @@ phone or a desktop app.
   backlinks, a graph view, and renames that keep links working.
 - **Tags, search and tasks.** Full-text search with `#tag` filters, a tag
   front page, and every open checkbox in one list.
+- **Several vaults.** Keep separate folders, such as work and personal, on
+  one server, each with its own search, graph and tasks, and switch between
+  them from the sidebar.
 - **Phone and desktop.** Installs to your phone's home screen and reads
   offline; native desktop apps for Linux, macOS and Windows.
 - **AI assistants.** A built-in MCP server lets Claude and other assistants

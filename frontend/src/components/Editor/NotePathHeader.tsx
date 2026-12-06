@@ -122,7 +122,10 @@ export function NotePathHeader({
       setDeleting(false);
       return;
     }
-    refreshNotes();
+    // Wait for the fresh list: `onDeleted` navigates to the vault's front
+    // address, and a start page still holding the deleted note in its stale
+    // list would send the user straight back to it.
+    await refreshNotes();
     onDeleted();
   }
 

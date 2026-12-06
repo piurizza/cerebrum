@@ -30,6 +30,7 @@ def test_vault_settings_returns_defaults(authenticated_client: TestClient) -> No
         "daily_note_folder": "daily",
         "templates_folder": "templates",
         "link_format": "markdown",
+        "home_note": "",
         "read_only": False,
     }
 
@@ -41,6 +42,7 @@ def conventions_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CEREBRUM_DAILY_NOTE_FOLDER", "/journal/daily/")
     monkeypatch.setenv("CEREBRUM_TEMPLATES_FOLDER", "meta/templates")
     monkeypatch.setenv("CEREBRUM_LINK_FORMAT", "wikilink")
+    monkeypatch.setenv("CEREBRUM_HOME_NOTE", "/start/Home")
     get_settings.cache_clear()
 
 
@@ -54,6 +56,7 @@ def test_vault_settings_follows_server_environment(
         "daily_note_folder": "journal/daily",
         "templates_folder": "meta/templates",
         "link_format": "wikilink",
+        "home_note": "start/Home.md",
         "read_only": False,
     }
 

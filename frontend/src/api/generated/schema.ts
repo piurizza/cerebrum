@@ -874,6 +874,8 @@ export interface components {
              * @enum {string}
              */
             link_format: "markdown" | "wikilink";
+            /** Home Note */
+            home_note: string;
             /** Read Only */
             read_only: boolean;
         };

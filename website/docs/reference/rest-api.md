@@ -622,4 +622,5 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `daily_note_folder` | string | yes |
 | `templates_folder` | string | yes |
 | `link_format` | `markdown` or `wikilink` | yes |
+| `home_note` | string | yes |
 | `read_only` | boolean | yes |

@@ -88,6 +88,7 @@ Each entry in `CEREBRUM_VAULTS` takes these keys:
 | `daily_note_folder` | no | Default: the main vault's `CEREBRUM_DAILY_NOTE_FOLDER`. |
 | `templates_folder` | no | Default: the main vault's `CEREBRUM_TEMPLATES_FOLDER`. |
 | `link_format` | no | `markdown` or `wikilink`. Default: the main vault's `CEREBRUM_LINK_FORMAT`. |
+| `home_note` | no | A note in this vault the web app opens instead of the tag browser, such as `index.md`. Not inherited: default is none. |
 
 The main vault keeps its own settings: `CEREBRUM_VAULT_PATH`,
 `CEREBRUM_INDEX_PATH`, `CEREBRUM_VAULT_READ_ONLY` and the others in the

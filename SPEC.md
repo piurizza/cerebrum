@@ -77,8 +77,9 @@ deliberate simplification; see [Known Gaps](#10-known-gaps--future-work).
 - **Several vaults.** The main vault (`CEREBRUM_VAULT_PATH`) can be joined
   by extra vaults listed in `CEREBRUM_VAULTS`, a JSON list of
   `{name, path, read_only?, index_path?, daily_note_folder?,
-  templates_folder?, link_format?}` (unknown keys are refused). An omitted
-  optional key inherits the main vault's setting; `index_path` defaults to
+  templates_folder?, link_format?, home_note?}` (unknown keys are refused). An omitted
+  optional key inherits the main vault's setting, except `home_note`, which
+  is never inherited (a note path means nothing in another vault); `index_path` defaults to
   `<path>/.cerebrum/index.sqlite3`, the main vault's own rule. The main vault
   is named by `CEREBRUM_VAULT_NAME` (default `default`) and keeps
   `CEREBRUM_INDEX_PATH` and the accounts database default
@@ -326,7 +327,7 @@ recreates its missing folder.
 | GET | `/api/tasks/done?since=YYYY-MM-DD` | Ticked tasks whose done marker is dated `since` or later, newest date first, then by path and line; same item shape. A task ticked without a marker isn't listed. Templates are left out |
 | POST | `/api/tasks` | `{ text, date, heading? }` → 201 `{ note, task }`: appends `- [ ] <text>` to the daily note for `date` (the client's today), creating it with `# <heading>` (an English long date when omitted) if missing. The rest of the file is left byte for byte. Text is put on one line; empty text is 422, and a note ending inside an open code block is 409 |
 | POST | `/api/tasks/done` | `{ path, line, text, done, date? }` → `{ note, task }`: ticks the task on that file line with `✅ <date>` (`date` required to tick) or unticks it, removing the marker. Only that line changes; frontmatter and `updated` are left alone. 409 if the line no longer holds a task with that text (the task is never searched for elsewhere), 404 if the note is gone; either way nothing is written and the note's index rows are refreshed. A task already in the asked-for state is left as it is |
-| GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, read_only }` -- the server's vault conventions (see `CEREBRUM_DAILY_NOTE_FOLDER` / `CEREBRUM_TEMPLATES_FOLDER` / `CEREBRUM_LINK_FORMAT` below); the web app loads it on start and on login and keeps the last copy for offline use |
+| GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, home_note, read_only }` -- the server's vault conventions (see `CEREBRUM_DAILY_NOTE_FOLDER` / `CEREBRUM_TEMPLATES_FOLDER` / `CEREBRUM_LINK_FORMAT` below); the web app loads it on start and on login and keeps the last copy for offline use |
 | POST | `/api/attachments?note_path=...` | Upload a pasted image (raw bytes) into the note's `<stem>.attachments/` folder |
 | GET | `/api/attachments/{path:path}` | Serve a file inside a `*.attachments/` folder, or an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) anywhere in the vault outside hidden folders. Checked after symlinks are resolved, so nothing under `.cerebrum/` (the accounts database, the index) or any other hidden folder, and no non-image file outside `*.attachments/`, is ever served |
 | GET | `/api/attachments/find?name=...&from=...` | Where the image an embed like `![[cat.png]]` in note `from` refers to is: `{ path }`, chosen like a wikilink among same-named images; 404 if none |
@@ -635,7 +636,11 @@ reason.
 
       Replaces the first pass's wall of tag pills, which grew with the
       number of tags and pushed the filtered tree off-screen.
-- browse by tag on the front page (`/`, `pages/HomePage.tsx`): every
+- browse by tag on the front page (`/`, `pages/HomePage.tsx`; at `/tags` too,
+      reached from the sidebar's **Tags** link once a vault sets a start note:
+      when `CEREBRUM_HOME_NOTE` / a vault's `home_note` names a note that exists,
+      `/` redirects to it (`pages/StartPage.tsx`) and falls back to this page
+      otherwise): every
       tag with its note count, nested tags on a line under their parent
       (a parent is listed even when only its children are used), and a
       field to filter the list. Tapping tags selects them and lists the

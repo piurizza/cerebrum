@@ -24,6 +24,20 @@ export function setNavigatorOnLine(value: boolean): void {
  * `read_only: readOnly` (or clears them, for `null` = never fetched), and
  * drops the in-memory copy so the next read picks it up. Call before
  * rendering: it does not notify mounted subscribers. */
+/** Seeds the cached vault settings with a start note (`null` clears them),
+ * the way `setCachedVaultReadOnly` does for read-only. Call before rendering. */
+export function setCachedHomeNote(homeNote: string | null): void {
+  if (homeNote === null) {
+    window.localStorage.removeItem(VAULT_SETTINGS_KEY);
+  } else {
+    window.localStorage.setItem(
+      VAULT_SETTINGS_KEY,
+      JSON.stringify({ home_note: homeNote }),
+    );
+  }
+  resetVaultFoldersForTests();
+}
+
 export function setCachedVaultReadOnly(readOnly: boolean | null): void {
   if (readOnly === null) {
     window.localStorage.removeItem(VAULT_SETTINGS_KEY);

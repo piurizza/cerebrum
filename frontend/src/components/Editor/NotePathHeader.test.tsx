@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAIN_VAULT } from "../../lib/vaultRef";
 import { setCachedVaultReadOnly } from "../../test/factories";
@@ -8,13 +8,23 @@ import { setCachedVaultReadOnly } from "../../test/factories";
 // tests never enter the rename/delete flow itself, so a minimal stub is
 // enough, matching NoteBrowser.test.tsx's mocking pattern for the same
 // context.
+const { mockRefreshNotes, mockDeleteNote } = vi.hoisted(() => ({
+  mockRefreshNotes: vi.fn<() => Promise<void>>(),
+  mockDeleteNote: vi.fn<() => Promise<void>>(),
+}));
 vi.mock("../../context/NotesContext", () => ({
-  useNotes: () => ({ notes: [], refreshNotes: vi.fn() }),
+  useNotes: () => ({ notes: [], refreshNotes: mockRefreshNotes }),
+}));
+vi.mock("../../api/client", async () => ({
+  ...(await vi.importActual<typeof import("../../api/client")>("../../api/client")),
+  deleteNote: mockDeleteNote,
 }));
 
 import { NotePathHeader } from "./NotePathHeader";
 
 beforeEach(() => {
+  mockRefreshNotes.mockReset().mockResolvedValue(undefined);
+  mockDeleteNote.mockReset().mockResolvedValue(undefined);
   // Never fetched: counts as writable.
   setCachedVaultReadOnly(null);
 });
@@ -102,5 +112,38 @@ describe("NotePathHeader rename form", () => {
 
     expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+  });
+});
+
+describe("NotePathHeader delete", () => {
+  it("refreshes the note list before reporting the deletion", async () => {
+    // The caller navigates to the vault's front address, which may redirect
+    // to a home note: it must not still find the deleted note in the list.
+    let finishRefresh: () => void = () => {};
+    mockRefreshNotes.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishRefresh = resolve;
+      }),
+    );
+    const onDeleted = vi.fn();
+    render(
+      <NotePathHeader
+        vault={MAIN_VAULT}
+        path="notes/example.md"
+        title="Example"
+        created={null}
+        updated={null}
+        onRenamed={vi.fn()}
+        onDeleted={onDeleted}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(mockRefreshNotes).toHaveBeenCalled());
+    expect(onDeleted).not.toHaveBeenCalled();
+
+    finishRefresh();
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
   });
 });

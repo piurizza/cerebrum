@@ -580,6 +580,7 @@ _MAIN = VaultConfig(
     daily_note_folder="daily",
     templates_folder="templates",
     link_format="markdown",
+    home_note="",
     is_default=True,
 )
 
@@ -666,6 +667,7 @@ def test_extra_vaults_follow_the_main_vault_in_order_and_inherit_settings(
                 "daily_note_folder": "/log/",
                 "templates_folder": "tpl",
                 "link_format": " Markdown ",
+                "home_note": " /start ",
             },
         ],
         CEREBRUM_DAILY_NOTE_FOLDER="journal",
@@ -682,6 +684,7 @@ def test_extra_vaults_follow_the_main_vault_in_order_and_inherit_settings(
         daily_note_folder="journal",
         templates_folder="templates",
         link_format="wikilink",
+        home_note="",
         is_default=False,
     )
     assert archive == VaultConfig(
@@ -692,6 +695,7 @@ def test_extra_vaults_follow_the_main_vault_in_order_and_inherit_settings(
         daily_note_folder="log",
         templates_folder="tpl",
         link_format="markdown",
+        home_note="start.md",
         is_default=False,
     )
 
@@ -943,3 +947,36 @@ def test_blank_extra_vault_folders_and_index_inherit(
     assert work.index_path == Path("/work/.cerebrum/index.sqlite3")
     assert work.daily_note_folder == "daily"
     assert work.link_format == "markdown"
+
+
+def test_home_note_is_normalized_for_the_main_vault_and_not_inherited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _vault_settings(
+        monkeypatch,
+        [{"name": "work", "path": "/work"}],
+        CEREBRUM_HOME_NOTE=" /moc/Home ",
+    )
+    main, work = settings.vault_configs()
+    assert main.home_note == "moc/Home.md"
+    # A note path means nothing in another vault, so it is never inherited.
+    assert work.home_note == ""
+
+
+def test_home_note_defaults_to_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _vault_settings(monkeypatch).vault_configs()[0].home_note == ""
+
+
+@pytest.mark.parametrize("raw", ["../x.md", "a/./b.md", ".hidden/x.md"])
+def test_bad_home_note_fails_startup(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    with pytest.raises(ValidationError, match="CEREBRUM_HOME_NOTE"):
+        _vault_settings(monkeypatch, CEREBRUM_HOME_NOTE=raw)
+    with pytest.raises(ValidationError, match="home_note"):
+        _vault_settings(monkeypatch, [{"name": "work", "path": "/w", "home_note": raw}])
+
+
+def test_bad_home_note_error_names_a_note_not_a_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(ValidationError, match="note path like 'index.md'"):
+        _vault_settings(monkeypatch, CEREBRUM_HOME_NOTE="../x.md")

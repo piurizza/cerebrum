@@ -23,6 +23,7 @@ import { TagSelectionProvider } from "./context/TagSelectionContext";
 import { useVault, useVaults, VaultProvider } from "./context/VaultContext";
 import { useZenMode, ZenModeProvider } from "./context/ZenModeContext";
 import { useFocusTrap } from "./hooks/useFocusTrap";
+import { useHomeNote } from "./hooks/useHomeNote";
 import { MOBILE_QUERY, useMediaQuery } from "./hooks/useMediaQuery";
 import { vaultRoute } from "./lib/routes";
 import { vaultKey } from "./lib/vaultRef";
@@ -32,6 +33,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { NoteViewPage } from "./pages/NoteViewPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { StartPage } from "./pages/StartPage";
 import { TasksPage } from "./pages/TasksPage";
 
 /** Gates its children behind `isAuthenticated`, redirecting to `/login`
@@ -51,7 +53,8 @@ function RequireAuth({ children }: { children: ReactNode }) {
 /** The pages every vault has, at the same addresses under the vault's base:
  * `/` for the main vault, `/v/<name>/` for the others (R8). */
 const VAULT_PAGES = [
-  <Route key="home" index element={<HomePage />} />,
+  <Route key="home" index element={<StartPage />} />,
+  <Route key="tags" path="tags" element={<HomePage />} />,
   <Route key="notes" path="notes/*" element={<NoteViewPage />} />,
   <Route key="graph" path="graph" element={<GraphViewPage />} />,
   <Route key="tasks" path="tasks" element={<TasksPage />} />,
@@ -75,6 +78,7 @@ export function VaultShell() {
 export function AppShell() {
   const { logout } = useAuth();
   const vault = useVault();
+  const homeNote = useHomeNote();
   const { shownName } = useVaults();
   const { isZen } = useZenMode();
   const isMobile = useMediaQuery(MOBILE_QUERY);
@@ -180,8 +184,10 @@ export function AppShell() {
             <Link to={vaultRoute(vault, "/")}>Cerebrum</Link>
           </h1>
           <nav className="app-nav">
-            {/* `end`, or every route would mark Home active. The front page
-              keeps the tags picked there, so this is the way back to them. */}
+            {/* `end`, or every route would mark Home active. Home opens the
+              vault's start note when it has one; otherwise the front page is
+              the tag browser, which keeps the tags picked there, so this is the
+              way back to them. With a start note, the Tags link is. */}
             <NavLink
               to={vaultRoute(vault, "/")}
               end
@@ -189,6 +195,14 @@ export function AppShell() {
             >
               Home
             </NavLink>
+            {homeNote !== "" && (
+              <NavLink
+                to={vaultRoute(vault, "/tags")}
+                className={({ isActive }) => (isActive ? "is-active" : undefined)}
+              >
+                Tags
+              </NavLink>
+            )}
             <NavLink
               to={vaultRoute(vault, "/graph")}
               className={({ isActive }) => (isActive ? "is-active" : undefined)}

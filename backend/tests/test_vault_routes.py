@@ -323,6 +323,7 @@ def _config(*, is_default: bool, read_only: bool) -> VaultConfig:
         daily_note_folder="daily",
         templates_folder="templates",
         link_format="markdown",
+        home_note="",
         is_default=is_default,
     )
 

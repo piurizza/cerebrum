@@ -7,11 +7,15 @@ from fastapi import Depends, HTTPException, Request
 
 from cerebrum.auth import AuthenticationError, verify_credential
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import get_settings
-
-
-def get_db(request: Request) -> sqlite3.Connection:
-    return cast(sqlite3.Connection, request.app.state.db)
+from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
+from cerebrum.vaults import (
+    VaultAccess,
+    VaultFailedToStartError,
+    VaultNotFoundError,
+    VaultRuntime,
+    access_vault,
+    check_writable,
+)
 
 
 def get_auth_db(request: Request) -> sqlite3.Connection:
@@ -86,12 +90,69 @@ def require_admin(
     return identity
 
 
-def require_writable_vault() -> None:
-    """Refuse a vault write when CEREBRUM_VAULT_READ_ONLY is on. Attached as
-    a route-level dependency, which runs before the handler reads the
+def vault_path_parameter(vault: str) -> None:
+    """Declares the `{vault}` segment of the `/v/{vault}` routes, so the
+    schema shows it as a path parameter. `router.py` attaches it to that
+    copy of the vault-scoped routes only; `get_vault_access` reads the
+    segment itself."""
+    del vault
+
+
+def get_vault_access(
+    request: Request,
+    identity: str = Depends(get_current_identity),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> VaultAccess:
+    """Resolve the vault a vault-scoped route addresses and check the
+    caller may use it (`access_vault`, which asks `vault_role`, the one
+    access rule). `router.py` runs it for every vault-scoped route, so a
+    route that never asks for its vault is still access-checked.
+
+    `router.py` includes the vault-scoped routes twice: under
+    `/v/{vault}`, where the path segment names the vault, and bare, which
+    always means the main vault. The name is read from the path only,
+    never from a query parameter: a `?vault=` on a bare route is ignored,
+    so each vault has one address (the one the frontend's offline cache
+    cleanup knows about).
+
+    An unknown vault and one the caller may not use give the same 404,
+    so an account learns no names of vaults it can't use."""
+    try:
+        return access_vault(
+            request.app.state,
+            auth_db,
+            identity,
+            request.path_params.get("vault"),
+            "read",
+        )
+    except VaultNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Vault not found") from exc
+
+
+def get_vault(access: VaultAccess = Depends(get_vault_access)) -> VaultRuntime:
+    """The addressed vault's runtime: its folder and settings (`config`)
+    and its index connection (`conn`)."""
+    return access.runtime
+
+
+def require_writable_vault(access: VaultAccess = Depends(get_vault_access)) -> None:
+    """Refuse a write `check_writable` refuses: to a vault the caller may
+    only read, or to an extra vault whose folder is missing or whose index
+    failed to start. Attached as a
+    route-level dependency, which runs before the handler reads the
     request body -- so an upload is refused without being received.
 
     403, like `require_admin`: a policy refusal the frontend shows
-    verbatim, not a missing route (405) or a session problem (401)."""
-    if get_settings().cerebrum_vault_read_only:
-        raise HTTPException(status_code=403, detail="This vault is read-only")
+    verbatim, not a missing route (405) or a session problem (401). A
+    missing folder is a 503, like the health check for a missing main
+    vault: the server can't serve this write right now, and it works
+    again once the folder is back. A vault that failed to start is a 503
+    too, with a message of its own pointing to the server log: the folder
+    is there, so the folder-missing text would send the user looking in
+    the wrong place."""
+    try:
+        check_writable(access)
+    except VaultReadOnlyError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (VaultFolderMissingError, VaultFailedToStartError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

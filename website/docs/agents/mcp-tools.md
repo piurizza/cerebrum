@@ -2,6 +2,22 @@
 
 Paths are relative to the vault root, such as `projects/garden-shed.md`.
 
+## Choosing a vault
+
+On a server with [several vaults](../running/several-vaults.md), every tool
+below takes an optional `vault` argument with a vault's name. Without it, the
+tool uses the main vault. A vault the token's account can't use fails the same
+way as one that doesn't exist.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, the account's role in it (`write` or `read`), whether it is read-only, its link format, and whether its folder is there. A vault without its folder refuses writes. |
+
+`list-vaults` appears only when the server has more than one vault. Only
+admins can use the extra vaults, so an assistant connected with an admin's
+token reaches all of them, and one with another account's token sees only
+the main vault.
+
 ## Reading
 
 | Tool | Arguments | What it does |
@@ -16,7 +32,9 @@ Paths are relative to the vault root, such as `projects/garden-shed.md`.
 ## Writing
 
 These are hidden when the vault is [read-only](../features/read-only.md): an
-assistant then sees only the reading tools.
+assistant then sees only the reading tools. On a server with several vaults
+they are hidden only when every vault is read-only; a write to a read-only
+vault fails and writes nothing.
 
 | Tool | Arguments | What it does |
 |---|---|---|

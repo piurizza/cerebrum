@@ -2,6 +2,7 @@ import { type Completion, CompletionContext } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
+import { MAIN_VAULT } from "../../lib/vaultRef";
 import { resetVaultFoldersForTests, VAULT_SETTINGS_KEY } from "../../lib/vaultSettings";
 import { makeNoteMeta } from "../../test/factories";
 import type { NoteMeta } from "../../types/note";
@@ -44,7 +45,7 @@ const manyNotes: NoteMeta[] = [
 
 describe("noteLinkCompletionSource", () => {
   it("returns null when there is no [[ trigger before the cursor", () => {
-    const source = noteLinkCompletionSource(manyNotes, "notes/current.md");
+    const source = noteLinkCompletionSource(MAIN_VAULT, manyNotes, "notes/current.md");
     const result = source(contextFor("just some text"));
     expect(result).toBeNull();
   });
@@ -53,7 +54,7 @@ describe("noteLinkCompletionSource", () => {
     const lots: NoteMeta[] = Array.from({ length: 25 }, (_, i) =>
       makeNoteMeta(`notes/n${i}.md`, `Note ${String(25 - i).padStart(2, "0")}`),
     );
-    const source = noteLinkCompletionSource(lots, "notes/current.md");
+    const source = noteLinkCompletionSource(MAIN_VAULT, lots, "notes/current.md");
 
     const result = source(contextFor("[["));
 
@@ -64,7 +65,7 @@ describe("noteLinkCompletionSource", () => {
   });
 
   it("filters candidates by title or path, case-insensitively", () => {
-    const source = noteLinkCompletionSource(manyNotes, "notes/current.md");
+    const source = noteLinkCompletionSource(MAIN_VAULT, manyNotes, "notes/current.md");
 
     const byTitle = source(contextFor("[[ban"));
     expect(byTitle?.options.map((o) => o.label)).toEqual(["Banana"]);
@@ -80,7 +81,7 @@ describe("noteLinkCompletionSource", () => {
   });
 
   it("excludes the note currently being edited from its own candidate list", () => {
-    const source = noteLinkCompletionSource(manyNotes, "notes/apple.md");
+    const source = noteLinkCompletionSource(MAIN_VAULT, manyNotes, "notes/apple.md");
 
     const result = source(contextFor("[[a"));
 
@@ -88,7 +89,11 @@ describe("noteLinkCompletionSource", () => {
   });
 
   it("accepting a completion inserts a standard markdown link with a relative path", () => {
-    const source = noteLinkCompletionSource(manyNotes, "notes/sub/current.md");
+    const source = noteLinkCompletionSource(
+      MAIN_VAULT,
+      manyNotes,
+      "notes/sub/current.md",
+    );
     const doc = "[[ban";
     const result = source(contextFor(doc));
     expect(result).not.toBeNull();
@@ -110,7 +115,7 @@ describe("noteLinkCompletionSource", () => {
   });
 
   it("consumes a trailing ]] instead of leaving it behind", () => {
-    const source = noteLinkCompletionSource(manyNotes, "notes/current.md");
+    const source = noteLinkCompletionSource(MAIN_VAULT, manyNotes, "notes/current.md");
     const doc = "[[ban]]";
     // Cursor sits right after "ban", before the closing brackets -- matching
     // how the user would still be mid-typing the query when they accept.
@@ -147,7 +152,7 @@ describe("noteLinkCompletionSource", () => {
     });
 
     function pick(notes: NoteMeta[], label: string, doc = "[[") {
-      const source = noteLinkCompletionSource(notes, "notes/current.md");
+      const source = noteLinkCompletionSource(MAIN_VAULT, notes, "notes/current.md");
       const state = EditorState.create({ doc });
       const result = source(new CompletionContext(state, 2, false));
       const view = new EditorView({ state, parent: document.createElement("div") });

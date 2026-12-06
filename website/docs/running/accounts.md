@@ -3,9 +3,13 @@
 Every person has their own account. Accounts, sessions and API tokens are
 stored by Cerebrum itself, in its accounts database.
 
-All accounts share one vault: everyone who can sign in reads and edits the
-same notes. There are no private notes or per-folder permissions. For separate
-notes, run a separate Cerebrum.
+Every account can read and edit the main vault. If the server has
+[extra vaults](several-vaults.md), only admins can see and use them. That
+includes accounts made admin through an identity provider's admin group
+(`OIDC_ADMIN_GROUP`), and every API token an admin creates, so an assistant
+connected with an admin's token reaches every vault. There are no per-folder
+permissions. If you invite other people, keep notes meant to stay private in
+an extra vault.
 
 ## The first account
 

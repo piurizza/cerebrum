@@ -1,27 +1,183 @@
 from __future__ import annotations
 
+import copy
 import sqlite3
-from typing import cast
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from typing import Annotated, Literal, cast
 
+import mcp.types as mt
 from fastapi import FastAPI
+from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import Tool
+from pydantic import Field
+
+from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
+from cerebrum.settings import LinkFormat, VaultConfig
+from cerebrum.vaults import (
+    VaultFailedToStartError,
+    VaultNotFoundError,
+    VaultRuntime,
+    access_vault,
+)
 
 INDEX_LAG_WARNING = (
     "Reads from the search index, which can lag slightly behind a just-completed write."
 )
 
+# The `vault` argument every vault-scoped tool takes, described for a
+# server with several vaults. With one, `OneVaultArgument` swaps the
+# description: there is no list-vaults to point to.
+VaultArg = Annotated[
+    str | None,
+    Field(
+        description=(
+            "The vault to use, by name as list-vaults gives it. Leave it out "
+            "for the main vault."
+        )
+    ),
+]
+_ONE_VAULT_ARG = "Leave it out; this server has one vault."
 
-def get_db(app: FastAPI) -> sqlite3.Connection:
-    """The same `app.state.db` connection `api/deps.py`'s `get_db` exposes to
-    REST routes via `Depends()`, reached here through closure capture
-    instead (KTD8): FastMCP tool functions are plain callables, not FastAPI
-    endpoints, so they have no access to `Depends()`-injected values."""
-    return cast(sqlite3.Connection, app.state.db)
+_LINK_GUIDANCE: dict[LinkFormat, str] = {
+    "markdown": (
+        "Link to other notes with markdown links to their path relative to "
+        "this note, e.g. [Shown text](other-note.md); write a space in the "
+        "path as %20, e.g. [Plan](My%20Plan.md). [[wikilinks]] also work."
+    ),
+    "wikilink": (
+        "Link to other notes with wikilinks by file name, not title: "
+        "[[file-name]] or [[file-name|Shown text]]; add a folder only when "
+        "two notes share a name ([[folder/file-name]]). Markdown links to a "
+        ".md path also work."
+    ),
+}
+_MIXED_LINK_GUIDANCE = (
+    "Link to other notes in the form the vault prefers -- list-vaults gives "
+    "each vault's link_format. 'markdown': links to the path relative to "
+    "this note, e.g. [Shown text](other-note.md), a space written as %20. "
+    "'wikilink': [[file-name]] or [[file-name|Shown text]], by file name, "
+    "not title. Either form works in every vault."
+)
 
 
 def get_auth_db(app: FastAPI) -> sqlite3.Connection:
-    """The `app.state.auth_db` counterpart to `get_db()` above -- added in
-    U3 so `mcp/auth.py`'s `SharedFunctionTokenVerifier` can reach the auth
-    database the same way REST routes do via `api/deps.py`'s
-    `get_auth_db()`, now that `cerebrum.auth.verify_credential()` needs a
-    live connection to do real verification."""
+    """The accounts database (`app.state.auth_db`), reached through
+    closure capture (KTD8): FastMCP tool functions and its token verifier
+    are plain callables, not FastAPI endpoints, so they have no access to
+    `Depends()`-injected values the way REST routes do via `api/deps.py`."""
     return cast(sqlite3.Connection, app.state.auth_db)
+
+
+def caller_id() -> str | None:
+    """The account the current MCP call is made as: the subject
+    `SharedFunctionTokenVerifier` put in the verified bearer token, never
+    anything the caller passes as a tool argument. `None` outside an
+    authenticated request. FastMCP runs the sync tools in a worker thread,
+    and the token still reaches them there (`test_mcp_auth.py` proves it
+    over the mounted HTTP app)."""
+    token = get_access_token()
+    return token.client_id if token is not None else None
+
+
+def require_caller() -> str:
+    """The calling account (`caller_id`), or a refusal without one."""
+    user_id = caller_id()
+    if user_id is None:
+        raise ToolError("Not authenticated")
+    return user_id
+
+
+def resolve_vault(
+    app: FastAPI, name: str | None, need: Literal["read", "write"]
+) -> VaultRuntime:
+    """The vault a tool call addresses -- `name`, or the main vault when
+    it is left out -- after checking the caller may use it the way `need`
+    asks. The MCP counterpart of `api/deps.py`'s `get_vault_access`: both
+    ask `access_vault`, which asks `vault_role`, the one access rule, and
+    map its refusals to their own answers.
+
+    An unknown vault and one the caller may not use fail with the same
+    message, so an account learns no names of vaults it can't use. A
+    write to a read-only vault, or to an extra vault whose folder is
+    missing or whose index failed to start, is refused."""
+    user_id = require_caller()
+    resolved = name or app.state.default_vault
+    try:
+        return access_vault(app.state, get_auth_db(app), user_id, name, need).runtime
+    except VaultNotFoundError as exc:
+        if len(app.state.vaults) > 1:
+            hint = "call list-vaults to see the vaults you can use"
+        else:
+            hint = "this server has one vault, so leave `vault` out"
+        raise ToolError(f"No vault named '{exc.name}'; {hint}") from exc
+    except VaultReadOnlyError as exc:
+        raise ToolError(
+            f"The vault '{resolved}' is read-only; nothing was written"
+        ) from exc
+    except VaultFolderMissingError as exc:
+        raise _folder_missing(resolved) from exc
+    except VaultFailedToStartError as exc:
+        raise ToolError(
+            f"The vault '{resolved}' failed to start (its index could not be "
+            "opened or built); see the server log, nothing was written"
+        ) from exc
+
+
+def _folder_missing(name: str) -> ToolError:
+    return ToolError(f"The vault '{name}' has no folder right now; nothing was written")
+
+
+@contextmanager
+def folder_refusals_as_tool_errors(runtime: VaultRuntime) -> Iterator[None]:
+    """Around a write tool's service call: the folder `resolve_vault` found
+    can vanish before the write reaches it, and the write net
+    (`read_only.py`) then refuses with `VaultFolderMissingError` -- the
+    same refusal `resolve_vault` gives, as REST's app-level 503 handler
+    (`main.py`) gives the same 503 as `require_writable_vault`."""
+    try:
+        yield
+    except VaultFolderMissingError as exc:
+        raise _folder_missing(runtime.config.name) from exc
+
+
+class OneVaultArgument(Middleware):
+    """On a server with one vault, describe every tool's `vault` argument
+    as one to leave out: `VaultArg`'s description points to list-vaults,
+    which only a server with several vaults offers. Rewrites the listed
+    tools only; calls never read the description."""
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        return [_describe_vault_argument(tool) for tool in await call_next(context)]
+
+
+def _describe_vault_argument(tool: Tool) -> Tool:
+    if "vault" not in tool.parameters.get("properties", {}):
+        return tool
+    parameters = copy.deepcopy(tool.parameters)
+    parameters["properties"]["vault"]["description"] = _ONE_VAULT_ARG
+    return tool.model_copy(update={"parameters": parameters})
+
+
+def offers_writes(configs: list[VaultConfig]) -> bool:
+    """Whether the write tools are offered: when at least one vault can be
+    written. A single read-only vault gets only the read tools, so
+    `tools/list` never offers an agent a write it would always be refused;
+    otherwise `resolve_vault` refuses a read-only target per call."""
+    return any(not config.read_only for config in configs)
+
+
+def link_guidance(configs: list[VaultConfig]) -> str:
+    """How the note-writing tools tell an assistant to write links: the
+    vaults' link format when they all agree, otherwise a pointer to
+    list-vaults, which gives each vault's."""
+    formats = {config.link_format for config in configs}
+    if len(formats) == 1:
+        return _LINK_GUIDANCE[formats.pop()]
+    return _MIXED_LINK_GUIDANCE

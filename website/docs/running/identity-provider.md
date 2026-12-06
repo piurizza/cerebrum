@@ -64,7 +64,8 @@ tied to an account in one of two ways:
   (claim `groups` by default, `OIDC_GROUPS_CLAIM` to change it; in Keycloak,
   add a "Group Membership" mapper). A change at the provider takes effect at
   the person's next provider sign-in; to remove someone at once, deactivate
-  their account in **Settings**.
+  their account in **Settings**. Admins can use every vault, so group
+  members also reach the [extra vaults](several-vaults.md).
 - **Provider only.** `AUTH_PASSWORD_LOGIN=false` makes the provider the way
   in: invites can only be redeemed through it, and anyone who has linked can
   no longer use a password. Admins always keep their password, so a provider

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,8 +15,18 @@ from fastmcp.client.client import CallToolResult
 from cerebrum.index.indexer import upsert_note
 from cerebrum.mcp import task_tools
 from cerebrum.settings import get_settings
+from tests.mcp_test_support import (
+    WORK_DAILY_FOLDER,
+    WORK_TEMPLATES_FOLDER,
+    add_accounts,
+    extra_vaults_env,
+    multi_vault_mcp,
+)
 from tests.test_mcp_tools import _call, _mcp_server, _write_note
 from tests.test_tasks_service import BAD_FRONTMATTER, NOT_UTF_8, UNREADABLE_IDS
+
+# Every in-memory tool call here is made as a signed-in account.
+pytestmark = pytest.mark.usefixtures("mcp_caller")
 
 
 def test_read_only_vault_still_lists_tasks(
@@ -438,3 +448,40 @@ def test_task_writing_tools_say_to_take_the_locator_from_list_tasks(
             assert tools["add-task"].annotations.readOnlyHint is False
 
     asyncio.run(run())
+
+
+def test_task_tools_use_the_daily_and_templates_folders_of_the_vault_named(
+    vault: Path,
+    db: sqlite3.Connection,
+    auth_db: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    mcp_caller: Callable[[str | None], None],
+) -> None:
+    dirs = extra_vaults_env(vault, monkeypatch)
+    # `templates` is only the main vault's templates folder: in `work` it
+    # is an ordinary folder, and `work`'s own templates are left out.
+    _write_note(dirs["work"], f"{WORK_TEMPLATES_FOLDER}/t.md", "- [ ] Template\n")
+    _write_note(dirs["work"], "templates/t.md", "- [ ] Plain folder\n")
+    _write_note(dirs["default"], "templates/t.md", "- [ ] Main template\n")
+    admin_id, _ = add_accounts(auth_db)
+    mcp_caller(admin_id)
+
+    try:
+        with multi_vault_mcp(db, auth_db) as mcp:
+            added = _call(
+                mcp, "add-task", {"text": "Ship", "date": "2026-10-26", "vault": "work"}
+            )
+            work_tasks = _tasks(_call(mcp, "list-tasks", {"vault": "work"}))
+            main_tasks = _tasks(_call(mcp, "list-tasks", {}))
+    finally:
+        get_settings.cache_clear()
+
+    assert added.structured_content is not None
+    assert (
+        added.structured_content["task"]["path"] == f"{WORK_DAILY_FOLDER}/2026-10-26.md"
+    )
+    assert (dirs["work"] / WORK_DAILY_FOLDER / "2026-10-26.md").exists()
+    assert not (dirs["work"] / "daily").exists()
+    assert not (dirs["default"] / "daily").exists()
+    assert sorted(task["text"] for task in work_tasks) == ["Plain folder", "Ship"]
+    assert main_tasks == []

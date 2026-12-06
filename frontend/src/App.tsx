@@ -15,12 +15,17 @@ import { NoteBrowser } from "./components/NoteBrowser/NoteBrowser";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { ReadOnlyBanner } from "./components/ReadOnlyBanner";
 import { ReloadPrompt } from "./components/ReloadPrompt";
+import { VaultSwitcher } from "./components/VaultSwitcher";
+import { VaultUnavailableBanner } from "./components/VaultUnavailableBanner";
 import { useAuth } from "./context/AuthContext";
 import { NotesProvider } from "./context/NotesContext";
 import { TagSelectionProvider } from "./context/TagSelectionContext";
+import { useVault, useVaults, VaultProvider } from "./context/VaultContext";
 import { useZenMode, ZenModeProvider } from "./context/ZenModeContext";
 import { useFocusTrap } from "./hooks/useFocusTrap";
 import { MOBILE_QUERY, useMediaQuery } from "./hooks/useMediaQuery";
+import { vaultRoute } from "./lib/routes";
+import { vaultKey } from "./lib/vaultRef";
 import { GraphViewPage } from "./pages/GraphViewPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
@@ -43,8 +48,34 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/** The pages every vault has, at the same addresses under the vault's base:
+ * `/` for the main vault, `/v/<name>/` for the others (R8). */
+const VAULT_PAGES = [
+  <Route key="home" index element={<HomePage />} />,
+  <Route key="notes" path="notes/*" element={<NoteViewPage />} />,
+  <Route key="graph" path="graph" element={<GraphViewPage />} />,
+  <Route key="tasks" path="tasks" element={<TasksPage />} />,
+];
+
+/** Everything below the vault: keyed by it, so switching vaults starts the
+ * note list, tag selection and pages afresh. The key only changes once the
+ * address does, which an editor's unsaved-changes guard holds back until
+ * the user has answered it (AE4). */
+export function VaultShell() {
+  const vault = useVault();
+  return (
+    <NotesProvider key={vaultKey(vault)}>
+      <ZenModeProvider>
+        <AppShell />
+      </ZenModeProvider>
+    </NotesProvider>
+  );
+}
+
 export function AppShell() {
   const { logout } = useAuth();
+  const vault = useVault();
+  const { shownName } = useVaults();
   const { isZen } = useZenMode();
   const isMobile = useMediaQuery(MOBILE_QUERY);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -115,9 +146,10 @@ export function AppShell() {
           >
             <span aria-hidden="true">☰</span>
           </button>
-          <Link to="/" className="app-topbar-brand">
+          <Link to={vaultRoute(vault, "/")} className="app-topbar-brand">
             Cerebrum
           </Link>
+          {shownName !== null && <span className="app-topbar-vault">{shownName}</span>}
         </header>
 
         {drawerOpen && (
@@ -145,26 +177,26 @@ export function AppShell() {
           aria-hidden={sidebarHidden}
         >
           <h1 className="app-title">
-            <Link to="/">Cerebrum</Link>
+            <Link to={vaultRoute(vault, "/")}>Cerebrum</Link>
           </h1>
           <nav className="app-nav">
             {/* `end`, or every route would mark Home active. The front page
               keeps the tags picked there, so this is the way back to them. */}
             <NavLink
-              to="/"
+              to={vaultRoute(vault, "/")}
               end
               className={({ isActive }) => (isActive ? "is-active" : undefined)}
             >
               Home
             </NavLink>
             <NavLink
-              to="/graph"
+              to={vaultRoute(vault, "/graph")}
               className={({ isActive }) => (isActive ? "is-active" : undefined)}
             >
               Graph
             </NavLink>
             <NavLink
-              to="/tasks"
+              to={vaultRoute(vault, "/tasks")}
               className={({ isActive }) => (isActive ? "is-active" : undefined)}
             >
               Tasks
@@ -176,20 +208,20 @@ export function AppShell() {
               Settings
             </NavLink>
           </nav>
+          <VaultSwitcher />
           <NoteBrowser />
           <button type="button" className="btn btn-block" onClick={logout}>
             Log out
           </button>
         </aside>
         <main className="app-main" inert={isMobile && drawerOpen}>
+          <VaultUnavailableBanner />
           <OfflineBanner />
           <ReadOnlyBanner />
           <IosInstallHint />
           <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/notes/*" element={<NoteViewPage />} />
-            <Route path="/graph" element={<GraphViewPage />} />
-            <Route path="/tasks" element={<TasksPage />} />
+            <Route path="/">{VAULT_PAGES}</Route>
+            <Route path="/v/:vault">{VAULT_PAGES}</Route>
             <Route path="/settings" element={<SettingsPage />} />
           </Routes>
         </main>
@@ -234,11 +266,9 @@ export const router = createBrowserRouter([
         path: "/*",
         element: (
           <RequireAuth>
-            <NotesProvider>
-              <ZenModeProvider>
-                <AppShell />
-              </ZenModeProvider>
-            </NotesProvider>
+            <VaultProvider>
+              <VaultShell />
+            </VaultProvider>
           </RequireAuth>
         ),
       },

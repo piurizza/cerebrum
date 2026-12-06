@@ -6,6 +6,8 @@ import { useAuth } from "../context/AuthContext";
 import { useAuthMethods, useOneShotSearchParams } from "../hooks/useAuthMethods";
 import { oidcErrorMessage } from "../lib/oidcErrors";
 import { redirectTo } from "../lib/redirect";
+import { vaultRoute } from "../lib/routes";
+import { MAIN_VAULT } from "../lib/vaultRef";
 
 const QUERY_PARAMS = ["oidc_error"] as const;
 const PASSWORD_FIELDS_ID = "password-sign-in";
@@ -53,7 +55,8 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await login(username, password);
-      navigate("/");
+      // The main vault's front page, as before vaults (R2).
+      navigate(vaultRoute(MAIN_VAULT, "/"));
     } catch (err) {
       // No special-casing needed here: the backend's own detail text for
       // a login failure is already the right generic message ("Invalid

@@ -30,6 +30,13 @@ request needs an `Authorization: Bearer <token>` header. The token is either
 the access token returned by `POST /api/auth/login`, or a personal API token
 created in **Settings** (it starts with `cbm_pat_`). Agents usually connect
 through [MCP](../agents/index.md) instead.
+
+A server can serve several vaults. Routes that read or write a vault are
+listed under `/api/v/{vault}/`, where `{vault}` is a name from
+`GET /api/vaults`. The same routes without `/v/{vault}` always serve the
+main vault, so `GET /api/notes` lists the main vault's notes. A vault you
+can't use answers 404, the same as a vault that doesn't exist, and a write
+to a vault whose folder is missing answers 503.
 """
 
 
@@ -41,7 +48,10 @@ _AREA_INTROS = {
     "Attachments": "Images embedded in notes.",
     "Auth": "Signing in, registering with an invite, and refreshing a session.",
     "Graph": "The link graph between notes.",
-    "Health": "Whether the server and its vault are up. Needs no token.",
+    "Health": (
+        "Whether the server and its vaults are up: `degraded` when a vault's "
+        "folder is missing, with a 503 only for the main vault's. Needs no token."
+    ),
     "Invites": "Invite tokens for new accounts. Admins only.",
     "Notes": "Read, create, update, move and delete notes, and list backlinks.",
     "Search": "Full-text search with the `#tag` syntax described in "
@@ -49,12 +59,17 @@ _AREA_INTROS = {
     "Tasks": "Tasks collected from every note.",
     "Tokens": "Personal API tokens for scripts and MCP clients.",
     "Vault settings": "The vault's folder conventions, link format and read-only flag.",
+    "Vaults": "The vaults you can use, the main vault first.",
 }
 _SUMMARY_NOISE = (" Endpoint", " Route")
+_VAULT_PREFIX = "/api/v/{vault}/"
 
 
 def _area(path: str) -> str:
-    segment = path.removeprefix("/api/").split("/", 1)[0]
+    """The first path segment after `/api/`, or after `/api/v/{vault}/`
+    for a vault's routes, so they sit with their kind (Notes, Tasks...)."""
+    rest = path.removeprefix(_VAULT_PREFIX).removeprefix("/api/")
+    segment = rest.split("/", 1)[0]
     return segment.replace("-", " ").capitalize() or "Root"
 
 

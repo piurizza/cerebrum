@@ -21,8 +21,9 @@ import {
   markSessionEstablished,
   wasSessionEstablished,
 } from "../lib/sessionEstablished";
+import { MAIN_VAULT } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
-import { syncVault } from "../offline/sync";
+import { forgetOtherVaultsOffline, syncAllVaults } from "../offline/sync";
 
 // This context deliberately does NOT track `isAdmin`, and only tracks
 // `username` when a login form directly supplied it for this session.
@@ -119,7 +120,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // still-valid cookie. `history.replaceState` (not the router, which
     // this provider sits above) keeps the router's own entry state.
     const params = new URLSearchParams(window.location.search);
-    if (params.get("oidc") === "1") {
+    const providerLanding = params.get("oidc") === "1";
+    if (providerLanding) {
       consumeLoggedOut();
       params.delete("oidc");
       const query = params.toString();
@@ -161,6 +163,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (token !== null) {
           markSessionEstablished();
           setIsAuthenticated(true);
+          // With no session on record, the app start synced the main vault
+          // only (syncOnAppStart); a session restored here syncs every vault,
+          // as login() does. A provider landing already started that sync.
+          if (!established && !providerLanding) void syncAllVaults();
         } else if (established && !refreshFailureWasAuthRejection()) {
           // No server verdict (network failure / 5xx / own timeout) and a
           // session is on record -- authenticated-from-cache. U2's signal
@@ -174,6 +180,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // re-seeding and re-flashing the authenticated shell.
           clearSessionEstablished();
           setIsAuthenticated(false);
+          // A session that ended without a logout: other vaults' offline
+          // copies go with it, as on logout. With none on record there is
+          // nothing of a session to forget.
+          if (established) void forgetOtherVaultsOffline();
         }
       })
       .finally(() => {
@@ -193,10 +203,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // feature removes. Only a definitive 401/403 (or no marker at all)
     // clears the marker and flips `isAuthenticated` so `RequireAuth`
     // redirects to `/login`.
+    //
+    // A session that ends this way, without a logout, takes other vaults'
+    // offline copies with it, as logout does. Only one on record: a failed
+    // refresh with none (a request on the /login page) has nothing to
+    // forget, and forgetting there would stop the sync `login()` starts.
     setOnRefreshFailure(() => {
-      if (wasSessionEstablished() && !refreshFailureWasAuthRejection()) return;
+      const established = wasSessionEstablished();
+      if (established && !refreshFailureWasAuthRejection()) return;
       clearSessionEstablished();
       setIsAuthenticated(false);
+      if (established) void forgetOtherVaultsOffline();
     });
     return () => setOnRefreshFailure(null);
   }, []);
@@ -206,11 +223,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     markSessionEstablished();
     setIsAuthenticated(true);
     setUsername(user);
-    // R1's proactive full-vault sync (main.tsx's own `void syncVault();`)
+    // R1's proactive full-vault sync (main.tsx's own `void syncAllVaults();`)
     // fires exactly once, unconditionally, at page load -- including on
     // the very load that's still showing this login form, before any
     // credentials exist. That call 401s (no access token yet), fails
-    // harmlessly per syncVault()'s own docstring, and is never retried for
+    // harmlessly per syncAllVaults()'s own docstring, and is never retried for
     // the rest of this page session -- login() doesn't re-trigger it, and
     // nothing else does either. Net effect: logging in and going offline a
     // short while later, with no intervening reload, leaves the vault
@@ -224,8 +241,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // uses) succeeds. Firing it again here closes the one path that
     // never gets a working attempt. The server's vault folder settings
     // have the same gap and the same fix.
-    void syncVault();
-    void loadVaultSettings();
+    void syncAllVaults();
+    void loadVaultSettings(MAIN_VAULT);
   }, []);
 
   const logout = useCallback(() => {
@@ -247,6 +264,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // still-pending mount-time refresh's eventual resolution instead of
     // letting it silently re-authenticate this tab.
     loggedOutDuringMountRefreshRef.current = true;
+    // Other vaults' offline copies and the vault list go with the session.
+    // The main vault's stay, as they did before vaults (v0.5.0).
+    void forgetOtherVaultsOffline();
   }, []);
 
   return (

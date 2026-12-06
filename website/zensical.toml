@@ -37,6 +37,7 @@ nav = [
       "install/upgrade.md",
       { "Upgrade notes" = [
         "upgrade/index.md",
+        "upgrade/0.6.0.md",
         "upgrade/0.5.0.md",
         "upgrade/0.4.0.md",
         "upgrade/0.3.0.md",
@@ -64,6 +65,7 @@ nav = [
     "running/backups.md",
     "running/identity-provider.md",
     "running/read-only-and-second-instance.md",
+    "running/several-vaults.md",
     "running/security.md",
   ] },
   { "Agents (MCP)" = [

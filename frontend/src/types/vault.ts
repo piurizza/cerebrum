@@ -11,3 +11,11 @@ export type _PinVaultSettings = Expect<
     "daily_note_folder" | "templates_folder" | "link_format" | "read_only"
   >
 >;
+
+export type VaultInfo = components["schemas"]["VaultInfo"];
+export type _PinVaultInfo = Expect<
+  EqualKeys<
+    VaultInfo,
+    "name" | "is_default" | "read_only" | "role" | "link_format" | "ok"
+  >
+>;

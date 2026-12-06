@@ -1,7 +1,8 @@
 import { useId } from "react";
 import { Link } from "react-router-dom";
-import { encodeNotePath } from "../../api/client";
+import { useVault } from "../../context/VaultContext";
 import { localDateFromIso } from "../../lib/dailyNote";
+import { noteRoute } from "../../lib/routes";
 import type { TaskItem } from "../../types/note";
 import { InlineMarkdown } from "../Editor/InlineMarkdown";
 
@@ -39,6 +40,7 @@ export function TaskRow({
   outsideFilters = false,
   showNote = false,
 }: TaskRowProps) {
+  const vault = useVault();
   const textId = useId();
   const classes = ["task-row"];
   // Struck through while a tick can still be taken back; a task long done
@@ -78,7 +80,7 @@ export function TaskRow({
           )}
           <Link
             className="task-row-open"
-            to={`/notes/${encodeNotePath(task.path)}?line=${task.line}`}
+            to={`${noteRoute(vault, task.path)}?line=${task.line}`}
             aria-describedby={textId}
           >
             Open

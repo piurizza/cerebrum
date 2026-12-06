@@ -1,3 +1,4 @@
+import type { VaultRef } from "./vaultRef";
 import { vaultFolders } from "./vaultSettings";
 
 const headingFormatter = new Intl.DateTimeFormat(undefined, {
@@ -5,19 +6,20 @@ const headingFormatter = new Intl.DateTimeFormat(undefined, {
 });
 
 /** The vault-relative folder daily notes live in, set on the server
- * (`CEREBRUM_DAILY_NOTE_FOLDER`) and read through `vaultSettings.ts`. */
-function dailyNoteFolder(): string {
-  return vaultFolders().dailyNoteFolder;
+ * (`CEREBRUM_DAILY_NOTE_FOLDER`, or per vault) and read through
+ * `vaultSettings.ts`. */
+function dailyNoteFolder(vault: VaultRef): string {
+  return vaultFolders(vault).dailyNoteFolder;
 }
 
-/** Today's daily-note path, e.g. "daily/2026-08-11.md" -- computed from
+/** Today's daily-note path in `vault`, e.g. "daily/2026-08-11.md" -- computed from
  * the browser's *local* calendar day, never UTC. `toISOString()` would
  * convert to UTC first, silently shifting the date near midnight for any
  * timezone not aligned to UTC; the local getters read the wall-clock date
  * the user is actually looking at. Accepts an optional `date` so tests
  * can inject a fixed value instead of depending on wall-clock time. */
-export function getTodayNotePath(date: Date = new Date()): string {
-  return `${dailyNoteFolder()}/${localIsoDate(date)}.md`;
+export function getTodayNotePath(vault: VaultRef, date: Date = new Date()): string {
+  return `${dailyNoteFolder(vault)}/${localIsoDate(date)}.md`;
 }
 
 /** The browser's local calendar day as YYYY-MM-DD, never the UTC one (see

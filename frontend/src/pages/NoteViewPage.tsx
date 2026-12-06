@@ -10,7 +10,6 @@ import { useBlocker, useNavigate, useParams, useSearchParams } from "react-route
 import {
   ApiError,
   CachedNoteError,
-  encodeNotePath,
   errorMessage,
   getLiveNote,
   getNote,
@@ -29,12 +28,14 @@ import {
 } from "../components/Editor/SaveConflictDialog";
 import { useOffline } from "../context/OfflineContext";
 import { useTheme } from "../context/ThemeContext";
+import { useVault } from "../context/VaultContext";
 import { useZenMode } from "../context/ZenModeContext";
 import { useCanWrite, useVaultReadOnly } from "../hooks/useCanWrite";
 import { localIsoDate } from "../lib/dailyNote";
 import { setEditorDirty } from "../lib/editorDirty";
 import { mergeNote } from "../lib/mergeNote";
 import { frontmatterLineCount, stripFrontmatter } from "../lib/noteContent";
+import { noteRoute, vaultRoute } from "../lib/routes";
 import { isTaskChangedError, TASK_CHANGED_MESSAGE, taskOnLine } from "../lib/tasks";
 import type { Note } from "../types/note";
 
@@ -75,6 +76,7 @@ const isMac =
 export function NoteViewPage() {
   const params = useParams();
   const path = params["*"] ?? "";
+  const currentVault = useVault();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const lineToOpen = openLine(searchParams.get("line"));
@@ -128,6 +130,10 @@ export function NoteViewPage() {
   // while it was in flight.
   const openPath = useRef(path);
   const buffer = useRef(content);
+  // The vault the note was opened in (KTD9, AE4): every write -- save,
+  // tick, rename, delete, image paste -- goes there, even once the user
+  // has picked another vault in the switcher.
+  const [vault, setVault] = useState(currentVault);
   const editorRef = useRef<HTMLDivElement>(null);
   const { isZen, toggleZen } = useZenMode();
   const { theme, toggleTheme } = useTheme();
@@ -151,6 +157,7 @@ export function NoteViewPage() {
     // cancellation pattern (review finding #6, 2026-08-31 code review).
     let cancelled = false;
     openPath.current = path;
+    setVault(currentVault);
     setLoading(true);
     setLoadError(null);
     setSaveError(null);
@@ -161,7 +168,7 @@ export function NoteViewPage() {
     setTaskError(null);
     setHighlightLine(null);
     setMode("preview");
-    getNote(path)
+    getNote(currentVault, path)
       .then((note) => {
         if (cancelled) return;
         setContent(note.content);
@@ -185,7 +192,7 @@ export function NoteViewPage() {
     return () => {
       cancelled = true;
     };
-  }, [path]);
+  }, [currentVault, path]);
 
   const isDirty = content !== savedContent;
 
@@ -247,7 +254,7 @@ export function NoteViewPage() {
       const clicked = content;
       const stillOpen = () => openPath.current === path;
       try {
-        const { note } = await setTaskDone({
+        const { note } = await setTaskDone(vault, {
           path,
           line,
           text,
@@ -262,7 +269,7 @@ export function NoteViewPage() {
           return;
         }
         try {
-          const fresh = await getLiveNote(path);
+          const fresh = await getLiveNote(vault, path);
           if (!stillOpen()) return;
           adoptReloadedNote(fresh, clicked);
           setTaskNotice(TASK_CHANGED_MESSAGE);
@@ -279,7 +286,7 @@ export function NoteViewPage() {
         ticking.current = false;
       }
     },
-    [path, content, canWrite, isDirty, adoptSavedNote, adoptReloadedNote],
+    [vault, path, content, canWrite, isDirty, adoptSavedNote, adoptReloadedNote],
   );
 
   // Hidden on a read-only vault (the checkboxes only show their state),
@@ -336,7 +343,7 @@ export function NoteViewPage() {
     try {
       let note: Note;
       try {
-        note = await putNote(path, sent, { baseVersion });
+        note = await putNote(vault, path, sent, { baseVersion });
       } catch (err) {
         if (!(err instanceof NoteConflictError)) throw err;
         let fresh: Note;
@@ -344,7 +351,7 @@ export function NoteViewPage() {
           // Rejects with CachedNoteError when only the offline cache
           // answers: merging against a copy older than the file would only
           // be refused again, so the buffer stays dirty instead.
-          fresh = await getLiveNote(path);
+          fresh = await getLiveNote(vault, path);
         } catch (fetchErr) {
           if (!(fetchErr instanceof ApiError && fetchErr.status === 404))
             throw fetchErr;
@@ -359,7 +366,9 @@ export function NoteViewPage() {
           return "conflict";
         }
         try {
-          note = await putNote(path, merged.text, { baseVersion: fresh.version });
+          note = await putNote(vault, path, merged.text, {
+            baseVersion: fresh.version,
+          });
         } catch (retryErr) {
           // Changed yet again: one automatic merge only, then ask.
           if (!(retryErr instanceof NoteConflictError)) throw retryErr;
@@ -373,7 +382,7 @@ export function NoteViewPage() {
     } finally {
       setSaving(false);
     }
-  }, [path, content, savedContent, baseVersion, adoptSavedNote]);
+  }, [vault, path, content, savedContent, baseVersion, adoptSavedNote]);
 
   // The Save button's and Cmd+S's entry point: unlike handleSave (which
   // handleBlockedSave needs to throw), reports a failure inline.
@@ -392,7 +401,7 @@ export function NoteViewPage() {
     setConflictError(null);
     setSaving(true);
     try {
-      const fresh = await getLiveNote(path);
+      const fresh = await getLiveNote(vault, path);
       // All of the buffer, so all of it is replaced.
       const replaced = buffer.current;
       setUnsavedText(replaced);
@@ -404,7 +413,7 @@ export function NoteViewPage() {
     } finally {
       setSaving(false);
     }
-  }, [path, adoptReloadedNote]);
+  }, [vault, path, adoptReloadedNote]);
 
   // Keep mine: unconditional on purpose, the user chose to overwrite (or,
   // for a note deleted elsewhere, to save it again).
@@ -412,7 +421,7 @@ export function NoteViewPage() {
     setConflictError(null);
     setSaving(true);
     try {
-      adoptSavedNote(await putNote(path, content), content);
+      adoptSavedNote(await putNote(vault, path, content), content);
       setSaveError(null);
       setConflictOpen(false);
     } catch (err) {
@@ -420,7 +429,7 @@ export function NoteViewPage() {
     } finally {
       setSaving(false);
     }
-  }, [path, content, adoptSavedNote]);
+  }, [vault, path, content, adoptSavedNote]);
 
   function handleConflictCancel() {
     setConflictError(null);
@@ -580,6 +589,7 @@ export function NoteViewPage() {
       )}
       <div className="note-editor" ref={editorRef}>
         <NotePathHeader
+          vault={vault}
           path={path}
           title={title}
           created={created}
@@ -593,10 +603,10 @@ export function NoteViewPage() {
             setTitle(updatedNote.title);
             setUpdated(updatedNote.updated);
             if (updatedNote.path !== path) {
-              navigate(`/notes/${encodeNotePath(updatedNote.path)}`);
+              navigate(noteRoute(vault, updatedNote.path));
             }
           }}
-          onDeleted={() => navigate("/")}
+          onDeleted={() => navigate(vaultRoute(vault, "/"))}
           readOnly={!canWrite}
           actions={
             <>
@@ -633,6 +643,7 @@ export function NoteViewPage() {
 
         {mode === "edit" ? (
           <MarkdownEditor
+            vault={vault}
             value={content}
             onChange={handleEditorChange}
             currentPath={path}

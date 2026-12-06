@@ -25,6 +25,7 @@ vi.mock("../api/client", () => ({
   ) => mockSetOnNetworkStatusChange(callbacks),
 }));
 
+import { MAIN_VAULT, type VaultRef } from "../lib/vaultRef";
 import { OfflineProvider, useOffline } from "./OfflineContext";
 
 function Consumer() {
@@ -32,7 +33,8 @@ function Consumer() {
   return (
     <div>
       <div data-testid="isOffline">{String(isOffline)}</div>
-      <div data-testid="lastSyncedAt">{lastSyncedAt ?? "null"}</div>
+      <div data-testid="lastSyncedAt">{lastSyncedAt(MAIN_VAULT) ?? "null"}</div>
+      <div data-testid="lastSyncedAt:work">{lastSyncedAt("work") ?? "null"}</div>
     </div>
   );
 }
@@ -81,6 +83,68 @@ describe("OfflineProvider", () => {
     expect(screen.getByTestId("lastSyncedAt")).toHaveTextContent(
       "2026-08-10T12:00:00.000Z",
     );
+  });
+
+  it("keeps each vault's last-synced time apart (R11)", () => {
+    window.localStorage.setItem(LAST_SYNCED_AT_KEY, "2026-08-10T12:00:00.000Z");
+    window.localStorage.setItem(
+      `${LAST_SYNCED_AT_KEY}:work`,
+      "2026-08-11T12:00:00.000Z",
+    );
+
+    renderProvider();
+
+    expect(screen.getByTestId("lastSyncedAt")).toHaveTextContent(
+      "2026-08-10T12:00:00.000Z",
+    );
+    expect(screen.getByTestId("lastSyncedAt:work")).toHaveTextContent(
+      "2026-08-11T12:00:00.000Z",
+    );
+  });
+
+  it("re-reads every vault's last-synced time when the connection drops", () => {
+    renderProvider();
+    expect(screen.getByTestId("lastSyncedAt:work")).toHaveTextContent("null");
+
+    window.localStorage.setItem(
+      `${LAST_SYNCED_AT_KEY}:work`,
+      "2026-08-14T09:00:00.000Z",
+    );
+    act(() => {
+      setNavigatorOnLine(false);
+      window.dispatchEvent(new Event("offline"));
+    });
+
+    expect(screen.getByTestId("lastSyncedAt:work")).toHaveTextContent(
+      "2026-08-14T09:00:00.000Z",
+    );
+  });
+
+  it("keeps the same lastSyncedAt across a connectivity flip that changes no time", () => {
+    window.localStorage.setItem(LAST_SYNCED_AT_KEY, "2026-08-10T12:00:00.000Z");
+    const seen: Array<(vault: VaultRef) => string | null> = [];
+    function Recorder() {
+      seen.push(useOffline().lastSyncedAt);
+      return null;
+    }
+    render(
+      <OfflineProvider>
+        <Recorder />
+      </OfflineProvider>,
+    );
+
+    act(() => {
+      setNavigatorOnLine(false);
+      window.dispatchEvent(new Event("offline"));
+    });
+    act(() => {
+      setNavigatorOnLine(true);
+      window.dispatchEvent(new Event("online"));
+    });
+
+    // Re-rendered for each `isOffline` change, same function every time.
+    expect(seen.length).toBeGreaterThan(2);
+    expect(new Set(seen).size).toBe(1);
   });
 
   it("seeds lastSyncedAt as null when localStorage has no synced-at entry", () => {

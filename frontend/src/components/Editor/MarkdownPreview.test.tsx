@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MAIN_VAULT } from "../../lib/vaultRef";
 import { MarkdownPreview, type TaskToggle } from "./MarkdownPreview";
 
 // `fetchAttachmentBlobUrl` hits the network (via `fetchWithRetry`), which
@@ -97,7 +98,10 @@ describe("MarkdownPreview", () => {
     renderPreview("![alt text](image.png)", "notes/a.md");
 
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
-    expect(mockFetchAttachmentBlobUrl).toHaveBeenCalledWith("notes/image.png");
+    expect(mockFetchAttachmentBlobUrl).toHaveBeenCalledWith(
+      MAIN_VAULT,
+      "notes/image.png",
+    );
 
     resolveFetch("blob:mock-url");
 
@@ -238,8 +242,15 @@ describe("MarkdownPreview", () => {
 
       const image = await screen.findByRole("img", { name: "A cat" });
       expect(image).toHaveAttribute("src", "blob:cat");
-      expect(mockFindAttachment).toHaveBeenCalledWith("cat.png", "notes/a.md");
-      expect(mockFetchAttachmentBlobUrl).toHaveBeenCalledWith("photos/cat.png");
+      expect(mockFindAttachment).toHaveBeenCalledWith(
+        MAIN_VAULT,
+        "cat.png",
+        "notes/a.md",
+      );
+      expect(mockFetchAttachmentBlobUrl).toHaveBeenCalledWith(
+        MAIN_VAULT,
+        "photos/cat.png",
+      );
     });
 
     it("marks an embedded image that isn't in the vault", async () => {

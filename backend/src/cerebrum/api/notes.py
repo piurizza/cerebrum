@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from cerebrum.api.deps import get_db, require_writable_vault
+from cerebrum.api.deps import get_vault, require_writable_vault
 from cerebrum.index.db import list_notes
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
@@ -22,7 +21,7 @@ from cerebrum.notes.service import (
     read_note,
     write_note,
 )
-from cerebrum.settings import get_settings
+from cerebrum.vaults import VaultRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -35,15 +34,14 @@ class MoveNoteRequest(BaseModel):
 
 
 @router.get("/notes", response_model=list[NoteMeta])
-def list_all_notes(db: sqlite3.Connection = Depends(get_db)) -> list[NoteMeta]:
-    return list_notes(db)
+def list_all_notes(vault: VaultRuntime = Depends(get_vault)) -> list[NoteMeta]:
+    return list_notes(vault.conn)
 
 
 @router.get("/notes/{path:path}", response_model=Note)
-def get_note(path: str) -> Note:
-    settings = get_settings()
+def get_note(path: str, vault: VaultRuntime = Depends(get_vault)) -> Note:
     try:
-        return read_note(settings.cerebrum_vault_path, path)
+        return read_note(vault.config.root, path)
     except NoteNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Note not found") from exc
     except InvalidNotePathError as exc:
@@ -60,7 +58,7 @@ def get_note(path: str) -> Note:
 async def put_note(
     path: str,
     request: Request,
-    db: sqlite3.Connection = Depends(get_db),
+    vault: VaultRuntime = Depends(get_vault),
     x_base_version: str | None = Header(
         default=None,
         alias="X-Base-Version",
@@ -80,11 +78,10 @@ async def put_note(
     # without an ETag it can turn a save that already happened into a 412.
     if x_create_only not in (None, "1"):
         raise HTTPException(status_code=400, detail="X-Create-Only must be 1")
-    settings = get_settings()
     raw_content = (await request.body()).decode("utf-8")
     try:
         note = write_note(
-            settings.cerebrum_vault_path,
+            vault.config.root,
             path,
             raw_content,
             must_not_exist=x_create_only == "1",
@@ -108,7 +105,7 @@ async def put_note(
     # response -- the index is a disposable cache and self-heals on the
     # next startup rescan (see SPEC.md).
     try:
-        upsert_note_in_index(db, settings.cerebrum_vault_path, path)
+        upsert_note_in_index(vault.conn, vault.config.root, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index for %s after a successful write", path)
     return note
@@ -120,18 +117,17 @@ async def put_note(
     dependencies=[Depends(require_writable_vault)],
 )
 def delete_note_endpoint(
-    path: str, db: sqlite3.Connection = Depends(get_db)
+    path: str, vault: VaultRuntime = Depends(get_vault)
 ) -> Response:
-    settings = get_settings()
     try:
-        delete_note(settings.cerebrum_vault_path, path)
+        delete_note(vault.config.root, path)
     except NoteNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Note not found") from exc
     except InvalidNotePathError as exc:
         raise HTTPException(status_code=400, detail="Invalid note path") from exc
 
     try:
-        remove_note_from_index(db, path)
+        remove_note_from_index(vault.conn, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception(
             "Failed to update index for %s after a successful delete", path
@@ -145,12 +141,11 @@ def delete_note_endpoint(
     dependencies=[Depends(require_writable_vault)],
 )
 def move_note_endpoint(
-    path: str, body: MoveNoteRequest, db: sqlite3.Connection = Depends(get_db)
+    path: str, body: MoveNoteRequest, vault: VaultRuntime = Depends(get_vault)
 ) -> Note:
-    settings = get_settings()
     try:
         note, retargeted_paths = move_note(
-            settings.cerebrum_vault_path, path, body.new_path, title=body.title
+            vault.config.root, path, body.new_path, title=body.title
         )
     except NoteNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Note not found") from exc
@@ -169,10 +164,10 @@ def move_note_endpoint(
     # misleading error response -- the index is a disposable cache and
     # self-heals on the next startup rescan (see SPEC.md).
     try:
-        remove_note_from_index(db, path)
-        upsert_note_in_index(db, settings.cerebrum_vault_path, body.new_path)
+        remove_note_from_index(vault.conn, path)
+        upsert_note_in_index(vault.conn, vault.config.root, body.new_path)
         for retargeted_path in retargeted_paths:
-            upsert_note_in_index(db, settings.cerebrum_vault_path, retargeted_path)
+            upsert_note_in_index(vault.conn, vault.config.root, retargeted_path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception(
             "Failed to update index after moving %s to %s", path, body.new_path

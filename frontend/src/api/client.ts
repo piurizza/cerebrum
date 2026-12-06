@@ -1,3 +1,4 @@
+import { MAIN_VAULT, type VaultRef } from "../lib/vaultRef";
 import type {
   AccountSummary,
   ApiTokenMeta,
@@ -20,7 +21,7 @@ import type {
   TaskItem,
   TaskWriteResult,
 } from "../types/note";
-import type { VaultSettings } from "../types/vault";
+import type { VaultInfo, VaultSettings } from "../types/vault";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
@@ -425,16 +426,35 @@ export function encodeNotePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
-export function listNotes(): Promise<NoteMeta[]> {
-  return request<NoteMeta[]>("/notes");
+// The API base of `vault`, relative to `/api` (KTD8): empty for the main
+// vault, whose paths stay the v0.5.0 ones, so a single-vault install sees
+// no change in its requests or its offline cache; `/v/<name>` for any
+// other. Every vault-scoped function below takes the vault explicitly
+// (KTD9): an editor keeps writing to the vault its note came from even
+// after the user switches.
+function vaultApiBase(vault: VaultRef): string {
+  return vault === MAIN_VAULT ? "" : `/v/${encodeURIComponent(vault)}`;
 }
 
-export function getVaultSettings(): Promise<VaultSettings> {
-  return request<VaultSettings>("/vault-settings");
+function noteApiPath(vault: VaultRef, path: string): string {
+  return `${vaultApiBase(vault)}/notes/${encodeNotePath(path)}`;
 }
 
-export function getNote(path: string): Promise<Note> {
-  return request<Note>(`/notes/${encodeNotePath(path)}`);
+// The vaults this account may use, the main vault first. Not vault-scoped.
+export function listVaults(): Promise<VaultInfo[]> {
+  return request<VaultInfo[]>("/vaults");
+}
+
+export function listNotes(vault: VaultRef): Promise<NoteMeta[]> {
+  return request<NoteMeta[]>(`${vaultApiBase(vault)}/notes`);
+}
+
+export function getVaultSettings(vault: VaultRef): Promise<VaultSettings> {
+  return request<VaultSettings>(`${vaultApiBase(vault)}/vault-settings`);
+}
+
+export function getNote(vault: VaultRef, path: string): Promise<Note> {
+  return request<Note>(noteApiPath(vault, path));
 }
 
 // Rejected by getLiveNote() and the live task lists when the service
@@ -460,8 +480,8 @@ async function liveRequest<T>(path: string): Promise<T> {
 // getNote() for when only the file as it is now will do, such as merging a
 // save the server refused: a cached copy may be older than the file that
 // refused it.
-export function getLiveNote(path: string): Promise<Note> {
-  return liveRequest<Note>(`/notes/${encodeNotePath(path)}`);
+export function getLiveNote(vault: VaultRef, path: string): Promise<Note> {
+  return liveRequest<Note>(noteApiPath(vault, path));
 }
 
 // Without options the save is unconditional. `baseVersion` is the `version`
@@ -470,6 +490,7 @@ export function getLiveNote(path: string): Promise<Note> {
 // already exists. Either refusal rejects with a `NoteConflictError`. Custom
 // headers rather than If-Match/If-None-Match, which nginx evaluates itself.
 export async function putNote(
+  vault: VaultRef,
   path: string,
   content: string,
   options: { baseVersion?: string; createOnly?: boolean } = {},
@@ -482,7 +503,7 @@ export async function putNote(
     headers["X-Create-Only"] = "1";
   }
   try {
-    return await request<Note>(`/notes/${encodeNotePath(path)}`, {
+    return await request<Note>(noteApiPath(vault, path), {
       method: "PUT",
       headers,
       body: content,
@@ -495,48 +516,60 @@ export async function putNote(
   }
 }
 
-export function deleteNote(path: string): Promise<void> {
-  return request<void>(`/notes/${encodeNotePath(path)}`, { method: "DELETE" });
+export function deleteNote(vault: VaultRef, path: string): Promise<void> {
+  return request<void>(noteApiPath(vault, path), { method: "DELETE" });
 }
 
-export function moveNote(path: string, newPath: string, title?: string): Promise<Note> {
-  return request<Note>(`/notes/${encodeNotePath(path)}/move`, {
+export function moveNote(
+  vault: VaultRef,
+  path: string,
+  newPath: string,
+  title?: string,
+): Promise<Note> {
+  return request<Note>(`${noteApiPath(vault, path)}/move`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ new_path: newPath, title: title ?? null }),
   });
 }
 
-export function getGraph(): Promise<GraphResponse> {
-  return request<GraphResponse>("/graph");
+export function getGraph(vault: VaultRef): Promise<GraphResponse> {
+  return request<GraphResponse>(`${vaultApiBase(vault)}/graph`);
 }
 
-export function getTasks(): Promise<TaskItem[]> {
-  return request<TaskItem[]>("/tasks");
+export function getTasks(vault: VaultRef): Promise<TaskItem[]> {
+  return request<TaskItem[]>(`${vaultApiBase(vault)}/tasks`);
 }
 
 // Tasks ticked with a done date on or after `since` (YYYY-MM-DD), newest
 // first. A task ticked without a date isn't listed.
-export function getDoneTasks(since: string): Promise<TaskItem[]> {
-  return request<TaskItem[]>(`/tasks/done?since=${encodeURIComponent(since)}`);
+export function getDoneTasks(vault: VaultRef, since: string): Promise<TaskItem[]> {
+  return request<TaskItem[]>(doneTasksPath(vault, since));
 }
 
 // The task lists for right after a write: the service worker's cache may
 // still hold the lists from before it, so a cached answer is refused with
 // a CachedNoteError rather than shown.
-export function getLiveTasks(): Promise<TaskItem[]> {
-  return liveRequest<TaskItem[]>("/tasks");
+export function getLiveTasks(vault: VaultRef): Promise<TaskItem[]> {
+  return liveRequest<TaskItem[]>(`${vaultApiBase(vault)}/tasks`);
 }
 
-export function getLiveDoneTasks(since: string): Promise<TaskItem[]> {
-  return liveRequest<TaskItem[]>(`/tasks/done?since=${encodeURIComponent(since)}`);
+export function getLiveDoneTasks(vault: VaultRef, since: string): Promise<TaskItem[]> {
+  return liveRequest<TaskItem[]>(doneTasksPath(vault, since));
+}
+
+function doneTasksPath(vault: VaultRef, since: string): string {
+  return `${vaultApiBase(vault)}/tasks/done?since=${encodeURIComponent(since)}`;
 }
 
 // Appends `- [ ] <text>` to the daily note for `date`, which the server
 // creates first, headed `heading`, when it doesn't exist. Rejects with an
 // ApiError: 422 for text that is empty once trimmed.
-export function addTask(body: AddTaskRequest): Promise<TaskWriteResult> {
-  return request<TaskWriteResult>("/tasks", {
+export function addTask(
+  vault: VaultRef,
+  body: AddTaskRequest,
+): Promise<TaskWriteResult> {
+  return request<TaskWriteResult>(`${vaultApiBase(vault)}/tasks`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -548,20 +581,25 @@ export function addTask(body: AddTaskRequest): Promise<TaskWriteResult> {
 // that line no longer holds a task with this text, 404 when the note is
 // gone. Resolves with the note as written, whose content and version
 // replace any copy the caller holds.
-export function setTaskDone(body: SetTaskDoneRequest): Promise<TaskWriteResult> {
-  return request<TaskWriteResult>("/tasks/done", {
+export function setTaskDone(
+  vault: VaultRef,
+  body: SetTaskDoneRequest,
+): Promise<TaskWriteResult> {
+  return request<TaskWriteResult>(`${vaultApiBase(vault)}/tasks/done`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 }
 
-export function getBacklinks(path: string): Promise<NoteMeta[]> {
-  return request<NoteMeta[]>(`/notes/${encodeNotePath(path)}/backlinks`);
+export function getBacklinks(vault: VaultRef, path: string): Promise<NoteMeta[]> {
+  return request<NoteMeta[]>(`${noteApiPath(vault, path)}/backlinks`);
 }
 
-export function searchNotes(query: string): Promise<NoteMeta[]> {
-  return request<NoteMeta[]>(`/search?q=${encodeURIComponent(query)}`);
+export function searchNotes(vault: VaultRef, query: string): Promise<NoteMeta[]> {
+  return request<NoteMeta[]>(
+    `${vaultApiBase(vault)}/search?q=${encodeURIComponent(query)}`,
+  );
 }
 
 // Uploads raw image bytes (not `FormData`/multipart) matching the backend's
@@ -571,11 +609,12 @@ export function searchNotes(query: string): Promise<NoteMeta[]> {
 // access token still gets the same 401-refresh-and-retry handling every
 // other authenticated call gets, instead of silently failing.
 export function uploadAttachment(
+  vault: VaultRef,
   notePath: string,
   file: File,
 ): Promise<AttachmentUploadResult> {
   return request<AttachmentUploadResult>(
-    `/attachments?note_path=${encodeURIComponent(notePath)}`,
+    `${vaultApiBase(vault)}/attachments?note_path=${encodeURIComponent(notePath)}`,
     {
       method: "POST",
       headers: { "Content-Type": file.type },
@@ -589,11 +628,14 @@ export function uploadAttachment(
 // images the way wikilinks pick among notes. Rejects with a 404 `ApiError`
 // when nothing matches.
 export function findAttachment(
+  vault: VaultRef,
   name: string,
   fromNote: string,
 ): Promise<AttachmentLocation> {
   const query = `name=${encodeURIComponent(name)}&from=${encodeURIComponent(fromNote)}`;
-  return request<AttachmentLocation>(`/attachments/find?${query}`);
+  return request<AttachmentLocation>(
+    `${vaultApiBase(vault)}/attachments/find?${query}`,
+  );
 }
 
 // Fetches an attachment's raw image bytes through `GET
@@ -607,8 +649,11 @@ export function findAttachment(
 // `request()` on a non-2xx response so callers can `.catch()` it the same
 // way as everywhere else in this codebase. Callers are responsible for
 // `URL.revokeObjectURL()`-ing the result once it's no longer displayed.
-export async function fetchAttachmentBlobUrl(attachmentPath: string): Promise<string> {
-  const path = `/attachments/${encodeNotePath(attachmentPath)}`;
+export async function fetchAttachmentBlobUrl(
+  vault: VaultRef,
+  attachmentPath: string,
+): Promise<string> {
+  const path = `${vaultApiBase(vault)}/attachments/${encodeNotePath(attachmentPath)}`;
   const response = await fetchWithRetry(path);
 
   if (!response.ok) {

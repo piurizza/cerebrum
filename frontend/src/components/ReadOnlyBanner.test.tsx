@@ -1,5 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MAIN_VAULT } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
 import { setCachedVaultReadOnly } from "../test/factories";
 
@@ -43,7 +44,7 @@ describe("ReadOnlyBanner", () => {
     expect(screen.queryByRole("status")).toBeNull();
 
     await act(async () => {
-      await loadVaultSettings();
+      await loadVaultSettings(MAIN_VAULT);
     });
 
     expect(screen.getByRole("status")).toHaveTextContent("This vault is read-only");

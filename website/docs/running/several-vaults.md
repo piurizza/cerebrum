@@ -1,0 +1,225 @@
+# Several vaults
+
+One Cerebrum can serve several vaults behind one login. You keep one server,
+one address and one phone-app install, and switch between vaults in the
+sidebar.
+
+Each vault is an island. It has its own index, search, graph, backlinks and
+task list, and a link never reaches into another vault. Nothing is shared
+between vaults except the accounts.
+
+!!! warning "Who can use which vault"
+    Every account can read and write the **main vault**. Only **admins** can
+    see and use the **extra vaults**; to everyone else they don't exist.
+
+    That includes accounts made admin through your identity provider's admin
+    group (`OIDC_ADMIN_GROUP`), and every API token an admin creates: an
+    assistant connected with an admin's token can reach every vault.
+
+    If you invite other people, keep the notes meant to stay private in an
+    extra vault, not in the main one.
+
+## The example
+
+This page follows one setup: you run Cerebrum on your own, and want three
+vaults.
+
+| Vault | What it holds | Folder on the server |
+|---|---|---|
+| `personal` | Your own notes. The main vault, the one you have today. | `vault/` in the install folder |
+| `work` | Work notes, kept apart from the personal ones. | `work-notes/` in the install folder |
+| `archive` | Old notes another tool keeps, which Cerebrum must never change. | `/srv/old-notes` |
+
+## Set it up
+
+In the install folder (`~/cerebrum-server` for the install script):
+
+1. Create the new folders as yourself, so Cerebrum can write to them:
+
+    ```sh
+    mkdir -p work-notes data
+    ```
+
+    `data/` holds the archive's search index. A read-only vault can't keep
+    its index inside its own folder.
+
+2. Mount the folders in an override file next to the Compose file, so updates
+   don't overwrite it: `compose.override.yaml` for an install-script install,
+   `docker-compose.override.yml` for a hand install. Each extra vault goes
+   under `/data/vaults/<name>`:
+
+    ```yaml
+    services:
+      backend:
+        volumes:
+          - ./work-notes:/data/vaults/work
+          - /srv/old-notes:/data/vaults/archive:ro
+          - ./data:/data/cerebrum
+    ```
+
+    The `:ro` mounts the archive read-only, so even a bug can't change it.
+    If the file already mounts `./data`, keep that line once.
+
+3. In `.env`, name the main vault and list the extra ones. `CEREBRUM_VAULTS`
+   is a JSON list, on one line:
+
+    ```sh
+    CEREBRUM_VAULT_NAME=personal
+    CEREBRUM_VAULTS=[{"name": "work", "path": "/data/vaults/work"}, {"name": "archive", "path": "/data/vaults/archive", "read_only": true, "index_path": "/data/cerebrum/archive-index.sqlite3"}]
+    ```
+
+    The paths are folders inside the container, as mounted in step 2.
+
+4. Apply it with `docker compose up -d`.
+
+!!! warning "Mount every extra vault"
+    Cerebrum never creates an extra vault's folder. If one isn't mounted, that
+    vault shows empty and refuses every write until it is; see
+    [When a vault folder is missing](#when-a-vault-folder-is-missing).
+
+Each entry in `CEREBRUM_VAULTS` takes these keys:
+
+| Key | Needed | What it does |
+|---|---|---|
+| `name` | yes | Lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. It shows in the switcher and in addresses. |
+| `path` | yes | The vault's folder, inside the container. |
+| `read_only` | no | `true` serves the vault without ever writing to it. See [Read-only vault](read-only-and-second-instance.md). |
+| `index_path` | no | Where the vault's search index lives. Default: `<path>/.cerebrum/index.sqlite3`. A read-only vault must set it, to a file outside its folder. It can't be inside another vault's folder. |
+| `daily_note_folder` | no | Default: the main vault's `CEREBRUM_DAILY_NOTE_FOLDER`. |
+| `templates_folder` | no | Default: the main vault's `CEREBRUM_TEMPLATES_FOLDER`. |
+| `link_format` | no | `markdown` or `wikilink`. Default: the main vault's `CEREBRUM_LINK_FORMAT`. |
+
+The main vault keeps its own settings: `CEREBRUM_VAULT_PATH`,
+`CEREBRUM_INDEX_PATH`, `CEREBRUM_VAULT_READ_ONLY` and the others in the
+[configuration reference](../reference/configuration.md). The accounts
+database stays where it was, by default in the main vault.
+
+Adding or removing a vault needs a restart: change `.env` and run
+`docker compose up -d` again.
+
+## What you see
+
+- **A vault switcher** in the sidebar, under the page links, and in the menu
+  on a phone. It appears only when your account can see more than one vault.
+  A read-only vault shows as `archive (read-only)`.
+- **The vault's name** in the top bar and the browser tab.
+- **Addresses per vault.** The main vault keeps today's addresses, so old
+  links and bookmarks still work. Every other vault has the same pages under
+  `/v/<name>/`:
+
+    | Page | `personal` (main) | `work` |
+    |---|---|---|
+    | Front page | `/` | `/v/work/` |
+    | A note | `/notes/ideas.md` | `/v/work/notes/ideas.md` |
+    | Graph | `/graph` | `/v/work/graph` |
+    | Tasks | `/tasks` | `/v/work/tasks` |
+
+    An account that can't use a vault gets "Vault not found" at its address,
+    the same as for a vault that doesn't exist.
+
+- **Each vault's own settings.** **Today**, templates and the `[[` picker
+  follow the vault you are in. In `archive`, the "This vault is read-only"
+  banner shows and the write controls are hidden.
+
+Switching vaults while a note has unsaved changes asks first, as leaving the
+note any other way does.
+
+## Offline
+
+Every vault you can see is kept [offline](../features/offline.md) on your
+device, and each one remembers when it was last copied. When a vault is
+removed, or you can no longer see it, its offline copy is deleted the next
+time Cerebrum syncs with a connection.
+
+## AI assistants
+
+Every [MCP tool](../agents/mcp-tools.md) takes an optional `vault` argument
+with a vault's name. Without it, a tool uses the main vault, as before. The
+`list-vaults` tool tells the assistant which vaults it can use. It appears
+only when the server has more than one vault.
+
+You don't need a new connection per vault: one connection to the server
+reaches every vault the token's account can use. Writes to a read-only vault
+are refused.
+
+For scripts, the [REST API](../reference/rest-api.md) serves each vault under
+`/api/v/<name>/`, and `GET /api/vaults` lists the ones you can use.
+
+## When Cerebrum refuses to start
+
+Cerebrum checks the vaults when it starts, and stops with an error that names
+the vault when something is wrong. See it with `docker compose logs backend`.
+The host folders you mount must not nest either: Cerebrum stops when one
+vault's folder turns out to be inside another's on disk.
+
+| Problem | Fix |
+|---|---|
+| A name breaks the rule above, or two vaults share one. The main vault counts, under `CEREBRUM_VAULT_NAME`. | Pick another name. |
+| Two vault folders are the same, or one is inside another, such as `/data/vault/work`. | Mount each vault in its own folder, under `/data/vaults/<name>`. |
+| Two vaults are the same folder, or one is inside another, on the host, such as mounts of `~/notes` and `~/notes/work`. | Mount each vault from a host folder of its own. |
+| Two vaults use the same `index_path`, or an index is the accounts database. | Give each vault its own index file. |
+| An extra vault's `index_path`, or the main vault's `CEREBRUM_INDEX_PATH`, is inside another vault's folder. | Put the index in the vault's own folder (the default) or outside every vault, such as in `/data/cerebrum`. |
+| A read-only vault would hold its own index, another vault's index or the accounts database. | Set `index_path` to a file outside the vault, as for `archive` above. |
+| `CEREBRUM_VAULTS` isn't valid JSON, or an entry has an unknown key such as `readonly`. | Fix the line in `.env`. |
+
+## When a vault folder is missing
+
+Cerebrum creates the main vault's folder when it is missing and writable, as
+before: at startup, and again when a write finds it gone. It never creates an
+extra vault's folder, writable or not: it starts anyway, shows that vault
+empty, refuses every write to it (the REST API answers 503, an assistant gets
+an error) and logs a warning naming it. `GET /api/vaults` and `list-vaults`
+show it with `ok: false`. A file where the folder should be counts as
+missing.
+
+While any vault's folder is missing, the
+[health check](../reference/rest-api.md) answers `degraded` instead of `ok`.
+It answers with a 503 only when the main vault's folder is missing, so one
+missing extra vault doesn't stop the web app or the desktop app from
+connecting. It doesn't say which vault; the log does.
+
+Once the folder is back, its notes show up at the next full rescan, within
+five minutes by default (`WATCHER_BACKSTOP_INTERVAL_SECONDS`). Restart
+Cerebrum to see changes made outside it at once again.
+
+## When an extra vault can't start
+
+If an extra vault's search index can't be opened or built when Cerebrum
+starts, for example because its `index_path` folder isn't writable or the
+file is damaged, Cerebrum starts anyway and logs an error naming the vault.
+That vault shows empty, refuses every write (with a message saying it failed
+to start and pointing to the log, not the missing-folder one) and is listed
+with `ok: false` until you fix the cause and restart Cerebrum; the health
+check answers
+`degraded`. An index is rebuilt from the notes, so deleting a damaged one is
+safe. The same problem with the main vault's index still stops Cerebrum.
+
+## Backups
+
+Back up every vault's folder, as you back up the main one; see
+[Backups](backups.md). An index is rebuilt from the notes, so you can skip
+it.
+
+## Coming from a second instance
+
+If you ran a second Cerebrum for separate notes, you can fold it into the
+main one:
+
+1. Stop the second instance with `docker compose down` in its install folder.
+2. Mount its notes folder as an extra vault, as in
+   [Set it up](#set-it-up), for example
+   `/home/<you>/cerebrum-work/vault:/data/vaults/work`, and add it to
+   `CEREBRUM_VAULTS`. Start the main instance.
+3. Point your assistant connections at the main server, with a token from an
+   admin account there, and have them pass `vault` with the vault's name.
+4. Remove the old container, its accounts database
+   (`vault/.cerebrum/auth.sqlite3` and its `-wal` and `-shm` files, unless you
+   moved it) and its phone-app install.
+
+People you invited to the second instance have no account on the main one,
+and only admins can use extra vaults. Keep the second instance for them until
+Cerebrum has per-person vault access.
+
+A read-only second instance over the main vault's own folder has no
+equivalent here: vault folders can't overlap, and there are no read-only
+accounts on a writable vault.

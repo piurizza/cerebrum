@@ -46,11 +46,15 @@ vi.mock("../lib/sessionEstablished", () => ({
   markLoggedOut: () => mockMarkLoggedOut(),
 }));
 
-// login()'s own syncVault() call (2026-09-08 fix) is mocked so tests can
+// login()'s own syncAllVaults() call (2026-09-08 fix) is mocked so tests can
 // assert it fires without exercising the real fetch chain.
-const mockSyncVault = vi.fn<() => Promise<void>>(() => Promise.resolve());
+const mockSyncAllVaults = vi.fn<() => Promise<void>>(() => Promise.resolve());
+const mockForgetOtherVaultsOffline = vi.fn<() => Promise<void>>(() =>
+  Promise.resolve(),
+);
 vi.mock("../offline/sync", () => ({
-  syncVault: () => mockSyncVault(),
+  syncAllVaults: () => mockSyncAllVaults(),
+  forgetOtherVaultsOffline: () => mockForgetOtherVaultsOffline(),
 }));
 
 import { setNavigatorOnLine } from "../test/factories";
@@ -94,8 +98,9 @@ beforeEach(() => {
   mockMarkSessionEstablished.mockReset();
   mockClearSessionEstablished.mockReset();
   mockMarkLoggedOut.mockReset();
-  mockSyncVault.mockReset();
-  mockSyncVault.mockResolvedValue(undefined);
+  mockSyncAllVaults.mockReset();
+  mockSyncAllVaults.mockResolvedValue(undefined);
+  mockForgetOtherVaultsOffline.mockClear();
   setNavigatorOnLine(true);
 });
 
@@ -135,6 +140,29 @@ describe("AuthProvider mount restore", () => {
     expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
   });
 
+  // With none on record there is no session to forget (`main.tsx` already
+  // cleared other vaults' copies on this load), and forgetting here would
+  // stop the sync a login started meanwhile.
+  it.each([false, true])(
+    "forgets no vault's offline copy when the refresh fails with no session on record (auth rejection: %s)",
+    async (rejected) => {
+      mockRefreshAccessToken.mockResolvedValue(null);
+      mockRefreshFailureWasAuthRejection.mockReturnValue(rejected);
+
+      render(
+        <AuthProvider>
+          <Consumer />
+        </AuthProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId("loading")).toHaveTextContent("false"),
+      );
+      expect(mockClearSessionEstablished).toHaveBeenCalled();
+      expect(mockForgetOtherVaultsOffline).not.toHaveBeenCalled();
+    },
+  );
+
   it("restores from cache when refresh fails without an auth rejection (5xx / timeout / network) and a session is on record", async () => {
     mockWasSessionEstablished.mockReturnValue(true);
     mockRefreshAccessToken.mockResolvedValue(null);
@@ -169,6 +197,9 @@ describe("AuthProvider mount restore", () => {
     );
     expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
     expect(mockClearSessionEstablished).toHaveBeenCalled();
+    // The session ended without a logout: other vaults' offline copies go
+    // with it, as they do on logout.
+    expect(mockForgetOtherVaultsOffline).toHaveBeenCalledTimes(1);
   });
 
   it("consumes a logout tombstone before any refresh -- straight to unauthenticated", async () => {
@@ -275,6 +306,56 @@ describe("AuthProvider after a provider sign-in (KTD13)", () => {
     expect(window.history.state).toEqual({ idx: 0 });
   });
 
+  // With no session on record the app start synced the main vault only;
+  // a session the refresh restores (a cookie that outlived a logout's
+  // one-shot tombstone) syncs every vault, as a login does.
+  it("syncs every vault when the refresh restores a session none was on record for", async () => {
+    mockRefreshAccessToken.mockResolvedValue("access-token");
+
+    render(
+      <AuthProvider>
+        <Consumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("true"),
+    );
+    expect(mockSyncAllVaults).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts no second sync when a session was on record (the app start synced every vault)", async () => {
+    mockWasSessionEstablished.mockReturnValue(true);
+    mockRefreshAccessToken.mockResolvedValue("access-token");
+
+    render(
+      <AuthProvider>
+        <Consumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("loading")).toHaveTextContent("false"),
+    );
+    expect(mockSyncAllVaults).not.toHaveBeenCalled();
+  });
+
+  it("leaves a provider landing's sync to the app start", async () => {
+    window.history.replaceState(null, "", "/?oidc=1");
+    mockRefreshAccessToken.mockResolvedValue("new-access-token");
+
+    render(
+      <AuthProvider>
+        <Consumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("true"),
+    );
+    expect(mockSyncAllVaults).not.toHaveBeenCalled();
+  });
+
   it("keeps other query parameters when stripping the marker", async () => {
     window.history.replaceState(null, "", "/?oidc=1&keep=yes");
     mockRefreshAccessToken.mockResolvedValue("new-access-token");
@@ -336,6 +417,7 @@ describe("AuthProvider mid-session refresh failure", () => {
 
     expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("true");
     expect(mockClearSessionEstablished).not.toHaveBeenCalled();
+    expect(mockForgetOtherVaultsOffline).not.toHaveBeenCalled();
   });
 
   it("logs out and clears the marker on a definitive 401/403 mid-session", async () => {
@@ -358,6 +440,32 @@ describe("AuthProvider mid-session refresh failure", () => {
 
     expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
     expect(mockClearSessionEstablished).toHaveBeenCalled();
+    // The session ended without a logout: other vaults' offline copies go
+    // with it, as they do on logout.
+    expect(mockForgetOtherVaultsOffline).toHaveBeenCalledTimes(1);
+  });
+
+  // A failed refresh on the /login page: forgetting here would stop the
+  // sync a login in progress just started.
+  it("forgets no vault's offline copy when no session is on record", async () => {
+    mockRefreshAccessToken.mockResolvedValue(null);
+
+    render(
+      <AuthProvider>
+        <Consumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("loading")).toHaveTextContent("false"),
+    );
+
+    mockRefreshFailureWasAuthRejection.mockReturnValue(true);
+    act(() => {
+      capturedRefreshFailureCallback?.();
+    });
+
+    expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
+    expect(mockForgetOtherVaultsOffline).not.toHaveBeenCalled();
   });
 });
 
@@ -384,12 +492,12 @@ describe("AuthProvider login / logout", () => {
     expect(screen.getByTestId("username")).toHaveTextContent("alice");
     expect(mockLogin).toHaveBeenCalledWith("alice", "hunter2");
     expect(mockMarkSessionEstablished).toHaveBeenCalled();
-    // Regression coverage (2026-09-08 fix): main.tsx's own syncVault() call
+    // Regression coverage (2026-09-08 fix): main.tsx's own syncAllVaults() call
     // fires once at page load, before any credentials exist, and 401s
     // harmlessly -- it is never retried for the rest of this page session.
     // Without login() also calling it, a fresh login (no intervening
     // reload) never gets R1's proactive full-vault sync at all.
-    expect(mockSyncVault).toHaveBeenCalled();
+    expect(mockSyncAllVaults).toHaveBeenCalled();
   });
 
   it("clears auth state, the access token, the marker, and drops a logout tombstone on logout", async () => {
@@ -420,6 +528,9 @@ describe("AuthProvider login / logout", () => {
     expect(mockSetAccessToken).toHaveBeenCalledWith(null);
     expect(mockClearSessionEstablished).toHaveBeenCalled();
     expect(mockMarkLoggedOut).toHaveBeenCalled();
+    // Other vaults' offline copies and the vault list go with the session;
+    // the main vault's stay, as in v0.5.0 (see sync.test.ts).
+    expect(mockForgetOtherVaultsOffline).toHaveBeenCalledTimes(1);
   });
 
   // Regression coverage for review finding #1 (2026-09-07 code review):

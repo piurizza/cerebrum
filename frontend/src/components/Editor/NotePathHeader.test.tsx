@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MAIN_VAULT } from "../../lib/vaultRef";
 import { setCachedVaultReadOnly } from "../../test/factories";
 
 // NotePathHeader reads `notes`/`refreshNotes` from NotesContext (used by
@@ -25,6 +26,7 @@ beforeEach(() => {
 // and only checks that the prop value reaches the mock).
 describe("NotePathHeader offline gating (R3)", () => {
   const baseProps = {
+    vault: MAIN_VAULT,
     path: "notes/example.md",
     title: "Example",
     created: null,
@@ -52,6 +54,7 @@ describe("NotePathHeader offline gating (R3)", () => {
 
 describe("NotePathHeader read-only vault", () => {
   const baseProps = {
+    vault: MAIN_VAULT,
     path: "notes/example.md",
     title: "Example",
     created: null,
@@ -85,6 +88,7 @@ describe("NotePathHeader rename form", () => {
   it("asks to Confirm the rename, not to Rename again", () => {
     render(
       <NotePathHeader
+        vault={MAIN_VAULT}
         path="notes/example.md"
         title="Example"
         created={null}

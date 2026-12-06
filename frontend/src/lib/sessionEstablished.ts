@@ -1,6 +1,6 @@
 // Two `localStorage` flags in the auth domain, owned here so their
 // storage-denied handling lives in one place (same rationale as
-// `offline/sync.ts`'s `readLastSyncedAt` / `persistLastSyncedAt`).
+// `offline/sync.ts`'s `readAllLastSyncedAt` / `persistLastSyncedAt`).
 //
 // `sessionEstablished` -- "this browser has logged in at least once". It
 // replaces `AuthContext`'s old `hasSyncedSnapshot()` (`readLastSyncedAt()

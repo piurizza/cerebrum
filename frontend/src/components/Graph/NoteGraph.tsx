@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import ForceGraph2D from "react-force-graph-2d";
 import { useNavigate } from "react-router-dom";
-import { encodeNotePath, getGraph } from "../../api/client";
+import { getGraph } from "../../api/client";
 import { useTheme } from "../../context/ThemeContext";
+import { useVault } from "../../context/VaultContext";
+import { noteRoute } from "../../lib/routes";
 import type { GraphResponse } from "../../types/note";
 
 /** Resolves a CSS custom property (e.g. one of `index.css`'s `light-dark()`
@@ -24,6 +26,7 @@ function resolveColorToken(varName: string): string {
 export function NoteGraph() {
   const [graph, setGraph] = useState<GraphResponse>({ nodes: [], edges: [] });
   const navigate = useNavigate();
+  const vault = useVault();
   // Re-derives the graph's canvas colors from the app's actual CSS custom
   // properties (U5's redesigned palette) instead of a second, independent
   // set of hardcoded hex values -- otherwise this view would keep
@@ -44,8 +47,8 @@ export function NoteGraph() {
   );
 
   useEffect(() => {
-    getGraph().then(setGraph).catch(console.error);
-  }, []);
+    getGraph(vault).then(setGraph).catch(console.error);
+  }, [vault]);
 
   return (
     <ForceGraph2D
@@ -62,7 +65,7 @@ export function NoteGraph() {
       linkColor={() => colors.link}
       onNodeClick={(node) => {
         if (!node.exists) return;
-        navigate(`/notes/${encodeNotePath(String(node.id))}`);
+        navigate(noteRoute(vault, String(node.id)));
       }}
     />
   );

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAIN_VAULT } from "./vaultRef";
 import {
   loadVaultSettings,
   resetVaultFoldersForTests,
@@ -7,6 +8,7 @@ import {
   vaultFolders,
   vaultLinkFormat,
   vaultReadOnly,
+  vaultSettingsKey,
 } from "./vaultSettings";
 
 const { mockGetVaultSettings } = vi.hoisted(() => ({ mockGetVaultSettings: vi.fn() }));
@@ -27,7 +29,7 @@ afterEach(() => {
 
 describe("vaultFolders", () => {
   it("uses the defaults when the server has never been reached", () => {
-    expect(vaultFolders()).toEqual(DEFAULTS);
+    expect(vaultFolders(MAIN_VAULT)).toEqual(DEFAULTS);
   });
 
   it("uses the last values the server sent, before this session's load finishes", () => {
@@ -38,7 +40,7 @@ describe("vaultFolders", () => {
         templates_folder: "meta/templates",
       }),
     );
-    expect(vaultFolders()).toEqual({
+    expect(vaultFolders(MAIN_VAULT)).toEqual({
       dailyNoteFolder: "journal",
       templatesFolder: "meta/templates",
     });
@@ -46,7 +48,7 @@ describe("vaultFolders", () => {
 
   it("falls back to the defaults for a corrupt stored value", () => {
     window.localStorage.setItem(VAULT_SETTINGS_KEY, "{not json");
-    expect(vaultFolders()).toEqual(DEFAULTS);
+    expect(vaultFolders(MAIN_VAULT)).toEqual(DEFAULTS);
   });
 
   it("falls back per field for missing, non-string or slash-only stored values", () => {
@@ -54,7 +56,7 @@ describe("vaultFolders", () => {
       VAULT_SETTINGS_KEY,
       JSON.stringify({ daily_note_folder: 42, templates_folder: "//" }),
     );
-    expect(vaultFolders()).toEqual(DEFAULTS);
+    expect(vaultFolders(MAIN_VAULT)).toEqual(DEFAULTS);
   });
 });
 
@@ -65,14 +67,14 @@ describe("loadVaultSettings", () => {
       templates_folder: "meta/templates",
     });
 
-    await loadVaultSettings();
+    await loadVaultSettings(MAIN_VAULT);
 
-    expect(vaultFolders()).toEqual({
+    expect(vaultFolders(MAIN_VAULT)).toEqual({
       dailyNoteFolder: "journal/daily",
       templatesFolder: "meta/templates",
     });
     resetVaultFoldersForTests();
-    expect(vaultFolders().dailyNoteFolder).toBe("journal/daily");
+    expect(vaultFolders(MAIN_VAULT).dailyNoteFolder).toBe("journal/daily");
   });
 
   it("trims slashes from what the server sends", async () => {
@@ -81,9 +83,9 @@ describe("loadVaultSettings", () => {
       templates_folder: "templates",
     });
 
-    await loadVaultSettings();
+    await loadVaultSettings(MAIN_VAULT);
 
-    expect(vaultFolders().dailyNoteFolder).toBe("journal");
+    expect(vaultFolders(MAIN_VAULT).dailyNoteFolder).toBe("journal");
   });
 
   it("keeps the values in use when the server can't be reached", async () => {
@@ -93,16 +95,16 @@ describe("loadVaultSettings", () => {
     );
     mockGetVaultSettings.mockRejectedValue(new TypeError("Failed to fetch"));
 
-    await expect(loadVaultSettings()).resolves.toBeUndefined();
+    await expect(loadVaultSettings(MAIN_VAULT)).resolves.toBeUndefined();
 
-    expect(vaultFolders().dailyNoteFolder).toBe("journal");
+    expect(vaultFolders(MAIN_VAULT).dailyNoteFolder).toBe("journal");
     expect(window.localStorage.getItem(VAULT_SETTINGS_KEY)).toContain("journal");
   });
 });
 
 describe("vaultLinkFormat", () => {
   it("is markdown until the server says otherwise", () => {
-    expect(vaultLinkFormat()).toBe("markdown");
+    expect(vaultLinkFormat(MAIN_VAULT)).toBe("markdown");
   });
 
   it("follows the server and remembers it", async () => {
@@ -112,11 +114,11 @@ describe("vaultLinkFormat", () => {
       link_format: "wikilink",
     });
 
-    await loadVaultSettings();
+    await loadVaultSettings(MAIN_VAULT);
 
-    expect(vaultLinkFormat()).toBe("wikilink");
+    expect(vaultLinkFormat(MAIN_VAULT)).toBe("wikilink");
     resetVaultFoldersForTests();
-    expect(vaultLinkFormat()).toBe("wikilink");
+    expect(vaultLinkFormat(MAIN_VAULT)).toBe("wikilink");
   });
 
   it("treats a missing or unknown stored value as markdown", () => {
@@ -124,13 +126,13 @@ describe("vaultLinkFormat", () => {
       VAULT_SETTINGS_KEY,
       JSON.stringify({ link_format: "Wikilink" }),
     );
-    expect(vaultLinkFormat()).toBe("markdown");
+    expect(vaultLinkFormat(MAIN_VAULT)).toBe("markdown");
   });
 });
 
 describe("vaultReadOnly", () => {
   it("counts an unknown vault as writable before the server has ever answered", () => {
-    expect(vaultReadOnly()).toBe(false);
+    expect(vaultReadOnly(MAIN_VAULT)).toBe(false);
   });
 
   it("uses the cached value before this session's load finishes (reload, offline)", () => {
@@ -138,7 +140,7 @@ describe("vaultReadOnly", () => {
       VAULT_SETTINGS_KEY,
       JSON.stringify({ read_only: true }),
     );
-    expect(vaultReadOnly()).toBe(true);
+    expect(vaultReadOnly(MAIN_VAULT)).toBe(true);
   });
 
   it("treats anything but a literal true as writable", () => {
@@ -146,7 +148,7 @@ describe("vaultReadOnly", () => {
       VAULT_SETTINGS_KEY,
       JSON.stringify({ read_only: "true" }),
     );
-    expect(vaultReadOnly()).toBe(false);
+    expect(vaultReadOnly(MAIN_VAULT)).toBe(false);
   });
 
   it("follows the server and remembers it across a reload", async () => {
@@ -157,11 +159,11 @@ describe("vaultReadOnly", () => {
       read_only: true,
     });
 
-    await loadVaultSettings();
+    await loadVaultSettings(MAIN_VAULT);
 
-    expect(vaultReadOnly()).toBe(true);
+    expect(vaultReadOnly(MAIN_VAULT)).toBe(true);
     resetVaultFoldersForTests();
-    expect(vaultReadOnly()).toBe(true);
+    expect(vaultReadOnly(MAIN_VAULT)).toBe(true);
   });
 
   it("keeps a cached read-only flag when the server can't be reached", async () => {
@@ -171,9 +173,9 @@ describe("vaultReadOnly", () => {
     );
     mockGetVaultSettings.mockRejectedValue(new TypeError("Failed to fetch"));
 
-    await loadVaultSettings();
+    await loadVaultSettings(MAIN_VAULT);
 
-    expect(vaultReadOnly()).toBe(true);
+    expect(vaultReadOnly(MAIN_VAULT)).toBe(true);
   });
 });
 
@@ -187,11 +189,11 @@ describe("subscribeVaultSettings", () => {
     });
     const listener = vi.fn(() => {
       // Already applied by the time subscribers hear about it.
-      expect(vaultReadOnly()).toBe(true);
+      expect(vaultReadOnly(MAIN_VAULT)).toBe(true);
     });
     const unsubscribe = subscribeVaultSettings(listener);
 
-    await loadVaultSettings();
+    await loadVaultSettings(MAIN_VAULT);
 
     expect(listener).toHaveBeenCalledTimes(1);
     unsubscribe();
@@ -202,7 +204,7 @@ describe("subscribeVaultSettings", () => {
     const listener = vi.fn();
     const unsubscribe = subscribeVaultSettings(listener);
 
-    await loadVaultSettings();
+    await loadVaultSettings(MAIN_VAULT);
 
     expect(listener).not.toHaveBeenCalled();
     unsubscribe();
@@ -213,8 +215,49 @@ describe("subscribeVaultSettings", () => {
     const listener = vi.fn();
     subscribeVaultSettings(listener)();
 
-    await loadVaultSettings();
+    await loadVaultSettings(MAIN_VAULT);
 
     expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe("settings per vault (R10)", () => {
+  it("keeps the main vault's v0.5.0 key and gives another vault its own", () => {
+    expect(vaultSettingsKey(MAIN_VAULT)).toBe("cerebrum:vaultSettings");
+    expect(vaultSettingsKey("work")).toBe("cerebrum:vaultSettings:work");
+  });
+
+  it("loads a vault's settings from its own endpoint into its own key", async () => {
+    mockGetVaultSettings.mockResolvedValue({
+      daily_note_folder: "journal",
+      templates_folder: "tpl",
+      link_format: "wikilink",
+      read_only: true,
+    });
+
+    await loadVaultSettings("work");
+
+    expect(mockGetVaultSettings).toHaveBeenCalledWith("work");
+    expect(vaultReadOnly("work")).toBe(true);
+    expect(vaultLinkFormat("work")).toBe("wikilink");
+    expect(vaultFolders("work").dailyNoteFolder).toBe("journal");
+    expect(window.localStorage.getItem("cerebrum:vaultSettings:work")).toContain(
+      "journal",
+    );
+    // The main vault is untouched.
+    expect(vaultReadOnly(MAIN_VAULT)).toBe(false);
+    expect(vaultFolders(MAIN_VAULT)).toEqual(DEFAULTS);
+    expect(window.localStorage.getItem(VAULT_SETTINGS_KEY)).toBeNull();
+  });
+
+  it("reads each vault's cached settings from its own key", () => {
+    window.localStorage.setItem(
+      "cerebrum:vaultSettings:archive",
+      JSON.stringify({ read_only: true }),
+    );
+
+    expect(vaultReadOnly("archive")).toBe(true);
+    expect(vaultReadOnly("work")).toBe(false);
+    expect(vaultReadOnly(MAIN_VAULT)).toBe(false);
   });
 });

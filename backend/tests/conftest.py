@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -54,12 +54,15 @@ def _state_paths_inside_test_vault(monkeypatch: pytest.MonkeyPatch) -> None:
     every test. A blank variable outranks backend/.env, so a developer's
     CEREBRUM_AUTH_DB_PATH (or one in the shell) can never point the suite at
     a real accounts database. Tests that need other paths set them again.
-    Read-only mode and the OpenID Connect provider are pinned off, and the
-    vault time zone to the local one, for the same reason; `read_only_env`
-    and `fake_provider` turn them back on."""
+    Read-only mode and the OpenID Connect provider are pinned off, the
+    vault time zone to the local one, and the vaults to just the main one
+    named `default`, for the same reason; `read_only_env` and
+    `fake_provider` turn them back on."""
     monkeypatch.setenv("CEREBRUM_INDEX_PATH", "")
     monkeypatch.setenv("CEREBRUM_AUTH_DB_PATH", "")
     monkeypatch.setenv("CEREBRUM_VAULT_READ_ONLY", "false")
+    monkeypatch.setenv("CEREBRUM_VAULTS", "")
+    monkeypatch.setenv("CEREBRUM_VAULT_NAME", "")
     monkeypatch.setenv("CEREBRUM_TIMEZONE", "")
     pin_oidc_env_off(monkeypatch)
 
@@ -91,6 +94,22 @@ def auth_db(vault: Path) -> Iterator[sqlite3.Connection]:
     conn = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
     yield conn
     conn.close()
+
+
+@pytest.fixture
+def mcp_caller(monkeypatch: pytest.MonkeyPatch) -> Callable[[str | None], None]:
+    """Sign in-memory MCP tool calls in. A call through `fastmcp.Client(mcp)`
+    carries no bearer token, so `resolve_vault` would refuse it; this
+    stands in for the token's account. Callers start as account `1`, which
+    may use the main vault whoever it is; the returned function switches
+    to another account id, or to `None` for no token at all."""
+    caller: dict[str, str | None] = {"id": "1"}
+    monkeypatch.setattr("cerebrum.mcp.context.caller_id", lambda: caller["id"])
+
+    def sign_in_as(user_id: str | None) -> None:
+        caller["id"] = user_id
+
+    return sign_in_as
 
 
 @pytest.fixture

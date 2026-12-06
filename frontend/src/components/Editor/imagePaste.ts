@@ -2,6 +2,7 @@ import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { errorMessage, uploadAttachment } from "../../api/client";
 import { formatLinkTarget } from "../../lib/noteContent";
+import type { VaultRef } from "../../lib/vaultRef";
 
 function findImageItem(
   items: DataTransferItemList | undefined,
@@ -33,7 +34,7 @@ function replacePlaceholder(
 }
 
 /**
- * CodeMirror extension: pasting an image uploads it to the backend and
+ * CodeMirror extension: pasting an image uploads it to `vault` and
  * inserts markdown image syntax at the cursor. A placeholder is inserted
  * synchronously so the user sees immediate feedback, then swapped for the
  * real markdown (on success) or removed entirely (on failure, restoring the
@@ -42,6 +43,7 @@ function replacePlaceholder(
  * handling proceed as if this extension weren't here.
  */
 export function imagePasteExtension(
+  vault: VaultRef,
   notePath: string,
   onError: (msg: string | null) => void,
 ): Extension {
@@ -65,7 +67,7 @@ export function imagePasteExtension(
       const pos = view.state.selection.main.head;
       view.dispatch({ changes: { from: pos, insert: placeholder } });
 
-      uploadAttachment(notePath, file)
+      uploadAttachment(vault, notePath, file)
         .then((result) => {
           replacePlaceholder(
             view,

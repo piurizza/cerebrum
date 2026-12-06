@@ -6,15 +6,21 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
+from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_access_token
 from starlette.routing import BaseRoute, Mount, Route
 
+from cerebrum.mcp import server as server_module
+from cerebrum.settings import get_settings
 from tests.mcp_test_support import (
     INITIALIZE_PAYLOAD,
     MCP_HEADERS,
+    call_tool_over_http,
     issue_test_access_token,
     issue_test_api_token,
     mcp_test_client,
 )
+from tests.test_mcp_tools import _call, _mcp_server
 
 
 def _mcp_mount(app: FastAPI) -> Mount:
@@ -154,6 +160,53 @@ def test_deactivated_accounts_open_connection_rejected_on_next_call(
             "/api/mcp", json=INITIALIZE_PAYLOAD, headers=headers
         )
         assert second_response.status_code == 401
+
+
+def test_a_sync_tool_sees_the_callers_token_over_http(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`resolve_vault` takes the caller's account from
+    `get_access_token()`. The tools are plain sync functions, which
+    FastMCP runs in a worker thread: this proves the token still reaches
+    them through the mounted HTTP app, as the account's own id."""
+    real_register = server_module.register_graph_tools
+
+    def register_with_probe(mcp: FastMCP, app: FastAPI) -> None:
+        real_register(mcp, app)
+
+        @mcp.tool(name="whoami-probe")
+        def whoami_probe() -> str:
+            token = get_access_token()
+            return token.client_id if token is not None else "<no token>"
+
+    monkeypatch.setattr(server_module, "register_graph_tools", register_with_probe)
+    with mcp_test_client(vault, monkeypatch) as client:
+        token = issue_test_access_token(client)
+        auth_db: sqlite3.Connection = client.app.state.auth_db
+        user_id = auth_db.execute(
+            "SELECT id FROM users WHERE username = 'mcp-test-user'"
+        ).fetchone()["id"]
+
+        result = call_tool_over_http(client, token, "whoami-probe", {})
+
+    assert result["structuredContent"] == {"result": str(user_id)}
+
+
+def test_a_tool_call_with_no_token_is_refused(
+    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over HTTP a call without a token never reaches a tool (the 401s
+    above). A tool still refuses to pick a vault for a call that carries
+    no account, rather than falling back to the main vault."""
+    monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
+    get_settings.cache_clear()
+    try:
+        result = _call(_mcp_server(db), "list-notes", {}, raise_on_error=False)
+    finally:
+        get_settings.cache_clear()
+
+    assert result.is_error
+    assert result.content[0].text == "Not authenticated"
 
 
 def test_route_enumeration_every_mcp_route_rejects_unauthenticated_request(

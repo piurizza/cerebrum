@@ -1,20 +1,27 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import re
 import sqlite3
 import time
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from cerebrum import main as main_module
-from cerebrum.index.db import list_notes
-from cerebrum.main import _run_backstop_rescan
-from cerebrum.settings import Settings
-from tests.mcp_test_support import issue_test_access_token, mcp_test_client
+from cerebrum.index.db import connect, list_notes
+from cerebrum.main import _run_backstop_rescan, create_app
+from cerebrum.settings import Settings, get_settings
+from tests.mcp_test_support import (
+    issue_test_access_token,
+    mcp_test_client,
+    set_test_app_env,
+)
 
 
 def _wait_until(check, timeout: float = 5.0, interval: float = 0.05) -> None:
@@ -180,9 +187,10 @@ def test_watcher_task_creation_failure_still_starts_app(
         mcp_test_client(vault, monkeypatch) as client,
     ):
         assert client.get("/api/health").status_code == 200
-        # app.state.db still functions -- proves the failure was
+        # The main vault's index still functions -- proves the failure was
         # contained to watcher-task startup, not the whole lifespan.
-        client.app.state.db.execute("SELECT 1")
+        app_state = client.app.state
+        app_state.vaults[app_state.default_vault].conn.execute("SELECT 1")
     assert "watcher task creation boom" in caplog.text
 
 
@@ -350,3 +358,255 @@ def test_read_only_mode_refuses_to_start_with_the_index_in_the_vault(
         mcp_test_client(vault, monkeypatch),
     ):
         pass
+
+
+# Several vaults: each one gets its own index, watcher and backstop.
+
+
+def _indexed_paths(index_path: Path) -> list[str]:
+    """The note paths in the index at `index_path`, read on a connection
+    of its own so the test never shares the lifespan's."""
+    conn = connect(index_path)
+    try:
+        return [note.path for note in list_notes(conn)]
+    finally:
+        conn.close()
+
+
+def _set_extra_vaults(
+    monkeypatch: pytest.MonkeyPatch, vaults: list[dict[str, object]]
+) -> None:
+    monkeypatch.setenv("CEREBRUM_VAULTS", json.dumps(vaults, default=str))
+
+
+def test_each_vault_gets_its_own_index_and_watcher(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setenv("WATCHER_DEBOUNCE_MS", "50")
+    _set_extra_vaults(monkeypatch, [{"name": "work", "path": work}])
+
+    with mcp_test_client(vault, monkeypatch) as client:
+        state = client.app.state  # type: ignore[attr-defined]
+        assert state.default_vault == "default"
+        assert set(state.vaults) == {"default", "work"}
+        main_index = vault / ".cerebrum" / "index.sqlite3"
+        work_index = work / ".cerebrum" / "index.sqlite3"
+        assert main_index.is_file()
+        assert work_index.is_file()
+        for runtime in state.vaults.values():
+            assert not runtime.watcher_task.done()
+            assert not runtime.backstop_task.done()
+
+        (work / "plan.md").write_text("---\ntitle: Plan\n---\nbody", encoding="utf-8")
+        _wait_until(lambda: "plan.md" in _indexed_paths(work_index))
+        assert _indexed_paths(main_index) == []
+
+
+def test_shutdown_cancels_every_vaults_tasks(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "work").mkdir()
+    _set_extra_vaults(monkeypatch, [{"name": "work", "path": tmp_path / "work"}])
+
+    with mcp_test_client(vault, monkeypatch) as client:
+        runtimes = list(client.app.state.vaults.values())  # type: ignore[attr-defined]
+        tasks = [
+            task
+            for runtime in runtimes
+            for task in (runtime.watcher_task, runtime.backstop_task)
+        ]
+        assert len(tasks) == 4
+
+    for task in tasks:
+        assert task.done()
+        if not task.cancelled():
+            assert task.exception() is None
+
+
+def test_read_only_extra_vault_rename_leaves_linking_notes_alone(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    linker = "---\ntitle: Linker\n---\nSee [Old](old.md).\n"
+    (archive / "linker.md").write_text(linker, encoding="utf-8")
+    (archive / "old.md").write_text("shared body", encoding="utf-8")
+    archive_index = tmp_path / "state" / "archive.sqlite3"
+    monkeypatch.setenv("WATCHER_DEBOUNCE_MS", "50")
+    _set_extra_vaults(
+        monkeypatch,
+        [
+            {
+                "name": "archive",
+                "path": archive,
+                "read_only": True,
+                "index_path": archive_index,
+            }
+        ],
+    )
+
+    with mcp_test_client(vault, monkeypatch) as client:
+        runtime = client.app.state.vaults["archive"]  # type: ignore[attr-defined]
+        assert runtime.pending_renames.retarget is False
+        assert sorted(_indexed_paths(archive_index)) == ["linker.md", "old.md"]
+
+        (archive / "old.md").unlink()
+        _wait_until(lambda: "old.md" not in _indexed_paths(archive_index))
+        (archive / "new.md").write_text("shared body", encoding="utf-8")
+        _wait_until(lambda: "new.md" in _indexed_paths(archive_index))
+
+    assert (archive / "linker.md").read_text(encoding="utf-8") == linker
+
+
+def test_missing_read_only_extra_vault_is_not_created_and_still_starts(
+    vault: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    archive = tmp_path / "archive"
+    _set_extra_vaults(
+        monkeypatch,
+        [
+            {
+                "name": "archive",
+                "path": archive,
+                "read_only": True,
+                "index_path": tmp_path / "state" / "archive.sqlite3",
+            }
+        ],
+    )
+
+    with (
+        caplog.at_level(logging.WARNING, logger="cerebrum.main"),
+        mcp_test_client(vault, monkeypatch) as client,
+    ):
+        assert client.get("/api/health").json()["status"] == "degraded"
+    assert not archive.exists()
+    assert "'archive'" in caplog.text
+
+
+def test_missing_writable_extra_vault_is_not_created_and_still_starts(
+    vault: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Its index defaults to `<work>/.cerebrum/`, which must not create the
+    # folder either: an unmounted bind mount would otherwise gain a folder
+    # inside the container whose notes are lost on recreate.
+    work = tmp_path / "work"
+    monkeypatch.setenv("WATCHER_BACKSTOP_INTERVAL_SECONDS", "1")
+    _set_extra_vaults(monkeypatch, [{"name": "work", "path": work}])
+
+    with (
+        caplog.at_level(logging.WARNING, logger="cerebrum.main"),
+        mcp_test_client(vault, monkeypatch) as client,
+    ):
+        runtime = client.app.state.vaults["work"]  # type: ignore[attr-defined]
+        assert client.get("/api/health").status_code == 200
+        # No live watcher on a missing folder; the backstop idles until
+        # the folder appears, then indexes it.
+        assert runtime.watcher_task is None
+        time.sleep(0.2)
+        assert not runtime.backstop_task.done()
+        assert not work.exists()
+
+        work.mkdir()
+        (work / "plan.md").write_text("---\ntitle: Plan\n---\nbody", encoding="utf-8")
+        _wait_until(lambda: [n.path for n in list_notes(runtime.conn)] == ["plan.md"])
+    assert sum("'work'" in record.getMessage() for record in caplog.records) == 1
+
+
+@pytest.mark.parametrize("target", ["sub/work", ""], ids=["nested", "same"])
+def test_vaults_nested_on_the_host_refuse_to_start(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """Two bind mounts (`~/notes/work` and `~/notes`, or one folder twice)
+    can nest on the host while their container paths don't, which the
+    settings can't see. A symlink made after the settings are checked
+    stands in for that."""
+    (vault / "sub" / "work").mkdir(parents=True)
+    work = tmp_path / "work"
+    _set_extra_vaults(monkeypatch, [{"name": "work", "path": work}])
+    set_test_app_env(vault, monkeypatch)
+    try:
+        app = create_app()
+        work.symlink_to(vault / target, target_is_directory=True)
+        # Raised inside the MCP session manager's task group, which wraps
+        # it (see test_mcp_mount.py).
+        with pytest.raises(ExceptionGroup) as exc_info, TestClient(app):
+            pass
+    finally:
+        get_settings.cache_clear()
+    assert exc_info.group_contains(
+        RuntimeError, match=r"vault '(default|work)' .* vault '(default|work)'"
+    )
+
+
+@pytest.mark.parametrize("step", ["open", "build"])
+def test_a_vault_nested_on_the_host_in_an_unavailable_vault_refuses_to_start(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """An extra vault whose index failed to start is never scanned, but
+    its folder is still on disk, so another vault inside it would still
+    show its notes twice: startup walks its folders all the same. A
+    hidden folder is left out, as the scan leaves it out."""
+    work = tmp_path / "work"
+    (work / "sub" / "team").mkdir(parents=True)
+    (work / ".hidden" / "team").mkdir(parents=True)
+    team = tmp_path / "team"
+    _set_extra_vaults(
+        monkeypatch, [{"name": "work", "path": work}, {"name": "team", "path": team}]
+    )
+    set_test_app_env(vault, monkeypatch)
+    work_root = work.resolve()
+    if step == "open":
+        real_open = main_module._open_index  # pylint: disable=protected-access
+
+        def open_index(config, folder_exists):  # type: ignore[no-untyped-def]
+            if config.root.resolve() == work_root:
+                raise sqlite3.OperationalError("unable to open database file")
+            return real_open(config, folder_exists)
+
+        monkeypatch.setattr(main_module, "_open_index", open_index)
+    else:
+        real_rebuild = main_module.rebuild_index
+
+        def rebuild(conn, root, **kwargs):  # type: ignore[no-untyped-def]
+            if root.resolve() == work_root:
+                raise sqlite3.DatabaseError("database disk image is malformed")
+            real_rebuild(conn, root, **kwargs)
+
+        monkeypatch.setattr(main_module, "rebuild_index", rebuild)
+
+    def start(target: str) -> list[str]:
+        """The nesting refusals startup raised with `team` -> `work/target`."""
+        app = create_app()
+        team.symlink_to(work / target, target_is_directory=True)
+        try:
+            with TestClient(app):
+                return []
+        except ExceptionGroup as group:
+            matched, _ = group.split(RuntimeError)
+            return [str(exc) for exc in _leaves(matched)]
+        finally:
+            team.unlink()
+            get_settings.cache_clear()
+
+    assert start(".hidden/team") == []
+    refusals = start("sub/team")
+    assert len(refusals) == 1
+    assert re.search(r"vault 'team' .* vault 'work'", refusals[0])
+
+
+def _leaves(group: BaseExceptionGroup[BaseException] | None) -> list[BaseException]:
+    if group is None:
+        return []
+    return [
+        leaf
+        for exc in group.exceptions
+        for leaf in (_leaves(exc) if isinstance(exc, BaseExceptionGroup) else [exc])
+    ]

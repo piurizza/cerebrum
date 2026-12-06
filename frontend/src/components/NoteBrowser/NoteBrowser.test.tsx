@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NoteConflictError } from "../../api/client";
+import { MAIN_VAULT } from "../../lib/vaultRef";
 import { loadVaultSettings } from "../../lib/vaultSettings";
 import { makeNoteMeta, setCachedVaultReadOnly } from "../../test/factories";
 import type { NoteMeta } from "../../types/note";
@@ -38,9 +39,10 @@ vi.mock("../../api/client", async () => {
   return {
     ...actual,
     // Rest args, so a call without options is still recorded with two.
-    putNote: (...args: [string, string, unknown?]) => mockPutNote(...args),
-    getNote: (path: string) => mockGetNote(path),
-    searchNotes: (query: string) => mockSearchNotes(query),
+    putNote: (_vault: unknown, ...args: [string, string, unknown?]) =>
+      mockPutNote(...args),
+    getNote: (_vault: unknown, path: string) => mockGetNote(path),
+    searchNotes: (_vault: unknown, query: string) => mockSearchNotes(query),
     getVaultSettings: () => mockGetVaultSettings(),
   };
 });
@@ -259,6 +261,27 @@ describe("NoteBrowser + New note / templates", () => {
     expect(mockGetNote).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog", { name: "Choose a template" })).toBeNull();
     expect(mockNavigate).toHaveBeenCalledWith("/notes/note1.md");
+  });
+
+  // Switching vaults remounts the shell (VaultShell's key): a create that
+  // lands after that must not pull the user back into the vault it was in.
+  it("does not navigate back when the vault is switched before the create lands", async () => {
+    const user = userEvent.setup();
+    setNotesState([makeNoteMeta("other.md")]);
+    let finishPut: () => void = () => {};
+    mockPutNote.mockReturnValue(
+      new Promise((resolve) => {
+        finishPut = () => resolve({});
+      }),
+    );
+
+    const { unmount } = renderBrowser();
+    await createNoteViaPicker(user, "note1.md");
+    await waitFor(() => expect(mockPutNote).toHaveBeenCalledWith("note1.md", ""));
+    unmount();
+    await act(async () => finishPut());
+
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it("creates a blank note when every template is other-scope for the target folder (R3 skip rule)", async () => {
@@ -555,7 +578,7 @@ describe("NoteBrowser read-only vault", () => {
     // The first-visit vault-settings load lands while the picker is open.
     mockGetVaultSettings.mockResolvedValue({ read_only: true });
     await act(async () => {
-      await loadVaultSettings();
+      await loadVaultSettings(MAIN_VAULT);
     });
 
     expect(screen.queryByRole("dialog", { name: "Choose a template" })).toBeNull();

@@ -8,6 +8,7 @@ import {
   localDateFromIso,
   localIsoDate,
 } from "./dailyNote";
+import { MAIN_VAULT } from "./vaultRef";
 
 // The folder comes from the server via `vaultSettings.ts` (its own tests
 // cover loading, storage and normalization); here it's just a value.
@@ -25,16 +26,22 @@ afterEach(() => {
 describe("getTodayNotePath", () => {
   it("formats a fixed local date into the default daily folder", () => {
     // Month is 0-indexed in the Date constructor.
-    expect(getTodayNotePath(new Date(2026, 7, 11))).toBe("daily/2026-08-11.md");
+    expect(getTodayNotePath(MAIN_VAULT, new Date(2026, 7, 11))).toBe(
+      "daily/2026-08-11.md",
+    );
   });
 
   it("zero-pads single-digit months and days", () => {
-    expect(getTodayNotePath(new Date(2026, 0, 5))).toBe("daily/2026-01-05.md");
+    expect(getTodayNotePath(MAIN_VAULT, new Date(2026, 0, 5))).toBe(
+      "daily/2026-01-05.md",
+    );
   });
 
   it("uses the folder the server is configured with", () => {
     folders.dailyNoteFolder = "journal/daily";
-    expect(getTodayNotePath(new Date(2026, 7, 11))).toBe("journal/daily/2026-08-11.md");
+    expect(getTodayNotePath(MAIN_VAULT, new Date(2026, 7, 11))).toBe(
+      "journal/daily/2026-08-11.md",
+    );
   });
 
   it("computes the local calendar date, not the UTC one, at a local/UTC day boundary", () => {
@@ -49,7 +56,7 @@ describe("getTodayNotePath", () => {
     // 2026-01-01T02:00:00Z is 2025-12-31 21:00 in America/New_York
     // (UTC-5) -- the local and UTC dates genuinely differ here.
     const date = new Date("2026-01-01T02:00:00Z");
-    expect(getTodayNotePath(date)).toBe("daily/2025-12-31.md");
+    expect(getTodayNotePath(MAIN_VAULT, date)).toBe("daily/2025-12-31.md");
   });
 });
 

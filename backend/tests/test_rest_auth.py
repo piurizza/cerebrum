@@ -34,9 +34,11 @@ def _concrete_path(path: str) -> str:
     """Substitute a placeholder value into any path-parameter segment
     (e.g. `{path:path}`) so a request reaches the route's own dependency
     graph -- and therefore `get_current_identity` -- instead of 404ing on
-    an unresolved template. REST-specific, unlike `route_test_support.
-    iter_routes()` itself, which knows nothing about path parameters."""
-    return _PATH_PARAM.sub("placeholder", path)
+    an unresolved template. `{vault}` gets the main vault's name, so the
+    vault-addressed copies of the routes name a vault that exists.
+    REST-specific, unlike `route_test_support.iter_routes()` itself, which
+    knows nothing about path parameters."""
+    return _PATH_PARAM.sub("placeholder", path.replace("{vault}", "default"))
 
 
 def _rest_routes(client: TestClient) -> list[tuple[str, str]]:
@@ -81,6 +83,26 @@ def test_every_non_exempt_rest_route_rejects_missing_and_wrong_credential(
         assert wrong_credential_response.status_code == 401, (
             f"{method} {concrete_path} did not reject a request with a wrong credential"
         )
+
+
+def test_both_copies_of_the_vault_routes_are_walked(client: TestClient) -> None:
+    routes = _rest_routes(client)
+    assert ("GET", "/api/notes") in routes
+    assert ("GET", "/api/v/{vault}/notes") in routes
+
+
+def test_unknown_vault_without_a_credential_is_401_not_404(
+    client: TestClient,
+) -> None:
+    # The router-level auth dependency runs before the vault is resolved,
+    # so an unsigned caller learns nothing about which vaults exist.
+    for method, path in [
+        ("GET", "/api/v/placeholder/notes"),
+        ("PUT", "/api/v/placeholder/notes/a.md"),
+        ("GET", "/api/v/placeholder/vault-settings"),
+    ]:
+        response = client.request(method, path)
+        assert response.status_code == 401, f"{method} {path}"
 
 
 def test_health_reachable_with_no_credential(client: TestClient) -> None:

@@ -38,7 +38,18 @@ write_lock = threading.Lock()
 
 def connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path, check_same_thread=False)
+    return _prepare(sqlite3.connect(db_path, check_same_thread=False))
+
+
+def connect_in_memory() -> sqlite3.Connection:
+    """An index kept only in memory, for a vault whose folder is missing
+    while its index file would live inside it: opening that file would
+    create the folder. Rebuilt from the notes like any index once the
+    folder appears."""
+    return _prepare(sqlite3.connect(":memory:", check_same_thread=False))
+
+
+def _prepare(conn: sqlite3.Connection) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 5000")

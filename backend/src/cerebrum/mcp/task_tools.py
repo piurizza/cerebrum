@@ -12,10 +12,16 @@ from pydantic import BaseModel, Field
 
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.index.search_query import ParsedQuery, normalize_tag
-from cerebrum.mcp.context import INDEX_LAG_WARNING, get_db
+from cerebrum.mcp.context import (
+    INDEX_LAG_WARNING,
+    VaultArg,
+    folder_refusals_as_tool_errors,
+    offers_writes,
+    resolve_vault,
+)
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import InvalidNotePathError, NoteNotFoundError
-from cerebrum.settings import get_settings
+from cerebrum.settings import VaultConfig, get_settings
 from cerebrum.tasks.models import TaskItem, parse_iso_day
 from cerebrum.tasks.service import (
     EmptyTaskTextError,
@@ -26,6 +32,7 @@ from cerebrum.tasks.service import (
     list_open_tasks,
     set_task_done,
 )
+from cerebrum.vaults import VaultRuntime
 
 _READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "idempotentHint": True}
 _ADD_ANNOTATIONS = {
@@ -76,12 +83,12 @@ def _day(raw: str | None) -> date:
         raise ToolError(f"date {raw!r} must be a date written as YYYY-MM-DD") from exc
 
 
-def register_task_tools(mcp: FastMCP, app: FastAPI) -> None:
+def register_task_tools(mcp: FastMCP, app: FastAPI, configs: list[VaultConfig]) -> None:
     """Register the task tools against `mcp`, closing over `app` the way
-    `register_notes_tools` does. A read-only vault gets only list-tasks."""
-    # Read once at registration: changing it needs a restart.
+    `register_notes_tools` does. Without a writable vault in `configs`,
+    only list-tasks."""
     _register_task_read_tools(mcp, app)
-    if not get_settings().cerebrum_vault_read_only:
+    if offers_writes(configs):
         _register_task_write_tools(mcp, app)
 
 
@@ -111,16 +118,18 @@ def _register_task_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         folder: str = "",
         text: str = "",
         limit: Annotated[int, Field(ge=1)] = 100,
+        vault: VaultArg = None,
     ) -> TaskList:
-        templates_folder = get_settings().cerebrum_templates_folder
+        runtime = resolve_vault(app, vault, "read")
+        templates_folder = runtime.config.templates_folder
         today: date | None = None
         since: date | None = None
         if status == "done":
             today = _day(None)
             since = today - timedelta(days=days - 1)
-            tasks = list_done_tasks(get_db(app), since, templates_folder)
+            tasks = list_done_tasks(runtime.conn, since, templates_folder)
         else:
-            tasks = list_open_tasks(get_db(app), templates_folder)
+            tasks = list_open_tasks(runtime.conn, templates_folder)
         matching = _filter(tasks, tags or [], folder, text)
         return TaskList(
             tasks=matching[:limit],
@@ -167,19 +176,22 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
         ),
         annotations=_ADD_ANNOTATIONS,
     )
-    def add_task_tool(text: str, date: str | None = None) -> TaskWrite:
-        settings = get_settings()
+    def add_task_tool(
+        text: str, date: str | None = None, vault: VaultArg = None
+    ) -> TaskWrite:
+        runtime = resolve_vault(app, vault, "write")
+        config = runtime.config
         day = _day(date)
-        path = daily_note_path(settings.cerebrum_daily_note_folder, day)
-        with _refusals_as_tool_errors(path):
+        path = daily_note_path(config.daily_note_folder, day)
+        with folder_refusals_as_tool_errors(runtime), _refusals_as_tool_errors(path):
             note, task = add_task(
-                settings.cerebrum_vault_path,
-                settings.cerebrum_daily_note_folder,
+                config.root,
+                config.daily_note_folder,
                 day,
                 text,
                 heading=None,
             )
-        _sync_index(app, note.path)
+        _sync_index(runtime, note.path)
         return TaskWrite(task=task, date_used=day)
 
     @mcp.tool(
@@ -195,15 +207,21 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
         ),
         annotations=_SET_DONE_ANNOTATIONS,
     )
-    # The arguments are the task's locator and the change.
+    # The arguments are the task's locator, the change and the vault.
     def set_task_done_tool(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        path: str, line: int, text: str, done: bool, date: str | None = None
+        path: str,
+        line: int,
+        text: str,
+        done: bool,
+        date: str | None = None,
+        vault: VaultArg = None,
     ) -> TaskWrite:
+        runtime = resolve_vault(app, vault, "write")
         day = _day(date) if done else None
-        with _refusals_as_tool_errors(path):
+        with folder_refusals_as_tool_errors(runtime), _refusals_as_tool_errors(path):
             try:
                 _, task = set_task_done(
-                    get_settings().cerebrum_vault_path,
+                    runtime.config.root,
                     path,
                     line,
                     text,
@@ -213,18 +231,18 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
             # The index listed the task where it no longer is: bring the
             # note's rows up to date, so list-tasks is right next time.
             except TaskConflictError as exc:
-                _sync_index(app, path)
+                _sync_index(runtime, path)
                 raise ToolError(
                     f"'{path}' changed since its tasks were listed, so nothing "
                     "was written; call list-tasks again and use the line and "
                     "text it returns now"
                 ) from exc
             except NoteNotFoundError as exc:
-                _sync_index(app, path)
+                _sync_index(runtime, path)
                 raise ToolError(
                     f"No note exists at '{path}' any more; call list-tasks again"
                 ) from exc
-        _sync_index(app, path)
+        _sync_index(runtime, path)
         return TaskWrite(task=task, date_used=day)
 
 
@@ -241,7 +259,8 @@ def _refusals_as_tool_errors(path: str) -> Iterator[None]:
         raise ToolError(str(exc)) from exc
 
 
-def _sync_index(app: FastAPI, path: str) -> None:
-    """Re-read `path` into the index, or drop it when the file is gone;
-    an index failure is logged, not reported (see `sync_note_in_index`)."""
-    sync_note_in_index(get_db(app), get_settings().cerebrum_vault_path, path)
+def _sync_index(runtime: VaultRuntime, path: str) -> None:
+    """Re-read `path` into the vault's index, or drop it when the file is
+    gone; an index failure is logged, not reported (see
+    `sync_note_in_index`)."""
+    sync_note_in_index(runtime.conn, runtime.config.root, path)

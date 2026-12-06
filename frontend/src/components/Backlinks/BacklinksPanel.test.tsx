@@ -11,7 +11,10 @@ const mockGetBacklinks = vi.fn<(path: string) => Promise<NoteMeta[]>>();
 vi.mock("../../api/client", async () => {
   const actual =
     await vi.importActual<typeof import("../../api/client")>("../../api/client");
-  return { ...actual, getBacklinks: (path: string) => mockGetBacklinks(path) };
+  return {
+    ...actual,
+    getBacklinks: (_vault: unknown, path: string) => mockGetBacklinks(path),
+  };
 });
 
 // Importing after the mocks above are registered, matching how vi.mock's

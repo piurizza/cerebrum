@@ -11,19 +11,16 @@ import {
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import { Link } from "react-router-dom";
 import remarkGfm from "remark-gfm";
-import {
-  encodeNotePath,
-  errorMessage,
-  fetchAttachmentBlobUrl,
-  findAttachment,
-} from "../../api/client";
+import { errorMessage, fetchAttachmentBlobUrl, findAttachment } from "../../api/client";
 import { useNoteLookup } from "../../context/NotesContext";
+import { useVault } from "../../context/VaultContext";
 import { resolveAttachmentTarget, resolveLinkTarget } from "../../lib/noteContent";
 import {
   remarkWikilinks,
   WIKILINK_EMBED,
   WIKILINK_TARGET,
 } from "../../lib/remarkWikilinks";
+import { noteRoute } from "../../lib/routes";
 import { hasTaskLine, splitLines, taskInLines } from "../../lib/tasks";
 import { isAttachmentTarget } from "../../lib/wikilinks";
 import { MermaidDiagram } from "./MermaidDiagram";
@@ -64,6 +61,7 @@ interface AttachmentImageProps {
 // `img` override below -- because the fetch is async and needs local state
 // to hold the resulting blob URL.
 function AttachmentImage({ attachmentPath, alt }: AttachmentImageProps) {
+  const vault = useVault();
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -74,7 +72,7 @@ function AttachmentImage({ attachmentPath, alt }: AttachmentImageProps) {
     setBlobUrl(null);
     setFailed(false);
 
-    fetchAttachmentBlobUrl(attachmentPath)
+    fetchAttachmentBlobUrl(vault, attachmentPath)
       .then((url) => {
         if (cancelled) {
           // The component moved on to a different `attachmentPath` (or
@@ -101,7 +99,7 @@ function AttachmentImage({ attachmentPath, alt }: AttachmentImageProps) {
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [attachmentPath]);
+  }, [vault, attachmentPath]);
 
   if (failed) {
     return <span className="markdown-preview__image-error">Image unavailable</span>;
@@ -125,6 +123,7 @@ interface WikilinkImageProps {
 // `![[cat.png]]` names an image, not a path: ask the server where it is,
 // then show it like any other attachment.
 function WikilinkImage({ name, fromNote, alt }: WikilinkImageProps) {
+  const vault = useVault();
   const [path, setPath] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
 
@@ -132,7 +131,7 @@ function WikilinkImage({ name, fromNote, alt }: WikilinkImageProps) {
     let cancelled = false;
     setPath(null);
     setMissing(false);
-    findAttachment(name, fromNote)
+    findAttachment(vault, name, fromNote)
       .then((found) => {
         if (!cancelled) setPath(found.path);
       })
@@ -142,7 +141,7 @@ function WikilinkImage({ name, fromNote, alt }: WikilinkImageProps) {
     return () => {
       cancelled = true;
     };
-  }, [name, fromNote]);
+  }, [vault, name, fromNote]);
 
   if (missing) return <Unresolved>{name}</Unresolved>;
   if (!path) return null;
@@ -188,6 +187,7 @@ export const REMARK_PLUGINS = [remarkGfm, remarkWikilinks];
  * (`InlineMarkdown`), so a link resolves the same way in both. */
 export function useMarkdownComponents(currentPath: string): Components {
   const lookup = useNoteLookup();
+  const vault = useVault();
 
   // Memoized so that a re-render (a tick adopting the new content, say)
   // updates the elements in place instead of remounting them, which would
@@ -201,11 +201,11 @@ export function useMarkdownComponents(currentPath: string): Components {
             ? null
             : lookup.resolve(currentPath, wikilinkTarget);
           if (!note) return <Unresolved>{children}</Unresolved>;
-          return <Link to={`/notes/${encodeNotePath(note)}`}>{children}</Link>;
+          return <Link to={noteRoute(vault, note)}>{children}</Link>;
         }
         const resolved = href ? resolveLinkTarget(currentPath, href) : null;
         if (resolved) {
-          return <Link to={`/notes/${encodeNotePath(resolved)}`}>{children}</Link>;
+          return <Link to={noteRoute(vault, resolved)}>{children}</Link>;
         }
         return (
           <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
@@ -233,7 +233,7 @@ export function useMarkdownComponents(currentPath: string): Components {
         return <img src={src} alt={alt} />;
       },
     }),
-    [lookup, currentPath],
+    [lookup, vault, currentPath],
   );
 }
 

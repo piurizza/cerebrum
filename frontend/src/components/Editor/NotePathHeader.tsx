@@ -3,10 +3,13 @@ import { deleteNote, errorMessage, moveNote } from "../../api/client";
 import { useNotes } from "../../context/NotesContext";
 import { useVaultReadOnly } from "../../hooks/useCanWrite";
 import { formatTimestamp } from "../../lib/formatDate";
+import type { VaultRef } from "../../lib/vaultRef";
 import type { Note } from "../../types/note";
 import { FolderPickerModal } from "../FolderPicker/FolderPickerModal";
 
 interface NotePathHeaderProps {
+  /** The vault the note was opened in, which a rename or delete acts on. */
+  vault: VaultRef;
   path: string;
   title: string;
   created: string | null;
@@ -32,6 +35,7 @@ interface NotePathHeaderProps {
 }
 
 export function NotePathHeader({
+  vault,
   path,
   title,
   created,
@@ -93,6 +97,7 @@ export function NotePathHeader({
     setRenaming(true);
     try {
       const updated = await moveNote(
+        vault,
         path,
         target,
         titleChanged ? trimmedTitle : undefined,
@@ -111,7 +116,7 @@ export function NotePathHeader({
     setDeleteError(null);
     setDeleting(true);
     try {
-      await deleteNote(path);
+      await deleteNote(vault, path);
     } catch (err) {
       setDeleteError(errorMessage(err));
       setDeleting(false);

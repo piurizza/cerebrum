@@ -774,7 +774,7 @@ describe("syncOnAppStart", () => {
     mockListVaults.mockRejectedValue(new Error("401"));
     mockListNotes.mockRejectedValue(new Error("401"));
 
-    await syncOnAppStart(false);
+    await syncOnAppStart(false, false);
 
     expect(fake.urls("api-notes")).toEqual([`${origin}/api/notes/a.md`]);
     expect(fake.stores.has("api-vaults")).toBe(false);
@@ -786,14 +786,33 @@ describe("syncOnAppStart", () => {
     );
   });
 
-  // A provider sign-in lands on a fresh load with no session on record yet.
-  it("with no session on record, still syncs every vault when the server answers", async () => {
+  // Logout can't revoke the refresh cookie, so after a logout the server
+  // still answers (the client refreshes behind the scenes). Only the main
+  // vault may be synced then, as before there were several vaults.
+  it("with no session on record, syncs only the main vault even when the server answers", async () => {
     mockListVaults.mockResolvedValue([
       makeVaultInfo("default", { is_default: true }),
       makeVaultInfo("work"),
     ]);
 
-    await syncOnAppStart(false);
+    await syncOnAppStart(false, false);
+
+    expect(mockListVaults).not.toHaveBeenCalled();
+    expect(mockListNotes).toHaveBeenCalledWith(MAIN_VAULT);
+    expect(mockGetNote).toHaveBeenCalledWith("main.md", MAIN_VAULT);
+    expect(mockGetNote).not.toHaveBeenCalledWith("work.md", "work");
+    expect(fake.urls("api-notes")).toEqual([`${origin}/api/notes/a.md`]);
+    expect(window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:work`)).toBeNull();
+  });
+
+  // A provider sign-in lands on a fresh load with no session on record yet.
+  it("on a provider sign-in landing, syncs every vault", async () => {
+    mockListVaults.mockResolvedValue([
+      makeVaultInfo("default", { is_default: true }),
+      makeVaultInfo("work"),
+    ]);
+
+    await syncOnAppStart(false, true);
 
     expect(mockGetNote).toHaveBeenCalledWith("work.md", "work");
     const synced = window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:work`);
@@ -805,7 +824,7 @@ describe("syncOnAppStart", () => {
     mockListVaults.mockRejectedValue(new TypeError("Failed to fetch"));
     mockListNotes.mockRejectedValue(new TypeError("Failed to fetch"));
 
-    await syncOnAppStart(true);
+    await syncOnAppStart(true, false);
 
     expect(fake.urls("api-notes")).toEqual([
       `${origin}/api/notes/a.md`,

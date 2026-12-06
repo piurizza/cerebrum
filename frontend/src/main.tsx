@@ -50,9 +50,13 @@ import { syncOnAppStart } from "./offline/sync";
 // optimization that can silently disable the feature.
 //
 // With no session on record it first deletes other vaults' offline copies,
-// as logout does: a request after a logout can have cached them again. The
-// main vault's copy, and a start with a session on record, are untouched.
-void syncOnAppStart(wasSessionEstablished());
+// as logout does, and syncs the main vault only -- unless a provider
+// sign-in lands on this load (`?oidc=1`, read here before AuthContext
+// strips it), which syncs every vault like any login. See syncOnAppStart.
+void syncOnAppStart(
+  wasSessionEstablished(),
+  new URLSearchParams(window.location.search).get("oidc") === "1",
+);
 // The server's vault folder settings (lib/vaultSettings.ts) load the same
 // way, for the same reasons: fire-and-forget, never throws, re-fired by
 // `AuthContext.login()`, and harmlessly 401s on a fresh /login load.

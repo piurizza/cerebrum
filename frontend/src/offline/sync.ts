@@ -225,15 +225,32 @@ export async function forgetOtherVaultsOffline(): Promise<void> {
   await deleteOtherVaultsCachedData();
 }
 
-/** Starts the app's sync on load (`main.tsx`). With no session on record
- * (logged out, or never logged in), first deletes what is kept offline for
- * vaults but the main one, as logout does: a request made after logout (a
- * page still open, the login page's own) can have cached another vault's
- * responses again. Started before the sync, so the sync isn't stopped by
- * it, which a provider sign-in landing on this load needs. Never throws. */
-export async function syncOnAppStart(sessionOnRecord: boolean): Promise<void> {
-  const forgetting = sessionOnRecord ? undefined : forgetOtherVaultsOffline();
-  await Promise.all([forgetting, syncAllVaults()]);
+/** Starts the app's sync on load (`main.tsx`).
+ *
+ * With no session on record (logged out, or never logged in), first deletes
+ * what is kept offline for vaults but the main one, as logout does: a
+ * request made after logout (a page still open, the login page's own) can
+ * have cached another vault's responses again. It then syncs the main
+ * vault only, as before there were several vaults: logout can't revoke the
+ * refresh cookie, so a sync of every vault here would quietly refresh and
+ * cache them all again. The one exception is a provider sign-in landing on
+ * this load (`providerLanding`), which is a fresh login and syncs every
+ * vault; its forget starts first, so it doesn't stop that sync.
+ *
+ * Never throws. */
+export async function syncOnAppStart(
+  sessionOnRecord: boolean,
+  providerLanding: boolean,
+): Promise<void> {
+  if (sessionOnRecord) {
+    await syncAllVaults();
+    return;
+  }
+  const forgetting = forgetOtherVaultsOffline();
+  await Promise.all([
+    forgetting,
+    providerLanding ? syncAllVaults() : syncVault(MAIN_VAULT),
+  ]);
 }
 
 function removeOtherVaultsStoredData(): void {

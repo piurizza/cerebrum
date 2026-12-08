@@ -17,10 +17,12 @@ from cerebrum.accounts.service import (
 )
 from cerebrum.accounts.sessions import issue_session
 from cerebrum.api.auth import LoginResponse, set_refresh_cookie
-from cerebrum.api.deps import get_auth_db, get_current_identity
+from cerebrum.api.deps import get_auth_db, require_full_caller
 from cerebrum.settings import get_settings
 
-router = APIRouter()
+# The caller's own account is closed to a read-only token, reads included
+# (KTD4).
+router = APIRouter(dependencies=[Depends(require_full_caller)])
 
 
 class ChangePasswordRequest(BaseModel):
@@ -32,7 +34,7 @@ class ChangePasswordRequest(BaseModel):
 async def change_own_password(
     body: ChangePasswordRequest,
     response: Response,
-    identity: str = Depends(get_current_identity),
+    identity: str = Depends(require_full_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> LoginResponse:
     """Change the caller's own password.
@@ -87,7 +89,7 @@ class AccountIdentityResponse(BaseModel):
 
 @router.get("/account/identity", response_model=AccountIdentityResponse)
 async def get_own_identity(
-    identity: str = Depends(get_current_identity),
+    identity: str = Depends(require_full_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> AccountIdentityResponse:
     """The caller's link to the configured sign-in provider, for Settings."""
@@ -104,7 +106,7 @@ async def get_own_identity(
 
 @router.delete("/account/identity", status_code=204)
 async def unlink_own_identity(
-    identity: str = Depends(get_current_identity),
+    identity: str = Depends(require_full_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Response:
     """Unlink the caller's provider identity (R9). 204 when nothing is

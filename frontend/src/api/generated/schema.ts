@@ -599,6 +599,8 @@ export interface components {
             last_used_at: string | null;
             /** Revoked */
             revoked: boolean;
+            /** Read Only */
+            read_only: boolean;
         };
         /** AttachmentLocation */
         AttachmentLocation: {
@@ -637,6 +639,11 @@ export interface components {
         CreateApiTokenRequest: {
             /** Name */
             name: string;
+            /**
+             * Read Only
+             * @default false
+             */
+            read_only: boolean;
         };
         /**
          * CreateApiTokenResponse
@@ -655,6 +662,8 @@ export interface components {
             last_used_at: string | null;
             /** Revoked */
             revoked: boolean;
+            /** Read Only */
+            read_only: boolean;
             /** Token */
             token: string;
         };

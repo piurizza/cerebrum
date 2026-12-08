@@ -192,6 +192,55 @@ def test_a_sync_tool_sees_the_callers_token_over_http(
     assert result["structuredContent"] == {"result": str(user_id)}
 
 
+def test_a_read_only_token_reads_but_cannot_write_over_http(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AE3 over the mounted MCP app: the token's read-only flag travels in
+    its claims to every tool call. The write tools stay listed and refuse
+    per call."""
+    note = "---\ntitle: Plan\n---\nplanword\n\n- [ ] ship it\n"
+    (vault / "plan.md").write_text(note, encoding="utf-8")
+    with mcp_test_client(vault, monkeypatch) as client:
+        session = issue_test_access_token(client)
+        minted = client.post(
+            "/api/tokens",
+            json={"name": "assistant", "read_only": True},
+            headers={"Authorization": f"Bearer {session}"},
+        )
+        assert minted.status_code == 201, minted.text
+        token = str(minted.json()["token"])
+
+        found = call_tool_over_http(
+            client, token, "search-notes", {"query": "planword"}
+        )
+        created = call_tool_over_http(
+            client, token, "create-note", {"path": "new.md", "content": "x"}
+        )
+        listed = call_tool_over_http(client, token, "list-tasks", {})
+        [task] = listed["structuredContent"]["tasks"]
+        ticked = call_tool_over_http(
+            client,
+            token,
+            "set-task-done",
+            {
+                "path": task["path"],
+                "line": task["line"],
+                "text": task["text"],
+                "done": True,
+            },
+        )
+
+    assert not found.get("isError")
+    assert [hit["path"] for hit in found["structuredContent"]["result"]] == ["plan.md"]
+    for refused in (created, ticked):
+        assert refused["isError"] is True
+        assert refused["content"][0]["text"] == (
+            "This token is read-only: it can only read notes; nothing was written"
+        )
+    assert not (vault / "new.md").exists()
+    assert (vault / "plan.md").read_text(encoding="utf-8") == note
+
+
 def test_a_tool_call_with_no_token_is_refused(
     vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:

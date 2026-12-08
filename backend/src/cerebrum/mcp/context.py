@@ -14,6 +14,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool
 from pydantic import Field
 
+from cerebrum.auth import Caller
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.settings import LinkFormat, VaultConfig
 from cerebrum.vaults import (
@@ -71,23 +72,30 @@ def get_auth_db(app: FastAPI) -> sqlite3.Connection:
     return cast(sqlite3.Connection, app.state.auth_db)
 
 
-def caller_id() -> str | None:
-    """The account the current MCP call is made as: the subject
-    `SharedFunctionTokenVerifier` put in the verified bearer token, never
-    anything the caller passes as a tool argument. `None` outside an
-    authenticated request. FastMCP runs the sync tools in a worker thread,
-    and the token still reaches them there (`test_mcp_auth.py` proves it
-    over the mounted HTTP app)."""
+def current_caller() -> Caller | None:
+    """Who the current MCP call is made as: the `Caller`
+    `SharedFunctionTokenVerifier` put in the verified bearer token (the
+    account as its subject, the API token's id and read-only flag as
+    claims), never anything the caller passes as a tool argument. `None`
+    outside an authenticated request. FastMCP runs the sync tools in a
+    worker thread, and the token still reaches them there
+    (`test_mcp_auth.py` proves it over the mounted HTTP app)."""
     token = get_access_token()
-    return token.client_id if token is not None else None
+    if token is None:
+        return None
+    return Caller(
+        user_id=token.client_id,
+        token_id=token.claims.get("token_id"),
+        read_only=bool(token.claims.get("read_only", False)),
+    )
 
 
-def require_caller() -> str:
-    """The calling account (`caller_id`), or a refusal without one."""
-    user_id = caller_id()
-    if user_id is None:
+def require_caller() -> Caller:
+    """The caller (`current_caller`), or a refusal without one."""
+    caller = current_caller()
+    if caller is None:
         raise ToolError("Not authenticated")
-    return user_id
+    return caller
 
 
 def resolve_vault(
@@ -101,12 +109,14 @@ def resolve_vault(
 
     An unknown vault and one the caller may not use fail with the same
     message, so an account learns no names of vaults it can't use. A
-    write to a read-only vault, or to an extra vault whose folder is
-    missing or whose index failed to start, is refused."""
-    user_id = require_caller()
+    write to a read-only vault, with a read-only token, or to an extra
+    vault whose folder is missing or whose index failed to start, is
+    refused. Access is checked first, so a read-only token's refusal
+    never confirms a vault the account cannot use."""
+    caller = require_caller()
     resolved = name or app.state.default_vault
     try:
-        return access_vault(app.state, get_auth_db(app), user_id, name, need).runtime
+        return access_vault(app.state, get_auth_db(app), caller, name, need).runtime
     except VaultNotFoundError as exc:
         if len(app.state.vaults) > 1:
             hint = "call list-vaults to see the vaults you can use"
@@ -114,6 +124,10 @@ def resolve_vault(
             hint = "this server has one vault, so leave `vault` out"
         raise ToolError(f"No vault named '{exc.name}'; {hint}") from exc
     except VaultReadOnlyError as exc:
+        if caller.read_only:
+            raise ToolError(
+                "This token is read-only: it can only read notes; nothing was written"
+            ) from exc
         raise ToolError(
             f"The vault '{resolved}' is read-only; nothing was written"
         ) from exc

@@ -37,11 +37,20 @@ class SharedFunctionTokenVerifier(TokenVerifier):
         self._app = app
 
     async def verify_token(self, token: str) -> AccessToken | None:
+        """The verified `Caller` as FastMCP's `AccessToken`: the account
+        as `client_id`, the API token's id and whether it is read-only as
+        claims (KTD3), which `mcp/context.py`'s `current_caller` reads
+        back."""
         try:
-            subject = await verify_credential(token, get_auth_db(self._app))
+            caller = await verify_credential(token, get_auth_db(self._app))
         except AuthenticationError:
             return None
-        return AccessToken(token=token, client_id=subject, scopes=[])
+        return AccessToken(
+            token=token,
+            client_id=caller.user_id,
+            scopes=[],
+            claims={"token_id": caller.token_id, "read_only": caller.read_only},
+        )
 
 
 # The plaintext appended to FastMCP's own invalid-token error description

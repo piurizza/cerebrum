@@ -7,7 +7,7 @@ from typing import cast
 
 from pydantic import BaseModel
 
-from cerebrum.accounts.service import NotFoundError
+from cerebrum.accounts.service import NotFoundError, can_sign_in
 from cerebrum.auth_db import auth_write_lock, hash_token
 
 # Cosmetic only, for log/identification purposes (e.g. spotting a leaked
@@ -16,6 +16,17 @@ from cerebrum.auth_db import auth_write_lock, hash_token
 # prefix is hashed along with the rest of the string below, same as every
 # other character.
 _TOKEN_PREFIX = "cbm_pat_"
+
+# Put in front of `_TOKEN_PREFIX` on a token that relies on a limit v0.6.0
+# does not know (KTD17): `ro_` on a read-only token, `ag_` on a full token
+# for an account that cannot sign in (an agent account, which v0.6.0 would
+# give the main vault whatever its rules say). Such a token is stored under
+# `api_token_hash()`'s scoped form, which v0.6.0's plain `hash_token()`
+# lookup never matches -- so a downgrade refuses these tokens instead of
+# widening them.
+_READ_ONLY_PREFIX = "ro_"
+_AGENT_PREFIX = "ag_"
+_SCOPED_PREFIXES = (_READ_ONLY_PREFIX, _AGENT_PREFIX)
 
 
 class ApiTokenMeta(BaseModel):
@@ -28,10 +39,28 @@ class ApiTokenMeta(BaseModel):
     created_at: str
     last_used_at: str | None
     revoked: bool
+    # True for a token that may only read notes (R8).
+    read_only: bool
+
+
+def api_token_hash(token: str) -> str:
+    """What `api_tokens.token_hash` holds for `token`: the plain
+    `hash_token()`, or for a token that relies on a newer limit (its
+    `ro_` or `ag_` prefix) the hash of `scoped:` + the token, which an
+    older version looking the token up by its plain hash never finds
+    (KTD17). Minting and verifying both call this, so the prefix alone
+    picks the form."""
+    if token.startswith(_SCOPED_PREFIXES):
+        return hash_token(f"scoped:{token}")
+    return hash_token(token)
 
 
 def create_api_token(
-    user_id: int, name: str, auth_db: sqlite3.Connection
+    user_id: int,
+    name: str,
+    auth_db: sqlite3.Connection,
+    *,
+    read_only: bool = False,
 ) -> tuple[str, ApiTokenMeta]:
     """Generate a new personal API token for `user_id`, persist only its
     SHA-256 hash, and return `(plaintext_token, metadata)`.
@@ -49,22 +78,27 @@ def create_api_token(
     is already local to this function (the row it just inserted) -- a
     second round-trip back to the DB just to re-read what was just written
     would be redundant.
+
+    A `read_only` token may only read notes (R8). It, and a full token for
+    an account that cannot sign in, get a prefix of their own (KTD17); the
+    account is checked in the same locked transaction as the insert.
     """
-    token = f"{_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
-    token_hash = hash_token(token)
+    secret = f"{_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
     created_at = datetime.now(UTC).isoformat()
 
-    # Single-row insert, still taken under `auth_write_lock` per this
-    # codebase's established idiom for every write against `auth_db` (see
-    # `auth_db.py`'s `auth_write_lock` docstring), not just multi-statement
-    # ones.
     with auth_write_lock, auth_db:
+        if read_only:
+            token = f"{_READ_ONLY_PREFIX}{secret}"
+        elif not can_sign_in(auth_db, user_id):
+            token = f"{_AGENT_PREFIX}{secret}"
+        else:
+            token = secret
         cursor = auth_db.execute(
             """
-            INSERT INTO api_tokens (user_id, name, token_hash, created_at)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO api_tokens (user_id, name, token_hash, created_at, read_only)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (user_id, name, token_hash, created_at),
+            (user_id, name, api_token_hash(token), created_at, int(read_only)),
         )
         token_id = cast(int, cursor.lastrowid)
 
@@ -74,6 +108,7 @@ def create_api_token(
         created_at=created_at,
         last_used_at=None,
         revoked=False,
+        read_only=read_only,
     )
     return token, meta
 
@@ -86,7 +121,7 @@ def list_api_tokens(user_id: int, auth_db: sqlite3.Connection) -> list[ApiTokenM
     with auth_write_lock:
         rows = auth_db.execute(
             """
-            SELECT id, name, created_at, last_used_at, revoked_at
+            SELECT id, name, created_at, last_used_at, revoked_at, read_only
             FROM api_tokens
             WHERE user_id = ?
             ORDER BY created_at DESC
@@ -101,6 +136,7 @@ def list_api_tokens(user_id: int, auth_db: sqlite3.Connection) -> list[ApiTokenM
             created_at=row["created_at"],
             last_used_at=row["last_used_at"],
             revoked=row["revoked_at"] is not None,
+            read_only=bool(row["read_only"]),
         )
         for row in rows
     ]

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import jwt
 
-from cerebrum.auth_db import auth_write_lock, hash_token, token_audience
+from cerebrum.accounts.tokens import api_token_hash
+from cerebrum.auth_db import auth_write_lock, token_audience
 from cerebrum.settings import get_settings
 
 # `_verify_api_token()` records `last_used_at` on every successful use, but
@@ -16,6 +18,17 @@ from cerebrum.settings import get_settings
 # "recently used" accurate to well within human-observable granularity
 # while cutting per-request write/lock volume for frequent callers.
 _LAST_USED_AT_UPDATE_INTERVAL = timedelta(minutes=1)
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who a verified credential speaks for (KTD3): the account, the
+    personal API token used (`None` for a browser session), and whether
+    that token may only read notes (R8). A session is never read-only."""
+
+    user_id: str
+    token_id: int | None = None
+    read_only: bool = False
 
 
 class AuthenticationError(Exception):
@@ -49,9 +62,11 @@ async def verify_session_credential(
     raise NotASessionError("a personal API token, not a session")
 
 
-async def verify_credential(credential: str | None, auth_db: sqlite3.Connection) -> str:
-    """Verify a bearer-token-style credential and return the identity
-    (subject) it authenticates, or raise `AuthenticationError`.
+async def verify_credential(
+    credential: str | None, auth_db: sqlite3.Connection
+) -> Caller:
+    """Verify a bearer-token-style credential and return the `Caller` it
+    authenticates, or raise `AuthenticationError`.
 
     This is a backend-wide function (KTD4/KTD10), not MCP-scoped --
     positioned beside `api/deps.py` so REST routes can eventually depend
@@ -100,7 +115,7 @@ async def verify_credential(credential: str | None, auth_db: sqlite3.Connection)
         raise AuthenticationError("no credential presented")
 
     try:
-        return await _verify_access_token(credential, auth_db)
+        return Caller(user_id=await _verify_access_token(credential, auth_db))
     except jwt.PyJWTError:
         # Not a valid/current/correctly-signed access-token JWT -- fall
         # through to the personal-API-token path instead of rejecting
@@ -147,7 +162,7 @@ async def _verify_access_token(credential: str, auth_db: sqlite3.Connection) -> 
     return str(user_id)
 
 
-def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> str:
+def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
     """The personal-API-token half of `verify_credential()` (U6): hash
     `credential` and look it up against `api_tokens`, joined to `users` so
     a deactivated account's tokens stop working immediately (R4) rather
@@ -165,13 +180,17 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> str:
     within `_LAST_USED_AT_UPDATE_INTERVAL`, so a token used every few
     seconds (e.g. a polling MCP client) doesn't pay a fresh fsync'd write
     on every single request just to advance a display-only timestamp.
+
+    The hash form follows the token's prefix (`api_token_hash()`, KTD17);
+    whether the token is read-only comes from its row.
     """
-    token_hash = hash_token(credential)
+    token_hash = api_token_hash(credential)
     with auth_write_lock:
         row = auth_db.execute(
             """
             SELECT api_tokens.id AS token_id, api_tokens.user_id AS user_id,
                    api_tokens.last_used_at AS last_used_at,
+                   api_tokens.read_only AS read_only,
                    users.is_active AS is_active
             FROM api_tokens
             JOIN users ON users.id = api_tokens.user_id
@@ -196,4 +215,8 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> str:
                 (now.isoformat(), row["token_id"]),
             )
 
-    return str(row["user_id"])
+    return Caller(
+        user_id=str(row["user_id"]),
+        token_id=int(row["token_id"]),
+        read_only=bool(row["read_only"]),
+    )

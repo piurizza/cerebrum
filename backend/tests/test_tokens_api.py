@@ -3,9 +3,14 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 
+import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
+from cerebrum.accounts.service import NO_PASSWORD_HASH, User
+from cerebrum.accounts.sessions import issue_session
+from cerebrum.accounts.tokens import api_token_hash
+from cerebrum.auth_db import hash_token
 from tests.mcp_test_support import issue_test_access_token
 
 _PASSWORD = "correct horse battery staple"
@@ -17,8 +22,10 @@ _PASSWORD = "correct horse battery staple"
 _password_hasher = PasswordHasher()
 
 
-def _create_token(client: TestClient, name: str = "laptop") -> dict[str, object]:
-    response = client.post("/api/tokens", json={"name": name})
+def _create_token(
+    client: TestClient, name: str = "laptop", **fields: object
+) -> dict[str, object]:
+    response = client.post("/api/tokens", json={"name": name, **fields})
     assert response.status_code == 201, response.text
     return dict(response.json())
 
@@ -56,6 +63,7 @@ def test_post_tokens_returns_plaintext_once_with_metadata(
     assert body["name"] == "laptop"
     assert body["revoked"] is False
     assert body["last_used_at"] is None
+    assert body["read_only"] is False
     assert isinstance(body["id"], int)
 
 
@@ -181,3 +189,159 @@ def _with_bearer(client: TestClient, token: str) -> TestClient:
     approach of setting the header directly on `client.headers`."""
     client.headers.update({"Authorization": f"Bearer {token}"})
     return client
+
+
+def test_read_only_token_cannot_mint_a_token(
+    authenticated_client: TestClient,
+) -> None:
+    read_only = _create_token(authenticated_client, "assistant", read_only=True)
+
+    response = authenticated_client.post(
+        "/api/tokens",
+        json={"name": "escalated"},
+        headers={"Authorization": f"Bearer {read_only['token']}"},
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("GET", "/api/tokens"), ("DELETE", "/api/tokens/{id}")],
+)
+def test_read_only_token_cannot_list_or_revoke_tokens(
+    authenticated_client: TestClient, method: str, path: str
+) -> None:
+    read_only = _create_token(authenticated_client, "assistant", read_only=True)
+
+    response = authenticated_client.request(
+        method,
+        path.format(id=read_only["id"]),
+        headers={"Authorization": f"Bearer {read_only['token']}"},
+    )
+
+    assert response.status_code == 403
+    still_listed = authenticated_client.get("/api/tokens").json()
+    assert [row["revoked"] for row in still_listed] == [False]
+
+
+def test_listing_shows_which_tokens_are_read_only(
+    authenticated_client: TestClient,
+) -> None:
+    _create_token(authenticated_client, "full")
+    _create_token(authenticated_client, "assistant", read_only=True)
+
+    rows = authenticated_client.get("/api/tokens").json()
+
+    assert {row["name"]: row["read_only"] for row in rows} == {
+        "full": False,
+        "assistant": True,
+    }
+
+
+def _stored_hash(client: TestClient, token_id: object) -> str:
+    auth_db: sqlite3.Connection = client.app.state.auth_db
+    row = auth_db.execute(
+        "SELECT token_hash FROM api_tokens WHERE id = ?", (token_id,)
+    ).fetchone()
+    return str(row["token_hash"])
+
+
+def test_a_persons_full_token_keeps_the_plain_hash(
+    authenticated_client: TestClient,
+) -> None:
+    """Unchanged from v0.6.0, so a downgrade keeps a person's full token
+    working."""
+    body = _create_token(authenticated_client)
+
+    assert str(body["token"]).startswith("cbm_pat_")
+    assert _stored_hash(authenticated_client, body["id"]) == hash_token(
+        str(body["token"])
+    )
+
+
+def test_a_read_only_token_is_stored_where_v060_cannot_find_it(
+    authenticated_client: TestClient,
+) -> None:
+    """KTD17: v0.6.0 looks a token up by its plain hash, finds no row, and
+    refuses it instead of giving it full access."""
+    body = _create_token(authenticated_client, "assistant", read_only=True)
+    token = str(body["token"])
+
+    assert token.startswith("ro_")
+    stored = _stored_hash(authenticated_client, body["id"])
+    assert stored != hash_token(token)
+    assert stored == api_token_hash(token)
+
+
+def _agent_session(client: TestClient, *, linked: bool = False) -> str:
+    """A session access token for an account with no password -- an agent
+    account, or with `linked` a provider account. Neither can reach a
+    session through a password, so the session is minted directly."""
+    auth_db: sqlite3.Connection = client.app.state.auth_db
+    created_at = datetime.now(UTC).isoformat()
+    with auth_db:
+        cursor = auth_db.execute(
+            """
+            INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
+            VALUES ('agent', ?, 0, 1, ?)
+            """,
+            (NO_PASSWORD_HASH, created_at),
+        )
+        user_id = int(cursor.lastrowid or 0)
+        if linked:
+            auth_db.execute(
+                """
+                INSERT INTO oidc_identities (issuer, subject, user_id, created_at)
+                VALUES ('https://id.example', 'agent-subject', ?, ?)
+                """,
+                (user_id, created_at),
+            )
+    user = User(
+        id=user_id,
+        username="agent",
+        is_admin=False,
+        is_active=True,
+        created_at=created_at,
+    )
+    access_token, _ = issue_session(user, auth_db)
+    return access_token
+
+
+def test_an_account_that_cannot_sign_in_mints_an_agent_token(
+    client: TestClient,
+) -> None:
+    """KTD17: a full token for an agent account is stored out of v0.6.0's
+    reach too, since v0.6.0 would ignore the account's vault rules."""
+    agent = _with_bearer(client, _agent_session(client))
+
+    body = _create_token(agent, "agent-token")
+    token = str(body["token"])
+
+    assert token.startswith("ag_")
+    assert body["read_only"] is False
+    stored = _stored_hash(agent, body["id"])
+    assert stored != hash_token(token)
+    assert stored == api_token_hash(token)
+    still_works = client.get("/api/notes", headers={"Authorization": f"Bearer {token}"})
+    assert still_works.status_code == 200
+
+
+def test_an_agent_accounts_read_only_token_is_a_read_only_one(
+    client: TestClient,
+) -> None:
+    agent = _with_bearer(client, _agent_session(client))
+
+    body = _create_token(agent, "agent-token", read_only=True)
+
+    assert str(body["token"]).startswith("ro_")
+
+
+def test_a_provider_accounts_token_is_a_persons_token(client: TestClient) -> None:
+    """KTD6: a provider account has no password either, but it can sign
+    in, so its token is an ordinary one."""
+    person = _with_bearer(client, _agent_session(client, linked=True))
+
+    body = _create_token(person, "laptop")
+
+    assert str(body["token"]).startswith("cbm_pat_")

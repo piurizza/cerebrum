@@ -5,10 +5,11 @@ import sqlite3
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
-from cerebrum.accounts.vault_access import VaultRole, vault_role
-from cerebrum.api.deps import get_auth_db, get_current_identity
+from cerebrum.accounts.vault_access import VaultRole
+from cerebrum.api.deps import get_auth_db, get_caller
+from cerebrum.auth import Caller
 from cerebrum.settings import LinkFormat
-from cerebrum.vaults import VaultRuntime
+from cerebrum.vaults import VaultRuntime, caller_role
 
 router = APIRouter()
 
@@ -34,22 +35,24 @@ class VaultInfo(BaseModel):
 @router.get("/vaults", response_model=list[VaultInfo])
 def list_vaults(
     request: Request,
-    identity: str = Depends(get_current_identity),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> list[VaultInfo]:
     """The vaults the caller may use, the main vault first. Vaults the
     caller may not use are left out, so their names never reach it."""
-    return vaults_for(auth_db, identity, request.app.state.vaults)
+    return vaults_for(auth_db, caller, request.app.state.vaults)
 
 
 def vaults_for(
-    auth_db: sqlite3.Connection, user_id: str, vaults: dict[str, VaultRuntime]
+    auth_db: sqlite3.Connection, caller: Caller, vaults: dict[str, VaultRuntime]
 ) -> list[VaultInfo]:
-    """The vaults in `vaults` the account `user_id` may use, in order,
-    as `GET /api/vaults` and MCP's `list-vaults` both report them."""
+    """The vaults in `vaults` `caller` may use, in order, as
+    `GET /api/vaults` and MCP's `list-vaults` both report them -- each
+    with the role `caller_role` gives, so a read-only token sees `read`
+    everywhere."""
     listed = []
     for runtime in vaults.values():
-        role = vault_role(auth_db, user_id, runtime.config)
+        role = caller_role(auth_db, caller, runtime)
         if role is None:
             continue
         listed.append(

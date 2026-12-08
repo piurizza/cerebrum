@@ -405,6 +405,7 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `created_at` | string | yes |
 | `last_used_at` | string or null | yes |
 | `revoked` | boolean | yes |
+| `read_only` | boolean | yes |
 
 ### AttachmentLocation
 
@@ -438,6 +439,7 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | Field | Type | Required |
 |---|---|---|
 | `name` | string | yes |
+| `read_only` | boolean | no |
 
 ### CreateApiTokenResponse
 
@@ -448,6 +450,7 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `created_at` | string | yes |
 | `last_used_at` | string or null | yes |
 | `revoked` | boolean | yes |
+| `read_only` | boolean | yes |
 | `token` | string | yes |
 
 ### CreateInviteResponse

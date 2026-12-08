@@ -33,6 +33,7 @@ os.environ["OIDC_ALLOW_INSECURE_ISSUER"] = "false"
 os.environ["AUTH_PASSWORD_LOGIN"] = "true"
 
 from cerebrum.accounts.oidc import use_transport  # noqa: E402
+from cerebrum.auth import Caller  # noqa: E402
 from cerebrum.auth_db import connect as connect_auth_db  # noqa: E402
 from cerebrum.index.db import connect  # noqa: E402
 from cerebrum.index.indexer import PendingRenameCache  # noqa: E402
@@ -97,17 +98,22 @@ def auth_db(vault: Path) -> Iterator[sqlite3.Connection]:
 
 
 @pytest.fixture
-def mcp_caller(monkeypatch: pytest.MonkeyPatch) -> Callable[[str | None], None]:
+def mcp_caller(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """Sign in-memory MCP tool calls in. A call through `fastmcp.Client(mcp)`
     carries no bearer token, so `resolve_vault` would refuse it; this
-    stands in for the token's account. Callers start as account `1`, which
-    may use the main vault whoever it is; the returned function switches
-    to another account id, or to `None` for no token at all."""
-    caller: dict[str, str | None] = {"id": "1"}
-    monkeypatch.setattr("cerebrum.mcp.context.caller_id", lambda: caller["id"])
+    stands in for the token's caller, a full session unless `read_only`
+    says it is a read-only token. Callers start as account `1`, which may
+    use the main vault whoever it is; the returned function switches to
+    another account id, or to `None` for no token at all."""
+    signed_in: dict[str, Caller | None] = {"caller": Caller(user_id="1")}
+    monkeypatch.setattr(
+        "cerebrum.mcp.context.current_caller", lambda: signed_in["caller"]
+    )
 
-    def sign_in_as(user_id: str | None) -> None:
-        caller["id"] = user_id
+    def sign_in_as(user_id: str | None, *, read_only: bool = False) -> None:
+        signed_in["caller"] = (
+            None if user_id is None else Caller(user_id=user_id, read_only=read_only)
+        )
 
     return sign_in_as
 

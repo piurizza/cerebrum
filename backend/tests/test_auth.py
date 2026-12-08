@@ -12,7 +12,7 @@ from fastapi import FastAPI
 
 from cerebrum.accounts.oidc import flow_cookie_audience
 from cerebrum.accounts.tokens import create_api_token
-from cerebrum.auth import AuthenticationError, verify_credential
+from cerebrum.auth import AuthenticationError, Caller, verify_credential
 from cerebrum.auth_db import connect, token_audience
 from cerebrum.mcp.auth import SharedFunctionTokenVerifier
 from cerebrum.settings import get_settings
@@ -89,9 +89,9 @@ def test_verify_credential_accepts_valid_token_for_active_user(
     user_id = _insert_user(auth_db)
     token = _mint_jwt(auth_db, user_id)
 
-    subject = asyncio.run(verify_credential(token, auth_db))
+    caller = asyncio.run(verify_credential(token, auth_db))
 
-    assert subject == str(user_id)
+    assert caller == Caller(user_id=str(user_id), token_id=None, read_only=False)
 
 
 def test_verify_credential_rejects_token_for_deactivated_user(
@@ -125,11 +125,22 @@ def test_verify_credential_accepts_valid_api_token(
     auth_db: sqlite3.Connection,
 ) -> None:
     user_id = _insert_user(auth_db)
-    token, _meta = create_api_token(user_id, "laptop", auth_db)
+    token, meta = create_api_token(user_id, "laptop", auth_db)
 
-    subject = asyncio.run(verify_credential(token, auth_db))
+    caller = asyncio.run(verify_credential(token, auth_db))
 
-    assert subject == str(user_id)
+    assert caller == Caller(user_id=str(user_id), token_id=meta.id, read_only=False)
+
+
+def test_verify_credential_reports_a_read_only_api_token(
+    auth_db: sqlite3.Connection,
+) -> None:
+    user_id = _insert_user(auth_db)
+    token, meta = create_api_token(user_id, "assistant", auth_db, read_only=True)
+
+    caller = asyncio.run(verify_credential(token, auth_db))
+
+    assert caller == Caller(user_id=str(user_id), token_id=meta.id, read_only=True)
 
 
 def test_verify_credential_rejects_revoked_api_token(
@@ -220,6 +231,21 @@ def test_token_verifier_accepts_valid_credential(
 
     assert result is not None
     assert result.client_id == str(user_id)
+    assert result.claims == {"token_id": None, "read_only": False}
+
+
+def test_token_verifier_carries_a_read_only_api_token_in_its_claims(
+    app: FastAPI, auth_db: sqlite3.Connection
+) -> None:
+    user_id = _insert_user(auth_db)
+    token, meta = create_api_token(user_id, "assistant", auth_db, read_only=True)
+    verifier = SharedFunctionTokenVerifier(app=app)
+
+    result = asyncio.run(verifier.verify_token(token))
+
+    assert result is not None
+    assert result.client_id == str(user_id)
+    assert result.claims == {"token_id": meta.id, "read_only": True}
 
 
 def test_token_verifier_rejects_wrong_credential(

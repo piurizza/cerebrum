@@ -17,14 +17,17 @@ import type { EqualKeys, Expect } from "./pinSchema";
 
 export type ApiTokenMeta = components["schemas"]["ApiTokenMeta"];
 export type _PinApiTokenMeta = Expect<
-  EqualKeys<ApiTokenMeta, "id" | "name" | "created_at" | "last_used_at" | "revoked">
+  EqualKeys<
+    ApiTokenMeta,
+    "id" | "name" | "created_at" | "last_used_at" | "revoked" | "read_only"
+  >
 >;
 
 export type CreateApiTokenResult = components["schemas"]["CreateApiTokenResponse"];
 export type _PinCreateApiTokenResult = Expect<
   EqualKeys<
     CreateApiTokenResult,
-    "id" | "name" | "created_at" | "last_used_at" | "revoked" | "token"
+    "id" | "name" | "created_at" | "last_used_at" | "revoked" | "read_only" | "token"
   >
 >;
 

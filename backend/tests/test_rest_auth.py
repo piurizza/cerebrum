@@ -5,6 +5,7 @@ import sqlite3
 
 from fastapi.testclient import TestClient
 
+from cerebrum.api.deps import READ_ONLY_TOKEN_REFUSED
 from tests.mcp_test_support import issue_test_access_token
 from tests.route_test_support import iter_routes
 
@@ -25,6 +26,11 @@ _EXEMPT_ROUTES = {
 }
 
 _PATH_PARAM = re.compile(r"\{[^/}]+\}")
+
+# The routes a read-only token may not even read (KTD4): the caller's own
+# tokens and account, and the admin routes. Every other GET only reads
+# notes or vault metadata.
+_CLOSED_TO_READ_ONLY = ("/api/tokens", "/api/account/", "/api/accounts", "/api/invites")
 
 _SETUP_TOKEN = "y" * 32
 _PASSWORD = "correct horse battery staple"
@@ -83,6 +89,62 @@ def test_every_non_exempt_rest_route_rejects_missing_and_wrong_credential(
         assert wrong_credential_response.status_code == 401, (
             f"{method} {concrete_path} did not reject a request with a wrong credential"
         )
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _api_token(client: TestClient, session: str, *, read_only: bool) -> str:
+    response = client.post(
+        "/api/tokens",
+        json={"name": "walker", "read_only": read_only},
+        headers=_bearer(session),
+    )
+    assert response.status_code == 201, response.text
+    return str(response.json()["token"])
+
+
+def _protected_routes(client: TestClient) -> list[tuple[str, str]]:
+    return [route for route in _rest_routes(client) if route not in _EXEMPT_ROUTES]
+
+
+def test_a_read_only_token_reaches_only_note_reads_on_every_route(
+    client: TestClient,
+) -> None:
+    """R8 and KTD4, walked over the real route table with an admin's
+    read-only token: every method but GET is refused, and so is every GET
+    on tokens, the account and the admin routes. Every other GET reaches
+    its route."""
+    session = issue_test_access_token(client)
+    headers = _bearer(_api_token(client, session, read_only=True))
+
+    for method, path in _protected_routes(client):
+        concrete_path = _concrete_path(path)
+        response = client.request(method, concrete_path, headers=headers)
+        if method != "GET" or path.startswith(_CLOSED_TO_READ_ONLY):
+            assert response.status_code == 403, f"{method} {concrete_path}"
+            assert response.json() == {"detail": READ_ONLY_TOKEN_REFUSED}
+        else:
+            assert response.status_code not in (401, 403), (
+                f"{method} {concrete_path} refused a read-only token's read"
+            )
+
+
+def test_a_full_token_and_a_session_answer_every_route_alike(
+    client: TestClient,
+) -> None:
+    session = issue_test_access_token(client)
+    full_token = _api_token(client, session, read_only=False)
+
+    for method, path in _protected_routes(client):
+        concrete_path = _concrete_path(path)
+        by_session = client.request(method, concrete_path, headers=_bearer(session))
+        by_token = client.request(method, concrete_path, headers=_bearer(full_token))
+        assert by_session.status_code == by_token.status_code, (
+            f"{method} {concrete_path}"
+        )
+        assert by_session.status_code not in (401, 403), f"{method} {concrete_path}"
 
 
 def test_both_copies_of_the_vault_routes_are_walked(client: TestClient) -> None:

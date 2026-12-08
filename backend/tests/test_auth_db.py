@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from cerebrum import auth_db
 from cerebrum.auth_db import connect
 from tests.mcp_test_support import issue_test_access_token, mcp_test_client
 
@@ -29,6 +30,7 @@ def test_connect_creates_db_file_and_all_tables(vault: Path) -> None:
             "api_tokens",
             "invites",
             "oidc_identities",
+            "vault_rules",
         } <= tables
     finally:
         conn.close()
@@ -172,6 +174,216 @@ def test_one_account_links_at_most_one_identity_per_issuer(vault: Path) -> None:
             _insert_identity(conn, "https://idp.example", "sub-2", user_id)
         # A different issuer (after a provider switch) is a separate link.
         _insert_identity(conn, "https://other-idp.example", "sub-1", user_id)
+    finally:
+        conn.close()
+
+
+# The two tables a v0.6.0 accounts database holds that the migration steps
+# touch, as v0.6.0 created them, at user_version 0.
+_V0_6_0_SCHEMA = """
+CREATE TABLE users (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    username              TEXT NOT NULL UNIQUE,
+    password_hash         TEXT NOT NULL,
+    is_admin              INTEGER NOT NULL DEFAULT 0,
+    is_active             INTEGER NOT NULL DEFAULT 1,
+    created_at            TEXT NOT NULL,
+    failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until          TEXT
+);
+CREATE TABLE api_tokens (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL REFERENCES users(id),
+    name         TEXT NOT NULL,
+    token_hash   TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at   TEXT
+);
+INSERT INTO users (username, password_hash, created_at)
+    VALUES ('alice', 'hash', '2026-01-01T00:00:00');
+INSERT INTO api_tokens (user_id, name, token_hash, created_at)
+    VALUES (1, 'laptop', 'hash-1', '2026-01-01T00:00:00'),
+           (1, 'agent', 'hash-2', '2026-01-02T00:00:00');
+"""
+
+
+def _write_v0_6_0_db(db_path: Path) -> None:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.executescript(_V0_6_0_SCHEMA)
+    conn.close()
+
+
+def _user_version(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+
+def _token_columns(conn: sqlite3.Connection) -> list[str]:
+    return [row["name"] for row in conn.execute("PRAGMA table_info(api_tokens)")]
+
+
+def test_v0_6_0_db_gains_token_columns_and_reaches_version_1(vault: Path) -> None:
+    db_path = _auth_db_path(vault)
+    _write_v0_6_0_db(db_path)
+
+    conn = connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT name, read_only, created_by FROM api_tokens ORDER BY id"
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [
+            ("laptop", 0, None),
+            ("agent", 0, None),
+        ]
+        assert _user_version(conn) == 1
+    finally:
+        conn.close()
+
+
+def test_new_db_has_token_columns_and_starts_at_version_1(vault: Path) -> None:
+    conn = connect(_auth_db_path(vault))
+    try:
+        assert {"read_only", "created_by"} <= set(_token_columns(conn))
+        assert _user_version(conn) == 1
+    finally:
+        conn.close()
+
+
+def test_reopening_a_migrated_db_applies_nothing_and_changes_nothing(
+    vault: Path,
+) -> None:
+    db_path = _auth_db_path(vault)
+    _write_v0_6_0_db(db_path)
+    conn = connect(db_path)
+    conn.execute("UPDATE api_tokens SET read_only = 1, created_by = 1 WHERE id = 2")
+    conn.commit()
+    columns_before = _token_columns(conn)
+    conn.close()
+
+    conn = connect(db_path)
+    try:
+        assert _token_columns(conn) == columns_before
+        rows = conn.execute(
+            "SELECT read_only, created_by FROM api_tokens ORDER BY id"
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [(0, None), (1, 1)]
+        assert _user_version(conn) == 1
+    finally:
+        conn.close()
+
+
+def test_db_with_the_columns_but_version_0_reaches_version_1(vault: Path) -> None:
+    db_path = _auth_db_path(vault)
+    conn = connect(db_path)
+    conn.execute("PRAGMA user_version = 0")
+    conn.close()
+
+    conn = connect(db_path)
+    try:
+        assert _user_version(conn) == 1
+    finally:
+        conn.close()
+
+
+def test_db_with_only_one_of_the_columns_gains_the_other(vault: Path) -> None:
+    db_path = _auth_db_path(vault)
+    _write_v0_6_0_db(db_path)
+    raw = sqlite3.connect(db_path)
+    raw.execute(
+        "ALTER TABLE api_tokens ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0"
+    )
+    raw.close()
+
+    conn = connect(db_path)
+    try:
+        assert _token_columns(conn).count("read_only") == 1
+        assert "created_by" in _token_columns(conn)
+        assert _user_version(conn) == 1
+    finally:
+        conn.close()
+
+
+def test_failed_migration_step_rolls_back_and_leaves_the_version(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = _auth_db_path(vault)
+    _write_v0_6_0_db(db_path)
+
+    def add_column_then_fail(conn: sqlite3.Connection) -> None:
+        conn.execute("ALTER TABLE api_tokens ADD COLUMN half_done TEXT")
+        raise sqlite3.OperationalError("step failed")
+
+    steps = auth_db._MIGRATIONS  # pylint: disable=protected-access
+    monkeypatch.setattr(auth_db, "_MIGRATIONS", (*steps, add_column_then_fail))
+    with pytest.raises(sqlite3.OperationalError, match="step failed"):
+        connect(db_path)
+
+    raw = sqlite3.connect(db_path)
+    raw.row_factory = sqlite3.Row
+    try:
+        # Step 1 committed on its own; the failing step left no trace.
+        assert "read_only" in _token_columns(raw)
+        assert "half_done" not in _token_columns(raw)
+        assert _user_version(raw) == 1
+    finally:
+        raw.close()
+
+
+def _insert_rule(
+    conn: sqlite3.Connection, user_id: int, vault_name: str, role: str
+) -> None:
+    conn.execute(
+        "INSERT INTO vault_rules (user_id, vault_name, role) VALUES (?, ?, ?)",
+        (user_id, vault_name, role),
+    )
+
+
+def test_vault_rules_accept_read_write_and_none(vault: Path) -> None:
+    conn = connect(_auth_db_path(vault))
+    try:
+        user_id = _insert_alice(conn)
+        _insert_rule(conn, user_id, "@main", "none")
+        _insert_rule(conn, user_id, "team", "read")
+        _insert_rule(conn, user_id, "agents", "write")
+        rows = conn.execute(
+            "SELECT vault_name, role FROM vault_rules ORDER BY vault_name"
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [
+            ("@main", "none"),
+            ("agents", "write"),
+            ("team", "read"),
+        ]
+    finally:
+        conn.close()
+
+
+def test_second_rule_for_the_same_account_and_vault_fails(vault: Path) -> None:
+    conn = connect(_auth_db_path(vault))
+    try:
+        user_id = _insert_alice(conn)
+        _insert_rule(conn, user_id, "team", "read")
+        with pytest.raises(sqlite3.IntegrityError):
+            _insert_rule(conn, user_id, "team", "write")
+    finally:
+        conn.close()
+
+
+def test_vault_rule_role_outside_read_write_none_fails(vault: Path) -> None:
+    conn = connect(_auth_db_path(vault))
+    try:
+        user_id = _insert_alice(conn)
+        with pytest.raises(sqlite3.IntegrityError):
+            _insert_rule(conn, user_id, "team", "admin")
+    finally:
+        conn.close()
+
+
+def test_vault_rule_with_unknown_user_id_fails_fk_constraint(vault: Path) -> None:
+    conn = connect(_auth_db_path(vault))
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            _insert_rule(conn, 999, "team", "read")
     finally:
         conn.close()
 

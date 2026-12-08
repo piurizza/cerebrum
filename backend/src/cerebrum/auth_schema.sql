@@ -26,6 +26,10 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family_id ON refresh_tokens(family
 -- that runs roughly every access-token TTL for every active session.
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token_hash ON refresh_tokens(token_hash);
 
+-- auth_db.py's migration step 1 adds `read_only` (1 for a token that may
+-- only read notes) and `created_by` (the admin who minted the token for
+-- another account; NULL when the owner made it). They are not declared
+-- here, so a new database and an upgraded one reach them the same way.
 CREATE TABLE IF NOT EXISTS api_tokens (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id      INTEGER NOT NULL REFERENCES users(id),
@@ -72,6 +76,18 @@ CREATE TABLE IF NOT EXISTS oidc_identities (
 -- At most one linked identity per account per provider.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_oidc_identities_user_issuer
     ON oidc_identities(user_id, issuer);
+
+-- An admin's rule for one account on one vault, at most one per pair.
+-- `vault_name` is the vault's name, except that rules on the main vault use
+-- the reserved key `@main` (which no vault name can be), so renaming the
+-- main vault through CEREBRUM_VAULT_NAME keeps its rules. `none` keeps the
+-- account out of the vault whatever the vault's default would allow.
+CREATE TABLE IF NOT EXISTS vault_rules (
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    vault_name TEXT NOT NULL,
+    role       TEXT NOT NULL CHECK (role IN ('read', 'write', 'none')),
+    UNIQUE (user_id, vault_name)
+);
 
 -- One row: this accounts database's own identity, generated the first time
 -- it is opened. Access tokens carry it as their audience, so a token another

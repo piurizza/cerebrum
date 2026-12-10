@@ -49,7 +49,11 @@ beforeEach(() => {
       makeVaultInfo("sales"),
       makeVaultInfo("hr"),
     ]);
-  mockGetInstanceSettings.mockReset().mockResolvedValue({ main_vault_access: "read" });
+  mockGetInstanceSettings.mockReset().mockResolvedValue({
+    main_vault_access: "read",
+    activity_log: false,
+    activity_retention_days: null,
+  });
   mockSetVaultRule.mockReset();
   mockDeleteVaultRule.mockReset().mockResolvedValue(undefined);
 });

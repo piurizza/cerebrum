@@ -49,6 +49,8 @@ This is the one list of every variable.
 | `AUTH_REFRESH_TOKEN_TTL_DAYS` | `30` | yes | How long a session lasts without signing in again, in days. |
 | `AUTH_COOKIE_SECURE` | `false` | yes | Marks the session cookie as HTTPS-only. Turn on once Cerebrum is served only over HTTPS. |
 | `CEREBRUM_MAIN_VAULT_ACCESS` | `write` | yes | What an account gets on the main vault when no access rule names it: `write`, `read` or `none`. Admins always get `write`, and a rule on an account overrides this. Other vaults give nothing without a rule. Blank means `write`. See [Vault access and agents](../running/agents-and-access.md). |
+| `CEREBRUM_ACTIVITY_LOG` | `false` | yes | `true` records every note change (create, edit, move, delete, attachment upload, task change) and every admin action in the accounts database, with the account, token, channel (web, API or MCP), vault, path and time. Off by default. |
+| `CEREBRUM_ACTIVITY_RETENTION_DAYS` | *(unset)* | yes | Days an activity entry is kept; older ones are deleted once a day, and at startup. Blank keeps every entry. Only used while the activity log is on. |
 | `AUTH_PASSWORD_LOGIN` | `true` | yes | `false` turns off password registration, and password sign-in for non-admins who have linked a provider. Admins always keep their password. Needs a provider configured. |
 | `OIDC_ISSUER` | *(unset)* | yes | Issuer URL of an OpenID Connect provider. Set it with `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` to turn on sign-in with the provider. |
 | `OIDC_CLIENT_ID` | *(unset)* | yes | Client ID registered at the provider. |

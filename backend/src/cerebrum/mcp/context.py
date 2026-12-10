@@ -14,6 +14,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool
 from pydantic import Field
 
+from cerebrum.activity import record_activity
 from cerebrum.auth import Caller
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.settings import LinkFormat, VaultConfig
@@ -96,6 +97,15 @@ def require_caller() -> Caller:
     if caller is None:
         raise ToolError("Not authenticated")
     return caller
+
+
+def record_mcp_activity(
+    app: FastAPI, runtime: VaultRuntime, action: str, path: str
+) -> None:
+    """Log a write tool's change, once it has succeeded (R10)."""
+    record_activity(
+        get_auth_db(app), require_caller(), "mcp", runtime.config.name, action, path
+    )
 
 
 def resolve_vault(

@@ -199,7 +199,11 @@ def test_instance_settings_report_the_default_main_vault_access(
     response = admin.get("/api/instance-settings")
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"main_vault_access": "write"}
+    assert response.json() == {
+        "main_vault_access": "write",
+        "activity_log": False,
+        "activity_retention_days": None,
+    }
 
 
 @pytest.fixture
@@ -219,7 +223,11 @@ def test_instance_settings_report_the_configured_main_vault_access(
         "/api/instance-settings", headers={"Authorization": f"Bearer {token}"}
     )
 
-    assert response.json() == {"main_vault_access": "read"}
+    assert response.json() == {
+        "main_vault_access": "read",
+        "activity_log": False,
+        "activity_retention_days": None,
+    }
 
 
 # AE8: an agent account made for one vault.

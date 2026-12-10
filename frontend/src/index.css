@@ -1880,6 +1880,62 @@ a {
   gap: 0.6rem;
 }
 
+/* The activity log (admin): a table of entries that stacks into one block
+   per entry on mobile (see the mobile block below). */
+.activity-filters {
+  margin-bottom: 0.75rem;
+}
+
+.activity-off-notice {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-sidebar);
+  font-size: 0.9rem;
+}
+
+.activity-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.activity-table th,
+.activity-table td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.activity-table th {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.activity-table td:first-child {
+  white-space: nowrap;
+}
+
+.activity-path {
+  word-break: break-word;
+}
+
+.activity-more,
+.activity-download {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.activity-more .error-text,
+.activity-download .error-text {
+  margin: 0;
+}
+
 /* --- Mobile layout -------------------------------------------------------
    Single breakpoint (see the mobile-pwa plan, KTD5). Below 768px the
    sidebar becomes an off-canvas drawer behind a top bar, modals go
@@ -2034,6 +2090,64 @@ a {
   .task-filter-words,
   .task-tab,
   .task-row-open {
+    min-height: 44px;
+  }
+
+  /* The activity table stacks: each entry becomes a block, each cell a
+     labelled line. */
+  .activity-table,
+  .activity-table tbody,
+  .activity-table tr,
+  .activity-table td {
+    display: block;
+  }
+
+  .activity-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .activity-table tr {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .activity-table td {
+    display: flex;
+    gap: 0.6rem;
+    padding: 0.15rem 0;
+    border-bottom: none;
+    white-space: normal;
+  }
+
+  .activity-table td:first-child {
+    white-space: normal;
+  }
+
+  .activity-table td::before {
+    content: attr(data-label);
+    flex: 0 0 4.5rem;
+    color: var(--text-muted);
+  }
+
+  .activity-table td:empty {
+    display: none;
+  }
+
+  .activity-filters .rename-field {
+    flex: 1 1 100%;
+  }
+
+  .activity-filters input[type="date"] {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .activity-more .btn,
+  .activity-download .btn {
     min-height: 44px;
   }
 

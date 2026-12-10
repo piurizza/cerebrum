@@ -357,7 +357,7 @@ In a read-only vault (`CEREBRUM_VAULT_READ_ONLY`, or `read_only` for an extra va
 
 A read-only API token (see [Access](#access)) is refused with 403 at four layers, so no route added later can miss it: the whole authenticated router refuses it on any method but `GET`/`HEAD` (`refuse_read_only_writes`), `require_admin` refuses it on every admin route whatever the method, and the owner token routes and the whole `/api/account` router depend on `require_full_caller`, so even `GET /api/tokens` and `GET /api/account/identity` are refused. What is left is `GET /api/vaults` and a vault's `GET` routes, where `access_vault` caps its role at `read`.
 
-The admin routes that manage access (`/api/vault-rules`, `POST /api/accounts/agents`, `/api/accounts/{account_id}/tokens`, `GET /api/instance-settings`) are listed in the docs' generated REST API reference. The rules API names every vault by its current name, the main vault included, and translates the main vault's to and from the stored `@main`.
+The admin routes that manage access (`/api/vault-rules`, `POST /api/accounts/agents`, `/api/accounts/{account_id}/tokens`, `GET /api/instance-settings`, `GET /api/activity`, `GET /api/activity.csv`) are listed in the docs' generated REST API reference. The rules API names every vault by its current name, the main vault included, and translates the main vault's to and from the stored `@main`.
 
 The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated with a personal API token. A read-only token's `token_id` and `read_only` travel in the MCP access token's claims; the tool list is the same for every caller, and each write tool refuses a read-only token per call, after the access check, so the refusal never confirms a vault the account can't use. Every vault-scoped tool takes an optional `vault` (a name); without it the tool uses the main vault. Each call resolves the vault through `vault_role`, as REST does: an unknown vault and one the caller may not use fail with the same message, and a write to a vault the caller may only read fails without writing. With more than one vault, a `list-vaults` tool returns what `GET /api/vaults` returns, and the `vault` argument and the unknown-vault error point to it; with one, it isn't registered, so a single-vault server's tool list is unchanged, and the argument and the error say to leave `vault` out.
 
@@ -777,6 +777,26 @@ reason.
       and revoke any account's tokens, but mints tokens only for accounts
       that can't sign in, recording itself in `api_tokens.created_by`, so
       no admin can mint a credential that acts as a person.
+- (admin) keep an activity log, off unless `CEREBRUM_ACTIVITY_LOG` is on.
+      While on, `activity.py`'s `record_activity` adds one row to the
+      accounts database's `activity` table after each change has
+      succeeded: note create, edit, move, delete, attachment and task
+      changes over REST (`web` for a session, `api` for a token) and the
+      seven MCP write tools (`mcp`), plus admin actions (access rules,
+      tokens, invites, agents, deactivation). A row holds the account,
+      token, channel, vault, action, path and, for a move, the old path;
+      `detail` holds ids, names and old paths only, never a token, invite
+      or hash. A failed insert logs a warning and never fails the change.
+      Rows are never rewritten, and tokens and accounts are never
+      deleted, so every row resolves to a named token and account, shown
+      as "(revoked <date>)" or "(deactivated)". A daily task, running
+      whether or not the file watcher does, deletes rows older than
+      `CEREBRUM_ACTIVITY_RETENTION_DAYS` in batches of 1,000 (blank keeps
+      everything). `GET /api/activity` (filters, cursor) and
+      `GET /api/activity.csv` (streamed in pages of 500, formula-like
+      cells prefixed with `'`) are admin-only and refused to a read-only
+      token; Settings shows them under Activity log, and the two
+      variables read-only under Instance settings.
 - sign in with one OpenID Connect provider (Keycloak, Authentik, Pocket
       ID, Google, ...) configured by `OIDC_*` variables. The provider only
       proves identity: Cerebrum still issues its own sessions, and API

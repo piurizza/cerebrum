@@ -68,6 +68,7 @@ nav = [
     "running/read-only-and-second-instance.md",
     "running/several-vaults.md",
     "running/agents-and-access.md",
+    "running/activity-log.md",
     "running/security.md",
   ] },
   { "Agents (MCP)" = [

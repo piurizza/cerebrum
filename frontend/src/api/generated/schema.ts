@@ -451,6 +451,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Activity */
+        get: operations["list_activity_api_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/activity.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Activity */
+        get: operations["export_activity_api_activity_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/account/password": {
         parameters: {
             query?: never;
@@ -681,6 +715,44 @@ export interface components {
             /** Can Sign In */
             can_sign_in: boolean;
         };
+        /** ActivityEntry */
+        ActivityEntry: {
+            /** Id */
+            id: number;
+            /** At */
+            at: string;
+            /** User Id */
+            user_id: number;
+            /** Username */
+            username: string;
+            /** User Active */
+            user_active: boolean;
+            /** Token Id */
+            token_id: number | null;
+            /** Token Name */
+            token_name: string | null;
+            /** Token Revoked At */
+            token_revoked_at: string | null;
+            /** Channel */
+            channel: string;
+            /** Vault */
+            vault: string | null;
+            /** Action */
+            action: string;
+            /** Path */
+            path: string | null;
+        };
+        /** ActivityPage */
+        ActivityPage: {
+            /** Entries */
+            entries: components["schemas"]["ActivityEntry"][];
+            /** Next Cursor */
+            next_cursor: number | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Retention Days */
+            retention_days: number | null;
+        };
         /** AddTaskRequest */
         AddTaskRequest: {
             /** Text */
@@ -875,6 +947,10 @@ export interface components {
              * @enum {string}
              */
             main_vault_access: "write" | "read" | "none";
+            /** Activity Log */
+            activity_log: boolean;
+            /** Activity Retention Days */
+            activity_retention_days: number | null;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -2023,6 +2099,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceSettings"];
+                };
+            };
+        };
+    };
+    list_activity_api_activity_get: {
+        parameters: {
+            query?: {
+                /** @description `next_cursor` of the previous page. */
+                cursor?: number | null;
+                limit?: number;
+                /** @description Only this vault. */
+                vault?: string | null;
+                /** @description Only this account. */
+                user_id?: number | null;
+                /** @description Only entries at or after this UTC ISO time. */
+                since?: string | null;
+                /** @description Only entries before this UTC ISO time. */
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_activity_api_activity_csv_get: {
+        parameters: {
+            query?: {
+                /** @description Only this vault. */
+                vault?: string | null;
+                /** @description Only this account. */
+                user_id?: number | null;
+                /** @description Only entries at or after this UTC ISO time. */
+                since?: string | null;
+                /** @description Only entries before this UTC ISO time. */
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -26,6 +26,19 @@ const SETTINGS: SettingRow[] = [
     variable: "CEREBRUM_MAIN_VAULT_ACCESS",
     value: (s) => MAIN_VAULT_ACCESS_LABELS[s.main_vault_access],
   },
+  {
+    label: "Activity log",
+    variable: "CEREBRUM_ACTIVITY_LOG",
+    value: (s) => (s.activity_log ? "On" : "Off"),
+  },
+  {
+    label: "Activity log retention",
+    variable: "CEREBRUM_ACTIVITY_RETENTION_DAYS",
+    value: (s) =>
+      s.activity_retention_days === null
+        ? "Kept for ever"
+        : `${s.activity_retention_days} days`,
+  },
 ];
 
 /** The instance-wide switches (KTD8), read-only: they are environment

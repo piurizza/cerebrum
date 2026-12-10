@@ -1,11 +1,19 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from cerebrum.api.deps import get_vault, require_writable_vault
+from cerebrum.activity import record_rest_activity
+from cerebrum.api.deps import (
+    get_auth_db,
+    get_caller,
+    get_vault,
+    require_writable_vault,
+)
+from cerebrum.auth import Caller
 from cerebrum.index.db import list_notes
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
@@ -19,7 +27,7 @@ from cerebrum.notes.service import (
     delete_note,
     move_note,
     read_note,
-    write_note,
+    write_note_reporting_creation,
 )
 from cerebrum.vaults import VaultRuntime
 
@@ -55,10 +63,13 @@ def get_note(path: str, vault: VaultRuntime = Depends(get_vault)) -> Note:
     response_model=Note,
     dependencies=[Depends(require_writable_vault)],
 )
-async def put_note(
+# Each argument is a path, header or dependency FastAPI injects.
+async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     path: str,
     request: Request,
     vault: VaultRuntime = Depends(get_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
     x_base_version: str | None = Header(
         default=None,
         alias="X-Base-Version",
@@ -80,7 +91,7 @@ async def put_note(
         raise HTTPException(status_code=400, detail="X-Create-Only must be 1")
     raw_content = (await request.body()).decode("utf-8")
     try:
-        note = write_note(
+        note, created = write_note_reporting_creation(
             vault.config.root,
             path,
             raw_content,
@@ -108,6 +119,13 @@ async def put_note(
         upsert_note_in_index(vault.conn, vault.config.root, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index for %s after a successful write", path)
+    record_rest_activity(
+        auth_db,
+        caller,
+        vault.config.name,
+        "create" if created else "edit",
+        path,
+    )
     return note
 
 
@@ -117,7 +135,10 @@ async def put_note(
     dependencies=[Depends(require_writable_vault)],
 )
 def delete_note_endpoint(
-    path: str, vault: VaultRuntime = Depends(get_vault)
+    path: str,
+    vault: VaultRuntime = Depends(get_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Response:
     try:
         delete_note(vault.config.root, path)
@@ -132,6 +153,7 @@ def delete_note_endpoint(
         logger.exception(
             "Failed to update index for %s after a successful delete", path
         )
+    record_rest_activity(auth_db, caller, vault.config.name, "delete", path)
     return Response(status_code=204)
 
 
@@ -141,7 +163,11 @@ def delete_note_endpoint(
     dependencies=[Depends(require_writable_vault)],
 )
 def move_note_endpoint(
-    path: str, body: MoveNoteRequest, vault: VaultRuntime = Depends(get_vault)
+    path: str,
+    body: MoveNoteRequest,
+    vault: VaultRuntime = Depends(get_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Note:
     try:
         note, retargeted_paths = move_note(
@@ -172,4 +198,13 @@ def move_note_endpoint(
         logger.exception(
             "Failed to update index after moving %s to %s", path, body.new_path
         )
+    # One entry, whatever number of notes had their links retargeted.
+    record_rest_activity(
+        auth_db,
+        caller,
+        vault.config.name,
+        "move",
+        body.new_path,
+        {"from": path},
+    )
     return note

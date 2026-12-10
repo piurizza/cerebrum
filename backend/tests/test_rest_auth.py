@@ -37,6 +37,7 @@ _CLOSED_TO_READ_ONLY = (
     "/api/invites",
     "/api/vault-rules",
     "/api/instance-settings",
+    "/api/activity",
 )
 
 _SETUP_TOKEN = "y" * 32

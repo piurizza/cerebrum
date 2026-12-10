@@ -21,6 +21,7 @@ import {
   unlinkIdentity,
 } from "../api/client";
 import { ConfirmDialog } from "../components/ConfirmDialog/ConfirmDialog";
+import { ActivitySection } from "../components/Settings/ActivitySection";
 import { AgentsSection } from "../components/Settings/AgentsSection";
 import { type AdminLoad, adminLoadFailure } from "../components/Settings/adminLoad";
 import { InstanceSettingsSection } from "../components/Settings/InstanceSettingsSection";
@@ -664,6 +665,7 @@ export function SettingsPage() {
         onChanged={reloadAccounts}
       />
       <InstanceSettingsSection />
+      {accounts.status === "ready" && <ActivitySection accounts={accounts.value} />}
       <InstallSection />
     </div>
   );

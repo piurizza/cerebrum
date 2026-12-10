@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from cerebrum.api.deps import get_vault, require_writable_vault
+from cerebrum.activity import record_rest_activity
+from cerebrum.api.deps import (
+    get_auth_db,
+    get_caller,
+    get_vault,
+    require_writable_vault,
+)
+from cerebrum.auth import Caller
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import InvalidNotePathError, NoteNotFoundError
@@ -51,7 +59,10 @@ def done_tasks_endpoint(
     dependencies=[Depends(require_writable_vault)],
 )
 def add_task_endpoint(
-    body: AddTaskRequest, vault: VaultRuntime = Depends(get_vault)
+    body: AddTaskRequest,
+    vault: VaultRuntime = Depends(get_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> TaskWriteResponse:
     with _refusals_as_http_errors():
         note, task = add_task(
@@ -62,6 +73,13 @@ def add_task_endpoint(
             body.heading,
         )
     sync_note_in_index(vault.conn, vault.config.root, note.path)
+    record_rest_activity(
+        auth_db,
+        caller,
+        vault.config.name,
+        "task-add",
+        note.path,
+    )
     return TaskWriteResponse(note=note, task=task)
 
 
@@ -71,7 +89,10 @@ def add_task_endpoint(
     dependencies=[Depends(require_writable_vault)],
 )
 def set_task_done_endpoint(
-    body: SetTaskDoneRequest, vault: VaultRuntime = Depends(get_vault)
+    body: SetTaskDoneRequest,
+    vault: VaultRuntime = Depends(get_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> TaskWriteResponse:
     with _refusals_as_http_errors():
         try:
@@ -90,6 +111,13 @@ def set_task_done_endpoint(
             sync_note_in_index(vault.conn, vault.config.root, body.path)
             raise
     sync_note_in_index(vault.conn, vault.config.root, body.path)
+    record_rest_activity(
+        auth_db,
+        caller,
+        vault.config.name,
+        "task-done" if body.done else "task-undone",
+        body.path,
+    )
     return TaskWriteResponse(note=note, task=task)
 
 

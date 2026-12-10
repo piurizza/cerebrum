@@ -30,8 +30,14 @@ from cerebrum.accounts.vault_rules import (
     list_vault_rules,
     set_vault_rule,
 )
-from cerebrum.api.deps import get_auth_db, require_admin
+from cerebrum.activity import (
+    record_admin_activity,
+    record_token_created,
+    record_token_revoked,
+)
+from cerebrum.api.deps import get_auth_db, get_caller, require_admin
 from cerebrum.api.tokens import CreateApiTokenRequest, CreateApiTokenResponse
+from cerebrum.auth import Caller
 from cerebrum.settings import AccessLevel
 from cerebrum.vaults import VaultRuntime
 
@@ -60,9 +66,11 @@ class CreateInviteResponse(BaseModel):
 @router.post("/invites", response_model=CreateInviteResponse, status_code=201)
 def create_invite_route(
     identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> CreateInviteResponse:
     token = create_invite(int(identity), auth_db)
+    record_admin_activity(auth_db, caller, "invite-created")
     return CreateInviteResponse(token=token)
 
 
@@ -70,12 +78,16 @@ def create_invite_route(
 def deactivate_account_route(
     account_id: int,
     identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Response:
     try:
         deactivate_account(int(identity), account_id, auth_db)
     except ForbiddenError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    record_admin_activity(
+        auth_db, caller, "account-deactivated", detail={"account_id": account_id}
+    )
     return Response(status_code=204)
 
 
@@ -106,12 +118,14 @@ class SetVaultRuleRequest(BaseModel):
 
 
 @router.put("/vault-rules/{user_id}/{vault}", response_model=VaultRule)
-def set_vault_rule_route(
+# Each argument is a path value, the body or a dependency FastAPI injects.
+def set_vault_rule_route(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     user_id: int,
     vault: str,
     body: SetVaultRuleRequest,
     request: Request,
     _identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> VaultRule:
     runtime = _served_vault(request.app.state, vault)
@@ -119,6 +133,13 @@ def set_vault_rule_route(
         set_vault_rule(auth_db, user_id, rule_key(runtime.config), body.role)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=_ACCOUNT_NOT_FOUND) from exc
+    record_admin_activity(
+        auth_db,
+        caller,
+        "access-rule-set",
+        runtime.config.name,
+        {"account_id": user_id, "role": body.role},
+    )
     return VaultRule(user_id=user_id, vault=vault, role=body.role)
 
 
@@ -128,6 +149,7 @@ def delete_vault_rule_route(
     vault: str,
     request: Request,
     _identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Response:
     """Any vault name a rule can be listed under, served or not, so a rule
@@ -137,6 +159,9 @@ def delete_vault_rule_route(
         raise HTTPException(status_code=404, detail=_VAULT_NOT_FOUND)
     key = MAIN_VAULT_KEY if vault == request.app.state.default_vault else vault
     delete_vault_rule(auth_db, user_id, key)
+    record_admin_activity(
+        auth_db, caller, "access-rule-removed", vault, {"account_id": user_id}
+    )
     return Response(status_code=204)
 
 
@@ -165,6 +190,7 @@ def create_agent_route(
     body: CreateAgentRequest,
     request: Request,
     identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> CreateAgentResponse:
     runtime = _served_vault(request.app.state, body.vault)
@@ -179,6 +205,20 @@ def create_agent_route(
         account, token, meta = create_agent_account(int(identity), agent, auth_db)
     except UsernameTakenError as exc:
         raise HTTPException(status_code=409, detail="Username already taken") from exc
+    record_admin_activity(
+        auth_db,
+        caller,
+        "agent-created",
+        runtime.config.name,
+        {
+            "account_id": account.id,
+            "username": account.username,
+            "token_id": meta.id,
+            "token_name": meta.name,
+            "read_only": meta.read_only,
+            "role": body.role,
+        },
+    )
     return CreateAgentResponse(token=token, account=account, **meta.model_dump())
 
 
@@ -203,6 +243,7 @@ def create_account_token_route(
     account_id: int,
     body: CreateApiTokenRequest,
     identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> CreateApiTokenResponse:
     try:
@@ -213,6 +254,7 @@ def create_account_token_route(
         raise HTTPException(status_code=404, detail=_ACCOUNT_NOT_FOUND) from exc
     except ForbiddenError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    record_token_created(auth_db, caller, account_id, meta)
     return CreateApiTokenResponse(token=token, **meta.model_dump())
 
 
@@ -221,10 +263,12 @@ def revoke_account_token_route(
     account_id: int,
     token_id: int,
     _identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Response:
     try:
         revoke_api_token(account_id, token_id, auth_db)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail="Token not found") from exc
+    record_token_revoked(auth_db, caller, account_id, token_id)
     return Response(status_code=204)

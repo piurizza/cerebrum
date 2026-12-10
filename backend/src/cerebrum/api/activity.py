@@ -1,0 +1,222 @@
+"""Browse and export the activity log (R13, KTD9). Admin only, and refused
+for a read-only token whatever the account (`require_admin`)."""
+
+from __future__ import annotations
+
+import csv
+import io
+import sqlite3
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from cerebrum.api.deps import get_auth_db, require_admin
+from cerebrum.auth_db import auth_write_lock
+from cerebrum.settings import get_settings
+
+router = APIRouter(dependencies=[Depends(require_admin)])
+
+# Rows per page of the JSON list by default, and at most.
+DEFAULT_PAGE_SIZE = 50
+MAX_PAGE_SIZE = 200
+# Rows per read of the CSV download: the accounts lock is taken once per
+# page, so a long export never holds it for the whole file.
+CSV_PAGE_SIZE = 500
+
+CSV_HEADER = ["time", "account", "token", "channel", "vault", "action", "path"]
+# A cell starting with one of these is read as a formula by a spreadsheet.
+_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+
+_SELECT = (
+    "SELECT a.id, a.at, a.user_id, u.username, u.is_active, a.token_id,"
+    " t.name AS token_name, t.revoked_at, a.channel, a.vault, a.action, a.path"
+    " FROM activity a"
+    " JOIN users u ON u.id = a.user_id"
+    " LEFT JOIN api_tokens t ON t.id = a.token_id"
+)
+
+
+class ActivityEntry(BaseModel):
+    id: int
+    # UTC ISO timestamp.
+    at: str
+    user_id: int
+    username: str
+    # False once the account was deactivated (its rows are kept).
+    user_active: bool
+    # None for a browser session.
+    token_id: int | None
+    token_name: str | None
+    # UTC ISO timestamp of the token's revocation, if it was revoked.
+    token_revoked_at: str | None
+    channel: str
+    vault: str | None
+    action: str
+    path: str | None
+
+
+class ActivityPage(BaseModel):
+    entries: list[ActivityEntry]
+    # Pass as `cursor` for the next, older page; None on the last page.
+    next_cursor: int | None
+    # CEREBRUM_ACTIVITY_LOG: whether new entries are being recorded.
+    enabled: bool
+    # CEREBRUM_ACTIVITY_RETENTION_DAYS (None: kept forever).
+    retention_days: int | None
+
+
+@dataclass(frozen=True)
+class ActivityFilters:
+    vault: str | None
+    user_id: int | None
+    since: str | None
+    until: str | None
+
+
+def _utc_iso(value: datetime | None) -> str | None:
+    """`value` as the UTC ISO text the log stores its times in; a time
+    without an offset counts as UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat()
+
+
+def activity_filters(
+    vault: str | None = Query(default=None, description="Only this vault."),
+    user_id: int | None = Query(default=None, description="Only this account."),
+    since: datetime | None = Query(
+        default=None, description="Only entries at or after this UTC ISO time."
+    ),
+    until: datetime | None = Query(
+        default=None, description="Only entries before this UTC ISO time."
+    ),
+) -> ActivityFilters:
+    return ActivityFilters(vault, user_id, _utc_iso(since), _utc_iso(until))
+
+
+def _query_page(
+    auth_db: sqlite3.Connection,
+    filters: ActivityFilters,
+    cursor: int | None,
+    limit: int,
+) -> list[sqlite3.Row]:
+    """Up to `limit` entries older than `cursor`, newest first."""
+    clauses: list[str] = []
+    params: list[object] = []
+    for clause, value in (
+        ("a.vault = ?", filters.vault),
+        ("a.user_id = ?", filters.user_id),
+        ("a.at >= ?", filters.since),
+        ("a.at < ?", filters.until),
+        ("a.id < ?", cursor),
+    ):
+        if value is not None:
+            clauses.append(clause)
+            params.append(value)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    with auth_write_lock:
+        return auth_db.execute(
+            f"{_SELECT}{where} ORDER BY a.id DESC LIMIT ?",  # noqa: S608 -- fixed clauses
+            (*params, limit),
+        ).fetchall()
+
+
+def _entry(row: sqlite3.Row) -> ActivityEntry:
+    return ActivityEntry(
+        id=row["id"],
+        at=row["at"],
+        user_id=row["user_id"],
+        username=row["username"],
+        user_active=bool(row["is_active"]),
+        token_id=row["token_id"],
+        token_name=row["token_name"],
+        token_revoked_at=row["revoked_at"],
+        channel=row["channel"],
+        vault=row["vault"],
+        action=row["action"],
+        path=row["path"],
+    )
+
+
+@router.get("/activity", response_model=ActivityPage)
+def list_activity(
+    filters: ActivityFilters = Depends(activity_filters),
+    cursor: int | None = Query(
+        default=None, description="`next_cursor` of the previous page."
+    ),
+    limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> ActivityPage:
+    rows = _query_page(auth_db, filters, cursor, limit + 1)
+    page = rows[:limit]
+    settings = get_settings()
+    return ActivityPage(
+        entries=[_entry(row) for row in page],
+        next_cursor=page[-1]["id"] if len(rows) > limit else None,
+        enabled=settings.cerebrum_activity_log,
+        retention_days=settings.cerebrum_activity_retention_days,
+    )
+
+
+def neutralise_formula(cell: str) -> str:
+    """Keep a spreadsheet from running `cell` as a formula: a leading `'`
+    on one that starts with `=`, `+`, `-`, `@`, a tab or a carriage return."""
+    return f"'{cell}" if cell.startswith(_FORMULA_STARTS) else cell
+
+
+def _csv_cells(row: sqlite3.Row) -> list[str]:
+    account = row["username"] + ("" if row["is_active"] else " (deactivated)")
+    if row["token_id"] is None:
+        token = "session"
+    elif row["revoked_at"]:
+        token = f"{row['token_name']} (revoked {row['revoked_at'][:10]})"
+    else:
+        token = row["token_name"]
+    cells = [
+        row["at"],
+        account,
+        token,
+        row["channel"],
+        row["vault"] or "",
+        row["action"],
+        row["path"] or "",
+    ]
+    return [neutralise_formula(cell) for cell in cells]
+
+
+def _csv_chunks(auth_db: sqlite3.Connection, filters: ActivityFilters) -> Iterator[str]:
+    """The export as text, one chunk per page of rows, newest first. Each
+    page is read under the accounts lock and the lock is let go before the
+    chunk is sent, so a slow client never holds it."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(CSV_HEADER)
+    cursor: int | None = None
+    while True:
+        rows = _query_page(auth_db, filters, cursor, CSV_PAGE_SIZE)
+        for row in rows:
+            writer.writerow(_csv_cells(row))
+        yield buffer.getvalue()
+        if len(rows) < CSV_PAGE_SIZE:
+            return
+        buffer.seek(0)
+        buffer.truncate()
+        cursor = rows[-1]["id"]
+
+
+@router.get("/activity.csv")
+def export_activity(
+    filters: ActivityFilters = Depends(activity_filters),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> StreamingResponse:
+    return StreamingResponse(
+        _csv_chunks(auth_db, filters),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="activity.csv"'},
+    )

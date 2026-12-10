@@ -608,7 +608,11 @@ describe("SettingsPage tokens and admin sections", () => {
   it("shows an admin every admin section", async () => {
     mockListAccounts.mockResolvedValue([makeAccount(1, "admin", { is_admin: true })]);
     mockListVaultRules.mockResolvedValue([]);
-    mockGetInstanceSettings.mockResolvedValue({ main_vault_access: "none" });
+    mockGetInstanceSettings.mockResolvedValue({
+      main_vault_access: "none",
+      activity_log: false,
+      activity_retention_days: null,
+    });
     renderSettings();
 
     for (const name of [

@@ -17,6 +17,7 @@ from cerebrum.mcp.context import (
     VaultArg,
     folder_refusals_as_tool_errors,
     offers_writes,
+    record_mcp_activity,
     resolve_vault,
 )
 from cerebrum.notes.parser import InvalidNoteContentError
@@ -192,6 +193,7 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
                 heading=None,
             )
         _sync_index(runtime, note.path)
+        record_mcp_activity(app, runtime, "task-add", note.path)
         return TaskWrite(task=task, date_used=day)
 
     @mcp.tool(
@@ -243,6 +245,7 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
                     f"No note exists at '{path}' any more; call list-tasks again"
                 ) from exc
         _sync_index(runtime, path)
+        record_mcp_activity(app, runtime, "task-done" if done else "task-undone", path)
         return TaskWrite(task=task, date_used=day)
 
 

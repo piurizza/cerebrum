@@ -188,7 +188,7 @@ def note_from_bytes(path: str, raw_bytes: bytes) -> Note:
 
 # The keyword-only conditions are what push this past pylint's argument
 # limit; each is optional and named at every call site.
-def write_note(  # pylint: disable=too-many-arguments
+def write_note_reporting_creation(  # pylint: disable=too-many-arguments
     vault_root: Path,
     path: str,
     raw_content: str,
@@ -196,8 +196,9 @@ def write_note(  # pylint: disable=too-many-arguments
     must_not_exist: bool = False,
     must_exist: bool = False,
     expected_version: str | None = None,
-) -> Note:
-    """Save a note. Each condition is checked under the same `file_lock`
+) -> tuple[Note, bool]:
+    """Save a note, and report whether the file is new (for the activity
+    log's `create` or `edit`). Each condition is checked under the same `file_lock`
     as the write, so no other write can land between check and save:
     `must_not_exist` and `must_exist` on whether the file is there, and
     `expected_version` on the file still being the version the caller
@@ -217,7 +218,29 @@ def write_note(  # pylint: disable=too-many-arguments
                 raise NoteVersionConflictError(path) from exc
             if current_version != expected_version:
                 raise NoteVersionConflictError(path)
-        return _render_and_write(vault_root, file_path, path, raw_content)
+        created = not file_path.exists()
+        note = _render_and_write(vault_root, file_path, path, raw_content)
+        return note, created
+
+
+def write_note(  # pylint: disable=too-many-arguments
+    vault_root: Path,
+    path: str,
+    raw_content: str,
+    *,
+    must_not_exist: bool = False,
+    must_exist: bool = False,
+    expected_version: str | None = None,
+) -> Note:
+    """`write_note_reporting_creation` without the creation flag."""
+    return write_note_reporting_creation(
+        vault_root,
+        path,
+        raw_content,
+        must_not_exist=must_not_exist,
+        must_exist=must_exist,
+        expected_version=expected_version,
+    )[0]
 
 
 def modify_note(vault_root: Path, path: str, change: Callable[[str], str]) -> Note:

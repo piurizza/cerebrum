@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 
 from cerebrum.api import (
     account,
+    activity,
     admin,
     attachments,
     graph,
@@ -78,4 +79,5 @@ api_router.include_router(tokens.router)
 # the refusal of a read-only token, on top.
 api_router.include_router(admin.router)
 api_router.include_router(instance_settings.router)
+api_router.include_router(activity.router)
 api_router.include_router(account.router)

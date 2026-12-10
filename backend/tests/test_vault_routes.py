@@ -18,12 +18,12 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import State
 
-from cerebrum.accounts.vault_access import vault_role
 from cerebrum.api.deps import get_vault_access
 from cerebrum.api.router import vault_router
+from cerebrum.auth import Caller
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
-from cerebrum.settings import VaultConfig
+from cerebrum.settings import AccessLevel, VaultConfig
 from cerebrum.vaults import (
     VaultFailedToStartError,
     VaultNotFoundError,
@@ -114,8 +114,13 @@ def admin(vault_dirs: dict[str, Path], client: TestClient) -> TestClient:
 
 @pytest.fixture
 def member_headers(admin: TestClient) -> dict[str, str]:
-    """A bearer header for a second, non-admin account, invited by the
-    admin."""
+    """`sign_up_member`'s bearer header."""
+    return sign_up_member(admin)
+
+
+def sign_up_member(admin: TestClient) -> dict[str, str]:
+    """A bearer header for a second, non-admin account named `member`,
+    invited by `admin`, a client signed in as an admin."""
     invite = admin.post("/api/invites")
     assert invite.status_code == 201, invite.text
     registered = admin.post(
@@ -314,9 +319,21 @@ def test_the_schema_has_the_vault_path_parameter_and_no_vault_query(
             assert vault_params == [("path", True)], f"{method} {path}"
 
 
-def _config(*, is_default: bool, read_only: bool) -> VaultConfig:
+def vault_config(
+    name: str | None = None,
+    *,
+    is_default: bool = False,
+    read_only: bool = False,
+    access_without_rule: AccessLevel | None = None,
+) -> VaultConfig:
+    """A vault's config for tests that never touch its folder. Without
+    `name`, the main vault is `default` and any other `work`. Without
+    `access_without_rule`, the main vault gives every account `write` (the
+    default `CEREBRUM_MAIN_VAULT_ACCESS`) and any other vault nothing."""
+    if access_without_rule is None:
+        access_without_rule = "write" if is_default else "none"
     return VaultConfig(
-        name="default" if is_default else "work",
+        name=name or ("default" if is_default else "work"),
         root=Path("/nowhere"),
         index_path=Path("/nowhere/index.sqlite3"),
         read_only=read_only,
@@ -325,44 +342,8 @@ def _config(*, is_default: bool, read_only: bool) -> VaultConfig:
         link_format="markdown",
         home_note="",
         is_default=is_default,
+        access_without_rule=access_without_rule,
     )
-
-
-@pytest.mark.parametrize(
-    ("is_admin", "is_default", "read_only", "role"),
-    [
-        (True, True, False, "write"),
-        (True, False, False, "write"),
-        (True, False, True, "read"),
-        (True, True, True, "read"),
-        (False, True, False, "write"),
-        (False, True, True, "read"),
-        (False, False, False, None),
-        (False, False, True, None),
-    ],
-)
-def test_vault_role(
-    auth_db: sqlite3.Connection,
-    is_admin: bool,
-    is_default: bool,
-    read_only: bool,
-    role: str | None,
-) -> None:
-    with auth_db:
-        auth_db.execute(
-            "INSERT INTO users (id, username, password_hash, is_admin, created_at)"
-            " VALUES (1, 'someone', 'x', ?, '2026-01-01T00:00:00Z')",
-            (int(is_admin),),
-        )
-    config = _config(is_default=is_default, read_only=read_only)
-
-    assert vault_role(auth_db, "1", config) == role
-
-
-def test_vault_role_of_a_missing_account_is_main_vault_only(
-    auth_db: sqlite3.Connection,
-) -> None:
-    assert vault_role(auth_db, "99", _config(is_default=False, read_only=False)) is None
 
 
 # `access_vault`: the one decision REST (`api/deps.py`) and MCP
@@ -375,7 +356,7 @@ def _registry(tmp_path: Path, *, read_only: bool = False) -> State:
     state.vaults = {}
     for is_default in (True, False):
         config = replace(
-            _config(is_default=is_default, read_only=read_only and not is_default),
+            vault_config(is_default=is_default, read_only=read_only and not is_default),
             root=tmp_path / ("default" if is_default else "work"),
         )
         state.vaults[config.name] = VaultRuntime(
@@ -393,8 +374,8 @@ def test_access_vault_resolves_a_name_or_the_main_vault(
     (tmp_path / "work").mkdir()
     admin_id, _ = add_accounts(auth_db)
 
-    work = access_vault(state, auth_db, admin_id, "work", need="write")
-    main = access_vault(state, auth_db, admin_id, None, need="read")
+    work = access_vault(state, auth_db, Caller(admin_id), "work", need="write")
+    main = access_vault(state, auth_db, Caller(admin_id), None, need="read")
 
     assert (work.runtime.config.name, work.role) == ("work", "write")
     assert (main.runtime.config.name, main.role) == ("default", "write")
@@ -408,7 +389,7 @@ def test_access_vault_refuses_unknown_and_forbidden_vaults_alike(
 
     for name in ("work", "nope"):
         with pytest.raises(VaultNotFoundError) as refused:
-            access_vault(state, auth_db, member_id, name, need="read")
+            access_vault(state, auth_db, Caller(member_id), name, need="read")
         assert refused.value.name == name
 
 
@@ -419,9 +400,32 @@ def test_access_vault_refuses_a_write_to_a_read_only_vault(
     (tmp_path / "work").mkdir()
     admin_id, _ = add_accounts(auth_db)
 
-    assert access_vault(state, auth_db, admin_id, "work", need="read").role == "read"
+    assert (
+        access_vault(state, auth_db, Caller(admin_id), "work", need="read").role
+        == "read"
+    )
     with pytest.raises(VaultReadOnlyError):
-        access_vault(state, auth_db, admin_id, "work", need="write")
+        access_vault(state, auth_db, Caller(admin_id), "work", need="write")
+
+
+def test_access_vault_caps_a_read_only_token_at_read(
+    auth_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """KTD3: the account's role, capped for a read-only token. A vault the
+    account cannot use stays unknown, not read-only."""
+    state = _registry(tmp_path)
+    (tmp_path / "work").mkdir()
+    admin_id, member_id = add_accounts(auth_db)
+    admin = Caller(admin_id, token_id=1, read_only=True)
+
+    for name in ("work", None):
+        assert access_vault(state, auth_db, admin, name, need="read").role == "read"
+        with pytest.raises(VaultReadOnlyError):
+            access_vault(state, auth_db, admin, name, need="write")
+    with pytest.raises(VaultNotFoundError):
+        access_vault(
+            state, auth_db, Caller(member_id, read_only=True), "work", need="write"
+        )
 
 
 def test_access_vault_refuses_a_write_only_to_a_missing_extra_vault_folder(
@@ -432,9 +436,9 @@ def test_access_vault_refuses_a_write_only_to_a_missing_extra_vault_folder(
     state = _registry(tmp_path)
     admin_id, _ = add_accounts(auth_db)
 
-    main = access_vault(state, auth_db, admin_id, "default", need="write")
+    main = access_vault(state, auth_db, Caller(admin_id), "default", need="write")
     with pytest.raises(VaultFolderMissingError):
-        access_vault(state, auth_db, admin_id, "work", need="write")
+        access_vault(state, auth_db, Caller(admin_id), "work", need="write")
     assert main.runtime.config.is_default
 
 
@@ -450,14 +454,17 @@ def test_access_vault_tells_a_vault_that_failed_to_start_from_a_missing_folder(
     admin_id, _ = add_accounts(auth_db)
 
     with pytest.raises(VaultFailedToStartError) as failed:
-        access_vault(state, auth_db, admin_id, "work", need="write")
+        access_vault(state, auth_db, Caller(admin_id), "work", need="write")
     (tmp_path / "work").rmdir()
     with pytest.raises(VaultFolderMissingError) as missing:
-        access_vault(state, auth_db, admin_id, "work", need="write")
+        access_vault(state, auth_db, Caller(admin_id), "work", need="write")
 
     assert str(failed.value) == _FAILED_TO_START["detail"]
     assert str(missing.value) == _FOLDER_MISSING["detail"]
-    assert access_vault(state, auth_db, admin_id, "work", need="read").role == "write"
+    assert (
+        access_vault(state, auth_db, Caller(admin_id), "work", need="read").role
+        == "write"
+    )
 
 
 # Bare paths and `/v/default` are the same vault.
@@ -757,6 +764,58 @@ def test_vaults_lists_every_vault_for_an_admin_main_first(
         ("work", False, False, "write", False),
         ("archive", False, True, "read", True),
     ]
+
+
+def _read_only_headers(client: TestClient) -> dict[str, str]:
+    response = client.post("/api/tokens", json={"name": "assistant", "read_only": True})
+    assert response.status_code == 201, response.text
+    return {"Authorization": f"Bearer {response.json()['token']}"}
+
+
+def test_vaults_reports_read_for_every_vault_to_a_read_only_token(
+    admin: TestClient,
+) -> None:
+    response = admin.get("/api/vaults", headers=_read_only_headers(admin))
+
+    assert response.status_code == 200
+    assert [(v["name"], v["read_only"], v["role"]) for v in response.json()] == [
+        ("default", True, "read"),
+        ("work", True, "read"),
+        ("archive", True, "read"),
+    ]
+
+
+def test_an_admins_read_only_token_reads_every_vault_and_changes_nothing(
+    admin: TestClient, vault_dirs: dict[str, Path]
+) -> None:
+    """AE3 over REST. The refusals are the same in every vault, so they
+    say nothing about which vaults exist."""
+    headers = _read_only_headers(admin)
+    before = {name: _snapshot(root) for name, root in vault_dirs.items()}
+
+    for url in (
+        "/api/notes/a.md",
+        "/api/v/default/notes/b.md",
+        "/api/v/work/notes/plan.md",
+        "/api/v/archive/notes/old.md",
+    ):
+        assert admin.get(url, headers=headers).status_code == 200, url
+    refusals = [
+        ("PUT", "/api/v/work/notes/plan.md"),
+        ("PUT", "/api/v/nope/notes/plan.md"),
+        ("DELETE", "/api/notes/a.md"),
+        ("POST", "/api/tokens"),
+        ("GET", "/api/tokens"),
+        ("GET", "/api/accounts"),
+        ("POST", "/api/invites"),
+        ("POST", "/api/accounts/1/deactivate"),
+        ("GET", "/api/account/identity"),
+    ]
+    for method, url in refusals:
+        response = admin.request(method, url, headers=headers, content="x")
+        assert response.status_code == 403, f"{method} {url}"
+    assert {name: _snapshot(root) for name, root in vault_dirs.items()} == before
+    assert admin.get("/api/accounts").json()[0]["is_active"] is True
 
 
 def test_vaults_needs_a_credential(client: TestClient) -> None:

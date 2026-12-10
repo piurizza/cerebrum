@@ -5,7 +5,7 @@ from typing import cast
 
 from fastapi import Depends, HTTPException, Request
 
-from cerebrum.auth import AuthenticationError, verify_credential
+from cerebrum.auth import AuthenticationError, Caller, verify_credential
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.vaults import (
@@ -30,12 +30,20 @@ def bearer_credential(request: Request) -> str | None:
     return None
 
 
-async def get_current_identity(
+# What a read-only token is told when it reaches anything but a read of
+# notes (R8).
+READ_ONLY_TOKEN_REFUSED = "This token is read-only: it can only read notes"
+
+
+async def get_caller(
     request: Request,
     auth_db: sqlite3.Connection = Depends(get_auth_db),
-) -> str:
-    """`api_router`'s default dependency (see `router.py`) -- every REST
-    route included into that router requires this to succeed. Reads only
+) -> Caller:
+    """Who the request is made as (`verify_credential`'s `Caller`), or 401.
+    `api_router`'s default dependencies (see `router.py`) run it, so every
+    REST route included into that router requires it to succeed. FastAPI
+    caches it within a request, so the credential is verified once
+    however many dependencies ask for it. Reads only
     the `Authorization: Bearer <token>` header, never a cookie: the
     refresh-token cookie is a structurally separate credential that
     `accounts/sessions.py`'s `refresh_session()` reads directly, never
@@ -49,17 +57,41 @@ async def get_current_identity(
         raise HTTPException(status_code=401, detail="Not authenticated") from exc
 
 
+async def refuse_read_only_writes(
+    request: Request, caller: Caller = Depends(get_caller)
+) -> None:
+    """403 for a read-only token on any method but GET (and HEAD, a GET
+    without its body) (KTD4). Another of `api_router`'s default
+    dependencies, so every route that can change something -- a note, a
+    token, an account, a route added later -- refuses a read-only token
+    before its own dependencies run."""
+    if caller.read_only and request.method not in ("GET", "HEAD"):
+        raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
+
+
+async def require_full_caller(caller: Caller = Depends(get_caller)) -> str:
+    """The calling account's id, or 403 for a read-only token (KTD4): for
+    the routes a read-only token may not even read, such as the caller's
+    own tokens and account, whatever the method."""
+    if caller.read_only:
+        raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
+    return caller.user_id
+
+
 def require_admin(
-    identity: str = Depends(get_current_identity),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> str:
-    """Layers on top of `get_current_identity` (which already ran and
-    proved `identity` is a currently-active account) to additionally
+    """Layers on top of `get_caller` (which already ran and
+    proved the caller is a currently-active account) to additionally
     require `is_admin`. Routes that depend on this end up doubly gated:
-    `api_router`'s default `Depends(get_current_identity)` runs first as
-    always, then this dependency's own `Depends(get_current_identity)`
-    resolves to the same cached result within the request and layers the
-    admin check on top.
+    `api_router`'s default `Depends(get_caller)` runs first as always,
+    then this dependency's own `Depends(get_caller)` resolves to the same
+    cached result within the request and layers the admin check on top.
+
+    A read-only token is refused here whatever its account (KTD4), so no
+    admin route, of any method and including one added later, is open to
+    an admin's read-only token.
 
     Always a fresh `SELECT` against `is_admin`, never a JWT claim --
     `accounts/sessions.py`'s `_mint_access_token()` deliberately excludes
@@ -68,26 +100,28 @@ def require_admin(
     were later demoted, whereas this lookup reflects the current row on
     every call.
 
-    A missing row (the identity's account was deleted out from under an
+    A missing row (the caller's account was deleted out from under an
     otherwise-valid token -- not expected in practice, since
-    `get_current_identity` already confirmed the account exists and is
+    `get_caller` already confirmed the account exists and is
     active moments ago, but not impossible under a race) is treated the
     same as "not admin": 403, not a 500. There's nothing actionable a
     caller could do differently for "doesn't exist" vs. "exists but isn't
     admin" here, and a 500 would leak that distinction for no benefit.
     """
+    if caller.read_only:
+        raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
     # Locked even though it's a single read -- see `auth_db.py`'s
     # `auth_write_lock` docstring: an unlocked read can race a concurrent
     # thread's locked write against this same shared connection.
     with auth_write_lock:
         row = auth_db.execute(
-            "SELECT is_admin FROM users WHERE id = ?", (identity,)
+            "SELECT is_admin FROM users WHERE id = ?", (caller.user_id,)
         ).fetchone()
 
     if row is None or not row["is_admin"]:
         raise HTTPException(status_code=403, detail="Admin privileges required")
 
-    return identity
+    return caller.user_id
 
 
 def vault_path_parameter(vault: str) -> None:
@@ -100,7 +134,7 @@ def vault_path_parameter(vault: str) -> None:
 
 def get_vault_access(
     request: Request,
-    identity: str = Depends(get_current_identity),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> VaultAccess:
     """Resolve the vault a vault-scoped route addresses and check the
@@ -121,7 +155,7 @@ def get_vault_access(
         return access_vault(
             request.app.state,
             auth_db,
-            identity,
+            caller,
             request.path_params.get("vault"),
             "read",
         )

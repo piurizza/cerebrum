@@ -2,13 +2,17 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeAccount, makeApiToken } from "../test/factories";
 import type {
   AccountSummary,
   ApiTokenMeta,
   AuthMethods,
+  CreateApiTokenResult,
+  InstanceSettings,
   LinkedIdentity,
   OidcStartRequest,
   OidcStartResult,
+  VaultRule,
 } from "../types/auth";
 
 const mockChangePassword =
@@ -19,6 +23,11 @@ const mockStartOidc = vi.fn<(body: OidcStartRequest) => Promise<OidcStartResult>
 const mockUnlinkIdentity = vi.fn<() => Promise<void>>();
 const mockListApiTokens = vi.fn<() => Promise<ApiTokenMeta[]>>();
 const mockListAccounts = vi.fn<() => Promise<AccountSummary[]>>();
+const mockCreateApiToken =
+  vi.fn<(name: string, readOnly: boolean) => Promise<CreateApiTokenResult>>();
+const mockListAccountTokens = vi.fn<(id: number) => Promise<ApiTokenMeta[]>>();
+const mockListVaultRules = vi.fn<() => Promise<VaultRule[]>>();
+const mockGetInstanceSettings = vi.fn<() => Promise<InstanceSettings>>();
 vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
   return {
@@ -31,6 +40,12 @@ vi.mock("../api/client", async () => {
     unlinkIdentity: () => mockUnlinkIdentity(),
     listApiTokens: () => mockListApiTokens(),
     listAccounts: () => mockListAccounts(),
+    createApiToken: (name: string, readOnly: boolean) =>
+      mockCreateApiToken(name, readOnly),
+    listAccountTokens: (id: number) => mockListAccountTokens(id),
+    listVaultRules: () => mockListVaultRules(),
+    listVaults: async () => [],
+    getInstanceSettings: () => mockGetInstanceSettings(),
   };
 });
 
@@ -288,6 +303,8 @@ describe("SettingsPage sign-in provider section", () => {
     mockListApiTokens.mockResolvedValue([]);
     mockListAccounts.mockReset();
     mockListAccounts.mockRejectedValue(new ApiError("Forbidden", 403));
+    mockGetInstanceSettings.mockReset();
+    mockGetInstanceSettings.mockRejectedValue(new ApiError("Forbidden", 403));
     mockGetAuthMethods.mockResolvedValue(KEYCLOAK);
   });
 
@@ -520,5 +537,122 @@ describe("SettingsPage sign-in provider section", () => {
     ).toBeDisabled();
     expect(within(section).getByText(/Reconnect to the server/)).toBeInTheDocument();
     expect(providerSection()).toBe(section);
+  });
+});
+
+describe("SettingsPage tokens and admin sections", () => {
+  beforeEach(() => {
+    mockUseOffline.mockReturnValue({ isOffline: false, lastSyncedAt: null });
+    mockGetAuthMethods.mockReset().mockResolvedValue({
+      password_login: true,
+      oidc: null,
+      setup_required: false,
+    });
+    mockGetLinkedIdentity
+      .mockReset()
+      .mockResolvedValue(identity({ provider_name: null }));
+    mockListApiTokens.mockReset().mockResolvedValue([]);
+    mockCreateApiToken.mockReset();
+    mockListAccounts.mockReset().mockRejectedValue(new ApiError("Forbidden", 403));
+    mockListAccountTokens.mockReset();
+    mockListVaultRules.mockReset().mockRejectedValue(new ApiError("Forbidden", 403));
+    mockGetInstanceSettings
+      .mockReset()
+      .mockRejectedValue(new ApiError("Forbidden", 403));
+  });
+
+  it("creates a read-only token and marks it in the list", async () => {
+    mockCreateApiToken.mockResolvedValue({
+      ...makeApiToken(3, "assistant", { read_only: true }),
+      token: "ro_secret",
+    });
+    renderSettings();
+    await screen.findByText("No API tokens yet.");
+    mockListApiTokens.mockResolvedValue([
+      makeApiToken(3, "assistant", { read_only: true }),
+    ]);
+
+    await userEvent.type(screen.getByLabelText("Name"), "assistant");
+    await userEvent.click(screen.getByLabelText("Read-only"));
+    await userEvent.click(screen.getByRole("button", { name: "Generate new token" }));
+
+    expect(mockCreateApiToken).toHaveBeenCalledWith("assistant", true);
+    expect(await screen.findByText("ro_secret")).toBeInTheDocument();
+    const item = (await screen.findByText("assistant")).closest("li") as HTMLElement;
+    expect(within(item).getByText("Read-only")).toBeInTheDocument();
+    expect(screen.getByLabelText("Read-only")).not.toBeChecked();
+  });
+
+  it("creates a full token by default", async () => {
+    mockCreateApiToken.mockResolvedValue({
+      ...makeApiToken(3, "laptop"),
+      token: "secret",
+    });
+    renderSettings();
+
+    await userEvent.type(await screen.findByLabelText("Name"), "laptop");
+    await userEvent.click(screen.getByRole("button", { name: "Generate new token" }));
+
+    expect(mockCreateApiToken).toHaveBeenCalledWith("laptop", false);
+  });
+
+  it("shows no admin section to a member", async () => {
+    renderSettings();
+
+    await waitFor(() => expect(mockGetInstanceSettings).toHaveBeenCalled());
+    await screen.findByText("No API tokens yet.");
+    expect(screen.queryByRole("heading", { name: /\(admin\)/ })).toBeNull();
+    expect(mockListVaultRules).not.toHaveBeenCalled();
+  });
+
+  it("shows an admin every admin section", async () => {
+    mockListAccounts.mockResolvedValue([makeAccount(1, "admin", { is_admin: true })]);
+    mockListVaultRules.mockResolvedValue([]);
+    mockGetInstanceSettings.mockResolvedValue({ main_vault_access: "none" });
+    renderSettings();
+
+    for (const name of [
+      "Accounts (admin)",
+      "Vault access (admin)",
+      "Agents (admin)",
+      "Instance settings (admin)",
+    ]) {
+      expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
+    }
+    const instance = screen.getByRole("region", { name: "Instance settings (admin)" });
+    expect(
+      within(instance).getByText("CEREBRUM_MAIN_VAULT_ACCESS"),
+    ).toBeInTheDocument();
+    expect(within(instance).getByText("No access")).toBeInTheDocument();
+  });
+
+  it("lists a person's tokens for an admin with revoke only", async () => {
+    mockListAccounts.mockResolvedValue([
+      makeAccount(1, "admin", { is_admin: true }),
+      makeAccount(2, "ana"),
+      makeAccount(4, "agent-sales", { can_sign_in: false }),
+    ]);
+    mockListAccountTokens.mockResolvedValue([
+      makeApiToken(5, "phone", { read_only: true }),
+    ]);
+    renderSettings();
+
+    // An agent's tokens are in the Agents section, not behind a toggle.
+    expect(
+      await screen.findByRole("button", { name: "Tokens of ana" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tokens of agent-sales" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Tokens of ana" }));
+
+    const item = screen.getByText("ana").closest("li") as HTMLElement;
+    expect(await within(item).findByText("phone")).toBeInTheDocument();
+    expect(within(item).getByText("Read-only")).toBeInTheDocument();
+    expect(mockListAccountTokens).toHaveBeenCalledWith(2);
+    expect(
+      within(item).getByRole("button", { name: "Revoke phone of ana" }),
+    ).toBeInTheDocument();
+    expect(within(item).queryByRole("button", { name: /Generate/ })).toBeNull();
+    expect(within(item).queryByLabelText(/Token name/)).toBeNull();
   });
 });

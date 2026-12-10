@@ -18,6 +18,7 @@ vi.mock("../api/client", async () => {
   };
 });
 
+import { VaultUnavailableBanner } from "../components/VaultUnavailableBanner";
 import { useVault, useVaults } from "./VaultContext";
 
 const MAIN = makeVaultInfo("default", { is_default: true });
@@ -267,5 +268,57 @@ describe("VaultProvider on a /v/<name>/ address", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/notes/a.md"));
     expect(router.state.location.search).toBe("?line=3");
     expect(await screen.findByText("vault: main, shown: default")).toBeInTheDocument();
+  });
+});
+
+// KTD15: the main vault hidden from this account.
+describe("VaultProvider without the main vault", () => {
+  const SALES = makeVaultInfo("sales");
+  const HR = makeVaultInfo("hr");
+
+  it("keeps Settings, working in the first listed vault", async () => {
+    mockListVaults.mockResolvedValue([SALES, HR]);
+
+    const { router } = renderWithVault(<Probe />, { path: "/settings" });
+
+    expect(await screen.findByText("vault: sales, shown: sales")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/settings");
+  });
+
+  it("keeps the main vault's page under the banner when a later list drops it", async () => {
+    mockListVaults.mockResolvedValue([MAIN, SALES]);
+    const { router } = renderWithVault(
+      <>
+        <VaultUnavailableBanner />
+        <UnavailableProbe />
+      </>,
+      { path: "/notes/a.md" },
+    );
+    await waitFor(() => expect(window.localStorage.getItem(VAULTS_KEY)).not.toBeNull());
+
+    mockListVaults.mockResolvedValue([SALES]);
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    expect(await screen.findByText("main, unavailable: yes")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/notes/a.md");
+    expect(screen.getByRole("link", { name: "Go to sales" })).toHaveAttribute(
+      "href",
+      "/v/sales/",
+    );
+  });
+
+  it("does not redirect on a cached list alone", () => {
+    cacheVaults([SALES]);
+    mockListVaults.mockReturnValue(never());
+
+    const { router } = renderWithVault(<Probe />, { path: "/" });
+
+    expect(screen.getByText("vault: main, shown: none")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
   });
 });

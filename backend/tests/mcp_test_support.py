@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastmcp import FastMCP
 
+from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.index.db import connect
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.main import create_app
@@ -171,6 +172,20 @@ def _json_rpc_message(body: str) -> dict[str, Any]:
 
 # In-memory MCP servers over a vault registry, for `fastmcp.Client(mcp)`
 # calls signed in through conftest.py's `mcp_caller`.
+
+
+def member_accounts_db() -> sqlite3.Connection:
+    """An in-memory accounts database holding only account `1`, a plain
+    member -- the account `mcp_caller` signs in as -- with no access
+    rules, so it may use the main vault and no other."""
+    auth_db = connect_auth_db(Path(":memory:"))
+    with auth_db:
+        auth_db.execute(
+            "INSERT INTO users (id, username, password_hash, created_at)"
+            " VALUES (1, 'member', 'unused', ?)",
+            (datetime.now(UTC).isoformat(),),
+        )
+    return auth_db
 
 
 def vault_runtime(position: int, conn: sqlite3.Connection) -> VaultRuntime:

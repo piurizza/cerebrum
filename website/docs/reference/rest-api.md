@@ -9,9 +9,12 @@ same address as the web app.
 
 Except for `/api/health` and the sign-in routes under `/api/auth`, every
 request needs an `Authorization: Bearer <token>` header. The token is either
-the access token returned by `POST /api/auth/login`, or a personal API token
-created in **Settings** (it starts with `cbm_pat_`). Agents usually connect
-through [MCP](../agents/index.md) instead.
+the access token returned by `POST /api/auth/login`, or an API token created
+in **Settings**: a person's full token starts with `cbm_pat_`, a read-only
+token with `ro_` and an agent account's token with `ag_`. A read-only token
+gets 403 on every route except `GET /api/vaults` and a vault's `GET` routes.
+Agents usually connect through [MCP](../agents/index.md) instead; see
+[Vault access and agents](../running/agents-and-access.md).
 
 A server can serve several vaults. Routes that read or write a vault are
 listed under `/api/v/{vault}/`, where `{vault}` is a name from
@@ -52,6 +55,14 @@ List accounts
 
 Returns: array of [`AccountSummary`](#accountsummary)
 
+### `POST /api/accounts/agents`
+
+Create agent
+
+Request body: `application/json` ([`CreateAgentRequest`](#createagentrequest))
+
+Returns: [`CreateAgentResponse`](#createagentresponse)
+
 ### `POST /api/accounts/{account_id}/deactivate`
 
 Deactivate account
@@ -59,6 +70,37 @@ Deactivate account
 | Parameter | In | Required | Type |
 |---|---|---|---|
 | `account_id` | path | yes | integer |
+
+### `GET /api/accounts/{account_id}/tokens`
+
+List account tokens
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `account_id` | path | yes | integer |
+
+Returns: array of [`ApiTokenMeta`](#apitokenmeta)
+
+### `POST /api/accounts/{account_id}/tokens`
+
+Create account token
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `account_id` | path | yes | integer |
+
+Request body: `application/json` ([`CreateApiTokenRequest`](#createapitokenrequest))
+
+Returns: [`CreateApiTokenResponse`](#createapitokenresponse)
+
+### `DELETE /api/accounts/{account_id}/tokens/{token_id}`
+
+Revoke account token
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `account_id` | path | yes | integer |
+| `token_id` | path | yes | integer |
 
 ## Attachments
 
@@ -171,6 +213,16 @@ Whether the server and its vaults are up: `degraded` when a vault's folder is mi
 Health check
 
 Returns: map of string
+
+## Instance settings
+
+The server-wide settings, read-only: each is set by an environment variable. Admins only.
+
+### `GET /api/instance-settings`
+
+Get instance settings
+
+Returns: [`InstanceSettings`](#instancesettings)
 
 ## Invites
 
@@ -343,6 +395,38 @@ Delete token
 |---|---|---|---|
 | `token_id` | path | yes | integer |
 
+## Vault rules
+
+Which vaults each account may use: `read`, `write` or `none`, by vault name. Admins only.
+
+### `GET /api/vault-rules`
+
+List vault rules
+
+Returns: array of [`VaultRule`](#vaultrule)
+
+### `PUT /api/vault-rules/{user_id}/{vault}`
+
+Set vault rule
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `user_id` | path | yes | integer |
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`SetVaultRuleRequest`](#setvaultrulerequest))
+
+Returns: [`VaultRule`](#vaultrule)
+
+### `DELETE /api/vault-rules/{user_id}/{vault}`
+
+Delete vault rule
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `user_id` | path | yes | integer |
+| `vault` | path | yes | string |
+
 ## Vault settings
 
 The vault's folder conventions, link format and read-only flag.
@@ -387,6 +471,7 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `username` | string | yes |
 | `is_admin` | boolean | yes |
 | `is_active` | boolean | yes |
+| `can_sign_in` | boolean | yes |
 
 ### AddTaskRequest
 
@@ -405,6 +490,8 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `created_at` | string | yes |
 | `last_used_at` | string or null | yes |
 | `revoked` | boolean | yes |
+| `read_only` | boolean | yes |
+| `created_by` | integer or null | yes |
 
 ### AttachmentLocation
 
@@ -433,11 +520,36 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `current_password` | string | yes |
 | `new_password` | string | yes |
 
+### CreateAgentRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `username` | string | yes |
+| `token_name` | string | yes |
+| `read_only` | boolean | no |
+| `vault` | string | yes |
+| `role` | `read` or `write` | no |
+
+### CreateAgentResponse
+
+| Field | Type | Required |
+|---|---|---|
+| `id` | integer | yes |
+| `name` | string | yes |
+| `created_at` | string | yes |
+| `last_used_at` | string or null | yes |
+| `revoked` | boolean | yes |
+| `read_only` | boolean | yes |
+| `created_by` | integer or null | yes |
+| `token` | string | yes |
+| `account` | [`AccountSummary`](#accountsummary) | yes |
+
 ### CreateApiTokenRequest
 
 | Field | Type | Required |
 |---|---|---|
 | `name` | string | yes |
+| `read_only` | boolean | no |
 
 ### CreateApiTokenResponse
 
@@ -448,6 +560,8 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `created_at` | string | yes |
 | `last_used_at` | string or null | yes |
 | `revoked` | boolean | yes |
+| `read_only` | boolean | yes |
+| `created_by` | integer or null | yes |
 | `token` | string | yes |
 
 ### CreateInviteResponse
@@ -483,6 +597,12 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | Field | Type | Required |
 |---|---|---|
 | `detail` | array of [`ValidationError`](#validationerror) | no |
+
+### InstanceSettings
+
+| Field | Type | Required |
+|---|---|---|
+| `main_vault_access` | `write` or `read` or `none` | yes |
 
 ### LoginRequest
 
@@ -565,6 +685,12 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `done` | boolean | yes |
 | `date` | string or null | no |
 
+### SetVaultRuleRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `role` | `write` or `read` or `none` | yes |
+
 ### TaskItem
 
 | Field | Type | Required |
@@ -614,6 +740,14 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `role` | `write` or `read` | yes |
 | `link_format` | `markdown` or `wikilink` | yes |
 | `ok` | boolean | yes |
+
+### VaultRule
+
+| Field | Type | Required |
+|---|---|---|
+| `user_id` | integer | yes |
+| `vault` | string | yes |
+| `role` | `write` or `read` or `none` | yes |
 
 ### VaultSettings
 

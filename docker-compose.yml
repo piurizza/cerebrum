@@ -59,6 +59,10 @@ services:
       # folder inside the container, so mount it under volumes below too.
       # Empty means none.
       CEREBRUM_VAULTS: ${CEREBRUM_VAULTS:-}
+      # What an account gets on the main vault when no access rule names
+      # it: `write`, `read` or `none`. Admins always get `write`. Empty
+      # means `write`.
+      CEREBRUM_MAIN_VAULT_ACCESS: ${CEREBRUM_MAIN_VAULT_ACCESS:-}
       # Sign in with an OpenID Connect provider (see the docs). Blank means
       # off; the issuer, client id and secret go together.
       OIDC_ISSUER: ${OIDC_ISSUER:-}

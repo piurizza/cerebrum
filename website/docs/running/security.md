@@ -34,14 +34,22 @@ whenever Cerebrum is reached over a network; see [HTTPS](https.md).
 
 ## API tokens and MCP
 
-- A personal API token can do anything its account can do through the API,
-  except link a sign-in provider: read and change notes, create more tokens
-  and, for an admin, create invites and deactivate accounts. Treat it like a
-  password. Cerebrum stores only a hash of each.
-- Give assistants a token from an account that isn't an admin, and create one
-  token per assistant or script, so you can revoke them one at a time.
+- A full personal API token can do anything its account can do through the
+  API, except link a sign-in provider: read and change notes, create more
+  tokens and, for an admin, create invites, change vault access and
+  deactivate accounts. Treat it like a password. Cerebrum stores only a hash
+  of each.
+- A [read-only token](agents-and-access.md#read-only-tokens) can only read
+  notes, even an admin's: it can't write, create tokens or do anything an
+  admin can.
+- Give assistants a token from an account that isn't an admin: a read-only
+  one when they only read, or an
+  [agent account](agents-and-access.md#agents) with only the vaults they
+  need. Create one token per assistant or script, so you can revoke them one
+  at a time.
 - If a token leaks, revoke it in **Settings**, then check **Personal API
-  tokens** and the accounts list for anything it created.
+  tokens**, the accounts list and **Vault access (admin)** for anything it
+  created or changed.
 - The MCP endpoint, `/api/mcp`, needs a bearer token: a personal API token,
   which is what assistants use, or a signed-in browser's short-lived access
   token. `MCP_ENABLED=false` turns it off.
@@ -49,8 +57,8 @@ whenever Cerebrum is reached over a network; see [HTTPS](https.md).
   text in them. Cerebrum treats note content as untrusted when it shows it:
   diagrams are drawn in a restricted mode and cleaned before display.
 - An assistant acts on what it reads, including instructions written into
-  notes. For an assistant that only needs to read, connect it to a
-  [read-only instance](read-only-and-second-instance.md), and keep
+  notes. For an assistant that only needs to read, give it a
+  [read-only token](agents-and-access.md#read-only-tokens), and keep
   [backups](backups.md).
 
 ## Secrets

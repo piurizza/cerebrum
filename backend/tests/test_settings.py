@@ -582,6 +582,7 @@ _MAIN = VaultConfig(
     link_format="markdown",
     home_note="",
     is_default=True,
+    access_without_rule="write",
 )
 
 
@@ -686,6 +687,7 @@ def test_extra_vaults_follow_the_main_vault_in_order_and_inherit_settings(
         link_format="wikilink",
         home_note="",
         is_default=False,
+        access_without_rule="none",
     )
     assert archive == VaultConfig(
         name="archive_2",
@@ -697,6 +699,7 @@ def test_extra_vaults_follow_the_main_vault_in_order_and_inherit_settings(
         link_format="markdown",
         home_note="start.md",
         is_default=False,
+        access_without_rule="none",
     )
 
 

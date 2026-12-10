@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useVaults } from "../context/VaultContext";
 import { vaultRoute } from "../lib/routes";
@@ -9,14 +10,24 @@ import { MAIN_VAULT } from "../lib/vaultRef";
  * the vault stays gone. `role="alert"`: the page around it stopped
  * working while the user was on it. */
 export function VaultUnavailableBanner() {
-  const { unavailable } = useVaults();
+  const { unavailable, vaults } = useVaults();
 
   if (!unavailable) return null;
 
+  // The dropped vault can be the main one (KTD15): then the way out is the
+  // first vault the account still has, if any.
+  const hasMain = vaults.some((v) => v.is_default);
+  const other = vaults[0];
+  let link: ReactNode = null;
+  if (hasMain) {
+    link = <Link to={vaultRoute(MAIN_VAULT, "/")}>Go to the main vault</Link>;
+  } else if (other) {
+    link = <Link to={vaultRoute(other.name, "/")}>Go to {other.name}</Link>;
+  }
+
   return (
     <p className="vault-unavailable-banner" role="alert">
-      This vault is no longer available.{" "}
-      <Link to={vaultRoute(MAIN_VAULT, "/")}>Go to the main vault</Link>
+      This vault is no longer available. {link}
     </p>
   );
 }

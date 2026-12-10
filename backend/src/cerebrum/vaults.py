@@ -8,6 +8,7 @@ from typing import Literal
 from starlette.datastructures import State
 
 from cerebrum.accounts.vault_access import VaultRole, vault_role
+from cerebrum.auth import Caller
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.settings import VaultConfig
@@ -77,25 +78,36 @@ class VaultNotFoundError(LookupError):
         self.name = name
 
 
+def caller_role(
+    auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime
+) -> VaultRole | None:
+    """What `caller` may do in `runtime`'s vault: the account's role
+    (`vault_role`, the one access rule), capped at `read` for a read-only
+    token (KTD3). `None` when the account may not use the vault at all."""
+    role = vault_role(auth_db, caller.user_id, runtime.config)
+    if role is not None and caller.read_only:
+        return "read"
+    return role
+
+
 def access_vault(
     state: State,
     auth_db: sqlite3.Connection,
-    user_id: str,
+    caller: Caller,
     name: str | None,
     need: Literal["read", "write"],
 ) -> VaultAccess:
     """The vault `name` (the main vault when it is left out) in the
-    registry on `state` (`app.state`), after checking the account
-    `user_id` may use it the way `need` asks. The one decision REST
-    (`api/deps.py`) and MCP (`mcp/context.py`) share; each maps its
-    refusals to its own answer.
+    registry on `state` (`app.state`), after checking `caller` may use it
+    the way `need` asks. The one decision REST (`api/deps.py`) and MCP
+    (`mcp/context.py`) share; each maps its refusals to its own answer.
 
-    Raises `VaultNotFoundError` for an unknown vault or one `vault_role`
+    Raises `VaultNotFoundError` for an unknown vault or one `caller_role`
     gives the caller no role in, and for a write whatever
     `check_writable` raises."""
     resolved = name or state.default_vault
     runtime: VaultRuntime | None = state.vaults.get(resolved)
-    role = vault_role(auth_db, user_id, runtime.config) if runtime else None
+    role = caller_role(auth_db, caller, runtime) if runtime else None
     if runtime is None or role is None:
         raise VaultNotFoundError(resolved)
     access = VaultAccess(runtime=runtime, role=role)

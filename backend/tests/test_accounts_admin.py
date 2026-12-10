@@ -192,10 +192,10 @@ def test_deactivating_one_account_does_not_affect_another(
 
     deactivate_account(admin.id, target.id, auth_db)
 
-    assert asyncio.run(verify_credential(bystander_access_token, auth_db)) == str(
-        bystander.id
-    )
-    assert asyncio.run(verify_credential(bystander_api_token, auth_db)) == str(
+    assert asyncio.run(
+        verify_credential(bystander_access_token, auth_db)
+    ).user_id == str(bystander.id)
+    assert asyncio.run(verify_credential(bystander_api_token, auth_db)).user_id == str(
         bystander.id
     )
     bystander_row = auth_db.execute(

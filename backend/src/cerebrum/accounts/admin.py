@@ -2,16 +2,26 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from pydantic import BaseModel
 
 from cerebrum.accounts.service import (
+    NO_PASSWORD_HASH,
     ForbiddenError,
+    NotFoundError,
+    UsernameTakenError,
+    can_sign_in,
     has_password,
     other_admin_has_password,
 )
+from cerebrum.accounts.tokens import ApiTokenMeta, insert_api_token, list_api_tokens
+from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
+from cerebrum.accounts.vault_rules import set_vault_rule_locked
 from cerebrum.auth_db import auth_write_lock, hash_token
+from cerebrum.settings import AccessLevel
 
 # How long an admin-generated invite stays redeemable. A few days is
 # generous enough for the invited person to actually receive and act on
@@ -33,6 +43,17 @@ class AccountSummary(BaseModel):
     username: str
     is_admin: bool
     is_active: bool
+    # False for an agent account: no password and no identity linked at a
+    # sign-in provider, so it is reached through its tokens only (KTD6).
+    can_sign_in: bool
+
+
+# What an admin is told when minting a token for an account that can sign
+# in: a credential that acts as a person is theirs to make (KTD7).
+AGENT_TOKENS_ONLY = (
+    "Tokens can be minted for agent accounts only; "
+    "a person creates their own in Settings"
+)
 
 
 def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
@@ -44,8 +65,16 @@ def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
     # `auth_write_lock` docstring: an unlocked read can race a concurrent
     # thread's locked write against this same shared connection.
     with auth_write_lock:
+        # `can_sign_in` is `service.can_sign_in()`'s test, for every row.
         rows = auth_db.execute(
-            "SELECT id, username, is_admin, is_active FROM users ORDER BY id"
+            """
+            SELECT id, username, is_admin, is_active,
+                password_hash != ? OR EXISTS (
+                    SELECT 1 FROM oidc_identities WHERE user_id = users.id
+                ) AS can_sign_in
+            FROM users ORDER BY id
+            """,
+            (NO_PASSWORD_HASH,),
         ).fetchall()
 
     return [
@@ -54,6 +83,7 @@ def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
             username=row["username"],
             is_admin=bool(row["is_admin"]),
             is_active=bool(row["is_active"]),
+            can_sign_in=bool(row["can_sign_in"]),
         )
         for row in rows
     ]
@@ -151,4 +181,119 @@ def deactivate_account(
             WHERE user_id = ? AND revoked_at IS NULL
             """,
             (now, target_user_id),
+        )
+
+
+@dataclass(frozen=True)
+class NewAgent:
+    """What an admin chooses for a new agent account."""
+
+    username: str
+    # The name of its first token.
+    token_name: str
+    # Whether that token may only read notes (R8).
+    read_only: bool
+    # The `rule_key` of the one vault it is made for, and its role there.
+    vault_key: str
+    role: AccessLevel
+
+
+def create_agent_account(
+    admin_user_id: int, agent: NewAgent, auth_db: sqlite3.Connection
+) -> tuple[AccountSummary, str, ApiTokenMeta]:
+    """Create an agent account -- one that cannot sign in (KTD6) -- with
+    its rule on one vault and its first token, and return the account and
+    the token's plaintext and metadata. The plaintext is never recoverable
+    after this.
+
+    Unless `agent.vault_key` is the main vault's,
+    the agent also gets a `none` rule on the main vault, so it reaches the
+    one vault it was made for whatever `CEREBRUM_MAIN_VAULT_ACCESS` says.
+
+    One locked transaction, like `deactivate_account`: a taken username
+    (`UsernameTakenError`) leaves no rule and no token behind.
+    """
+    created_at = datetime.now(UTC).isoformat()
+    with auth_write_lock, auth_db:
+        try:
+            cursor = auth_db.execute(
+                """
+                INSERT INTO users
+                    (username, password_hash, is_admin, is_active, created_at)
+                VALUES (?, ?, 0, 1, ?)
+                """,
+                (agent.username, NO_PASSWORD_HASH, created_at),
+            )
+        except sqlite3.IntegrityError as exc:
+            # The UNIQUE constraint on `users.username` is the sole arbiter,
+            # as in `register_account()`.
+            raise UsernameTakenError(agent.username) from exc
+        user_id = cast(int, cursor.lastrowid)
+        set_vault_rule_locked(auth_db, user_id, agent.vault_key, agent.role)
+        if agent.vault_key != MAIN_VAULT_KEY:
+            set_vault_rule_locked(auth_db, user_id, MAIN_VAULT_KEY, "none")
+        token, meta = insert_api_token(
+            auth_db,
+            user_id,
+            agent.token_name,
+            read_only=agent.read_only,
+            created_by=admin_user_id,
+        )
+    account = AccountSummary(
+        id=user_id,
+        username=agent.username,
+        is_admin=False,
+        is_active=True,
+        can_sign_in=False,
+    )
+    return account, token, meta
+
+
+def _require_account(auth_db: sqlite3.Connection, user_id: int) -> sqlite3.Row:
+    """The account's `is_active` row, or `NotFoundError`. The caller holds
+    `auth_write_lock`."""
+    row = auth_db.execute(
+        "SELECT is_active FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    if row is None:
+        raise NotFoundError(f"no account {user_id}")
+    return cast(sqlite3.Row, row)
+
+
+def list_account_tokens(
+    target_user_id: int, auth_db: sqlite3.Connection
+) -> list[ApiTokenMeta]:
+    """Any account's tokens, metadata only, for an admin (KTD7). Raises
+    `NotFoundError` for an unknown account."""
+    with auth_write_lock:
+        _require_account(auth_db, target_user_id)
+    return list_api_tokens(target_user_id, auth_db)
+
+
+def create_agent_token(
+    admin_user_id: int,
+    target_user_id: int,
+    name: str,
+    auth_db: sqlite3.Connection,
+    *,
+    read_only: bool,
+) -> tuple[str, ApiTokenMeta]:
+    """Mint a token for an agent account, with `created_by` set to the
+    admin (KTD7). Raises `NotFoundError` for an unknown account and
+    `ForbiddenError` for one that can sign in -- an admin never mints a
+    credential that acts as a person -- or that is deactivated, whose
+    token could never be used. The checks and the insert share one locked
+    transaction, so the account cannot gain a password in between."""
+    with auth_write_lock, auth_db:
+        account = _require_account(auth_db, target_user_id)
+        if can_sign_in(auth_db, target_user_id):
+            raise ForbiddenError(AGENT_TOKENS_ONLY)
+        if not account["is_active"]:
+            raise ForbiddenError("This account is deactivated")
+        return insert_api_token(
+            auth_db,
+            target_user_id,
+            name,
+            read_only=read_only,
+            created_by=admin_user_id,
         )

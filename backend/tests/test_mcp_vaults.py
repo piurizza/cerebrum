@@ -31,7 +31,7 @@ class _Vaults:
     dirs: dict[str, Path]
     admin_id: str
     member_id: str
-    sign_in_as: Callable[[str | None], None]
+    sign_in_as: Callable[..., None]
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ def vaults(
     db: sqlite3.Connection,
     auth_db: sqlite3.Connection,
     monkeypatch: pytest.MonkeyPatch,
-    mcp_caller: Callable[[str | None], None],
+    mcp_caller: Callable[..., None],
 ) -> Iterator[_Vaults]:
     """The three vaults of `extra_vaults_env`, each holding an `a.md` of
     its own, with calls made as an admin unless a test signs in as the
@@ -96,6 +96,44 @@ def test_a_member_naming_another_vault_gets_the_unknown_vault_error(
     assert _error(work).replace("work", "X") == _error(unknown).replace("nope", "X")
     assert "No vault named" in _error(work)
     assert "default body" in own.data.content
+
+
+def test_a_read_only_token_reads_every_vault_its_account_can_but_writes_none(
+    vaults: _Vaults,
+) -> None:
+    """R8: the account's vaults, each capped at read. A vault the account
+    cannot use still gives the unknown-vault error, so the read-only
+    refusal confirms no vault name."""
+    vaults.sign_in_as(vaults.admin_id, read_only=True)
+
+    for name in ("default", "work", "archive"):
+        note = _call(vaults.mcp, "get-note", {"path": "a.md", "vault": name})
+        assert f"{name} body" in note.data.content
+        refused = _call(
+            vaults.mcp,
+            "create-note",
+            {"path": "new.md", "content": "x", "vault": name},
+            raise_on_error=False,
+        )
+        assert _error(refused) == (
+            "This token is read-only: it can only read notes; nothing was written"
+        )
+        assert not (vaults.dirs[name] / "new.md").exists()
+    listed = _call(vaults.mcp, "list-vaults", {})
+    assert {(v["name"], v["role"]) for v in listed.structured_content["result"]} == {
+        ("default", "read"),
+        ("work", "read"),
+        ("archive", "read"),
+    }
+
+    vaults.sign_in_as(vaults.member_id, read_only=True)
+    hidden = _call(
+        vaults.mcp,
+        "create-note",
+        {"path": "new.md", "content": "x", "vault": "work"},
+        raise_on_error=False,
+    )
+    assert "No vault named 'work'" in _error(hidden)
 
 
 def test_list_vaults_gives_a_member_the_main_vault_and_an_admin_every_vault(
@@ -259,17 +297,33 @@ def test_a_single_vault_says_to_leave_the_vault_argument_out(
     )
 
 
-def test_the_unknown_vault_error_names_the_main_vault_when_vault_is_left_out(
+def test_leaving_vault_out_when_the_main_vault_is_refused_says_so(
     vaults: _Vaults, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`vault_role` never refuses the main vault today, but the error must
-    name the vault that was looked up, not `None`, if a rule ever does."""
+    """An account with no access to the main vault, with several vaults
+    served, is told to pass `vault`, not given a vault name it never typed."""
     monkeypatch.setattr("cerebrum.vaults.vault_role", lambda *args: None)
 
     result = _call(vaults.mcp, "list-notes", {}, raise_on_error=False)
 
     assert _error(result) == (
-        "No vault named 'default'; call list-vaults to see the vaults you can use"
+        "This account can't use the main vault; pass `vault` "
+        "(call list-vaults to see the vaults you can use)"
+    )
+
+
+def test_a_single_vault_server_says_the_account_has_no_access(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With one vault, "leave `vault` out" would loop: the agent already did."""
+    monkeypatch.setattr("cerebrum.vaults.vault_role", lambda *args: None)
+    mcp = _mcp_server(db)
+
+    result = _call(mcp, "list-notes", {}, raise_on_error=False)
+
+    assert _error(result) == (
+        "This account has no access to this server's vault; "
+        "ask an admin to give it a rule"
     )
 
 

@@ -11,7 +11,7 @@ import {
 import { errorMessage, listNotes } from "../api/client";
 import { NoteLookup } from "../lib/wikilinks";
 import type { NoteMeta } from "../types/note";
-import { useVault } from "./VaultContext";
+import { useIsHiddenVaultMiss, useVault } from "./VaultContext";
 
 interface NotesContextValue {
   notes: NoteMeta[];
@@ -41,8 +41,9 @@ const NotesContext = createContext<NotesContextValue | null>(null);
  * notes under another. */
 export function NotesProvider({ children }: { children: ReactNode }) {
   const vault = useVault();
+  const isHiddenVaultMiss = useIsHiddenVaultMiss();
   const [notes, setNotes] = useState<NoteMeta[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const lastIssuedRequest = useRef(0);
   const lastAppliedRequest = useRef(0);
@@ -62,14 +63,14 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     }
     lastAppliedRequest.current = request;
     setNotes(result);
-    setError(null);
+    setFailure(null);
   }, [vault]);
 
   const refreshNotes = useCallback(async () => {
     try {
       await fetchNotes();
     } catch (err: unknown) {
-      setError(errorMessage(err));
+      setFailure(err);
     } finally {
       setLoading(false);
     }
@@ -117,8 +118,15 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     [notes],
   );
 
+  // The main vault hidden from this account (KTD15) is no error: it reads
+  // as still loading until the vault list moves the page.
+  const hidden = failure !== null && isHiddenVaultMiss(failure);
+  const error = failure === null || hidden ? null : errorMessage(failure);
+
   return (
-    <NotesContext.Provider value={{ notes, error, loading, refreshNotes, noteLookup }}>
+    <NotesContext.Provider
+      value={{ notes, error, loading: loading || hidden, refreshNotes, noteLookup }}
+    >
       {children}
     </NotesContext.Provider>
   );

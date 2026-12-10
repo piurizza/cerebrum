@@ -35,6 +35,12 @@ is achieved simply by every device pointing at the same server — there is
 no CRDT, offline-first sync engine, or per-device local copy. This is a
 deliberate simplification; see [Known Gaps](#10-known-gaps--future-work).
 
+Cerebrum stays a personal second brain first. The same server can also be
+shared memory for a small organization's people and AI agents: vaults per
+team, access per account and per vault, agent accounts and read-only
+tokens (see [Access](#access)). All of it is opt-in: an install that
+uses none of it behaves as before, with nothing new to configure.
+
 ## 2. Storage model
 
 - Notes live under a **vault directory**, configured via
@@ -65,7 +71,12 @@ deliberate simplification; see [Known Gaps](#10-known-gaps--future-work).
   and the links between accounts and identities at an OpenID Connect
   provider (`oidc_identities`: issuer plus subject). An account created
   through the provider has no password; its `password_hash` holds a fixed
-  marker that no password matches.
+  marker that no password matches. Per-account vault access lives there too
+  (`vault_rules`, see [Access](#access)). New tables use
+  `CREATE TABLE IF NOT EXISTS`; other schema changes are numbered steps in
+  `auth_db.py`'s `_MIGRATIONS`, applied by `PRAGMA user_version` at
+  `connect()`, one transaction per step. Step 1 added `api_tokens.read_only`
+  and `api_tokens.created_by`.
 - **Read-only mode** (`CEREBRUM_VAULT_READ_ONLY=true`) serves a vault some
   other tool owns -- a git checkout a cron keeps pulled, a synced folder, an
   Obsidian vault edited elsewhere -- without ever writing to it. Startup
@@ -314,7 +325,7 @@ recreates its missing folder.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | Liveness, unauthenticated: `ok`, or `degraded` when any served vault isn't `ok` (its folder is missing or not a folder, or it failed to start) -- with a 503 only when it is the main vault, so a missing extra vault doesn't keep the frontend container or the desktop app from starting. Same keys either way; it never names the vault; the startup log does |
-| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, role, link_format, ok }` each, where `role` is the caller's `vault_role` (`write` or `read`), `read_only` the same answer as a boolean, and `ok` is false when the folder is missing or not a folder, or the vault failed to start. Vaults the caller may not use are left out |
+| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, role, link_format, ok }` each, where `role` is the caller's `vault_role` (`write` or `read`), capped at `read` for a read-only token, `read_only` the same answer as a boolean, and `ok` is false when the folder is missing or not a folder, or the vault failed to start. Vaults the caller may not use are left out |
 | GET | `/api/notes` | List notes (path, title, tags, updated) from the index |
 | GET | `/api/notes/{path:path}` | Fetch one note: raw markdown + parsed metadata + `version` (sha256 of the file's bytes on disk) |
 | PUT | `/api/notes/{path:path}` | Create or update a note (body = raw markdown). Optional conditions, checked under the same per-file lock as the write: `X-Base-Version: <version>` refuses with 412 if the file changed or was deleted since that version was loaded; `X-Create-Only: 1` refuses with 412 if a note already exists. Custom headers rather than `If-Match`/`If-None-Match`, which nginx's not-modified filter evaluates itself. Without them, the save is unconditional as before |
@@ -344,7 +355,11 @@ Sign-in routes live outside the authenticated API (no bearer token needed unless
 
 In a read-only vault (`CEREBRUM_VAULT_READ_ONLY`, or `read_only` for an extra vault) the vault-writing routes -- `PUT` and `DELETE /api/notes/{path}`, `POST /api/notes/{path}/move`, `POST /api/attachments`, `POST /api/tasks` and `POST /api/tasks/done` -- answer 403 "This vault is read-only" (the upload before its body is read). Account, token and admin routes keep working: they write the accounts database, not the vault.
 
-The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated with a personal API token. Every vault-scoped tool takes an optional `vault` (a name); without it the tool uses the main vault. Each call resolves the vault through `vault_role`, as REST does: an unknown vault and one the caller may not use fail with the same message, and a write to a vault the caller may only read fails without writing. With more than one vault, a `list-vaults` tool returns what `GET /api/vaults` returns, and the `vault` argument and the unknown-vault error point to it; with one, it isn't registered, so a single-vault server's tool list is unchanged, and the argument and the error say to leave `vault` out.
+A read-only API token (see [Access](#access)) is refused with 403 at four layers, so no route added later can miss it: the whole authenticated router refuses it on any method but `GET`/`HEAD` (`refuse_read_only_writes`), `require_admin` refuses it on every admin route whatever the method, and the owner token routes and the whole `/api/account` router depend on `require_full_caller`, so even `GET /api/tokens` and `GET /api/account/identity` are refused. What is left is `GET /api/vaults` and a vault's `GET` routes, where `access_vault` caps its role at `read`.
+
+The admin routes that manage access (`/api/vault-rules`, `POST /api/accounts/agents`, `/api/accounts/{account_id}/tokens`, `GET /api/instance-settings`) are listed in the docs' generated REST API reference. The rules API names every vault by its current name, the main vault included, and translates the main vault's to and from the stored `@main`.
+
+The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated with a personal API token. A read-only token's `token_id` and `read_only` travel in the MCP access token's claims; the tool list is the same for every caller, and each write tool refuses a read-only token per call, after the access check, so the refusal never confirms a vault the account can't use. Every vault-scoped tool takes an optional `vault` (a name); without it the tool uses the main vault. Each call resolves the vault through `vault_role`, as REST does: an unknown vault and one the caller may not use fail with the same message, and a write to a vault the caller may only read fails without writing. With more than one vault, a `list-vaults` tool returns what `GET /api/vaults` returns, and the `vault` argument and the unknown-vault error point to it; with one, it isn't registered, so a single-vault server's tool list is unchanged, and the argument and the error say to leave `vault` out.
 
 | Tool | Purpose |
 |---|---|
@@ -701,7 +716,16 @@ reason.
       via `AUTH_SETUP_TOKEN`; every account after that needs an
       admin-generated invite).
 - generate and manage personal API tokens (for MCP/programmatic
-      access), each independently revocable, from Settings.
+      access), each independently revocable, from Settings. A token can be
+      marked read-only at creation (`api_tokens.read_only`): it reads notes
+      wherever its account can and is refused every write, token, account
+      and admin route (see [API surface](#5-api-surface)). Tokens that rely
+      on a limit v0.6.0 doesn't know get a prefix in front of `cbm_pat_`
+      -- `ro_` for read-only, `ag_` for a full token of an account that
+      can't sign in -- and are stored as the hash of `scoped:` + the token,
+      which v0.6.0's plain-hash lookup never matches. A downgrade therefore
+      refuses them instead of widening them (v0.6.0 ignores rules). The
+      prefix alone picks the hash form at verification.
 - (admin) generate invite tokens and deactivate other accounts from
       Settings; deactivating a user immediately revokes their sessions
       and API tokens. Self-deactivation is rejected, and so is deactivating
@@ -715,15 +739,44 @@ reason.
 - use several vaults behind one login (`CEREBRUM_VAULTS`, see
       [Storage model](#2-storage-model)). One function decides access,
       `accounts/vault_access.py`'s `vault_role(auth_db, user_id, vault)`,
-      answering `write`, `read` or nothing; REST and MCP both ask it. Every
-      account may use the main vault; only admins may use the others; a
-      read-only vault caps the answer at `read`. `is_admin` is read fresh
-      on every call, so a demoted admin (including by `OIDC_ADMIN_GROUP`)
-      loses the extra vaults on their next request, and every API token an
-      admin creates reaches every vault. The web app shows a vault switcher
-      only when the account sees more than one vault; the main vault keeps
-      its addresses and the others live under `/v/<name>/`. Per-user grants
-      are a future iteration that replaces only the body of `vault_role`.
+      answering `write`, `read` or nothing; REST and MCP both ask it. In
+      order: an admin gets `write` and rules on admins are ignored; the
+      account's rule on the vault (`vault_rules(user_id, vault_name, role)`,
+      role `read`, `write` or `none`) gives its role, `none` giving nothing;
+      without a rule the vault's `access_without_rule` applies, which is
+      `CEREBRUM_MAIN_VAULT_ACCESS` (`write` by default, `read` or `none`)
+      on the main vault and nothing elsewhere; a read-only vault caps the
+      answer at `read`. Rules on the main vault are stored under the
+      reserved key `@main` (`rule_key`), which no vault name can be, so
+      renaming it with `CEREBRUM_VAULT_NAME` keeps them; extra vaults' rules
+      are kept by name, and a rule on a vault no longer served grants
+      nothing until it is back. `is_admin` and the rule are read fresh, in
+      one locked read, on every call, so a demoted admin (including by
+      `OIDC_ADMIN_GROUP`) or an account whose rule changed gets the new
+      answer on its next request. A read-only token's cap is applied on
+      top, by `vaults.caller_role`. With no rules and the default setting,
+      every account sees exactly what it saw in v0.6.0. The web app shows a
+      vault switcher only when the account sees more than one vault; the
+      main vault keeps its addresses and the others live under
+      `/v/<name>/`. An account without the main vault is sent from the bare
+      address to its first listed vault, or to a "No vaults available"
+      page, once a vault list arrives; offline sync deletes the main
+      vault's copy only after a successful list that lacks it.
+- (admin) set access per account and per vault in Settings (Vault
+      access), shown one block per vault with the default for everyone
+      else, the admins, and a row per rule. The instance-wide
+      `CEREBRUM_MAIN_VAULT_ACCESS` is an environment setting, shown
+      read-only under Instance settings with its variable name
+      (`GET /api/instance-settings`).
+- (admin) create an agent account for one vault in one step (Agents):
+      an ordinary account with the no-password marker and no linked
+      identity, so it can't sign in (`AccountSummary.can_sign_in` is
+      false), with a rule on the chosen vault, a `none` rule on the main
+      vault unless that is the chosen one, and its first token, shown once.
+      Agent accounts never count as break-glass admins. An admin can list
+      and revoke any account's tokens, but mints tokens only for accounts
+      that can't sign in, recording itself in `api_tokens.created_by`, so
+      no admin can mint a credential that acts as a person.
 - sign in with one OpenID Connect provider (Keycloak, Authentik, Pocket
       ID, Google, ...) configured by `OIDC_*` variables. The provider only
       proves identity: Cerebrum still issues its own sessions, and API
@@ -949,22 +1002,23 @@ how consistently each was cited as high-value across that research.
   several providers at once, creating accounts on first provider sign-in
   without an invite, single logout at the provider, and an admin view of
   which accounts are linked.
-- **Read-only is per instance, not per account or token.** There is no
-  read-only account or API token on a writable vault yet. The workaround
-  is a second instance with `CEREBRUM_VAULT_READ_ONLY=true` over the same
-  vault folder, with its own index and accounts database. While the main
-  instance keeps its accounts database in the vault, create the second
-  one's as an empty file first: startup otherwise reads the in-vault
-  database as one that was never moved, and refuses.
-- **Vault access is admin or nothing.** There are no per-user grants per
-  vault, no admin screen for them and no invites that carry them: every
-  account uses the main vault, and only admins use the extra ones. An API
-  token reaches every vault its account can use; there is no per-token
-  vault scope. Search, the graph and tasks show one vault at a time, with
-  no combined view across vaults. Adding or removing a vault is
-  configuration and needs a restart. A removed vault's offline copy stays
-  on a device until that device's next online sync deletes it, including
-  after logging out there.
+- **A token is full or read-only, with no vault scope.** A token reaches
+  every vault its account can use, capped at `read` when it is read-only;
+  limiting one to some vaults means an agent account with only those
+  vaults. A second instance with `CEREBRUM_VAULT_READ_ONLY=true` over the
+  same vault folder is still the way to keep a fully separate set of
+  accounts. While the main instance keeps its accounts database in the
+  vault, create the second one's as an empty file first: startup otherwise
+  reads the in-vault database as one that was never moved, and refuses.
+- **Vault access is set by hand, per account and per vault.** Provider
+  (OIDC) groups grant admin only, not vault access; syncing rules from
+  groups would copy them into `vault_rules` at sign-in, as the admin flag
+  is. Invites carry no access: the admin sets rules once the account
+  exists. There are no per-folder rules. Search, the graph and tasks show
+  one vault at a time, with no combined view across vaults. Adding or
+  removing a vault is configuration and needs a restart. A removed vault's
+  offline copy stays on a device until that device's next online sync
+  deletes it, including after logging out there.
 - **The watcher still watches hidden folders.** `watchfiles` filters events
   in Python after its native watcher has seen them, so inotify watches
   (or polling) still cover `.git/objects` in a git checkout; only the

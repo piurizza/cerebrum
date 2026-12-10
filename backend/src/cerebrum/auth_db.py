@@ -4,6 +4,7 @@ import hashlib
 import secrets
 import sqlite3
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 _SCHEMA_PATH = Path(__file__).parent / "auth_schema.sql"
@@ -78,7 +79,60 @@ def connect(db_path: Path) -> sqlite3.Connection:
             "INSERT OR IGNORE INTO instance (id, audience) VALUES (1, ?)",
             (f"cerebrum:{secrets.token_hex(16)}",),
         )
+    _migrate(conn)
     return conn
+
+
+def _token_columns(conn: sqlite3.Connection) -> set[str]:
+    return {row["name"] for row in conn.execute("PRAGMA table_info(api_tokens)")}
+
+
+def _add_token_read_only_and_created_by(conn: sqlite3.Connection) -> None:
+    """Step 1: `api_tokens.read_only` and `api_tokens.created_by` (see
+    auth_schema.sql). Each column is checked first, so a database that
+    already has one or both -- an upgrade cut short outside a transaction
+    -- still reaches version 1."""
+    columns = _token_columns(conn)
+    if "read_only" not in columns:
+        conn.execute(
+            "ALTER TABLE api_tokens ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0"
+        )
+    if "created_by" not in columns:
+        conn.execute(
+            "ALTER TABLE api_tokens ADD COLUMN created_by INTEGER REFERENCES users(id)"
+        )
+
+
+# Changes to tables that already exist, in order: step N takes the database
+# from `PRAGMA user_version` N - 1 to N. A brand-new database starts at 0
+# and runs every step, so a fresh install and an upgraded one end with the
+# same columns. A new table needs no step -- auth_schema.sql's
+# `CREATE TABLE IF NOT EXISTS` already adds it to an existing database.
+# Append only: a step that has shipped never changes.
+_MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
+    _add_token_read_only_and_created_by,
+)
+
+
+def _user_version(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Apply each pending step of `_MIGRATIONS`, one transaction per step.
+    The step and its version bump commit together or not at all, so a
+    failed step leaves the database at the previous version, ready to retry
+    on the next start. The version is read again once BEGIN IMMEDIATE holds
+    SQLite's write lock, in case another process opening the same file
+    applied the step first."""
+    with auth_write_lock:
+        while _user_version(conn) < len(_MIGRATIONS):
+            conn.execute("BEGIN IMMEDIATE")
+            with conn:
+                version = _user_version(conn)
+                if version < len(_MIGRATIONS):
+                    _MIGRATIONS[version](conn)
+                    conn.execute(f"PRAGMA user_version = {version + 1}")
 
 
 def token_audience(auth_db: sqlite3.Connection) -> str:

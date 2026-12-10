@@ -30,12 +30,11 @@ using Cerebrum and your notes are still just files.
 ## Is Cerebrum for you?
 
 **A good fit** if you want your notes as plain files on a machine you run,
-reachable from a browser, your phone and AI assistants: one person, or a
-household or small group sharing one set of notes.
+reachable from a browser, your phone and AI assistants: one person, a
+household, or a small team that shares vaults with its people and agents.
 
-**Not built for** editing without a connection, keeping some notes private from
-other accounts on the same server, or running without a server: Cerebrum needs
-an always-on machine with Docker. The [FAQ](help/faq.md) has more.
+**Not built for** editing without a connection, per-folder permissions, or
+running without a server: Cerebrum needs an always-on machine with Docker. The [FAQ](help/faq.md) has more.
 
 <div class="grid" markdown>
 

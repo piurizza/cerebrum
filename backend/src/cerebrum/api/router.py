@@ -7,6 +7,7 @@ from cerebrum.api import (
     admin,
     attachments,
     graph,
+    instance_settings,
     notes,
     search,
     tasks,
@@ -15,19 +16,23 @@ from cerebrum.api import (
     vaults,
 )
 from cerebrum.api.deps import (
-    get_current_identity,
+    get_caller,
     get_vault_access,
+    refuse_read_only_writes,
     vault_path_parameter,
 )
 
-# `dependencies=[Depends(get_current_identity)]` makes every route included
-# below protected by default -- new routes must opt out explicitly rather
-# than opt in, which is what closes the "someone forgets to add auth"
-# failure mode this unit exists to retire. `health.router` is deliberately
-# NOT included here (see main.py): it's mounted directly on `app` instead,
-# since it must stay reachable with no `Authorization` header at all
-# (Docker healthcheck).
-api_router = APIRouter(dependencies=[Depends(get_current_identity)])
+# `Depends(get_caller)` makes every route included below protected by
+# default -- new routes must opt out explicitly rather than opt in, which
+# is what closes the "someone forgets to add auth" failure mode this unit
+# exists to retire. `health.router` is deliberately NOT included here (see
+# main.py): it's mounted directly on `app` instead, since it must stay
+# reachable with no `Authorization` header at all (Docker healthcheck).
+# `refuse_read_only_writes` likewise refuses a read-only token on every
+# method but GET, on every route below and any added later (KTD4).
+api_router = APIRouter(
+    dependencies=[Depends(get_caller), Depends(refuse_read_only_writes)]
+)
 
 # The routes that read or write one vault. Each resolves the vault it
 # serves through `deps.get_vault` (which also applies the access rule), so
@@ -61,15 +66,16 @@ api_router.include_router(
 )
 api_router.include_router(vault_router, include_in_schema=False)
 
-# `/vaults`, `/tokens`, `/admin`..., `/account` share no path prefix with
-# each other or with the vault routes above (`{vault}` never spans a
-# slash, so `/vaults` can't reach `/v/{vault}/...`), so inclusion order
-# doesn't matter.
+# `/vaults`, `/tokens`, `/admin`..., `/instance-settings`, `/account`
+# share no path prefix with each other or with the vault routes above
+# (`{vault}` never spans a slash, so `/vaults` can't reach
+# `/v/{vault}/...`), so inclusion order doesn't matter.
 api_router.include_router(vaults.router)
 api_router.include_router(tokens.router)
 # `admin.router`'s own routes each additionally depend on `require_admin`
-# (see admin.py) -- this router-level `get_current_identity` still runs
-# first as `api_router`'s default, `require_admin` layers the `is_admin`
-# check on top.
+# (see admin.py) -- this router-level `get_caller` still runs first as
+# `api_router`'s default, `require_admin` layers the `is_admin` check, and
+# the refusal of a read-only token, on top.
 api_router.include_router(admin.router)
+api_router.include_router(instance_settings.router)
 api_router.include_router(account.router)

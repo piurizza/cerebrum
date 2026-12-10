@@ -58,6 +58,25 @@ def has_password(password_hash: str) -> bool:
     return password_hash != NO_PASSWORD_HASH
 
 
+def can_sign_in(auth_db: sqlite3.Connection, user_id: int) -> bool:
+    """Whether the account has any way to sign in: a password, or an
+    identity linked at a sign-in provider (KTD6). One with neither is an
+    agent account, reached through its tokens only. The hash alone does
+    not tell: a provider account has `NO_PASSWORD_HASH` too. The caller
+    holds `auth_write_lock`."""
+    row = auth_db.execute(
+        """
+        SELECT 1 FROM users
+        WHERE id = ? AND (
+            password_hash != ?
+            OR EXISTS (SELECT 1 FROM oidc_identities WHERE user_id = users.id)
+        )
+        """,
+        (user_id, NO_PASSWORD_HASH),
+    ).fetchone()
+    return row is not None
+
+
 def other_admin_has_password(auth_db: sqlite3.Connection, user_id: int) -> bool:
     """Whether an active admin other than `user_id` has a password. Admins
     can always sign in with theirs (break-glass for a provider outage), so

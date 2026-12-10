@@ -4,9 +4,17 @@
 
 In Cerebrum, open **Settings**, then under **Personal API tokens** give the
 token a name, such as the assistant's, and choose **Generate new token**.
-Copy it now: it's shown only once. It starts with `cbm_pat_`.
+Copy it now: it's shown only once. It starts with `cbm_pat_`, or with `ro_`
+when you ticked **Read-only**.
 
 Create one token per assistant, so you can revoke one without the others.
+
+- **An assistant that only reads:** tick **Read-only**. The token reads your
+  notes and can't change anything; see
+  [Read-only tokens](../running/agents-and-access.md#read-only-tokens).
+- **An agent for a team:** an admin creates an agent account for it, with its
+  own token, starting with `ag_`, and only the vaults it needs; see
+  [Agents](../running/agents-and-access.md#agents).
 
 ## 2. Add Cerebrum to your assistant
 
@@ -19,7 +27,7 @@ streamable HTTP transport, and the token goes in an `Authorization` header as
 
     ```sh
     claude mcp add --transport http cerebrum https://<your-address>/api/mcp/ \
-      --header "Authorization: Bearer cbm_pat_..."
+      --header "Authorization: Bearer <token>"
     ```
 
 === "VS Code"
@@ -67,7 +75,7 @@ streamable HTTP transport, and the token goes in an `Authorization` header as
             "--header",
             "Authorization: Bearer ${CEREBRUM_TOKEN}"
           ],
-          "env": { "CEREBRUM_TOKEN": "cbm_pat_..." }
+          "env": { "CEREBRUM_TOKEN": "<token>" }
         }
       }
     }
@@ -97,4 +105,5 @@ uses: standard markdown links, or `[[wikilinks]]` when
 ## Revoking access
 
 Revoke a token in **Settings** and it stops working at once. Deactivating an
-account revokes all its tokens.
+account revokes all its tokens. An admin can revoke any account's tokens
+too.

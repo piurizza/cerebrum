@@ -346,6 +346,78 @@ describe("syncAllVaults", () => {
     expect(window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:archive`)).not.toBeNull();
   });
 
+  // AE7, KTD15: the main vault is hidden from this account now.
+  describe("the main vault's offline copy", () => {
+    function seedMainAndSales(): FakeCacheStorage {
+      const fake = new FakeCacheStorage();
+      fake.seed(
+        "api-notes",
+        `${origin}/api/notes`,
+        `${origin}/api/notes/a.md`,
+        `${origin}/api/v/sales/notes`,
+      );
+      fake.seed("api-graph", `${origin}/api/graph`);
+      fake.seed(
+        "api-tasks",
+        `${origin}/api/tasks`,
+        `${origin}/api/tasks/done?since=2026-11-01`,
+      );
+      fake.seed("api-vaults", `${origin}/api/vaults`);
+      installCaches(fake);
+      window.localStorage.setItem(VAULT_SETTINGS_KEY, "{}");
+      window.localStorage.setItem(LAST_SYNCED_AT_KEY, "2026-12-01T00:00:00.000Z");
+      return fake;
+    }
+
+    it("is deleted after a successful list that lacks the main vault", async () => {
+      const fake = seedMainAndSales();
+      mockListVaults.mockResolvedValue([makeVaultInfo("sales")]);
+
+      await syncAllVaults();
+
+      expect(mockListNotes).not.toHaveBeenCalledWith(MAIN_VAULT);
+      expect(fake.urls("api-notes")).toEqual([`${origin}/api/v/sales/notes`]);
+      expect(fake.urls("api-graph")).toEqual([]);
+      expect(fake.urls("api-tasks")).toEqual([]);
+      expect(fake.urls("api-vaults")).toEqual([`${origin}/api/vaults`]);
+      expect(window.localStorage.getItem(VAULT_SETTINGS_KEY)).toBeNull();
+      expect(window.localStorage.getItem(LAST_SYNCED_AT_KEY)).toBeNull();
+      expect(window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:sales`)).not.toBeNull();
+    });
+
+    it("is kept when the list has the main vault", async () => {
+      const fake = seedMainAndSales();
+      mockListVaults.mockResolvedValue([
+        makeVaultInfo("default", { is_default: true }),
+        makeVaultInfo("sales"),
+      ]);
+
+      await syncAllVaults();
+
+      expect(fake.urls("api-notes")).toContain(`${origin}/api/notes/a.md`);
+      expect(fake.urls("api-graph")).toEqual([`${origin}/api/graph`]);
+      expect(fake.urls("api-tasks")).toHaveLength(2);
+      expect(window.localStorage.getItem(VAULT_SETTINGS_KEY)).toBe("{}");
+      expect(window.localStorage.getItem(LAST_SYNCED_AT_KEY)).not.toBeNull();
+    });
+
+    it("is kept when the list request fails", async () => {
+      const fake = seedMainAndSales();
+      mockListVaults.mockRejectedValue(new TypeError("Failed to fetch"));
+      mockListNotes.mockRejectedValue(new TypeError("Failed to fetch"));
+
+      await syncAllVaults();
+
+      expect(fake.urls("api-notes")).toHaveLength(3);
+      expect(fake.urls("api-graph")).toEqual([`${origin}/api/graph`]);
+      expect(fake.urls("api-tasks")).toHaveLength(2);
+      expect(window.localStorage.getItem(VAULT_SETTINGS_KEY)).toBe("{}");
+      expect(window.localStorage.getItem(LAST_SYNCED_AT_KEY)).toBe(
+        "2026-12-01T00:00:00.000Z",
+      );
+    });
+  });
+
   it("with a single vault, keeps the v0.5.0 keys and cache names and deletes nothing", async () => {
     const fake = new FakeCacheStorage();
     for (const cacheName of VAULT_SCOPED_API_CACHES) {

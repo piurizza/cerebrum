@@ -411,7 +411,7 @@ def _linked_subject(
 
 def _password_row(auth_db: sqlite3.Connection, user_id: int) -> sqlite3.Row:
     """The caller holds `auth_write_lock`. The account exists: the caller
-    is signed in as it, which `get_current_identity` just checked."""
+    is signed in as it, which `api/deps.py`'s `get_caller` just checked."""
     row: sqlite3.Row = auth_db.execute(
         "SELECT password_hash, is_admin FROM users WHERE id = ?", (user_id,)
     ).fetchone()

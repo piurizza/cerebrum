@@ -88,9 +88,14 @@ If the second vault is just for you, such as separate notes or a read-only
 folder another tool owns, you don't need a second instance: serve it as an
 extra vault behind your own login. See [Several vaults](several-vaults.md).
 
-To give people read-only access to a vault that your main Cerebrum writes to,
-run a second Cerebrum over the same vault folder in read-only mode. It has its
-own folder for state, its own ports, its own accounts and its **own secrets**:
+To let people or assistants only read a vault that your main Cerebrum writes
+to, you don't need one either: give their accounts **Read** on it, or give an
+assistant a read-only token; see
+[Vault access and agents](agents-and-access.md).
+
+To keep a fully separate set of accounts instead, run a second Cerebrum over
+the same vault folder in read-only mode. It has its own folder for state, its
+own ports, its own accounts and its **own secrets**:
 with the same `AUTH_JWT_SECRET`, a sign-in on one instance would be accepted by
 the other, as whichever account has the same number there.
 
@@ -141,5 +146,5 @@ the other, as whichever account has the same number there.
 To upgrade it later, run the install command again with the same
 `CEREBRUM_INSTALL_DIR=~/cerebrum-readonly` in front of `sh`.
 
-Read-only access is per instance: there are no read-only accounts or API
-tokens on a writable vault.
+Everyone on this instance can only read, admins included. On the main
+instance, use [vault access rules](agents-and-access.md) for that instead.

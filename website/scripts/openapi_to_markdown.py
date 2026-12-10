@@ -27,9 +27,12 @@ same address as the web app.
 
 Except for `/api/health` and the sign-in routes under `/api/auth`, every
 request needs an `Authorization: Bearer <token>` header. The token is either
-the access token returned by `POST /api/auth/login`, or a personal API token
-created in **Settings** (it starts with `cbm_pat_`). Agents usually connect
-through [MCP](../agents/index.md) instead.
+the access token returned by `POST /api/auth/login`, or an API token created
+in **Settings**: a person's full token starts with `cbm_pat_`, a read-only
+token with `ro_` and an agent account's token with `ag_`. A read-only token
+gets 403 on every route except `GET /api/vaults` and a vault's `GET` routes.
+Agents usually connect through [MCP](../agents/index.md) instead; see
+[Vault access and agents](../running/agents-and-access.md).
 
 A server can serve several vaults. Routes that read or write a vault are
 listed under `/api/v/{vault}/`, where `{vault}` is a name from
@@ -52,12 +55,20 @@ _AREA_INTROS = {
         "Whether the server and its vaults are up: `degraded` when a vault's "
         "folder is missing, with a 503 only for the main vault's. Needs no token."
     ),
+    "Instance settings": (
+        "The server-wide settings, read-only: each is set by an environment "
+        "variable. Admins only."
+    ),
     "Invites": "Invite tokens for new accounts. Admins only.",
     "Notes": "Read, create, update, move and delete notes, and list backlinks.",
     "Search": "Full-text search with the `#tag` syntax described in "
     "[Tags and search](../features/index.md).",
     "Tasks": "Tasks collected from every note.",
     "Tokens": "Personal API tokens for scripts and MCP clients.",
+    "Vault rules": (
+        "Which vaults each account may use: `read`, `write` or `none`, by "
+        "vault name. Admins only."
+    ),
     "Vault settings": "The vault's folder conventions, link format and read-only flag.",
     "Vaults": "The vaults you can use, the main vault first.",
 }

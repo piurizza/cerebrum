@@ -27,3 +27,9 @@ export type _PinVaultInfo = Expect<
     | "unavailable_reason"
   >
 >;
+
+export type RemovedVault = components["schemas"]["RemovedVault"];
+export type _PinRemovedVault = Expect<EqualKeys<RemovedVault, "name" | "removed_at">>;
+
+export type CreatedVault = components["schemas"]["CreatedVault"];
+export type _PinCreatedVault = Expect<EqualKeys<CreatedVault, "vault" | "adopted">>;

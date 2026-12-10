@@ -18,7 +18,7 @@ from fastmcp.exceptions import ToolError
 from cerebrum.index.indexer import upsert_note
 from cerebrum.mcp.server import create_mcp_server
 from cerebrum.settings import get_settings
-from tests.mcp_test_support import vault_runtime
+from tests.mcp_test_support import member_accounts_db, vault_runtime
 
 # Every in-memory tool call here is made as a signed-in account.
 pytestmark = pytest.mark.usefixtures("mcp_caller")
@@ -37,8 +37,7 @@ def _mcp_server(db: sqlite3.Connection) -> FastMCP:
     app = FastAPI()
     app.state.vaults = {main.config.name: main}
     app.state.default_vault = main.config.name
-    # Never read: every account may use the main vault (`vault_role`).
-    app.state.auth_db = None
+    app.state.auth_db = member_accounts_db()
     return create_mcp_server(app)
 
 

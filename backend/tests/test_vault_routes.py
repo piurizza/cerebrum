@@ -18,13 +18,12 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import State
 
-from cerebrum.accounts.vault_access import vault_role
 from cerebrum.api.deps import get_vault_access
 from cerebrum.api.router import vault_router
 from cerebrum.auth import Caller
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
-from cerebrum.settings import VaultConfig
+from cerebrum.settings import AccessLevel, VaultConfig
 from cerebrum.vaults import (
     VaultFailedToStartError,
     VaultNotFoundError,
@@ -115,8 +114,13 @@ def admin(vault_dirs: dict[str, Path], client: TestClient) -> TestClient:
 
 @pytest.fixture
 def member_headers(admin: TestClient) -> dict[str, str]:
-    """A bearer header for a second, non-admin account, invited by the
-    admin."""
+    """`sign_up_member`'s bearer header."""
+    return sign_up_member(admin)
+
+
+def sign_up_member(admin: TestClient) -> dict[str, str]:
+    """A bearer header for a second, non-admin account named `member`,
+    invited by `admin`, a client signed in as an admin."""
     invite = admin.post("/api/invites")
     assert invite.status_code == 201, invite.text
     registered = admin.post(
@@ -315,9 +319,21 @@ def test_the_schema_has_the_vault_path_parameter_and_no_vault_query(
             assert vault_params == [("path", True)], f"{method} {path}"
 
 
-def _config(*, is_default: bool, read_only: bool) -> VaultConfig:
+def vault_config(
+    name: str | None = None,
+    *,
+    is_default: bool = False,
+    read_only: bool = False,
+    access_without_rule: AccessLevel | None = None,
+) -> VaultConfig:
+    """A vault's config for tests that never touch its folder. Without
+    `name`, the main vault is `default` and any other `work`. Without
+    `access_without_rule`, the main vault gives every account `write` (the
+    default `CEREBRUM_MAIN_VAULT_ACCESS`) and any other vault nothing."""
+    if access_without_rule is None:
+        access_without_rule = "write" if is_default else "none"
     return VaultConfig(
-        name="default" if is_default else "work",
+        name=name or ("default" if is_default else "work"),
         root=Path("/nowhere"),
         index_path=Path("/nowhere/index.sqlite3"),
         read_only=read_only,
@@ -326,44 +342,8 @@ def _config(*, is_default: bool, read_only: bool) -> VaultConfig:
         link_format="markdown",
         home_note="",
         is_default=is_default,
+        access_without_rule=access_without_rule,
     )
-
-
-@pytest.mark.parametrize(
-    ("is_admin", "is_default", "read_only", "role"),
-    [
-        (True, True, False, "write"),
-        (True, False, False, "write"),
-        (True, False, True, "read"),
-        (True, True, True, "read"),
-        (False, True, False, "write"),
-        (False, True, True, "read"),
-        (False, False, False, None),
-        (False, False, True, None),
-    ],
-)
-def test_vault_role(
-    auth_db: sqlite3.Connection,
-    is_admin: bool,
-    is_default: bool,
-    read_only: bool,
-    role: str | None,
-) -> None:
-    with auth_db:
-        auth_db.execute(
-            "INSERT INTO users (id, username, password_hash, is_admin, created_at)"
-            " VALUES (1, 'someone', 'x', ?, '2026-01-01T00:00:00Z')",
-            (int(is_admin),),
-        )
-    config = _config(is_default=is_default, read_only=read_only)
-
-    assert vault_role(auth_db, "1", config) == role
-
-
-def test_vault_role_of_a_missing_account_is_main_vault_only(
-    auth_db: sqlite3.Connection,
-) -> None:
-    assert vault_role(auth_db, "99", _config(is_default=False, read_only=False)) is None
 
 
 # `access_vault`: the one decision REST (`api/deps.py`) and MCP
@@ -376,7 +356,7 @@ def _registry(tmp_path: Path, *, read_only: bool = False) -> State:
     state.vaults = {}
     for is_default in (True, False):
         config = replace(
-            _config(is_default=is_default, read_only=read_only and not is_default),
+            vault_config(is_default=is_default, read_only=read_only and not is_default),
             root=tmp_path / ("default" if is_default else "work"),
         )
         state.vaults[config.name] = VaultRuntime(

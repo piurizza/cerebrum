@@ -43,6 +43,9 @@ _VAULT_NAME_RULE = (
 _DEFAULT_VAULT_NAME = "default"
 
 LinkFormat = Literal["markdown", "wikilink"]
+# What an account may do in a vault: the role of an access rule, and the
+# main vault's default for accounts without one. `none` means nothing.
+AccessLevel = Literal["write", "read", "none"]
 
 # Defaults for the OpenID Connect settings below, also what a blank value
 # falls back to.
@@ -194,8 +197,12 @@ class VaultConfig:  # pylint: disable=too-many-instance-attributes
     # front address; empty means the tag browser.
     home_note: str
     # The main vault (`CEREBRUM_VAULT_PATH`), which keeps the bare
-    # addresses and is the one every account can use.
+    # addresses.
     is_default: bool
+    # What an account without an access rule here gets:
+    # `CEREBRUM_MAIN_VAULT_ACCESS` for the main vault, `none` for any other.
+    # Admins always get `write`; see `accounts/vault_access.py`.
+    access_without_rule: AccessLevel
 
 
 class Settings(BaseSettings):
@@ -224,6 +231,11 @@ class Settings(BaseSettings):
     # JSON-decode the raw value itself, and fail on the blank a compose
     # `${VAR:-}` passthrough gives, before `_parse_vault_list` sees it.
     cerebrum_vaults: Annotated[list[ExtraVault], NoDecode] = []
+    # What an account gets on the main vault when no access rule names it:
+    # `write` (every account, as before rules existed), `read` or `none`.
+    # Admins always get `write`, and the other vaults give nothing without
+    # a rule. Blank means `write`.
+    cerebrum_main_vault_access: AccessLevel = "write"
 
     cors_origins: list[str] = ["http://localhost:5173"]
 
@@ -376,6 +388,15 @@ class Settings(BaseSettings):
         Anything else that isn't `markdown` or `wikilink` fails startup."""
         if isinstance(value, str):
             return value.strip().lower() or "markdown"
+        return value
+
+    @field_validator("cerebrum_main_vault_access", mode="before")
+    @classmethod
+    def _normalize_main_vault_access(cls, value: object) -> object:
+        """Ignore case and surrounding spaces; blank means `write`. Anything
+        else that isn't `write`, `read` or `none` fails startup."""
+        if isinstance(value, str):
+            return value.strip().lower() or "write"
         return value
 
     @field_validator("cerebrum_timezone")
@@ -637,6 +658,7 @@ class Settings(BaseSettings):
             link_format=self.cerebrum_link_format,
             home_note=self.cerebrum_home_note,
             is_default=True,
+            access_without_rule=self.cerebrum_main_vault_access,
         )
         extras = [
             VaultConfig(
@@ -649,6 +671,7 @@ class Settings(BaseSettings):
                 link_format=extra.link_format or main.link_format,
                 home_note=extra.home_note or "",
                 is_default=False,
+                access_without_rule="none",
             )
             for extra in self.cerebrum_vaults
         ]

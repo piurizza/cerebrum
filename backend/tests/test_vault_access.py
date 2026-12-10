@@ -343,7 +343,7 @@ def test_an_agent_with_one_rule_lists_one_vault_and_cannot_name_another(
 
     assert listed.structured_content is not None
     assert [v["name"] for v in listed.structured_content["result"]] == ["work"]
-    assert "work body" in in_work.data.content
+    assert "work body" in in_work.content[0].text
     assert error("archive").replace("archive", "X") == error("nosuch").replace(
         "nosuch", "X"
     )

@@ -115,16 +115,18 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
 
     @mcp.tool(
         name="get-note",
+        output_schema=None,
         description=(
-            "Call this to read a note's full content by vault-relative path "
-            "(e.g. 'projects/cerebrum.md')."
+            "Call this to read a note by vault-relative path (e.g. "
+            "'projects/cerebrum.md'). Returns the markdown as stored, "
+            "frontmatter included."
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def get_note(path: str, vault: VaultArg = None) -> Note:
+    def get_note(path: str, vault: VaultArg = None) -> str:
         root = resolve_vault(app, vault, "read").config.root
         try:
-            return read_note(root, path)
+            return read_note(root, path).content
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
@@ -161,41 +163,44 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
 def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) -> None:
     @mcp.tool(
         name="create-note",
+        output_schema=None,
         description=(
             "Call this to create a new note at a vault-relative path (e.g. "
             "'projects/cerebrum.md'). Fails if one exists there: use "
-            f"update-note. {link_guidance}"
+            f"update-note. Returns a short confirmation. {link_guidance}"
         ),
         annotations=_CREATE_ANNOTATIONS,
     )
-    def create_note(path: str, content: str, vault: VaultArg = None) -> Note:
+    def create_note(path: str, content: str, vault: VaultArg = None) -> str:
         runtime = resolve_vault(app, vault, "write")
         try:
-            note = _write_and_sync_index(runtime, path, content, must_not_exist=True)
+            _write_and_sync_index(runtime, path, content, must_not_exist=True)
         except NoteAlreadyExistsError as exc:
             raise ToolError(f"A note already exists at '{path}'") from exc
         record_mcp_activity(app, runtime, "create", path)
-        return note
+        return f"Saved '{path}'"
 
     @mcp.tool(
         name="update-note",
+        output_schema=None,
         description=(
             "Call this to replace an existing note's content. Fails if none "
             f"exists there: use create-note. {_WHOLE_DOCUMENT_WARNING} {link_guidance}"
         ),
         annotations=_UPDATE_ANNOTATIONS,
     )
-    def update_note(path: str, content: str, vault: VaultArg = None) -> Note:
+    def update_note(path: str, content: str, vault: VaultArg = None) -> str:
         runtime = resolve_vault(app, vault, "write")
         try:
-            note = _write_and_sync_index(runtime, path, content, must_exist=True)
+            _write_and_sync_index(runtime, path, content, must_exist=True)
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         record_mcp_activity(app, runtime, "edit", path)
-        return note
+        return f"Saved '{path}'"
 
     @mcp.tool(
         name="append-to-note",
+        output_schema=None,
         description=(
             "Call this to add markdown at the end of an existing note (a "
             "section, a log entry), after a blank line. The rest is kept and "
@@ -203,7 +208,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         ),
         annotations=_APPEND_ANNOTATIONS,
     )
-    def append_to_note(path: str, content: str, vault: VaultArg = None) -> Note:
+    def append_to_note(path: str, content: str, vault: VaultArg = None) -> str:
         runtime = resolve_vault(app, vault, "write")
         addition = content.strip("\n")
         if not addition.strip():
@@ -212,12 +217,13 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         def append(raw: str) -> str:
             return f"{raw.rstrip()}\n\n{addition}\n"
 
-        note = _modify_and_sync_index(runtime, path, append)
+        _modify_and_sync_index(runtime, path, append)
         record_mcp_activity(app, runtime, "edit", path)
-        return note
+        return f"Saved '{path}'"
 
     @mcp.tool(
         name="edit-note",
+        output_schema=None,
         description=(
             "Call this to replace `old_text` with `new_text` in an existing "
             "note. `old_text` must appear exactly once as get-note returns "
@@ -229,7 +235,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
     )
     def edit_note(
         path: str, old_text: str, new_text: str, vault: VaultArg = None
-    ) -> Note:
+    ) -> str:
         runtime = resolve_vault(app, vault, "write")
         if not old_text:
             raise ToolError("old_text is empty: pass the exact text to replace")
@@ -248,12 +254,13 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
                 )
             return raw.replace(old_text, new_text, 1)
 
-        note = _modify_and_sync_index(runtime, path, edit)
+        _modify_and_sync_index(runtime, path, edit)
         record_mcp_activity(app, runtime, "edit", path)
-        return note
+        return f"Saved '{path}'"
 
     @mcp.tool(
         name="delete-note",
+        output_schema=None,
         description=(
             "Call this to delete a note and its attachments folder for good. "
             "Links to it from other notes stay and show as unresolved."

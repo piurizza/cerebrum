@@ -29,7 +29,7 @@ With a read-only token, every role is `read`.
 | Tool | Arguments | What it does |
 |---|---|---|
 | `list-notes` | none | Every note's path, title, tags and last update. |
-| `get-note` | `path` | One note's full markdown and its parsed metadata. |
+| `get-note` | `path` | The note's markdown as stored, frontmatter included. |
 | `search-notes` | `query` | Full-text search, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out). |
 | `get-graph` | none | The whole link graph, including links to notes that don't exist yet. |
 | `get-backlinks` | `path` | The notes that link to a note. |
@@ -56,6 +56,10 @@ account may only read.
 | `delete-note` | `path` | Deletes a note and its images. Links to it stay, as unresolved links. |
 | `add-task` | `text`, `date` (optional) | Adds a task at the end of that day's daily note, creating the note if needed. |
 | `set-task-done` | `path`, `line`, `text`, `done`, `date` (optional) | Ticks a task, adding its done date, or unticks it. Changes only that line. |
+
+The four tools that change a note's content answer with a short
+confirmation, not the note: the assistant just wrote it, so repeating it
+would only cost tokens. Read it back with `get-note` if needed.
 
 `append-to-note` and `edit-note` read and write the note in one step, so they
 can't lose a change someone else saves at the same moment. Reading with

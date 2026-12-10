@@ -97,3 +97,21 @@ CREATE TABLE IF NOT EXISTS instance (
     id       INTEGER PRIMARY KEY CHECK (id = 1),
     audience TEXT NOT NULL
 );
+
+-- The activity log (CEREBRUM_ACTIVITY_LOG): one row per note change or admin
+-- action, written after it succeeded. `token_id` is empty for a browser
+-- session. `vault` and `path` are empty where they do not apply. `detail` is
+-- JSON holding ids, names and old paths only -- never a token or invite, or
+-- a hash of one. Rows are never edited; the daily prune deletes old ones.
+CREATE TABLE IF NOT EXISTS activity (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    at       TEXT NOT NULL,
+    user_id  INTEGER NOT NULL REFERENCES users(id),
+    token_id INTEGER REFERENCES api_tokens(id),
+    channel  TEXT NOT NULL CHECK (channel IN ('web', 'api', 'mcp')),
+    vault    TEXT,
+    action   TEXT NOT NULL,
+    path     TEXT,
+    detail   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_activity_at ON activity(at);

@@ -603,6 +603,8 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | Field | Type | Required |
 |---|---|---|
 | `main_vault_access` | `write` or `read` or `none` | yes |
+| `activity_log` | boolean | yes |
+| `activity_retention_days` | integer or null | yes |
 
 ### LoginRequest
 

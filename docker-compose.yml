@@ -63,6 +63,10 @@ services:
       # it: `write`, `read` or `none`. Admins always get `write`. Empty
       # means `write`.
       CEREBRUM_MAIN_VAULT_ACCESS: ${CEREBRUM_MAIN_VAULT_ACCESS:-}
+      # Record note changes and admin actions in the accounts database, and
+      # how many days to keep them (empty keeps everything).
+      CEREBRUM_ACTIVITY_LOG: ${CEREBRUM_ACTIVITY_LOG:-false}
+      CEREBRUM_ACTIVITY_RETENTION_DAYS: ${CEREBRUM_ACTIVITY_RETENTION_DAYS:-}
       # Sign in with an OpenID Connect provider (see the docs). Blank means
       # off; the issuer, client id and secret go together.
       OIDC_ISSUER: ${OIDC_ISSUER:-}

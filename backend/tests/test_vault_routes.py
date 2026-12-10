@@ -719,7 +719,7 @@ def test_the_nets_missing_folder_refusal_is_a_503_too(
     def refuse(*args: object, **kwargs: object) -> None:
         raise VaultFolderMissingError
 
-    monkeypatch.setattr("cerebrum.api.notes.write_note", refuse)
+    monkeypatch.setattr("cerebrum.api.notes.write_note_reporting_creation", refuse)
 
     response = admin.put("/api/v/work/notes/a.md", content="x")
 

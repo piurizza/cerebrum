@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastmcp.server.http import StarletteWithLifespan
 
+from cerebrum.activity import run_activity_prune
 from cerebrum.api import health
 from cerebrum.api.auth import unauthenticated_router
 from cerebrum.api.oidc import oidc_router
@@ -344,7 +345,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 _stop_background_tasks, list(vaults.values()), stop_event
             )
 
+        # Independent of the watcher: the log can be on with it off. Started
+        # after the accounts database opens and stopped before it closes.
+        _start_activity_prune(app, settings, stack)
+
         yield
+
+
+def _start_activity_prune(
+    app: FastAPI, settings: Settings, stack: AsyncExitStack
+) -> None:
+    if not settings.cerebrum_activity_log:
+        return
+    task = asyncio.create_task(run_activity_prune(app))
+    app.state.activity_prune_task = task
+    stack.push_async_callback(_stop_task, task)
+
+
+async def _stop_task(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
 
 
 def _configure_logging(level: str) -> None:

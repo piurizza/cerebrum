@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from cerebrum.api.deps import get_vault, require_writable_vault
+from cerebrum.activity import record_rest_activity
+from cerebrum.api.deps import (
+    get_auth_db,
+    get_caller,
+    get_vault,
+    require_writable_vault,
+)
 from cerebrum.attachments.service import (
     AttachmentTooLargeError,
     InvalidAttachmentPathError,
@@ -13,6 +21,7 @@ from cerebrum.attachments.service import (
     resolve_attachment_path,
     save_attachment,
 )
+from cerebrum.auth import Caller
 from cerebrum.notes.service import InvalidNotePathError, resolve_note_path
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime
@@ -37,7 +46,11 @@ class AttachmentUploadResponse(BaseModel):
     dependencies=[Depends(require_writable_vault)],
 )
 async def upload_attachment(
-    note_path: str, request: Request, vault: VaultRuntime = Depends(get_vault)
+    note_path: str,
+    request: Request,
+    vault: VaultRuntime = Depends(get_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> AttachmentUploadResponse:
     """Accept a raw image body (no multipart/`UploadFile`) for an existing
     note and persist it via `attachments/service.py`'s `save_attachment`.
@@ -92,6 +105,14 @@ async def upload_attachment(
     except AttachmentTooLargeError as exc:
         raise HTTPException(status_code=413, detail="Attachment too large") from exc
 
+    record_rest_activity(
+        auth_db,
+        caller,
+        vault.config.name,
+        "attach",
+        relative_path,
+        {"note": note_path},
+    )
     return AttachmentUploadResponse(path=relative_path)
 
 

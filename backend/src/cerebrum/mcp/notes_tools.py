@@ -17,6 +17,7 @@ from cerebrum.mcp.context import (
     folder_refusals_as_tool_errors,
     link_guidance,
     offers_writes,
+    record_mcp_activity,
     resolve_vault,
 )
 from cerebrum.notes.models import Note, NoteMeta
@@ -153,9 +154,11 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
     def create_note(path: str, content: str, vault: VaultArg = None) -> Note:
         runtime = resolve_vault(app, vault, "write")
         try:
-            return _write_and_sync_index(runtime, path, content, must_not_exist=True)
+            note = _write_and_sync_index(runtime, path, content, must_not_exist=True)
         except NoteAlreadyExistsError as exc:
             raise ToolError(f"A note already exists at '{path}'") from exc
+        record_mcp_activity(app, runtime, "create", path)
+        return note
 
     @mcp.tool(
         name="update-note",
@@ -170,9 +173,11 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
     def update_note(path: str, content: str, vault: VaultArg = None) -> Note:
         runtime = resolve_vault(app, vault, "write")
         try:
-            return _write_and_sync_index(runtime, path, content, must_exist=True)
+            note = _write_and_sync_index(runtime, path, content, must_exist=True)
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
+        record_mcp_activity(app, runtime, "edit", path)
+        return note
 
     @mcp.tool(
         name="append-to-note",
@@ -195,7 +200,9 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         def append(raw: str) -> str:
             return f"{raw.rstrip()}\n\n{addition}\n"
 
-        return _modify_and_sync_index(runtime, path, append)
+        note = _modify_and_sync_index(runtime, path, append)
+        record_mcp_activity(app, runtime, "edit", path)
+        return note
 
     @mcp.tool(
         name="edit-note",
@@ -231,7 +238,9 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
                 )
             return raw.replace(old_text, new_text, 1)
 
-        return _modify_and_sync_index(runtime, path, edit)
+        note = _modify_and_sync_index(runtime, path, edit)
+        record_mcp_activity(app, runtime, "edit", path)
+        return note
 
     @mcp.tool(
         name="delete-note",
@@ -260,6 +269,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
             logger.exception(
                 "Failed to update index for %s after a successful delete", path
             )
+        record_mcp_activity(app, runtime, "delete", path)
         return f"Deleted '{path}'"
 
 

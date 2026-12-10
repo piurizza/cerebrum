@@ -875,6 +875,10 @@ export interface components {
              * @enum {string}
              */
             main_vault_access: "write" | "read" | "none";
+            /** Activity Log */
+            activity_log: boolean;
+            /** Activity Retention Days */
+            activity_retention_days: number | null;
         };
         /** LoginRequest */
         LoginRequest: {

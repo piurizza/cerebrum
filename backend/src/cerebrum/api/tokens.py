@@ -12,7 +12,9 @@ from cerebrum.accounts.tokens import (
     list_api_tokens,
     revoke_api_token,
 )
-from cerebrum.api.deps import get_auth_db, require_full_caller
+from cerebrum.activity import record_token_created, record_token_revoked
+from cerebrum.api.deps import get_auth_db, get_caller, require_full_caller
+from cerebrum.auth import Caller
 
 # A read-only token can neither list, mint nor revoke tokens (KTD4): it
 # could otherwise mint itself a full one.
@@ -37,11 +39,13 @@ class CreateApiTokenResponse(ApiTokenMeta):
 def create_token(
     body: CreateApiTokenRequest,
     identity: str = Depends(require_full_caller),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> CreateApiTokenResponse:
     token, meta = create_api_token(
         int(identity), body.name, auth_db, read_only=body.read_only
     )
+    record_token_created(auth_db, caller, int(identity), meta)
     return CreateApiTokenResponse(token=token, **meta.model_dump())
 
 
@@ -57,10 +61,12 @@ def list_tokens(
 def delete_token(
     token_id: int,
     identity: str = Depends(require_full_caller),
+    caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Response:
     try:
         revoke_api_token(int(identity), token_id, auth_db)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail="Token not found") from exc
+    record_token_revoked(auth_db, caller, int(identity), token_id)
     return Response(status_code=204)

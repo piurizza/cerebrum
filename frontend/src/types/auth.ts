@@ -117,5 +117,8 @@ export type _PinCreateAgentResult = Expect<
 
 export type InstanceSettings = components["schemas"]["InstanceSettings"];
 export type _PinInstanceSettings = Expect<
-  EqualKeys<InstanceSettings, "main_vault_access">
+  EqualKeys<
+    InstanceSettings,
+    "main_vault_access" | "activity_log" | "activity_retention_days"
+  >
 >;

@@ -236,6 +236,12 @@ class Settings(BaseSettings):
     # Admins always get `write`, and the other vaults give nothing without
     # a rule. Blank means `write`.
     cerebrum_main_vault_access: AccessLevel = "write"
+    # Record every note change and admin action in the accounts database
+    # (`activity.py`). Off by default.
+    cerebrum_activity_log: bool = False
+    # Days the activity log keeps an entry; older ones are deleted once a
+    # day. Blank keeps everything.
+    cerebrum_activity_retention_days: int | None = None
 
     cors_origins: list[str] = ["http://localhost:5173"]
 
@@ -397,6 +403,23 @@ class Settings(BaseSettings):
         else that isn't `write`, `read` or `none` fails startup."""
         if isinstance(value, str):
             return value.strip().lower() or "write"
+        return value
+
+    @field_validator("cerebrum_activity_retention_days", mode="before")
+    @classmethod
+    def _blank_retention_keeps_everything(cls, value: object) -> object:
+        """A blank value (compose passes one when the variable is unset)
+        means no limit; anything else must be a whole number of days of at
+        least 1."""
+        if isinstance(value, str):
+            value = value.strip() or None
+        return value
+
+    @field_validator("cerebrum_activity_retention_days")
+    @classmethod
+    def _require_positive_retention(cls, value: int | None) -> int | None:
+        if value is not None and value < 1:
+            raise ValueError("must be at least 1 day, or blank to keep everything")
         return value
 
     @field_validator("cerebrum_timezone")

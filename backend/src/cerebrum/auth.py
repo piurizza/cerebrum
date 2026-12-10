@@ -107,8 +107,8 @@ async def verify_credential(
     `SharedFunctionTokenVerifier`, is updated to supply it via the same
     `app.state.auth_db` REST routes already reach through `api/deps.py`'s
     `get_auth_db()` -- see `mcp/context.py`'s new `get_auth_db(app)` and
-    `mcp/auth.py`'s updated constructor. A later unit's REST-side
-    `get_current_identity(request)` dependency is expected to supply this
+    `mcp/auth.py`'s updated constructor. The REST-side
+    `get_caller(request)` dependency (`api/deps.py`) supplies this
     the same way, via `Depends(get_auth_db)`.
     """
     if not credential:

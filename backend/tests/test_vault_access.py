@@ -347,4 +347,7 @@ def test_an_agent_with_one_rule_lists_one_vault_and_cannot_name_another(
     assert error("archive").replace("archive", "X") == error("nosuch").replace(
         "nosuch", "X"
     )
-    assert "No vault named 'default'" in error(None)
+    assert error(None) == (
+        "This account can't use the main vault; pass `vault` "
+        "(call list-vaults to see the vaults you can use)"
+    )

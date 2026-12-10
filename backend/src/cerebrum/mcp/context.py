@@ -118,10 +118,25 @@ def resolve_vault(
     try:
         return access_vault(app.state, get_auth_db(app), caller, name, need).runtime
     except VaultNotFoundError as exc:
-        if len(app.state.vaults) > 1:
-            hint = "call list-vaults to see the vaults you can use"
-        else:
-            hint = "this server has one vault, so leave `vault` out"
+        several = len(app.state.vaults) > 1
+        if name is None:
+            # `vault` was left out, so the main vault was implied and this
+            # account may not use it. Naming it, or telling the agent to
+            # leave `vault` out, would send it round in a circle.
+            if several:
+                raise ToolError(
+                    "This account can't use the main vault; pass `vault` "
+                    "(call list-vaults to see the vaults you can use)"
+                ) from exc
+            raise ToolError(
+                "This account has no access to this server's vault; "
+                "ask an admin to give it a rule"
+            ) from exc
+        hint = (
+            "call list-vaults to see the vaults you can use"
+            if several
+            else "this server has one vault, so leave `vault` out"
+        )
         raise ToolError(f"No vault named '{exc.name}'; {hint}") from exc
     except VaultReadOnlyError as exc:
         if caller.read_only:

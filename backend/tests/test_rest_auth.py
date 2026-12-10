@@ -11,7 +11,7 @@ from tests.route_test_support import iter_routes
 
 # The 7 REST routes that must stay reachable with no `Authorization`
 # header at all -- every other route included into `api_router` picks up
-# `get_current_identity` as a default dependency (see router.py) and must
+# `get_caller` as a default dependency (see router.py) and must
 # reject both a missing and a wrong bearer credential. The two OpenID
 # Connect routes answer 404 here, with no provider configured; they are
 # exercised against the fake provider in `test_oidc_routes.py`.
@@ -46,7 +46,7 @@ _PASSWORD = "correct horse battery staple"
 def _concrete_path(path: str) -> str:
     """Substitute a placeholder value into any path-parameter segment
     (e.g. `{path:path}`) so a request reaches the route's own dependency
-    graph -- and therefore `get_current_identity` -- instead of 404ing on
+    graph -- and therefore `get_caller` -- instead of 404ing on
     an unresolved template. `{vault}` gets the main vault's name, so the
     vault-addressed copies of the routes name a vault that exists.
     REST-specific, unlike `route_test_support.iter_routes()` itself, which
@@ -61,7 +61,7 @@ def _rest_routes(client: TestClient) -> list[tuple[str, str]]:
     paths, excluding the `/api/mcp` mount: that mount carries a JSON-RPC
     protocol authenticated through a completely different mechanism
     (`SharedFunctionTokenVerifier`, exercised by `test_mcp_auth.py`'s own
-    route-enumeration test), not `api_router`'s `get_current_identity`
+    route-enumeration test), not `api_router`'s `get_caller`
     dependency, so a plain REST-style request against it wouldn't
     exercise anything this test cares about. FastAPI's own `/docs`,
     `/openapi.json`, etc. are excluded the same way (they don't start

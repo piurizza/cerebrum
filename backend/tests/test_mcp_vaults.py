@@ -297,17 +297,33 @@ def test_a_single_vault_says_to_leave_the_vault_argument_out(
     )
 
 
-def test_the_unknown_vault_error_names_the_main_vault_when_vault_is_left_out(
+def test_leaving_vault_out_when_the_main_vault_is_refused_says_so(
     vaults: _Vaults, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`vault_role` never refuses the main vault today, but the error must
-    name the vault that was looked up, not `None`, if a rule ever does."""
+    """An account with no access to the main vault, with several vaults
+    served, is told to pass `vault`, not given a vault name it never typed."""
     monkeypatch.setattr("cerebrum.vaults.vault_role", lambda *args: None)
 
     result = _call(vaults.mcp, "list-notes", {}, raise_on_error=False)
 
     assert _error(result) == (
-        "No vault named 'default'; call list-vaults to see the vaults you can use"
+        "This account can't use the main vault; pass `vault` "
+        "(call list-vaults to see the vaults you can use)"
+    )
+
+
+def test_a_single_vault_server_says_the_account_has_no_access(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With one vault, "leave `vault` out" would loop: the agent already did."""
+    monkeypatch.setattr("cerebrum.vaults.vault_role", lambda *args: None)
+    mcp = _mcp_server(db)
+
+    result = _call(mcp, "list-notes", {}, raise_on_error=False)
+
+    assert _error(result) == (
+        "This account has no access to this server's vault; "
+        "ask an admin to give it a rule"
     )
 
 

@@ -367,6 +367,11 @@ def test_deactivating_an_agent_revokes_its_tokens(client: TestClient) -> None:
         headers=headers,
     )
     assert refused.status_code == 403
+    assert refused.json()["detail"] == "This account is deactivated"
+    after = client.get(
+        f"/api/accounts/{created['account']['id']}/tokens", headers=headers
+    ).json()
+    assert len(after) == len(listed)
 
 
 def test_an_agent_made_admin_never_counts_as_an_admin_who_can_sign_in(

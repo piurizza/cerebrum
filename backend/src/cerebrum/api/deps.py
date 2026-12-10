@@ -57,12 +57,6 @@ async def get_caller(
         raise HTTPException(status_code=401, detail="Not authenticated") from exc
 
 
-async def get_current_identity(caller: Caller = Depends(get_caller)) -> str:
-    """The calling account's id, for the routes that need nothing else
-    about the caller."""
-    return caller.user_id
-
-
 async def refuse_read_only_writes(
     request: Request, caller: Caller = Depends(get_caller)
 ) -> None:

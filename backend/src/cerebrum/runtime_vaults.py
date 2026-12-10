@@ -1,0 +1,445 @@
+"""Vaults created, removed and restored while the server runs (U10, KTD11,
+KTD12, KTD13, KTD16).
+
+The registry, `app.state.vaults`, is replaced, never mutated: every change
+builds a new dict and assigns it in one step, so a request or a listing
+that already holds the old dict iterates it undisturbed. Create, remove
+and restore each hold `app.state.vaults_lock` from copying the registry to
+assigning it, so two admin actions at once cannot drop a vault.
+
+A removed vault's index connection is never closed early. The index
+`write_lock` is one lock for every vault and cannot order a close against
+a request that resolved the vault before it was removed, so the connection
+is handed to `app.state.retired_conns` and closed at shutdown with the
+rest (`close_vault_connections`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sqlite3
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from fastapi import FastAPI
+
+from cerebrum.auth import Caller
+from cerebrum.auth_db import auth_write_lock
+from cerebrum.index.db import connect, connect_in_memory
+from cerebrum.index.indexer import PendingRenameCache, rebuild_index
+from cerebrum.settings import Settings, VaultConfig, get_settings
+from cerebrum.vault_registry import (
+    VaultRegistryError,
+    check_name_free,
+    check_vault_folder,
+    footprints,
+    validate_vault_name,
+)
+from cerebrum.vaults import VaultRuntime
+
+logger = logging.getLogger(__name__)
+
+# Starts one vault's watcher and backstop; set on `app.state` by the
+# lifespan, which knows the settings and whether the watcher is on.
+StartTasks = Callable[[VaultRuntime], None]
+
+NO_BASE_FOLDER = (
+    "Vaults can't be created here: set CEREBRUM_VAULTS_DIR to the folder "
+    "they should live in, then restart Cerebrum"
+)
+
+
+class RuntimeVaultError(Exception):
+    """A lifecycle request that can't be done; `status_code` is the HTTP
+    answer and the message says why."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+
+
+@dataclass(frozen=True)
+class RemovedVault:
+    name: str
+    removed_at: str
+
+
+def runtime_config(settings: Settings, base: Path, name: str) -> VaultConfig:
+    """The config of the runtime vault `name`: the folder `<base>/<name>`,
+    its index in the env-vault default place, always writable, and the
+    main vault's link settings (KTD11)."""
+    main = settings.vault_configs()[0]
+    root = base / name
+    return VaultConfig(
+        name=name,
+        root=root,
+        index_path=root / ".cerebrum" / "index.sqlite3",
+        read_only=False,
+        daily_note_folder=main.daily_note_folder,
+        templates_folder=main.templates_folder,
+        link_format=main.link_format,
+        home_note="",
+        is_default=False,
+        access_without_rule="none",
+    )
+
+
+def live_runtime_names(auth_db: sqlite3.Connection) -> list[str]:
+    """The names of the runtime vaults that are not removed, oldest first."""
+    with auth_write_lock:
+        rows = auth_db.execute(
+            "SELECT name FROM runtime_vaults WHERE removed_at IS NULL"
+            " ORDER BY created_at, name"
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
+def list_removed(auth_db: sqlite3.Connection) -> list[RemovedVault]:
+    with auth_write_lock:
+        rows = auth_db.execute(
+            "SELECT name, removed_at FROM runtime_vaults"
+            " WHERE removed_at IS NOT NULL ORDER BY removed_at DESC, name"
+        ).fetchall()
+    return [RemovedVault(name=row[0], removed_at=row[1]) for row in rows]
+
+
+def startup_runtime_configs(
+    settings: Settings, auth_db: sqlite3.Connection, env_configs: list[VaultConfig]
+) -> list[tuple[VaultConfig, str | None]]:
+    """Every live runtime vault's config with, when its folder fails the
+    KTD16 check, the reason: that vault starts `unavailable` and the rest
+    of the server starts. Each is checked against the settings' vaults and
+    the runtime vaults that passed before it (oldest first), so of two
+    vaults on one folder the older keeps it. A blank base folder leaves
+    the vaults out, with a warning, since there is nowhere to look."""
+    names = live_runtime_names(auth_db)
+    base = settings.cerebrum_vaults_dir
+    if base is None:
+        if names:
+            logger.warning(
+                "CEREBRUM_VAULTS_DIR is blank, so the vaults created in the app "
+                "(%s) are not served until it is set again",
+                ", ".join(names),
+            )
+        return []
+    accepted: list[VaultConfig] = list(env_configs)
+    started: list[tuple[VaultConfig, str | None]] = []
+    for name in names:
+        config = runtime_config(settings, base, name)
+        try:
+            check_vault_folder(base, name, footprints(accepted), settings.auth_db_path)
+        except VaultRegistryError as exc:
+            logger.error("runtime vault %r is unavailable: %s", name, exc)
+            started.append((config, str(exc)))
+            continue
+        accepted.append(config)
+        started.append((config, None))
+    return started
+
+
+# Where a vault's index lives, with SQLite's side files.
+
+
+def _index_files(index_path: Path) -> list[Path]:
+    return [index_path, *(Path(f"{index_path}{suffix}") for suffix in ("-wal", "-shm"))]
+
+
+def _delete_index_files(index_path: Path) -> None:
+    for file in _index_files(index_path):
+        try:
+            file.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("could not delete %s: %s", file, exc)
+
+
+# Starting a vault.
+
+
+async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
+    """Build the vault's index off the event loop, then start its watcher
+    and backstop (KTD13). A removed vault, or a shutdown, ends it early
+    without starting them. A failed build leaves the vault `unavailable`
+    and refusing writes, like an env vault whose index failed at startup."""
+    try:
+        await asyncio.to_thread(
+            rebuild_index,
+            runtime.conn,
+            runtime.config.root,
+            None,
+            stop=runtime.rebuild_stop,
+        )
+    except Exception as exc:  # noqa: BLE001 -- a failed index must not crash the app
+        logger.error(
+            "vault %r: could not build its index at %s (%s); it is served "
+            "empty and refuses writes until Cerebrum restarts with this fixed",
+            runtime.config.name,
+            runtime.config.index_path,
+            exc,
+        )
+        app.state.retired_conns.append(runtime.conn)
+        runtime.conn = connect_in_memory()
+        runtime.available = False
+        runtime.indexing = False
+        return
+    # No await between this check and starting the tasks, so a removal
+    # (which sets `removed` before it stops anything) can't slip between.
+    if runtime.removed or runtime.rebuild_stop.is_set():
+        return
+    runtime.indexing = False
+    app.state.start_vault_tasks(runtime)
+
+
+def _open_runtime(config: VaultConfig, settings: Settings) -> VaultRuntime:
+    """A runtime vault over `config`, its index opened. A failure to open
+    it gives an `unavailable` vault over an empty in-memory index."""
+    pending = PendingRenameCache(
+        settings.watcher_rename_pairing_window_seconds, retarget=True
+    )
+    try:
+        conn = connect(config.index_path)
+    except Exception as exc:  # noqa: BLE001 -- one vault must not fail the request
+        logger.error(
+            "vault %r: could not open its index at %s (%s)",
+            config.name,
+            config.index_path,
+            exc,
+        )
+        return VaultRuntime(
+            config=config,
+            conn=connect_in_memory(),
+            pending_renames=pending,
+            available=False,
+            source="runtime",
+        )
+    return VaultRuntime(
+        config=config,
+        conn=conn,
+        pending_renames=pending,
+        source="runtime",
+        indexing=True,
+    )
+
+
+def _publish(app: FastAPI, runtime: VaultRuntime) -> None:
+    """Add `runtime` to the registry in one assignment and start indexing it."""
+    app.state.vaults = {**app.state.vaults, runtime.config.name: runtime}
+    if runtime.available:
+        runtime.index_task = asyncio.create_task(_index_then_watch(app, runtime))
+
+
+def _prepare_folder(
+    settings: Settings,
+    base: Path,
+    name: str,
+    others: Iterable[VaultConfig],
+) -> bool:
+    """Check `<base>/<name>` (KTD16) and create it when it is missing.
+    Returns whether it already existed, which is what adopting means."""
+    folder = check_vault_folder(base, name, footprints(others), settings.auth_db_path)
+    if folder.exists() and not folder.is_dir():
+        raise VaultRegistryError(f"{folder} exists and is not a folder")
+    existed = folder.is_dir()
+    if not existed:
+        try:
+            folder.mkdir(parents=True)
+        except OSError as exc:
+            raise VaultRegistryError(f"could not create {folder}: {exc}") from exc
+    return existed
+
+
+def _username(auth_db: sqlite3.Connection, caller: Caller) -> str | None:
+    row = auth_db.execute(
+        "SELECT username FROM users WHERE id = ?", (int(caller.user_id),)
+    ).fetchone()
+    return None if row is None else str(row[0])
+
+
+def _commit_creation(auth_db: sqlite3.Connection, caller: Caller, name: str) -> None:
+    """Record the new vault and delete any rules left under its name from
+    an earlier env vault, which must not be inherited."""
+    with auth_write_lock, auth_db:
+        auth_db.execute("DELETE FROM vault_rules WHERE vault_name = ?", (name,))
+        auth_db.execute(
+            "INSERT INTO runtime_vaults (name, created_at, created_by)"
+            " VALUES (?, ?, ?)",
+            (name, datetime.now(UTC).isoformat(), _username(auth_db, caller)),
+        )
+
+
+def _base_folder(settings: Settings) -> Path:
+    if settings.cerebrum_vaults_dir is None:
+        raise RuntimeVaultError(409, NO_BASE_FOLDER)
+    return settings.cerebrum_vaults_dir
+
+
+def _configs(app: FastAPI) -> list[VaultConfig]:
+    return [runtime.config for runtime in app.state.vaults.values()]
+
+
+async def create_vault(
+    app: FastAPI, auth_db: sqlite3.Connection, caller: Caller, name: str
+) -> tuple[VaultRuntime, bool]:
+    """Create the runtime vault `name`, or adopt the folder already there.
+    It lists as `indexing` at once. Returns it and whether a folder was
+    adopted. Raises `RuntimeVaultError`: 409 for a blank base folder or a
+    taken name, 400 for a bad name or folder."""
+    settings = get_settings()
+    base = _base_folder(settings)
+    try:
+        validate_vault_name(name)
+    except VaultRegistryError as exc:
+        raise RuntimeVaultError(400, str(exc)) from exc
+    async with app.state.vaults_lock:
+        try:
+            check_name_free(name, auth_db, _configs(app))
+        except VaultRegistryError as exc:
+            raise RuntimeVaultError(409, str(exc)) from exc
+        adopted = await _prepare_or_refuse(
+            settings, base, name, _configs(app), refusal=400
+        )
+        runtime = await asyncio.to_thread(
+            _open_runtime, runtime_config(settings, base, name), settings
+        )
+        try:
+            _commit_creation(auth_db, caller, name)
+        except Exception:
+            runtime.conn.close()
+            raise
+        _publish(app, runtime)
+    return runtime, adopted
+
+
+async def _prepare_or_refuse(
+    settings: Settings,
+    base: Path,
+    name: str,
+    others: list[VaultConfig],
+    *,
+    refusal: int,
+) -> bool:
+    try:
+        return await asyncio.to_thread(_prepare_folder, settings, base, name, others)
+    except VaultRegistryError as exc:
+        raise RuntimeVaultError(refusal, str(exc)) from exc
+
+
+async def restore_vault(
+    app: FastAPI, auth_db: sqlite3.Connection, name: str
+) -> tuple[VaultRuntime, bool]:
+    """Bring back the removed runtime vault `name`, with its folder (made
+    empty when it is gone) and its rules. Raises `RuntimeVaultError`: 404
+    for an unknown name, 409 for a vault that is not removed, a blank base
+    folder or a folder that fails the KTD16 check."""
+    settings = get_settings()
+    base = _base_folder(settings)
+    async with app.state.vaults_lock:
+        with auth_write_lock:
+            row = auth_db.execute(
+                "SELECT removed_at FROM runtime_vaults WHERE name = ?", (name,)
+            ).fetchone()
+        if row is None:
+            raise RuntimeVaultError(404, "Vault not found")
+        if row[0] is None:
+            raise RuntimeVaultError(409, f"vault {name!r} is not removed")
+        adopted = await _prepare_or_refuse(
+            settings, base, name, _configs(app), refusal=409
+        )
+        runtime = await asyncio.to_thread(
+            _open_runtime, runtime_config(settings, base, name), settings
+        )
+        try:
+            with auth_write_lock, auth_db:
+                auth_db.execute(
+                    "UPDATE runtime_vaults SET removed_at = NULL WHERE name = ?",
+                    (name,),
+                )
+        except Exception:
+            runtime.conn.close()
+            raise
+        _publish(app, runtime)
+    return runtime, adopted
+
+
+async def remove_vault(app: FastAPI, auth_db: sqlite3.Connection, name: str) -> None:
+    """Remove the runtime vault `name`: access ends, the folder and the
+    vault's rules stay, and so does the name (restore brings it back).
+    Raises `RuntimeVaultError`: 404 for an unknown vault, 400 for the main
+    vault or an env vault."""
+    async with app.state.vaults_lock:
+        runtime: VaultRuntime | None = app.state.vaults.get(name)
+        if runtime is None:
+            raise RuntimeVaultError(404, "Vault not found")
+        if runtime.source != "runtime":
+            raise RuntimeVaultError(
+                400, "Only vaults created in the app can be removed"
+            )
+        with auth_write_lock, auth_db:
+            auth_db.execute(
+                "UPDATE runtime_vaults SET removed_at = ? WHERE name = ?",
+                (datetime.now(UTC).isoformat(), name),
+            )
+        await stop_vault(app, runtime)
+
+
+async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:
+    """Take `runtime` out of service in KTD12's fixed order. The caller
+    holds the registry lock, so a restore of the same name can't start
+    before the index file is gone."""
+    runtime.removed = True
+    app.state.vaults = {
+        name: other
+        for name, other in app.state.vaults.items()
+        if name != runtime.config.name
+    }
+    runtime.stop_event.set()
+    await _cancel_tasks([runtime.watcher_task, runtime.backstop_task])
+    runtime.rebuild_stop.set()
+    if runtime.index_task is not None:
+        await asyncio.gather(runtime.index_task, return_exceptions=True)
+    _delete_index_files(runtime.config.index_path)
+    app.state.retired_conns.append(runtime.conn)
+
+
+async def _cancel_tasks(tasks: Iterable[asyncio.Task[None] | None]) -> None:
+    pending = [task for task in tasks if task is not None]
+    for task in pending:
+        task.cancel()
+    results = await asyncio.gather(*pending, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException) and not isinstance(
+            result, asyncio.CancelledError
+        ):
+            logger.warning(
+                "watcher/backstop task did not shut down cleanly: %s", result
+            )
+
+
+# Shutdown.
+
+
+async def stop_all_vault_tasks(app: FastAPI) -> None:
+    """Stop the indexing, watcher and backstop of every vault in the
+    registry: an index build first, so it can't start a watcher after the
+    watchers were stopped."""
+    runtimes: list[VaultRuntime] = list(app.state.vaults.values())
+    for runtime in runtimes:
+        runtime.rebuild_stop.set()
+        runtime.stop_event.set()
+    indexing = [r.index_task for r in runtimes if r.index_task is not None]
+    await asyncio.gather(*indexing, return_exceptions=True)
+    await _cancel_tasks(
+        task for r in runtimes for task in (r.watcher_task, r.backstop_task)
+    )
+
+
+def close_vault_connections(app: FastAPI) -> None:
+    """Close the index connection of every vault, the removed ones and ones
+    that replaced a failed index included. Runs after every task stopped."""
+    for runtime in app.state.vaults.values():
+        runtime.conn.close()
+    for conn in app.state.retired_conns:
+        conn.close()

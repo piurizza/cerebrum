@@ -249,7 +249,73 @@ export interface paths {
          */
         get: operations["list_vaults_api_vaults_get"];
         put?: never;
+        /**
+         * Create Vault Route
+         * @description Create the vault `name` in `CEREBRUM_VAULTS_DIR`, adopting a folder
+         *     that is already there. It lists as `indexing` at once.
+         */
+        post: operations["create_vault_route_api_vaults_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults/removed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Removed Vaults
+         * @description Removed runtime vaults, which an admin can restore.
+         */
+        get: operations["list_removed_vaults_api_vaults_removed_get"];
+        put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Vault Route
+         * @description Remove a vault created in the app: access ends, the folder and the
+         *     vault's rules stay, and the name stays taken until it is restored.
+         */
+        delete: operations["remove_vault_route_api_vaults__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults/{name}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Vault Route
+         * @description Restore a removed vault with its folder and the access it had.
+         */
+        post: operations["restore_vault_route_api_vaults__name__restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -907,6 +973,17 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** CreateVaultRequest */
+        CreateVaultRequest: {
+            /** Name */
+            name: string;
+        };
+        /** CreatedVault */
+        CreatedVault: {
+            vault: components["schemas"]["VaultInfo"];
+            /** Adopted */
+            adopted: boolean;
+        };
         /** GraphEdge */
         GraphEdge: {
             /** Source */
@@ -1038,6 +1115,13 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** RemovedVault */
+        RemovedVault: {
+            /** Name */
+            name: string;
+            /** Removed At */
+            removed_at: string;
+        };
         /** SetTaskDoneRequest */
         SetTaskDoneRequest: {
             /** Path */
@@ -1130,6 +1214,18 @@ export interface components {
             link_format: "markdown" | "wikilink";
             /** Ok */
             ok: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "indexing" | "unavailable";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "env" | "runtime";
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
         };
         /**
          * VaultRule
@@ -1717,6 +1813,119 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VaultInfo"][];
+                };
+            };
+        };
+    };
+    create_vault_route_api_vaults_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVaultRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedVault"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_removed_vaults_api_vaults_removed_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedVault"][];
+                };
+            };
+        };
+    };
+    remove_vault_route_api_vaults__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_vault_route_api_vaults__name__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedVault"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

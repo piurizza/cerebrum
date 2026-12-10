@@ -16,6 +16,14 @@ export type VaultInfo = components["schemas"]["VaultInfo"];
 export type _PinVaultInfo = Expect<
   EqualKeys<
     VaultInfo,
-    "name" | "is_default" | "read_only" | "role" | "link_format" | "ok"
+    | "name"
+    | "is_default"
+    | "read_only"
+    | "role"
+    | "link_format"
+    | "ok"
+    | "status"
+    | "source"
+    | "unavailable_reason"
   >
 >;

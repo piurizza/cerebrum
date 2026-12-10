@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from typing import Literal
 
 from starlette.datastructures import State
@@ -13,9 +14,12 @@ from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.settings import VaultConfig
 
+VaultStatus = Literal["ready", "indexing", "unavailable"]
+VaultSource = Literal["env", "runtime"]
+
 
 @dataclass
-class VaultRuntime:
+class VaultRuntime:  # pylint: disable=too-many-instance-attributes
     """One served vault while the app runs: its settings, its own index
     connection, and the watcher and backstop that keep that index current.
     The lifespan builds one per `Settings.vault_configs()` entry and keeps
@@ -33,6 +37,25 @@ class VaultRuntime:
     # startup (`main.py`): it is served empty from an in-memory index, with
     # no watcher, and refuses writes like a vault whose folder is missing.
     available: bool = True
+    # Where the vault comes from: the settings (`env`, the main vault
+    # included) or an admin creating it in the app (`runtime`, KTD11).
+    source: VaultSource = "env"
+    # Why a runtime vault was marked unavailable at startup (its folder
+    # failed the KTD16 check, or sits inside another vault on the host).
+    reason: str | None = None
+    # True from a vault's creation until its first index build ends (KTD13).
+    indexing: bool = False
+    # Set the moment an admin removes a runtime vault (KTD12), before it is
+    # taken out of the registry: a lookup that still holds the old registry
+    # treats the vault as unknown.
+    removed: bool = False
+    # Each runtime owns what stops it, so one vault can stop alone
+    # (KTD12): the watcher's stop event, and the flag `rebuild_index`
+    # checks between notes (a thread reads it, so it is not an asyncio
+    # event).
+    stop_event: asyncio.Event = field(default_factory=asyncio.Event)
+    rebuild_stop: threading.Event = field(default_factory=threading.Event)
+    index_task: asyncio.Task[None] | None = None
 
     @property
     def ok(self) -> bool:
@@ -40,6 +63,29 @@ class VaultRuntime:
         folder is a folder. False is what `GET /api/vaults` reports as
         `ok: false` and the health check as `degraded`."""
         return self.available and self.config.root.is_dir()
+
+    @property
+    def status(self) -> VaultStatus:
+        """`unavailable` when the vault is not `ok`, `indexing` while its
+        first index build runs, else `ready`."""
+        if not self.ok:
+            return "unavailable"
+        return "indexing" if self.indexing else "ready"
+
+    @property
+    def unavailable_reason(self) -> str | None:
+        """What is wrong with a vault that is not `ok`, for an admin: the
+        text names a server path, so members never get it."""
+        if self.ok:
+            return None
+        if self.reason is not None:
+            return self.reason
+        if not self.available:
+            return (
+                "its index could not be opened or built; see the server log, "
+                "and restart Cerebrum once that is fixed"
+            )
+        return f"its folder {self.config.root} is missing or not a folder"
 
 
 @dataclass(frozen=True)
@@ -107,6 +153,8 @@ def access_vault(
     `check_writable` raises."""
     resolved = name or state.default_vault
     runtime: VaultRuntime | None = state.vaults.get(resolved)
+    if runtime is not None and runtime.removed:
+        runtime = None
     role = caller_role(auth_db, caller, runtime) if runtime else None
     if runtime is None or role is None:
         raise VaultNotFoundError(resolved)

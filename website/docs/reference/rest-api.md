@@ -483,6 +483,38 @@ List vaults
 
 Returns: array of [`VaultInfo`](#vaultinfo)
 
+### `POST /api/vaults`
+
+Create vault
+
+Request body: `application/json` ([`CreateVaultRequest`](#createvaultrequest))
+
+Returns: [`CreatedVault`](#createdvault)
+
+### `GET /api/vaults/removed`
+
+List removed vaults
+
+Returns: array of [`RemovedVault`](#removedvault)
+
+### `DELETE /api/vaults/{name}`
+
+Remove vault
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `name` | path | yes | string |
+
+### `POST /api/vaults/{name}/restore`
+
+Restore vault
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `name` | path | yes | string |
+
+Returns: [`CreatedVault`](#createdvault)
+
 ## Schemas
 
 ### AccountIdentityResponse
@@ -628,6 +660,19 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 |---|---|---|
 | `token` | string | yes |
 
+### CreateVaultRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `name` | string | yes |
+
+### CreatedVault
+
+| Field | Type | Required |
+|---|---|---|
+| `vault` | [`VaultInfo`](#vaultinfo) | yes |
+| `adopted` | boolean | yes |
+
 ### GraphEdge
 
 | Field | Type | Required |
@@ -737,6 +782,13 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `password` | string | yes |
 | `token` | string | yes |
 
+### RemovedVault
+
+| Field | Type | Required |
+|---|---|---|
+| `name` | string | yes |
+| `removed_at` | string | yes |
+
 ### SetTaskDoneRequest
 
 | Field | Type | Required |
@@ -802,6 +854,9 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `role` | `write` or `read` | yes |
 | `link_format` | `markdown` or `wikilink` | yes |
 | `ok` | boolean | yes |
+| `status` | `ready` or `indexing` or `unavailable` | yes |
+| `source` | `env` or `runtime` | yes |
+| `unavailable_reason` | string or null | no |
 
 ### VaultRule
 

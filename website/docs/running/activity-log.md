@@ -64,6 +64,9 @@ entry.
 | `token-revoked` | A token was revoked, for anyone's account. |
 | `invite-created` | An invite was generated. |
 | `account-deactivated` | An account was deactivated. |
+| `vault-created` | A vault was created in the app, with `adopted` set when the folder already existed. |
+| `vault-removed` | A vault created in the app was removed. |
+| `vault-restored` | A removed vault was restored, with `adopted` set when its folder was still there. |
 
 An entry holds names and ids, never a token or an invite, nor a hash of one.
 

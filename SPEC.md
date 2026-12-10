@@ -783,7 +783,8 @@ reason.
       succeeded: note create, edit, move, delete, attachment and task
       changes over REST (`web` for a session, `api` for a token) and the
       seven MCP write tools (`mcp`), plus admin actions (access rules,
-      tokens, invites, agents, deactivation). A row holds the account,
+      tokens, invites, agents, deactivation, vault creation, removal and
+      restore). A row holds the account,
       token, channel, vault, action, path and, for a move, the old path;
       `detail` holds ids, names and old paths only, never a token, invite
       or hash. A failed insert logs a warning and never fails the change.

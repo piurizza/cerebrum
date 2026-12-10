@@ -7,6 +7,7 @@ from cerebrum.api import (
     admin,
     attachments,
     graph,
+    instance_settings,
     notes,
     search,
     tasks,
@@ -65,10 +66,10 @@ api_router.include_router(
 )
 api_router.include_router(vault_router, include_in_schema=False)
 
-# `/vaults`, `/tokens`, `/admin`..., `/account` share no path prefix with
-# each other or with the vault routes above (`{vault}` never spans a
-# slash, so `/vaults` can't reach `/v/{vault}/...`), so inclusion order
-# doesn't matter.
+# `/vaults`, `/tokens`, `/admin`..., `/instance-settings`, `/account`
+# share no path prefix with each other or with the vault routes above
+# (`{vault}` never spans a slash, so `/vaults` can't reach
+# `/v/{vault}/...`), so inclusion order doesn't matter.
 api_router.include_router(vaults.router)
 api_router.include_router(tokens.router)
 # `admin.router`'s own routes each additionally depend on `require_admin`
@@ -76,4 +77,5 @@ api_router.include_router(tokens.router)
 # `api_router`'s default, `require_admin` layers the `is_admin` check, and
 # the refusal of a read-only token, on top.
 api_router.include_router(admin.router)
+api_router.include_router(instance_settings.router)
 api_router.include_router(account.router)

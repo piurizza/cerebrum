@@ -41,6 +41,9 @@ class ApiTokenMeta(BaseModel):
     revoked: bool
     # True for a token that may only read notes (R8).
     read_only: bool
+    # The admin who minted the token for this account (KTD7), or None when
+    # the account's owner made it.
+    created_by: int | None
 
 
 def api_token_hash(token: str) -> str:
@@ -63,7 +66,8 @@ def create_api_token(
     read_only: bool = False,
 ) -> tuple[str, ApiTokenMeta]:
     """Generate a new personal API token for `user_id`, persist only its
-    SHA-256 hash, and return `(plaintext_token, metadata)`.
+    SHA-256 hash, and return `(plaintext_token, metadata)` -- the owner's
+    own token, in one locked transaction (`insert_api_token`).
 
     SHA-256, not Argon2: unlike a password, this is already a high-entropy
     random value (`secrets.token_urlsafe(32)`), so slow/memory-hard
@@ -78,37 +82,59 @@ def create_api_token(
     is already local to this function (the row it just inserted) -- a
     second round-trip back to the DB just to re-read what was just written
     would be redundant.
+    """
+    with auth_write_lock, auth_db:
+        return insert_api_token(auth_db, user_id, name, read_only=read_only)
+
+
+def insert_api_token(
+    auth_db: sqlite3.Connection,
+    user_id: int,
+    name: str,
+    *,
+    read_only: bool,
+    created_by: int | None = None,
+) -> tuple[str, ApiTokenMeta]:
+    """Mint a token for `user_id` and return `(plaintext_token, metadata)`,
+    inside the caller's transaction: the caller holds `auth_write_lock`, so
+    an admin route can check the account and mint in one locked block.
+    `created_by` is the admin minting it for another account (KTD7).
 
     A `read_only` token may only read notes (R8). It, and a full token for
     an account that cannot sign in, get a prefix of their own (KTD17); the
-    account is checked in the same locked transaction as the insert.
+    account is checked in the same transaction as the insert.
     """
     secret = f"{_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
     created_at = datetime.now(UTC).isoformat()
-
-    with auth_write_lock, auth_db:
-        if read_only:
-            token = f"{_READ_ONLY_PREFIX}{secret}"
-        elif not can_sign_in(auth_db, user_id):
-            token = f"{_AGENT_PREFIX}{secret}"
-        else:
-            token = secret
-        cursor = auth_db.execute(
-            """
-            INSERT INTO api_tokens (user_id, name, token_hash, created_at, read_only)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (user_id, name, api_token_hash(token), created_at, int(read_only)),
-        )
-        token_id = cast(int, cursor.lastrowid)
-
+    if read_only:
+        token = f"{_READ_ONLY_PREFIX}{secret}"
+    elif not can_sign_in(auth_db, user_id):
+        token = f"{_AGENT_PREFIX}{secret}"
+    else:
+        token = secret
+    cursor = auth_db.execute(
+        """
+        INSERT INTO api_tokens
+            (user_id, name, token_hash, created_at, read_only, created_by)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            user_id,
+            name,
+            api_token_hash(token),
+            created_at,
+            int(read_only),
+            created_by,
+        ),
+    )
     meta = ApiTokenMeta(
-        id=token_id,
+        id=cast(int, cursor.lastrowid),
         name=name,
         created_at=created_at,
         last_used_at=None,
         revoked=False,
         read_only=read_only,
+        created_by=created_by,
     )
     return token, meta
 
@@ -121,7 +147,8 @@ def list_api_tokens(user_id: int, auth_db: sqlite3.Connection) -> list[ApiTokenM
     with auth_write_lock:
         rows = auth_db.execute(
             """
-            SELECT id, name, created_at, last_used_at, revoked_at, read_only
+            SELECT id, name, created_at, last_used_at, revoked_at, read_only,
+                created_by
             FROM api_tokens
             WHERE user_id = ?
             ORDER BY created_at DESC
@@ -137,6 +164,7 @@ def list_api_tokens(user_id: int, auth_db: sqlite3.Connection) -> list[ApiTokenM
             last_used_at=row["last_used_at"],
             revoked=row["revoked_at"] is not None,
             read_only=bool(row["read_only"]),
+            created_by=row["created_by"],
         )
         for row in rows
     ]

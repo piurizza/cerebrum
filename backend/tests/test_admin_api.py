@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi.testclient import TestClient
 
+from cerebrum.accounts.admin import AGENT_TOKENS_ONLY
+from cerebrum.accounts.service import NO_PASSWORD_HASH
 from tests.mcp_test_support import issue_test_access_token
 
 _PASSWORD = "correct horse battery staple"
@@ -205,4 +209,187 @@ def test_admin_lists_accounts_with_metadata_only(client: TestClient) -> None:
     )
     assert target["is_admin"] is False
     assert target["is_active"] is True
-    assert set(target.keys()) == {"id", "username", "is_admin", "is_active"}
+    assert target["can_sign_in"] is True
+    assert set(target.keys()) == {
+        "id",
+        "username",
+        "is_admin",
+        "is_active",
+        "can_sign_in",
+    }
+
+
+# Agent accounts (KTD6) and the account-scoped token routes (KTD7).
+
+
+def _admin_headers(client: TestClient) -> dict[str, str]:
+    return {"Authorization": f"Bearer {issue_test_access_token(client)}"}
+
+
+def _create_agent(client: TestClient, headers: dict[str, str]) -> dict[str, Any]:
+    response = client.post(
+        "/api/accounts/agents",
+        json={"username": "agent", "token_name": "first", "vault": "default"},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    return dict(response.json())
+
+
+def _accounts_by_name(
+    client: TestClient, headers: dict[str, str]
+) -> dict[str, dict[str, Any]]:
+    response = client.get("/api/accounts", headers=headers)
+    assert response.status_code == 200, response.text
+    return {account["username"]: account for account in response.json()}
+
+
+def test_an_agent_account_cannot_sign_in_with_a_password(client: TestClient) -> None:
+    headers = _admin_headers(client)
+    _create_agent(client, headers)
+
+    for password in (_PASSWORD, "", "!no-password"):
+        response = client.post(
+            "/api/auth/login", json={"username": "agent", "password": password}
+        )
+        assert response.status_code == 401, password
+    assert _accounts_by_name(client, headers)["agent"]["can_sign_in"] is False
+
+
+def test_a_provider_account_without_a_password_can_sign_in(client: TestClient) -> None:
+    headers = _admin_headers(client)
+    auth_db = client.app.state.auth_db
+    with auth_db:
+        cursor = auth_db.execute(
+            "INSERT INTO users (username, password_hash, created_at)"
+            " VALUES ('provider-user', ?, 'now')",
+            (NO_PASSWORD_HASH,),
+        )
+        auth_db.execute(
+            "INSERT INTO oidc_identities (issuer, subject, user_id, created_at)"
+            " VALUES ('https://idp.example', 'sub-1', ?, 'now')",
+            (cursor.lastrowid,),
+        )
+
+    assert _accounts_by_name(client, headers)["provider-user"]["can_sign_in"] is True
+
+
+def test_an_admin_lists_and_revokes_a_persons_tokens_but_cannot_mint_one(
+    client: TestClient,
+) -> None:
+    admin_token = issue_test_access_token(client)
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    person, person_session = _register_and_log_in_second_account(client, admin_token)
+    minted = client.post(
+        "/api/tokens",
+        json={"name": "laptop"},
+        headers={"Authorization": f"Bearer {person_session}"},
+    ).json()
+    person_token = {"Authorization": f"Bearer {minted['token']}"}
+    assert client.get("/api/notes", headers=person_token).status_code == 200
+
+    listed = client.get(f"/api/accounts/{person['id']}/tokens", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert [(t["id"], t["name"], t["created_by"]) for t in listed.json()] == [
+        (minted["id"], "laptop", None)
+    ]
+
+    refused = client.post(
+        f"/api/accounts/{person['id']}/tokens", json={"name": "x"}, headers=headers
+    )
+    assert refused.status_code == 403
+    assert refused.json() == {"detail": AGENT_TOKENS_ONLY}
+
+    revoked = client.delete(
+        f"/api/accounts/{person['id']}/tokens/{minted['id']}", headers=headers
+    )
+    assert revoked.status_code == 204
+    assert client.get("/api/notes", headers=person_token).status_code == 401
+    again = client.delete(
+        f"/api/accounts/{person['id']}/tokens/{minted['id']}", headers=headers
+    )
+    assert again.status_code == 404
+
+
+def test_an_admin_minted_agent_token_names_the_admin(client: TestClient) -> None:
+    headers = _admin_headers(client)
+    agent_id = _create_agent(client, headers)["account"]["id"]
+    admin_id = _accounts_by_name(client, headers)["mcp-test-user"]["id"]
+
+    minted = client.post(
+        f"/api/accounts/{agent_id}/tokens",
+        json={"name": "second", "read_only": True},
+        headers=headers,
+    )
+
+    assert minted.status_code == 201, minted.text
+    assert minted.json()["token"].startswith("ro_")
+    listed = client.get(f"/api/accounts/{agent_id}/tokens", headers=headers).json()
+    assert [(t["name"], t["read_only"], t["created_by"]) for t in listed] == [
+        ("second", True, admin_id),
+        ("first", False, admin_id),
+    ]
+
+
+def test_account_token_routes_answer_404_for_an_unknown_account(
+    client: TestClient,
+) -> None:
+    headers = _admin_headers(client)
+
+    responses = [
+        client.get("/api/accounts/999/tokens", headers=headers),
+        client.post("/api/accounts/999/tokens", json={"name": "x"}, headers=headers),
+        client.delete("/api/accounts/999/tokens/1", headers=headers),
+    ]
+
+    assert [response.status_code for response in responses] == [404, 404, 404]
+
+
+def test_deactivating_an_agent_revokes_its_tokens(client: TestClient) -> None:
+    headers = _admin_headers(client)
+    created = _create_agent(client, headers)
+    agent_token = {"Authorization": f"Bearer {created['token']}"}
+    assert client.get("/api/notes", headers=agent_token).status_code == 200
+
+    deactivated = client.post(
+        f"/api/accounts/{created['account']['id']}/deactivate", headers=headers
+    )
+
+    assert deactivated.status_code == 204
+    assert client.get("/api/notes", headers=agent_token).status_code == 401
+    listed = client.get(
+        f"/api/accounts/{created['account']['id']}/tokens", headers=headers
+    ).json()
+    assert [t["revoked"] for t in listed] == [True]
+    refused = client.post(
+        f"/api/accounts/{created['account']['id']}/tokens",
+        json={"name": "x"},
+        headers=headers,
+    )
+    assert refused.status_code == 403
+
+
+def test_an_agent_made_admin_never_counts_as_an_admin_who_can_sign_in(
+    client: TestClient,
+) -> None:
+    headers = _admin_headers(client)
+    created = _create_agent(client, headers)
+    auth_db = client.app.state.auth_db
+    with auth_db:
+        auth_db.execute(
+            "UPDATE users SET is_admin = 1 WHERE id = ?", (created["account"]["id"],)
+        )
+    admin_id = _accounts_by_name(client, headers)["mcp-test-user"]["id"]
+
+    # The agent's token now reaches admin routes, but it cannot remove the
+    # last admin who can sign in with a password.
+    response = client.post(
+        f"/api/accounts/{admin_id}/deactivate",
+        headers={"Authorization": f"Bearer {created['token']}"},
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {
+        "detail": "cannot deactivate the last admin who can sign in with a password"
+    }
+    assert client.get("/api/notes", headers=headers).status_code == 200

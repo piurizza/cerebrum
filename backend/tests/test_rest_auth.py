@@ -30,7 +30,14 @@ _PATH_PARAM = re.compile(r"\{[^/}]+\}")
 # The routes a read-only token may not even read (KTD4): the caller's own
 # tokens and account, and the admin routes. Every other GET only reads
 # notes or vault metadata.
-_CLOSED_TO_READ_ONLY = ("/api/tokens", "/api/account/", "/api/accounts", "/api/invites")
+_CLOSED_TO_READ_ONLY = (
+    "/api/tokens",
+    "/api/account/",
+    "/api/accounts",
+    "/api/invites",
+    "/api/vault-rules",
+    "/api/instance-settings",
+)
 
 _SETUP_TOKEN = "y" * 32
 _PASSWORD = "correct horse battery staple"

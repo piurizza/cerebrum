@@ -1,20 +1,44 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from starlette.datastructures import State
 
 from cerebrum.accounts.admin import (
     AccountSummary,
+    NewAgent,
+    create_agent_account,
+    create_agent_token,
     create_invite,
     deactivate_account,
+    list_account_tokens,
     list_accounts,
 )
-from cerebrum.accounts.service import ForbiddenError
+from cerebrum.accounts.service import (
+    ForbiddenError,
+    NotFoundError,
+    UsernameTakenError,
+)
+from cerebrum.accounts.tokens import ApiTokenMeta, revoke_api_token
+from cerebrum.accounts.vault_access import MAIN_VAULT_KEY, rule_key
+from cerebrum.accounts.vault_rules import (
+    VaultRule,
+    delete_vault_rule,
+    list_vault_rules,
+    set_vault_rule,
+)
 from cerebrum.api.deps import get_auth_db, require_admin
+from cerebrum.api.tokens import CreateApiTokenRequest, CreateApiTokenResponse
+from cerebrum.settings import AccessLevel
+from cerebrum.vaults import VaultRuntime
 
 router = APIRouter()
+
+_ACCOUNT_NOT_FOUND = "Account not found"
+_VAULT_NOT_FOUND = "Vault not found"
 
 
 @router.get("/accounts", response_model=list[AccountSummary])
@@ -52,4 +76,155 @@ def deactivate_account_route(
         deactivate_account(int(identity), account_id, auth_db)
     except ForbiddenError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return Response(status_code=204)
+
+
+# Vault rules (KTD1). The API names every vault by its current name; the
+# main vault's rules are stored under `@main`, so they follow a rename.
+
+
+def _served_vault(state: State, vault: str) -> VaultRuntime:
+    """The served vault named `vault`, or 404: a rule is only set on a
+    vault the server has."""
+    runtime: VaultRuntime | None = state.vaults.get(vault)
+    if runtime is None:
+        raise HTTPException(status_code=404, detail=_VAULT_NOT_FOUND)
+    return runtime
+
+
+@router.get("/vault-rules", response_model=list[VaultRule])
+def list_vault_rules_route(
+    request: Request,
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> list[VaultRule]:
+    return list_vault_rules(auth_db, request.app.state.default_vault)
+
+
+class SetVaultRuleRequest(BaseModel):
+    role: AccessLevel
+
+
+@router.put("/vault-rules/{user_id}/{vault}", response_model=VaultRule)
+def set_vault_rule_route(
+    user_id: int,
+    vault: str,
+    body: SetVaultRuleRequest,
+    request: Request,
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> VaultRule:
+    runtime = _served_vault(request.app.state, vault)
+    try:
+        set_vault_rule(auth_db, user_id, rule_key(runtime.config), body.role)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=_ACCOUNT_NOT_FOUND) from exc
+    return VaultRule(user_id=user_id, vault=vault, role=body.role)
+
+
+@router.delete("/vault-rules/{user_id}/{vault}", status_code=204)
+def delete_vault_rule_route(
+    user_id: int,
+    vault: str,
+    request: Request,
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> Response:
+    """Any vault name a rule can be listed under, served or not, so a rule
+    on a vault the server no longer has can still be removed. The reserved
+    `@main` is not a vault name: the main vault is named by its name."""
+    if vault == MAIN_VAULT_KEY:
+        raise HTTPException(status_code=404, detail=_VAULT_NOT_FOUND)
+    key = MAIN_VAULT_KEY if vault == request.app.state.default_vault else vault
+    delete_vault_rule(auth_db, user_id, key)
+    return Response(status_code=204)
+
+
+# Agent accounts (KTD6) and account-scoped tokens (KTD7).
+
+
+class CreateAgentRequest(BaseModel):
+    username: str = Field(min_length=1)
+    # The name of the agent's first token.
+    token_name: str = Field(min_length=1)
+    # A first token that may only read notes (R8).
+    read_only: bool = False
+    # The one vault the agent is made for, by name.
+    vault: str
+    role: Literal["read", "write"] = "write"
+
+
+class CreateAgentResponse(CreateApiTokenResponse):
+    """The first token, its plaintext shown once, and the new account."""
+
+    account: AccountSummary
+
+
+@router.post("/accounts/agents", response_model=CreateAgentResponse, status_code=201)
+def create_agent_route(
+    body: CreateAgentRequest,
+    request: Request,
+    identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> CreateAgentResponse:
+    runtime = _served_vault(request.app.state, body.vault)
+    try:
+        agent = NewAgent(
+            username=body.username,
+            token_name=body.token_name,
+            read_only=body.read_only,
+            vault_key=rule_key(runtime.config),
+            role=body.role,
+        )
+        account, token, meta = create_agent_account(int(identity), agent, auth_db)
+    except UsernameTakenError as exc:
+        raise HTTPException(status_code=409, detail="Username already taken") from exc
+    return CreateAgentResponse(token=token, account=account, **meta.model_dump())
+
+
+@router.get("/accounts/{account_id}/tokens", response_model=list[ApiTokenMeta])
+def list_account_tokens_route(
+    account_id: int,
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> list[ApiTokenMeta]:
+    try:
+        return list_account_tokens(account_id, auth_db)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=_ACCOUNT_NOT_FOUND) from exc
+
+
+@router.post(
+    "/accounts/{account_id}/tokens",
+    response_model=CreateApiTokenResponse,
+    status_code=201,
+)
+def create_account_token_route(
+    account_id: int,
+    body: CreateApiTokenRequest,
+    identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> CreateApiTokenResponse:
+    try:
+        token, meta = create_agent_token(
+            int(identity), account_id, body.name, auth_db, read_only=body.read_only
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=_ACCOUNT_NOT_FOUND) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return CreateApiTokenResponse(token=token, **meta.model_dump())
+
+
+@router.delete("/accounts/{account_id}/tokens/{token_id}", status_code=204)
+def revoke_account_token_route(
+    account_id: int,
+    token_id: int,
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> Response:
+    try:
+        revoke_api_token(account_id, token_id, auth_db)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Token not found") from exc
     return Response(status_code=204)

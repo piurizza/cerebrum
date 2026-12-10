@@ -19,7 +19,13 @@ export type ApiTokenMeta = components["schemas"]["ApiTokenMeta"];
 export type _PinApiTokenMeta = Expect<
   EqualKeys<
     ApiTokenMeta,
-    "id" | "name" | "created_at" | "last_used_at" | "revoked" | "read_only"
+    | "id"
+    | "name"
+    | "created_at"
+    | "last_used_at"
+    | "revoked"
+    | "read_only"
+    | "created_by"
   >
 >;
 
@@ -27,13 +33,23 @@ export type CreateApiTokenResult = components["schemas"]["CreateApiTokenResponse
 export type _PinCreateApiTokenResult = Expect<
   EqualKeys<
     CreateApiTokenResult,
-    "id" | "name" | "created_at" | "last_used_at" | "revoked" | "read_only" | "token"
+    | "id"
+    | "name"
+    | "created_at"
+    | "last_used_at"
+    | "revoked"
+    | "read_only"
+    | "created_by"
+    | "token"
   >
 >;
 
 export type AccountSummary = components["schemas"]["AccountSummary"];
 export type _PinAccountSummary = Expect<
-  EqualKeys<AccountSummary, "id" | "username" | "is_admin" | "is_active">
+  EqualKeys<
+    AccountSummary,
+    "id" | "username" | "is_admin" | "is_active" | "can_sign_in"
+  >
 >;
 
 export type CreateInviteResult = components["schemas"]["CreateInviteResponse"];

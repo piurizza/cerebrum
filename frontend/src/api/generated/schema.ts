@@ -342,6 +342,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vault-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Vault Rules Route */
+        get: operations["list_vault_rules_route_api_vault_rules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vault-rules/{user_id}/{vault}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Vault Rule Route */
+        put: operations["set_vault_rule_route_api_vault_rules__user_id___vault__put"];
+        post?: never;
+        /**
+         * Delete Vault Rule Route
+         * @description Any vault name a rule can be listed under, served or not, so a rule
+         *     on a vault the server no longer has can still be removed. The reserved
+         *     `@main` is not a vault name: the main vault is named by its name.
+         */
+        delete: operations["delete_vault_rule_route_api_vault_rules__user_id___vault__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/accounts/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Agent Route */
+        post: operations["create_agent_route_api_accounts_agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/accounts/{account_id}/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Account Tokens Route */
+        get: operations["list_account_tokens_route_api_accounts__account_id__tokens_get"];
+        put?: never;
+        /** Create Account Token Route */
+        post: operations["create_account_token_route_api_accounts__account_id__tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/accounts/{account_id}/tokens/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Account Token Route */
+        delete: operations["revoke_account_token_route_api_accounts__account_id__tokens__token_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instance-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Instance Settings */
+        get: operations["get_instance_settings_api_instance_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/account/password": {
         parameters: {
             query?: never;
@@ -569,6 +678,8 @@ export interface components {
             is_admin: boolean;
             /** Is Active */
             is_active: boolean;
+            /** Can Sign In */
+            can_sign_in: boolean;
         };
         /** AddTaskRequest */
         AddTaskRequest: {
@@ -601,6 +712,8 @@ export interface components {
             revoked: boolean;
             /** Read Only */
             read_only: boolean;
+            /** Created By */
+            created_by: number | null;
         };
         /** AttachmentLocation */
         AttachmentLocation: {
@@ -635,6 +748,49 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /** CreateAgentRequest */
+        CreateAgentRequest: {
+            /** Username */
+            username: string;
+            /** Token Name */
+            token_name: string;
+            /**
+             * Read Only
+             * @default false
+             */
+            read_only: boolean;
+            /** Vault */
+            vault: string;
+            /**
+             * Role
+             * @default write
+             * @enum {string}
+             */
+            role: "read" | "write";
+        };
+        /**
+         * CreateAgentResponse
+         * @description The first token, its plaintext shown once, and the new account.
+         */
+        CreateAgentResponse: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Created At */
+            created_at: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Revoked */
+            revoked: boolean;
+            /** Read Only */
+            read_only: boolean;
+            /** Created By */
+            created_by: number | null;
+            /** Token */
+            token: string;
+            account: components["schemas"]["AccountSummary"];
+        };
         /** CreateApiTokenRequest */
         CreateApiTokenRequest: {
             /** Name */
@@ -664,6 +820,8 @@ export interface components {
             revoked: boolean;
             /** Read Only */
             read_only: boolean;
+            /** Created By */
+            created_by: number | null;
             /** Token */
             token: string;
         };
@@ -704,6 +862,19 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * InstanceSettings
+         * @description The effective values of the instance-wide switches (KTD8). They are
+         *     environment settings: Settings shows them read-only, with the variable
+         *     to change. Each setting added later adds its field here.
+         */
+        InstanceSettings: {
+            /**
+             * Main Vault Access
+             * @enum {string}
+             */
+            main_vault_access: "write" | "read" | "none";
         };
         /** LoginRequest */
         LoginRequest: {
@@ -800,6 +971,14 @@ export interface components {
             /** Date */
             date?: string | null;
         };
+        /** SetVaultRuleRequest */
+        SetVaultRuleRequest: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "write" | "read" | "none";
+        };
         /** TaskItem */
         TaskItem: {
             /** Path */
@@ -871,6 +1050,24 @@ export interface components {
             link_format: "markdown" | "wikilink";
             /** Ok */
             ok: boolean;
+        };
+        /**
+         * VaultRule
+         * @description An admin's rule for one account on one vault (KTD1): `read`,
+         *     `write`, or `none`, which keeps the account out of the vault whatever
+         *     the vault's default would allow. `vault` is the vault's current name,
+         *     the main vault's included -- never the stored `@main` key.
+         */
+        VaultRule: {
+            /** User Id */
+            user_id: number;
+            /** Vault */
+            vault: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "write" | "read" | "none";
         };
         /** VaultSettings */
         VaultSettings: {
@@ -1591,6 +1788,241 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_vault_rules_route_api_vault_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultRule"][];
+                };
+            };
+        };
+    };
+    set_vault_rule_route_api_vault_rules__user_id___vault__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetVaultRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultRule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_vault_rule_route_api_vault_rules__user_id___vault__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_agent_route_api_accounts_agents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateAgentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_account_tokens_route_api_accounts__account_id__tokens_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenMeta"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_account_token_route_api_accounts__account_id__tokens_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateApiTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateApiTokenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_account_token_route_api_accounts__account_id__tokens__token_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+                token_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_instance_settings_api_instance_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettings"];
                 };
             };
         };

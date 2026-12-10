@@ -97,8 +97,124 @@ The main vault keeps its own settings: `CEREBRUM_VAULT_PATH`,
 [configuration reference](../reference/configuration.md). The accounts
 database stays where it was, by default in the main vault.
 
-Adding or removing a vault needs a restart: change `.env` and run
-`docker compose up -d` again.
+Adding or removing a vault in `CEREBRUM_VAULTS` needs a restart: change
+`.env` and run `docker compose up -d` again. To add vaults without a restart,
+see [Create vaults in the app](#create-vaults-in-the-app).
+
+## Create vaults in the app
+
+An admin can create a vault by name in **Settings**, under **Vaults (admin)**,
+with no restart and no `.env` change. This needs one setting: a base folder
+where the vaults live.
+
+Vaults made this way are **app vaults**. Vaults listed in `CEREBRUM_VAULTS`
+(and the main vault) are **env vaults**: they work as described above and
+are changed only in `.env`. An app vault is always writable and uses the main
+vault's link style, daily note folder and templates folder. **Settings** marks
+each vault as set in the environment or created in the app, and offers
+**Remove** only for the second kind.
+
+### Set the base folder
+
+1. Create the folder on the host as yourself, so Cerebrum can write to it:
+
+    ```sh
+    mkdir -p vaults
+    ```
+
+2. Mount it in the override file (see [Set it up](#set-it-up)), at the path
+   you give in step 3:
+
+    ```yaml
+    services:
+      backend:
+        volumes:
+          - ./vaults:/data/vaults
+    ```
+
+3. In `.env`, point `CEREBRUM_VAULTS_DIR` at that path inside the container:
+
+    ```sh
+    CEREBRUM_VAULTS_DIR=/data/vaults
+    ```
+
+4. Apply it with `docker compose up -d`.
+
+The base folder must be its own folder. Cerebrum refuses to start when it is
+inside, or contains, the main vault, an extra vault, an index or the accounts
+database. A vault's folder inside it is `<base>/<name>`, so don't also list
+one of those in `CEREBRUM_VAULTS`.
+
+!!! warning "Mount the base folder"
+    The base folder is inside the container. If you don't mount a host folder
+    there, the vaults you create vanish when the container is recreated, for
+    example by an update. **Vaults (admin)** warns when the folder isn't
+    mounted. Mount it before you create the first vault.
+
+### Create a vault
+
+In **Settings**, under **Vaults (admin)**, enter a name and choose
+**Create vault**. The name follows the same rule as for
+[`CEREBRUM_VAULTS`](#set-it-up): lowercase letters, digits, `-` and `_`.
+The vault's folder is `<base>/<name>`, such as `/data/vaults/support`, and
+`vaults/support` on the host in the example above.
+
+For scripts, `POST /api/vaults` with `{"name": "support"}` does the same.
+
+If the folder is already there, Cerebrum adopts it and keeps what is in it. To
+bring in existing notes, put the folder in the base folder first, then create
+a vault of that name. Cerebrum refuses a name whose folder is a link, or is
+inside or contains another vault's folder.
+
+### Indexing
+
+A new vault shows **Indexing** until its search index is built. A vault with
+many notes can take a while. Meanwhile:
+
+- The vault is listed, and you can open it. It shows what is indexed so far.
+- Writes are accepted. A note you save while it indexes is kept.
+- An [assistant](../agents/mcp-tools.md) that searches or lists in it gets a
+  message to try again shortly. Reading one note by its path works.
+
+The vault shows as ready when the index is done.
+
+### Who can use it
+
+A new vault is visible only to admins. Everyone else gets nothing there until
+an admin adds an access rule under **Vault access (admin)**. For an assistant,
+make an [agent account](agents-and-access.md#agents) with its rule. See
+[Vault access and agents](agents-and-access.md).
+
+### Remove and restore
+
+An admin removes an app vault with **Remove** in **Vaults (admin)**
+(`DELETE /api/vaults/{name}`). Removal:
+
+- ends access at once, for people and for assistants. The vault is gone from
+  the switcher, and its address answers "Vault not found".
+- keeps the folder and every note in it. Cerebrum deletes only the vault's
+  search index, which it rebuilds on restore.
+- keeps the vault's access rules. They give nothing while the vault is
+  removed.
+- keeps the name taken. You can't create a new vault with that name, because
+  devices and assistants still hold copies and settings under it. Creating it
+  again is refused with a hint to restore it.
+
+Removed vaults are listed under **Removed**, with **Restore**
+(`POST /api/vaults/{name}/restore`, and `GET /api/vaults/removed` lists them).
+Restoring brings back the folder, the notes and the access the vault had, and
+indexes it again. If someone deleted the folder in the meantime, the vault
+comes back empty.
+
+To get rid of the notes, delete the folder yourself on the host. A removed
+vault's name stays taken.
+
+### Back up app vaults
+
+An app vault is a plain folder in the base folder. Back up the base folder
+as you back up any vault folder; see [Backups](backups.md). The access rules,
+and which vaults exist, are in the accounts database, which you back up too.
+Restoring only needs the folder that removal keeps.
 
 ## What you see
 
@@ -139,7 +255,8 @@ time Cerebrum syncs with a connection.
 Every [MCP tool](../agents/mcp-tools.md) takes an optional `vault` argument
 with a vault's name. Without it, a tool uses the main vault, as before. The
 `list-vaults` tool tells the assistant which vaults it can use. It appears
-only when the server has more than one vault.
+only when the server has more than one vault, or when `CEREBRUM_VAULTS_DIR`
+is set, because a vault can then appear at any time.
 
 You don't need a new connection per vault: one connection to the server
 reaches every vault the token's account can use. Writes to a read-only vault

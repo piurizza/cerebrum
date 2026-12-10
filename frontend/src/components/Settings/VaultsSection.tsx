@@ -197,6 +197,7 @@ export function VaultsSection({ onChanged }: { onChanged?: () => void }) {
       await removeVault(removing);
       setRemoving(null);
       setNotice(null);
+      setCreateError(null);
       await reloadAfterChange();
     } catch (err) {
       setRemoveError(errorMessage(err));

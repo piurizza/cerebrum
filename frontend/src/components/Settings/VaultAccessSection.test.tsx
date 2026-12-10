@@ -53,6 +53,8 @@ beforeEach(() => {
     main_vault_access: "read",
     activity_log: false,
     activity_retention_days: null,
+    vaults_dir: "",
+    vaults_dir_not_mounted: false,
   });
   mockSetVaultRule.mockReset();
   mockDeleteVaultRule.mockReset().mockResolvedValue(undefined);

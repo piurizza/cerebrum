@@ -28,6 +28,10 @@ from cerebrum.mcp.server import create_mcp_server
 from cerebrum.notes.service import vault_folder_ids
 from cerebrum.read_only import VaultFolderMissingError
 from cerebrum.settings import Settings, VaultConfig, get_settings
+from cerebrum.vault_registry import (
+    check_vaults_dir_at_startup,
+    refuse_names_of_runtime_vaults,
+)
 from cerebrum.vaults import VaultRuntime
 
 logger = logging.getLogger(__name__)
@@ -93,6 +97,13 @@ def _refuse_unmoved_accounts_db(settings: Settings) -> None:
         f"is and create an empty file at {configured} instead, so this "
         "instance starts with accounts of its own."
     )
+
+
+def _check_settings_at_startup(app: FastAPI, settings: Settings) -> None:
+    """Refuse the settings that would start the server on the wrong state,
+    and record whether `CEREBRUM_VAULTS_DIR` is missing its mount."""
+    _refuse_unmoved_accounts_db(settings)
+    app.state.vaults_dir_not_mounted = check_vaults_dir_at_startup(settings)
 
 
 def _prepare_vault_folder(config: VaultConfig) -> bool:
@@ -247,7 +258,7 @@ async def _stop_background_tasks(
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    _refuse_unmoved_accounts_db(settings)
+    _check_settings_at_startup(app, settings)
     async with AsyncExitStack() as stack:
         # One runtime per served vault (KTD3), each with its own index.
         # `retarget=False` keeps a read-only vault's renames from
@@ -285,6 +296,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # cache; this one is the sole record of accounts/sessions/tokens).
         app.state.auth_db = connect_auth_db(settings.auth_db_path)
         stack.callback(app.state.auth_db.close)
+        refuse_names_of_runtime_vaults(app.state.auth_db, configs)
 
         # FastMCP's ASGI sub-app has its own lifespan (managing its internal
         # task group/session manager) that is never invoked just by being

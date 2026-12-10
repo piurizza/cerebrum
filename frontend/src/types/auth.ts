@@ -119,7 +119,11 @@ export type InstanceSettings = components["schemas"]["InstanceSettings"];
 export type _PinInstanceSettings = Expect<
   EqualKeys<
     InstanceSettings,
-    "main_vault_access" | "activity_log" | "activity_retention_days"
+    | "main_vault_access"
+    | "activity_log"
+    | "activity_retention_days"
+    | "vaults_dir"
+    | "vaults_dir_not_mounted"
   >
 >;
 

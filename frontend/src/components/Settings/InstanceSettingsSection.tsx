@@ -39,6 +39,11 @@ const SETTINGS: SettingRow[] = [
         ? "Kept for ever"
         : `${s.activity_retention_days} days`,
   },
+  {
+    label: "Folder for vaults created in the app",
+    variable: "CEREBRUM_VAULTS_DIR",
+    value: (s) => s.vaults_dir || "Not set",
+  },
 ];
 
 /** The instance-wide switches (KTD8), read-only: they are environment

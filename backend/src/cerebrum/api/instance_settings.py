@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from cerebrum.api.deps import require_admin
@@ -22,13 +22,24 @@ class InstanceSettings(BaseModel):
     # an entry is kept (`None`: forever).
     activity_log: bool
     activity_retention_days: int | None
+    # `CEREBRUM_VAULTS_DIR` ("" when blank) and whether, in a container, it
+    # is on the container's own filesystem, so vaults made there would be
+    # lost with the container (`vault_registry.py`).
+    vaults_dir: str
+    vaults_dir_not_mounted: bool
 
 
 @router.get("/instance-settings", response_model=InstanceSettings)
-def get_instance_settings(_identity: str = Depends(require_admin)) -> InstanceSettings:
+def get_instance_settings(
+    request: Request, _identity: str = Depends(require_admin)
+) -> InstanceSettings:
     settings = get_settings()
     return InstanceSettings(
         main_vault_access=settings.cerebrum_main_vault_access,
         activity_log=settings.cerebrum_activity_log,
         activity_retention_days=settings.cerebrum_activity_retention_days,
+        vaults_dir=str(settings.cerebrum_vaults_dir or ""),
+        vaults_dir_not_mounted=bool(
+            getattr(request.app.state, "vaults_dir_not_mounted", False)
+        ),
     )

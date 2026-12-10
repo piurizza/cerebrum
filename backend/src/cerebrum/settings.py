@@ -242,6 +242,9 @@ class Settings(BaseSettings):
     # Days the activity log keeps an entry; older ones are deleted once a
     # day. Blank keeps everything.
     cerebrum_activity_retention_days: int | None = None
+    # The folder admins create vaults in from the app (`<base>/<name>`,
+    # `vault_registry.py`). Blank means vaults can't be created at runtime.
+    cerebrum_vaults_dir: Path | None = None
 
     cors_origins: list[str] = ["http://localhost:5173"]
 
@@ -404,6 +407,13 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return value.strip().lower() or "write"
         return value
+
+    @field_validator("cerebrum_vaults_dir", mode="before")
+    @classmethod
+    def _blank_vaults_dir_means_off(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("cerebrum_activity_retention_days", mode="before")
     @classmethod

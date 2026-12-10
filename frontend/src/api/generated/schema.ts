@@ -951,6 +951,10 @@ export interface components {
             activity_log: boolean;
             /** Activity Retention Days */
             activity_retention_days: number | null;
+            /** Vaults Dir */
+            vaults_dir: string;
+            /** Vaults Dir Not Mounted */
+            vaults_dir_not_mounted: boolean;
         };
         /** LoginRequest */
         LoginRequest: {

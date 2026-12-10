@@ -471,4 +471,6 @@ def test_instance_settings_report_the_activity_switches(admin: TestClient) -> No
         "main_vault_access": "write",
         "activity_log": True,
         "activity_retention_days": None,
+        "vaults_dir": "",
+        "vaults_dir_not_mounted": False,
     }

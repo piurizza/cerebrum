@@ -19,7 +19,11 @@ from fastmcp.client.client import CallToolResult
 
 from cerebrum.read_only import VaultFolderMissingError
 from cerebrum.settings import get_settings
-from tests.mcp_test_support import add_accounts, extra_vaults_env, multi_vault_mcp
+from tests.mcp_test_support import (
+    add_accounts,
+    extra_vaults_env,
+    multi_vault_mcp,
+)
 from tests.test_mcp_tools import _call, _mcp_server, _write_note
 
 pytestmark = pytest.mark.usefixtures("mcp_caller")
@@ -385,3 +389,50 @@ def test_a_write_to_the_main_vault_recreates_its_missing_folder(
 
     assert created.data.content.endswith("hi\n")
     assert (main / "new.md").exists()
+
+
+# A base folder (`CEREBRUM_VAULTS_DIR`): vaults can appear while the server
+# runs, so the tools are offered for the vaults there may be (KTD14).
+# `test_mcp_runtime_vaults.py` covers vaults created in a running app.
+
+# The tools a single-vault install offered in v0.6.0 (no `list-vaults`).
+_V060_SINGLE_VAULT_TOOLS = sorted(
+    [f"{verb}-note" for verb in ("create", "update", "edit", "delete", "get")]
+    + ["append-to-note", "list-notes", "search-notes", "get-graph", "get-backlinks"]
+    + ["list-tasks", "add-task", "set-task-done"]
+)
+
+
+def _tool_names(mcp: FastMCP) -> list[str]:
+    async def run() -> list[str]:
+        async with Client(mcp) as client:
+            return sorted(tool.name for tool in await client.list_tools())
+
+    return asyncio.run(run())
+
+
+def test_without_a_base_folder_a_single_vault_offers_exactly_the_v060_tools(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CEREBRUM_VAULTS_DIR", raising=False)
+    get_settings.cache_clear()
+
+    assert _tool_names(_mcp_server(db)) == _V060_SINGLE_VAULT_TOOLS
+
+
+def test_a_single_vault_with_a_base_folder_offers_list_vaults_and_the_writes(
+    db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CEREBRUM_VAULTS_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    mcp = _mcp_server(db)
+
+    unknown = _call(mcp, "list-notes", {"vault": "nope"}, raise_on_error=False)
+    listed = _call(mcp, "list-vaults", {})
+
+    assert _tool_names(mcp) == sorted([*_V060_SINGLE_VAULT_TOOLS, "list-vaults"])
+    assert _vault_argument_descriptions(mcp) == {_SEVERAL_VAULTS_ARG}
+    assert _error(unknown) == (
+        "No vault named 'nope'; call list-vaults to see the vaults you can use"
+    )
+    assert [item["name"] for item in listed.structured_content["result"]] == ["default"]

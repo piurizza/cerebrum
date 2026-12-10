@@ -31,7 +31,9 @@ def register_graph_tools(mcp: FastMCP, app: FastAPI) -> None:
         annotations=_READ_ONLY_ANNOTATIONS,
     )
     def get_graph(vault: VaultArg = None) -> GraphResponse:
-        return get_graph_from_service(resolve_vault(app, vault, "read").conn)
+        return get_graph_from_service(
+            resolve_vault(app, vault, "read", indexed=True).conn
+        )
 
     @mcp.tool(
         name="get-backlinks",
@@ -44,4 +46,6 @@ def register_graph_tools(mcp: FastMCP, app: FastAPI) -> None:
         annotations=_READ_ONLY_ANNOTATIONS,
     )
     def get_backlinks(path: str, vault: VaultArg = None) -> list[NoteMeta]:
-        return get_backlinks_from_graph(resolve_vault(app, vault, "read").conn, path)
+        return get_backlinks_from_graph(
+            resolve_vault(app, vault, "read", indexed=True).conn, path
+        )

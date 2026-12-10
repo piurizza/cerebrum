@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api/client";
 import type { VaultRef } from "./lib/vaultRef";
 import { resetVaultFoldersForTests } from "./lib/vaultSettings";
 import { makeNoteMeta, setNavigatorOnLine } from "./test/factories";
@@ -36,7 +37,8 @@ vi.mock("./api/client", async () => {
   };
 });
 
-vi.mock("./context/AuthContext", () => ({ useAuth: () => ({ logout: vi.fn() }) }));
+const mockLogout = vi.fn();
+vi.mock("./context/AuthContext", () => ({ useAuth: () => ({ logout: mockLogout }) }));
 vi.mock("./pages/GraphViewPage", () => ({
   GraphViewPage: () => <div>graph page</div>,
 }));
@@ -92,6 +94,7 @@ function setViewport(isMobile: boolean) {
 const switcher = () => screen.queryByRole("combobox", { name: "Vault" });
 
 beforeEach(() => {
+  mockLogout.mockReset();
   window.localStorage.clear();
   resetVaultFoldersForTests();
   document.title = "Cerebrum";
@@ -422,5 +425,101 @@ describe("the open vault dropped from a refetched list", () => {
       await screen.findByRole("dialog", { name: "Unsaved changes" }),
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/v/work/notes/a.md");
+  });
+});
+
+// AE7: an account the main vault is hidden from (KTD15).
+describe("an account without the main vault", () => {
+  const SALES = makeVaultInfo("sales");
+  const HIDDEN = new ApiError("Vault not found", 404);
+
+  function deferredVaultList() {
+    let answer!: (vaults: VaultInfo[]) => void;
+    mockListVaults.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    return (vaults: VaultInfo[]) => act(async () => answer(vaults));
+  }
+
+  beforeEach(() => {
+    mockListNotes.mockImplementation(async (vault) => {
+      if (vault === null) throw HIDDEN;
+      return [makeNoteMeta("a.md")];
+    });
+    mockGetNote.mockImplementation(async (vault, path) => {
+      if (vault === null) throw HIDDEN;
+      return makeNote(path);
+    });
+  });
+
+  it("goes from / to the first listed vault, with no error for the main vault's 404s", async () => {
+    const answer = deferredVaultList();
+    const { router } = renderWithVault(<VaultShell />, { path: "/" });
+
+    await waitFor(() => expect(mockListNotes).toHaveBeenCalledWith(null));
+    // Let the rejected requests land before looking for their errors.
+    await act(async () => {});
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/Failed to load notes/)).toBeNull();
+
+    await answer([SALES]);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/v/sales/"));
+    await waitFor(() => expect(mockListNotes).toHaveBeenCalledWith("sales"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/Failed to load notes/)).toBeNull();
+  });
+
+  it("sends a bare deep link to the first vault's home, not the same note", async () => {
+    const answer = deferredVaultList();
+    const { router } = renderWithVault(<VaultShell />, { path: "/notes/a.md" });
+
+    await waitFor(() => expect(mockGetNote).toHaveBeenCalledWith(null, "a.md"));
+    await act(async () => {});
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await answer([SALES]);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/v/sales/"));
+    expect(mockGetNote).not.toHaveBeenCalledWith("sales", "a.md");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows a main-vault note's 404 once the list says the main vault is there", async () => {
+    mockListNotes.mockResolvedValue([makeNoteMeta("a.md")]);
+    mockGetNote.mockRejectedValue(new ApiError("Note not found", 404));
+    const answer = deferredVaultList();
+    renderWithVault(<VaultShell />, { path: "/notes/gone.md" });
+
+    await waitFor(() => expect(mockGetNote).toHaveBeenCalledWith(null, "gone.md"));
+    await act(async () => {});
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await answer([MAIN, SALES]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Note not found");
+  });
+
+  it("says no vault is available with an empty list, offering Settings and sign-out", async () => {
+    mockListVaults.mockResolvedValue([]);
+    renderWithVault(<VaultShell />, { path: "/" });
+
+    expect(
+      await screen.findByRole("heading", { name: "No vaults available" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("An admin hasn't given this account access to a vault yet."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/settings",
+    );
+    expect(screen.queryByText(/Failed to load notes/)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Log out" }));
+
+    expect(mockLogout).toHaveBeenCalled();
   });
 });

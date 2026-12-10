@@ -154,6 +154,7 @@ export async function syncAllVaults(): Promise<void> {
 async function syncAllVaultsIn(generation: number): Promise<void> {
   let visible: string[];
   let vaults: VaultRef[];
+  let mainListed: boolean;
   try {
     const listed = await listVaults();
     // A vault the server can't serve right now (`ok: false`) answers with
@@ -161,6 +162,7 @@ async function syncAllVaultsIn(generation: number): Promise<void> {
     // its last good sync. It stays visible, so nothing of it is deleted.
     vaults = listed.filter((info) => info.ok !== false).map(vaultRefOf);
     visible = listed.filter((info) => !info.is_default).map((info) => info.name);
+    mainListed = listed.some((info) => info.is_default);
   } catch (err) {
     console.warn("Vault sync: could not list vaults", err);
     if (isCurrent(generation)) await syncVaultIn(MAIN_VAULT, generation);
@@ -178,16 +180,23 @@ async function syncAllVaultsIn(generation: number): Promise<void> {
   }
   await settings;
 
-  if (isCurrent(generation)) await forgetHiddenVaults(new Set(visible));
+  if (isCurrent(generation)) await forgetHiddenVaults(new Set(visible), mainListed);
 }
 
 /** Deletes another vault's cached `/api/v/<name>/` responses and its stored
  * settings and last-synced time for every name not in `visible`. The main
- * vault's bare-path entries and unsuffixed keys are never touched. */
-async function forgetHiddenVaults(visible: Set<string>): Promise<void> {
+ * vault's bare-path entries and unsuffixed keys go too only when
+ * `mainListed` is false: a list the server just sent lacks it, so this
+ * account may no longer read it (KTD15). A failed or offline list request
+ * never gets here, so it never deletes them. */
+async function forgetHiddenVaults(
+  visible: Set<string>,
+  mainListed: boolean,
+): Promise<void> {
   removeStoredKeys(visible);
+  if (!mainListed) removeMainVaultKeys();
   try {
-    await deleteCachedRequests(visible);
+    await deleteCachedRequests(visible, !mainListed);
   } catch (err) {
     // No Cache API (an insecure origin, some private modes) or a storage
     // error: the next sync tries again.
@@ -275,6 +284,16 @@ async function deleteOtherVaultsCachedData(): Promise<void> {
   }
 }
 
+/** The main vault's stored settings and last-synced time, its v0.5.0 keys. */
+function removeMainVaultKeys(): void {
+  try {
+    window.localStorage.removeItem(VAULT_SETTINGS_KEY);
+    window.localStorage.removeItem(LAST_SYNCED_AT_KEY);
+  } catch {
+    // Storage unavailable: nothing was stored there to delete.
+  }
+}
+
 function removeStoredKeys(visible: Set<string>): void {
   const prefixes = [`${VAULT_SETTINGS_KEY}:`, `${LAST_SYNCED_AT_KEY}:`];
   try {
@@ -298,7 +317,13 @@ function cacheStorage(): CacheStorage | undefined {
   return typeof window.caches === "undefined" ? undefined : window.caches;
 }
 
-async function deleteCachedRequests(visible: Set<string>): Promise<void> {
+/** Deletes each cached vault-scoped response of another vault not in
+ * `visible`, and the main vault's bare-path ones too with `includeMain`.
+ * Every bare path in these caches is the main vault's. */
+async function deleteCachedRequests(
+  visible: Set<string>,
+  includeMain = false,
+): Promise<void> {
   const storage = cacheStorage();
   if (!storage) return;
   for (const cacheName of VAULT_SCOPED_API_CACHES) {
@@ -307,7 +332,8 @@ async function deleteCachedRequests(visible: Set<string>): Promise<void> {
     const cache = await storage.open(cacheName);
     for (const request of await cache.keys()) {
       const name = vaultNameOfApiUrl(request.url);
-      if (name !== null && !visible.has(name)) await cache.delete(request);
+      const stale = name === null ? includeMain : !visible.has(name);
+      if (stale) await cache.delete(request);
     }
   }
 }

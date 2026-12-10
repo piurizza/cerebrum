@@ -21,10 +21,15 @@ import {
   unlinkIdentity,
 } from "../api/client";
 import { ConfirmDialog } from "../components/ConfirmDialog/ConfirmDialog";
+import { AgentsSection } from "../components/Settings/AgentsSection";
+import { type AdminLoad, adminLoadFailure } from "../components/Settings/adminLoad";
+import { InstanceSettingsSection } from "../components/Settings/InstanceSettingsSection";
+import { OneTimeSecret } from "../components/Settings/OneTimeSecret";
+import { AccountTokens, TokenList } from "../components/Settings/TokenList";
+import { VaultAccessSection } from "../components/Settings/VaultAccessSection";
 import { useAuth } from "../context/AuthContext";
 import { useOffline } from "../context/OfflineContext";
 import { useAuthMethods, useOneShotSearchParams } from "../hooks/useAuthMethods";
-import { formatTimestamp } from "../lib/formatDate";
 import { oidcErrorMessage } from "../lib/oidcErrors";
 import {
   canInstall,
@@ -34,34 +39,6 @@ import {
 } from "../lib/pwaInstall";
 import { redirectTo } from "../lib/redirect";
 import type { AccountSummary, ApiTokenMeta, LinkedIdentity } from "../types/auth";
-
-/** A plaintext secret (personal API token or invite token) shown exactly
- * once, right after it's minted -- the server never returns it again after
- * this response. Renders the value with a copy button and a persistent
- * warning, rather than a toast that could be missed. */
-function OneTimeSecret({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
-
-  async function handleCopy() {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
-  }
-
-  return (
-    <div className="one-time-secret">
-      <p className="error-text">
-        {label} -- copy it now. You won't be able to see it again.
-      </p>
-      <div className="path-picker-trigger">
-        <code className="note-path">{value}</code>
-        <button type="button" className="btn btn-sm" onClick={handleCopy}>
-          {copied ? "Copied!" : "Copy"}
-        </button>
-      </div>
-    </div>
-  );
-}
 
 // Mirrors the backend's floor (accounts/service.py's _MIN_PASSWORD_LENGTH)
 // so the obvious mistake is caught before a round trip; the server still
@@ -327,11 +304,9 @@ function ApiTokensSection() {
   const [tokens, setTokens] = useState<ApiTokenMeta[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [readOnly, setReadOnly] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newToken, setNewToken] = useState<string | null>(null);
-  const [revokeTarget, setRevokeTarget] = useState<ApiTokenMeta | null>(null);
-  const [revoking, setRevoking] = useState(false);
-  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
     listApiTokens()
@@ -353,9 +328,10 @@ function ApiTokensSection() {
     setCreating(true);
     setError(null);
     try {
-      const result = await createApiToken(trimmed);
+      const result = await createApiToken(trimmed, readOnly);
       setNewToken(result.token);
       setName("");
+      setReadOnly(false);
       refresh();
     } catch (err) {
       setError(errorMessage(err));
@@ -364,19 +340,9 @@ function ApiTokensSection() {
     }
   }
 
-  async function handleRevoke() {
-    if (!revokeTarget) return;
-    setRevoking(true);
-    setRevokeError(null);
-    try {
-      await revokeApiToken(revokeTarget.id);
-      setRevokeTarget(null);
-      refresh();
-    } catch (err) {
-      setRevokeError(errorMessage(err));
-    } finally {
-      setRevoking(false);
-    }
+  async function handleRevoke(token: ApiTokenMeta) {
+    await revokeApiToken(token.id);
+    refresh();
   }
 
   return (
@@ -395,6 +361,14 @@ function ApiTokensSection() {
             onChange={(event) => setName(event.target.value)}
           />
         </label>
+        <label className="settings-checkbox">
+          <input
+            type="checkbox"
+            checked={readOnly}
+            onChange={(event) => setReadOnly(event.target.checked)}
+          />
+          Read-only
+        </label>
         <button
           type="submit"
           className="btn btn-primary"
@@ -403,6 +377,10 @@ function ApiTokensSection() {
           {creating ? "Generating..." : "Generate new token"}
         </button>
       </form>
+      <p className="empty-hint">
+        A read-only token can read notes and nothing else: no writes, no settings, no
+        new tokens.
+      </p>
 
       {error && (
         <p className="error-text" role="alert">
@@ -413,77 +391,59 @@ function ApiTokensSection() {
       {tokens.length === 0 ? (
         <p className="empty-hint">No API tokens yet.</p>
       ) : (
-        <ul className="settings-list">
-          {tokens.map((token) => (
-            <li key={token.id} className="settings-list-item">
-              <div className="settings-list-item-main">
-                <span className="settings-list-item-name">{token.name}</span>
-                {token.revoked && <span className="tag-pill">Revoked</span>}
-              </div>
-              <div className="settings-list-item-meta">
-                <span>Created {formatTimestamp(token.created_at)}</span>
-                <span className="note-meta-sep">·</span>
-                <span>
-                  Last used{" "}
-                  {token.last_used_at ? formatTimestamp(token.last_used_at) : "never"}
-                </span>
-              </div>
-              {!token.revoked && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-danger-outline"
-                  onClick={() => {
-                    setRevokeError(null);
-                    setRevokeTarget(token);
-                  }}
-                >
-                  Revoke
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {revokeTarget && (
-        <ConfirmDialog
-          title="Revoke API token"
-          message={`Revoke "${revokeTarget.name}"? Any request using it will immediately stop working. This can't be undone.`}
-          confirmLabel="Revoke"
-          error={revokeError}
-          busy={revoking}
-          onConfirm={handleRevoke}
-          onCancel={() => setRevokeTarget(null)}
-        />
+        <TokenList tokens={tokens} onRevoke={handleRevoke} />
       )}
     </section>
   );
 }
 
-function AdminSection() {
+/** The account list every admin section works from, loaded once for the
+ * page. A non-admin's request 403s -- that's the signal those sections
+ * hide themselves on, not a client-known `isAdmin` flag (see
+ * `AuthContext`'s docstring for why). A reload keeps the list it has until
+ * the new one lands, so a section never unmounts in between (the new
+ * agent's dialog, with its one-time token, lives in one). */
+function useAdminAccounts(): {
+  accounts: AdminLoad<AccountSummary[]>;
+  reload: () => void;
+} {
+  const [accounts, setAccounts] = useState<AdminLoad<AccountSummary[]>>({
+    status: "loading",
+  });
+
+  const reload = useCallback(() => {
+    listAccounts()
+      .then((value) => setAccounts({ status: "ready", value }))
+      .catch((err: unknown) =>
+        setAccounts((current) =>
+          current.status === "ready" ? current : adminLoadFailure(err),
+        ),
+      );
+  }, []);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  return { accounts, reload };
+}
+
+function AdminSection({
+  accounts,
+  onChanged,
+}: {
+  accounts: AccountSummary[];
+  onChanged: () => void;
+}) {
   const { username: currentUsername } = useAuth();
-  const [accounts, setAccounts] = useState<AccountSummary[] | null>(null);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [deactivateTarget, setDeactivateTarget] = useState<AccountSummary | null>(null);
   const [deactivating, setDeactivating] = useState(false);
   const [deactivateError, setDeactivateError] = useState<string | null>(null);
-
-  const refresh = useCallback(() => {
-    // A non-admin's request 403s here -- that's the signal this section
-    // hides itself on, not a client-known `isAdmin` flag (see
-    // `AuthContext`'s docstring for why). Any other failure is treated the
-    // same way: absent, not an error banner, since a non-admin shouldn't
-    // even learn this functionality exists.
-    listAccounts()
-      .then((result) => setAccounts(result))
-      .catch(() => setAccounts(null));
-  }, []);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
+  // Accounts whose tokens are shown, by id: loaded only when asked for.
+  const [shownTokens, setShownTokens] = useState<Set<number>>(new Set());
 
   async function handleCreateInvite() {
     setCreatingInvite(true);
@@ -505,7 +465,7 @@ function AdminSection() {
     try {
       await deactivateAccount(deactivateTarget.id);
       setDeactivateTarget(null);
-      refresh();
+      onChanged();
     } catch (err) {
       setDeactivateError(errorMessage(err));
     } finally {
@@ -513,8 +473,12 @@ function AdminSection() {
     }
   }
 
-  if (!accounts) {
-    return null;
+  function toggleTokens(id: number) {
+    setShownTokens((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   }
 
   return (
@@ -548,26 +512,48 @@ function AdminSection() {
           // actual safety boundary.
           const isSelf =
             currentUsername !== null && account.username === currentUsername;
+          // An agent's tokens live in the Agents section, with its form.
+          const isPerson = account.can_sign_in;
+          const tokensShown = shownTokens.has(account.id);
           return (
             <li key={account.id} className="settings-list-item">
               <div className="settings-list-item-main">
                 <span className="settings-list-item-name">{account.username}</span>
                 {account.is_admin && <span className="tag-pill">Admin</span>}
+                {!isPerson && <span className="tag-pill">Agent</span>}
                 <span className="tag-pill">
                   {account.is_active ? "Active" : "Inactive"}
                 </span>
               </div>
-              {account.is_active && !isSelf && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-danger-outline"
-                  onClick={() => {
-                    setDeactivateError(null);
-                    setDeactivateTarget(account);
-                  }}
-                >
-                  Deactivate
-                </button>
+              <div className="settings-row-actions">
+                {isPerson && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-expanded={tokensShown}
+                    aria-label={`Tokens of ${account.username}`}
+                    onClick={() => toggleTokens(account.id)}
+                  >
+                    Tokens
+                  </button>
+                )}
+                {account.is_active && !isSelf && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger-outline"
+                    onClick={() => {
+                      setDeactivateError(null);
+                      setDeactivateTarget(account);
+                    }}
+                  >
+                    Deactivate
+                  </button>
+                )}
+              </div>
+              {isPerson && tokensShown && (
+                <div className="settings-list-item-detail">
+                  <AccountTokens account={account} canCreate={false} />
+                </div>
               )}
             </li>
           );
@@ -645,6 +631,7 @@ export function SettingsPage() {
   // not sign this account in (KTD8); on a failed call, keep the section.
   const passwordUsable = typeof identity !== "object" || identity.password_usable;
   const linkError = oidcErrorMessage(oidcError);
+  const { accounts, reload: reloadAccounts } = useAdminAccounts();
 
   return (
     <div className="settings-page">
@@ -667,7 +654,16 @@ export function SettingsPage() {
         />
       )}
       <ApiTokensSection />
-      <AdminSection />
+      {accounts.status === "ready" && (
+        <AdminSection accounts={accounts.value} onChanged={reloadAccounts} />
+      )}
+      {accounts.status === "ready" && <VaultAccessSection accounts={accounts.value} />}
+      <AgentsSection
+        accounts={accounts}
+        onRetry={reloadAccounts}
+        onChanged={reloadAccounts}
+      />
+      <InstanceSettingsSection />
       <InstallSection />
     </div>
   );

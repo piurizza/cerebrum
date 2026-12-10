@@ -1,6 +1,7 @@
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -8,7 +9,7 @@ import {
   useState,
 } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
-import { listVaults } from "../api/client";
+import { ApiError, listVaults } from "../api/client";
 import { parseVaultPath, vaultRoute } from "../lib/routes";
 import {
   currentVaultInfo,
@@ -18,6 +19,7 @@ import {
 } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
 import type { VaultInfo } from "../types/vault";
+import { useAuth } from "./AuthContext";
 import { useOffline } from "./OfflineContext";
 
 interface VaultContextValue {
@@ -33,6 +35,11 @@ interface VaultContextValue {
    * just sent no longer has it (removed, or this account's access to it).
    * The page stays (an editor may hold unsaved text) under a banner. */
   unavailable: boolean;
+  /** The main vault may be one this account can't use (KTD15): no list
+   * has come yet in this session to say, or the last one lacked it. A
+   * main-vault 404 then shows no error (`useIsHiddenVaultMiss`), as the
+   * list on its way moves the page to a vault the account has. */
+  mainMayBeHidden: boolean;
 }
 
 // Outside a provider (most component tests, and nothing in the app) the
@@ -42,9 +49,20 @@ const VaultContext = createContext<VaultContextValue>({
   vaults: [],
   shownName: null,
   unavailable: false,
+  mainMayBeHidden: false,
 });
 
 const NO_VAULTS: VaultInfo[] = [];
+
+// Pages that belong to no vault (`vaultRoute`'s docstring). The others at a
+// bare address are the main vault's.
+const GLOBAL_PAGES = ["/settings"];
+
+function isGlobalPage(pathname: string): boolean {
+  return GLOBAL_PAGES.some(
+    (page) => pathname === page || pathname.startsWith(`${page}/`),
+  );
+}
 
 function readCachedVaults(): VaultInfo[] | null {
   try {
@@ -74,7 +92,16 @@ function writeCachedVaults(vaults: VaultInfo[]): void {
  * and only for a vault not opened earlier in this session from such a list
  * (a cached list doesn't count): one dropped from a later list keeps its page (and an editor's unsaved text, with
  * its guard) under a banner instead.
- * `/v/<main-name>/...` redirects to the bare address (KTD8). */
+ * `/v/<main-name>/...` redirects to the bare address (KTD8).
+ *
+ * The main vault can be hidden from an account like any other (KTD15).
+ * The bare address still opens it at once, and once this session's list
+ * arrives without it, a bare vault address goes to the first listed
+ * vault's home (a deep link too: that vault has no such note), or to a
+ * "No vaults available" page when the list is empty. Global pages
+ * (Settings) stay, working in the first listed vault. A main vault opened
+ * from an earlier list in this session that a later one drops keeps its
+ * page under the banner instead, as another vault does. */
 export function VaultProvider({ children }: { children: ReactNode }) {
   const { pathname, search, hash } = useLocation();
   const { isOffline } = useOffline();
@@ -86,6 +113,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   // Every `/v/<name>/` vault opened in this session from a list the server
   // sent, by name. Written after render, read by the next one.
   const opened = useRef(new Set<string>());
+  // Whether a list loaded in this session had the main vault, so a later
+  // one without it keeps the open page under a banner.
+  const mainOpened = useRef(false);
 
   // Asked again on Retry and when the connection comes back. A failure
   // keeps a list already loaded.
@@ -110,7 +140,16 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const known = loaded ?? cached;
   const { name, rest } = parseVaultPath(pathname);
   const info = name === null ? null : (known?.find((v) => v.name === name) ?? null);
-  const vault: VaultRef = name === null || info?.is_default ? MAIN_VAULT : name;
+  const mainListed = loaded === null ? null : loaded.some((v) => v.is_default);
+  useEffect(() => {
+    if (mainListed) mainOpened.current = true;
+  }, [mainListed]);
+  // This session's list lacks the main vault, which wasn't open before.
+  const mainHidden = mainListed === false && !mainOpened.current;
+  const onGlobalPage = name === null && isGlobalPage(pathname);
+  const firstListed = loaded?.[0] ?? null;
+  let vault: VaultRef = name === null || info?.is_default ? MAIN_VAULT : name;
+  if (onGlobalPage && mainHidden && firstListed !== null) vault = firstListed.name;
   // Opened only once a list loaded in this session has it: a cached list
   // from an earlier session may still name a vault since removed, which
   // the first loaded list then answers with "Vault not found".
@@ -121,7 +160,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   // Unmounting the page here would drop an editor's unsaved text past its
   // unsaved-changes guard: a vault already open stays, under a banner.
   const unavailable =
-    name !== null && info === null && loaded !== null && opened.current.has(name);
+    (name !== null && info === null && loaded !== null && opened.current.has(name)) ||
+    (name === null && vault === MAIN_VAULT && mainListed === false && !mainHidden);
+  const mainMayBeHidden = (loaded === null && !failed) || mainListed === false;
   const resolved = name === null || info !== null || unavailable;
 
   // Another vault's own conventions (folders, link format, read-only).
@@ -144,12 +185,17 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [shownName]);
 
   const value = useMemo(
-    () => ({ vault, vaults, shownName, unavailable }),
-    [vault, vaults, shownName, unavailable],
+    () => ({ vault, vaults, shownName, unavailable, mainMayBeHidden }),
+    [vault, vaults, shownName, unavailable, mainMayBeHidden],
   );
 
   if (name !== null && info?.is_default) {
     return <Navigate to={`${rest}${search}${hash}`} replace />;
+  }
+
+  if (name === null && !onGlobalPage && mainHidden) {
+    if (firstListed === null) return <NoVaultsPage />;
+    return <Navigate to={vaultRoute(firstListed.name, "/")} replace />;
   }
 
   if (!resolved) {
@@ -190,6 +236,26 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   return <VaultContext.Provider value={value}>{children}</VaultContext.Provider>;
 }
 
+/** An account no admin has given a vault yet: nothing to open, so the way
+ * on is Settings (its tokens, its password) or signing out. Its own
+ * component, as `useAuth` needs the provider the app mounts above. */
+function NoVaultsPage() {
+  const { logout } = useAuth();
+  return (
+    <VaultStatePage title="No vaults available">
+      <p>An admin hasn't given this account access to a vault yet.</p>
+      <div className="modal-actions">
+        <Link className="btn" to="/settings">
+          Settings
+        </Link>
+        <button type="button" className="btn" onClick={logout}>
+          Log out
+        </button>
+      </div>
+    </VaultStatePage>
+  );
+}
+
 function VaultStatePage({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="vault-state">
@@ -211,4 +277,21 @@ export function useVault(): VaultRef {
  * available since it was opened. */
 export function useVaults(): VaultContextValue {
   return useContext(VaultContext);
+}
+
+/** Whether a failed request for the current vault is the main vault being
+ * hidden from this account, which shows no error (KTD15): a 404 from the
+ * main vault while `mainMayBeHidden`. Show loading instead; the vault list
+ * on its way moves the page, or, when it has the main vault after all,
+ * ends this and the error shows. */
+export function useIsHiddenVaultMiss(): (err: unknown) => boolean {
+  const { vault, mainMayBeHidden } = useContext(VaultContext);
+  return useCallback(
+    (err: unknown) =>
+      vault === MAIN_VAULT &&
+      mainMayBeHidden &&
+      err instanceof ApiError &&
+      err.status === 404,
+    [vault, mainMayBeHidden],
+  );
 }

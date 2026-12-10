@@ -83,3 +83,39 @@ export type _PinLinkedIdentity = Expect<
     "linked" | "provider_name" | "display_name" | "has_password" | "password_usable"
   >
 >;
+
+export type VaultRule = components["schemas"]["VaultRule"];
+export type _PinVaultRule = Expect<EqualKeys<VaultRule, "user_id" | "vault" | "role">>;
+
+/** What an account may do in a vault: `none` only ever appears in a rule,
+ * where it keeps the account out whatever the vault's default allows. */
+export type AccessRole = VaultRule["role"];
+
+export type CreateAgentRequest = components["schemas"]["CreateAgentRequest"];
+export type _PinCreateAgentRequest = Expect<
+  EqualKeys<
+    CreateAgentRequest,
+    "username" | "token_name" | "read_only" | "vault" | "role"
+  >
+>;
+
+export type CreateAgentResult = components["schemas"]["CreateAgentResponse"];
+export type _PinCreateAgentResult = Expect<
+  EqualKeys<
+    CreateAgentResult,
+    | "id"
+    | "name"
+    | "created_at"
+    | "last_used_at"
+    | "revoked"
+    | "read_only"
+    | "created_by"
+    | "token"
+    | "account"
+  >
+>;
+
+export type InstanceSettings = components["schemas"]["InstanceSettings"];
+export type _PinInstanceSettings = Expect<
+  EqualKeys<InstanceSettings, "main_vault_access">
+>;

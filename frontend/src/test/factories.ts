@@ -1,4 +1,5 @@
 import { resetVaultFoldersForTests, VAULT_SETTINGS_KEY } from "../lib/vaultSettings";
+import type { AccountSummary, ApiTokenMeta } from "../types/auth";
 import type { NoteMeta } from "../types/note";
 
 /** Builds a minimal `NoteMeta` fixture -- `tags`/`created`/`updated` default
@@ -48,4 +49,40 @@ export function setCachedVaultReadOnly(readOnly: boolean | null): void {
     );
   }
   resetVaultFoldersForTests();
+}
+
+/** An account as `GET /api/accounts` lists it: an active member who signs
+ * in, unless overridden. An agent is `{ can_sign_in: false }`. */
+export function makeAccount(
+  id: number,
+  username: string,
+  overrides: Partial<AccountSummary> = {},
+): AccountSummary {
+  return {
+    id,
+    username,
+    is_admin: false,
+    is_active: true,
+    can_sign_in: true,
+    ...overrides,
+  };
+}
+
+/** A token as the token lists return it: live, full, never used, minted
+ * by its owner, unless overridden. */
+export function makeApiToken(
+  id: number,
+  name: string,
+  overrides: Partial<ApiTokenMeta> = {},
+): ApiTokenMeta {
+  return {
+    id,
+    name,
+    created_at: "2026-12-01T09:00:00Z",
+    last_used_at: null,
+    revoked: false,
+    read_only: false,
+    created_by: null,
+    ...overrides,
+  };
 }

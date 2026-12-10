@@ -1,14 +1,19 @@
 import { MAIN_VAULT, type VaultRef } from "../lib/vaultRef";
 import type {
+  AccessRole,
   AccountSummary,
   ApiTokenMeta,
   AuthMethods,
+  CreateAgentRequest,
+  CreateAgentResult,
   CreateApiTokenResult,
   CreateInviteResult,
+  InstanceSettings,
   LinkedIdentity,
   LoginResponse,
   OidcStartRequest,
   OidcStartResult,
+  VaultRule,
 } from "../types/auth";
 import type {
   AddTaskRequest,
@@ -749,11 +754,16 @@ export function unlinkIdentity(): Promise<void> {
 
 // --- Personal API tokens ---
 
-export function createApiToken(name: string): Promise<CreateApiTokenResult> {
+// A read-only token may only read notes: the server refuses it every write,
+// every admin action and these token routes.
+export function createApiToken(
+  name: string,
+  readOnly = false,
+): Promise<CreateApiTokenResult> {
   return request<CreateApiTokenResult>("/tokens", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, read_only: readOnly }),
   });
 }
 
@@ -777,4 +787,67 @@ export function listAccounts(): Promise<AccountSummary[]> {
 
 export function deactivateAccount(id: number): Promise<void> {
   return request<void>(`/accounts/${id}/deactivate`, { method: "POST" });
+}
+
+// Who may use which vault (KTD1). Every vault is named by its current name,
+// the main vault's included. All admin-only: a 403 tells a member apart.
+export function listVaultRules(): Promise<VaultRule[]> {
+  return request<VaultRule[]>("/vault-rules");
+}
+
+export function setVaultRule(
+  userId: number,
+  vault: string,
+  role: AccessRole,
+): Promise<VaultRule> {
+  return request<VaultRule>(`/vault-rules/${userId}/${encodeURIComponent(vault)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role }),
+  });
+}
+
+export function deleteVaultRule(userId: number, vault: string): Promise<void> {
+  return request<void>(`/vault-rules/${userId}/${encodeURIComponent(vault)}`, {
+    method: "DELETE",
+  });
+}
+
+// An account that cannot sign in, made for one vault, with its first token
+// (KTD6). The response carries that token's plaintext, shown once.
+export function createAgent(body: CreateAgentRequest): Promise<CreateAgentResult> {
+  return request<CreateAgentResult>("/accounts/agents", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+// Any account's tokens, for an admin (KTD7). Minting works only for an
+// account that cannot sign in, so an admin never holds a person's token.
+export function listAccountTokens(accountId: number): Promise<ApiTokenMeta[]> {
+  return request<ApiTokenMeta[]>(`/accounts/${accountId}/tokens`);
+}
+
+export function createAccountToken(
+  accountId: number,
+  name: string,
+  readOnly = false,
+): Promise<CreateApiTokenResult> {
+  return request<CreateApiTokenResult>(`/accounts/${accountId}/tokens`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, read_only: readOnly }),
+  });
+}
+
+export function revokeAccountToken(accountId: number, tokenId: number): Promise<void> {
+  return request<void>(`/accounts/${accountId}/tokens/${tokenId}`, {
+    method: "DELETE",
+  });
+}
+
+// The instance-wide switches, set in the server's environment (KTD8).
+export function getInstanceSettings(): Promise<InstanceSettings> {
+  return request<InstanceSettings>("/instance-settings");
 }

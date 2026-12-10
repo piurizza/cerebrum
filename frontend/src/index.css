@@ -1793,6 +1793,93 @@ a {
   background: none;
 }
 
+/* A labelled checkbox beside a form's fields (read-only tokens). */
+.settings-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.settings-inline-form select,
+.settings-stacked-form select,
+.settings-row-field select {
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.9rem;
+}
+
+.settings-inline-form select:focus-visible,
+.settings-stacked-form select:focus-visible,
+.settings-row-field select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* A group inside a settings section: one vault's access rules, one agent's
+   tokens. */
+.settings-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.settings-subsection-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.95rem;
+}
+
+/* The right-hand side of a settings row: a value, a labelled field, or a
+   group of buttons. */
+.settings-row-value,
+.settings-row-field,
+.settings-row-actions {
+  margin-left: auto;
+}
+
+.settings-row-value {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.settings-row-field {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.settings-row-field + .btn {
+  margin-left: 0;
+}
+
+.settings-row-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.settings-row-error,
+.settings-list-item-detail {
+  flex: 1 1 100%;
+}
+
+.settings-load-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
 /* --- Mobile layout -------------------------------------------------------
    Single breakpoint (see the mobile-pwa plan, KTD5). Below 768px the
    sidebar becomes an off-canvas drawer behind a top bar, modals go
@@ -1948,6 +2035,32 @@ a {
   .task-tab,
   .task-row-open {
     min-height: 44px;
+  }
+
+  /* Settings rows stack: the name on its own line, then the field or the
+     buttons, full width. */
+  .settings-row-value,
+  .settings-row-field,
+  .settings-row-actions {
+    margin-left: 0;
+    flex: 1 1 100%;
+  }
+
+  .settings-row-field select {
+    flex: 1;
+  }
+
+  .settings-inline-form select,
+  .settings-stacked-form select,
+  .settings-row-field select,
+  .settings-checkbox {
+    min-height: 44px;
+  }
+
+  .settings-inline-form select,
+  .settings-stacked-form select,
+  .settings-row-field select {
+    font-size: 16px;
   }
 
   /* 16px keeps iOS Safari from zooming in on focus (as below). */

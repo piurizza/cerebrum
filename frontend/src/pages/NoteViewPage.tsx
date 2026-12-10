@@ -28,7 +28,7 @@ import {
 } from "../components/Editor/SaveConflictDialog";
 import { useOffline } from "../context/OfflineContext";
 import { useTheme } from "../context/ThemeContext";
-import { useVault } from "../context/VaultContext";
+import { useIsHiddenVaultMiss, useVault } from "../context/VaultContext";
 import { useZenMode } from "../context/ZenModeContext";
 import { useCanWrite, useVaultReadOnly } from "../hooks/useCanWrite";
 import { localIsoDate } from "../lib/dailyNote";
@@ -77,6 +77,7 @@ export function NoteViewPage() {
   const params = useParams();
   const path = params["*"] ?? "";
   const currentVault = useVault();
+  const isHiddenVaultMiss = useIsHiddenVaultMiss();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const lineToOpen = openLine(searchParams.get("line"));
@@ -552,7 +553,9 @@ export function NoteViewPage() {
     );
   }
 
-  if (loading) {
+  // The main vault hidden from this account (KTD15): no error, the vault
+  // list on its way moves the page.
+  if (loading || (loadError !== null && isHiddenVaultMiss(loadError))) {
     return <p className="loading-indicator">Loading...</p>;
   }
 

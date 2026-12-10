@@ -152,6 +152,10 @@ an admin can list and revoke them with **Tokens** next to the account under
 that acts as someone else. A token an admin created is marked
 **Made by an admin**.
 
+To see what an agent changed, turn on the [activity log](activity-log.md): it
+records each note an agent writes, under the agent's account and the name of
+the token it used.
+
 ## Read-only tokens
 
 Any account can create a token that may only read: tick **Read-only** next to

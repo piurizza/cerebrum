@@ -2,6 +2,7 @@ import { MAIN_VAULT, type VaultRef } from "../lib/vaultRef";
 import type {
   AccessRole,
   AccountSummary,
+  ActivityPage,
   ApiTokenMeta,
   AuthMethods,
   CreateAgentRequest,
@@ -850,4 +851,54 @@ export function revokeAccountToken(accountId: number, tokenId: number): Promise<
 // The instance-wide switches, set in the server's environment (KTD8).
 export function getInstanceSettings(): Promise<InstanceSettings> {
   return request<InstanceSettings>("/instance-settings");
+}
+
+// --- Activity log (admin) ---
+
+/** What the activity log is narrowed to: a vault, an account, and a time
+ * range as UTC ISO timestamps (`since` included, `until` excluded). */
+export interface ActivityFilters {
+  vault?: string;
+  userId?: number;
+  since?: string;
+  until?: string;
+}
+
+function activityQuery(filters: ActivityFilters, extra: Record<string, string> = {}) {
+  const params = new URLSearchParams(extra);
+  if (filters.vault) params.set("vault", filters.vault);
+  if (filters.userId !== undefined) params.set("user_id", String(filters.userId));
+  if (filters.since) params.set("since", filters.since);
+  if (filters.until) params.set("until", filters.until);
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+/** One page of the log, newest first; `cursor` is the previous page's
+ * `next_cursor`. */
+export function getActivity(
+  filters: ActivityFilters,
+  cursor?: number | null,
+): Promise<ActivityPage> {
+  const extra: Record<string, string> =
+    cursor == null ? {} : { cursor: String(cursor) };
+  return request<ActivityPage>(`/activity${activityQuery(filters, extra)}`);
+}
+
+/** The log as a CSV file, fetched through the signed-in client (a plain
+ * link would carry no login) and returned as a blob to save, as
+ * `fetchAttachmentBlobUrl` does for an attachment. */
+export async function downloadActivityCsv(filters: ActivityFilters): Promise<Blob> {
+  const path = `/activity.csv${activityQuery(filters)}`;
+  const response = await fetchWithRetry(path);
+
+  if (!response.ok) {
+    const detail = await readErrorDetail(response);
+    throw new ApiError(
+      detail ?? `GET ${path} failed: ${response.status}`,
+      response.status,
+    );
+  }
+
+  return response.blob();
 }

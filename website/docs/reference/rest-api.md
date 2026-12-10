@@ -102,6 +102,38 @@ Revoke account token
 | `account_id` | path | yes | integer |
 | `token_id` | path | yes | integer |
 
+## Activity
+
+### `GET /api/activity`
+
+List activity
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `cursor` | query | no | integer or null |
+| `limit` | query | no | integer |
+| `vault` | query | no | string or null |
+| `user_id` | query | no | integer or null |
+| `since` | query | no | string or null |
+| `until` | query | no | string or null |
+
+Returns: [`ActivityPage`](#activitypage)
+
+## Activity.csv
+
+### `GET /api/activity.csv`
+
+Export activity
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | query | no | string or null |
+| `user_id` | query | no | integer or null |
+| `since` | query | no | string or null |
+| `until` | query | no | string or null |
+
+Returns: any
+
 ## Attachments
 
 Images embedded in notes.
@@ -472,6 +504,32 @@ Returns: array of [`VaultInfo`](#vaultinfo)
 | `is_admin` | boolean | yes |
 | `is_active` | boolean | yes |
 | `can_sign_in` | boolean | yes |
+
+### ActivityEntry
+
+| Field | Type | Required |
+|---|---|---|
+| `id` | integer | yes |
+| `at` | string | yes |
+| `user_id` | integer | yes |
+| `username` | string | yes |
+| `user_active` | boolean | yes |
+| `token_id` | integer or null | yes |
+| `token_name` | string or null | yes |
+| `token_revoked_at` | string or null | yes |
+| `channel` | string | yes |
+| `vault` | string or null | yes |
+| `action` | string | yes |
+| `path` | string or null | yes |
+
+### ActivityPage
+
+| Field | Type | Required |
+|---|---|---|
+| `entries` | array of [`ActivityEntry`](#activityentry) | yes |
+| `next_cursor` | integer or null | yes |
+| `enabled` | boolean | yes |
+| `retention_days` | integer or null | yes |
 
 ### AddTaskRequest
 

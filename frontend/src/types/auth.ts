@@ -122,3 +122,27 @@ export type _PinInstanceSettings = Expect<
     "main_vault_access" | "activity_log" | "activity_retention_days"
   >
 >;
+
+export type ActivityEntry = components["schemas"]["ActivityEntry"];
+export type _PinActivityEntry = Expect<
+  EqualKeys<
+    ActivityEntry,
+    | "id"
+    | "at"
+    | "user_id"
+    | "username"
+    | "user_active"
+    | "token_id"
+    | "token_name"
+    | "token_revoked_at"
+    | "channel"
+    | "vault"
+    | "action"
+    | "path"
+  >
+>;
+
+export type ActivityPage = components["schemas"]["ActivityPage"];
+export type _PinActivityPage = Expect<
+  EqualKeys<ActivityPage, "entries" | "next_cursor" | "enabled" | "retention_days">
+>;

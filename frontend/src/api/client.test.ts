@@ -889,3 +889,47 @@ describe("vault-scoped URLs (KTD8)", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/vaults");
   });
 });
+
+describe("downloadActivityCsv", () => {
+  it("requests the CSV with the session's bearer token and the filters", async () => {
+    const client = await freshClient();
+    client.setAccessToken("session-token");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response("time,account\n", { headers: { "Content-Type": "text/csv" } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const blob = await client.downloadActivityCsv({
+      vault: "alpha",
+      userId: 2,
+      since: "2026-03-01T00:00:00.000Z",
+    });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(
+      "/api/activity.csv?vault=alpha&user_id=2&since=2026-03-01T00%3A00%3A00.000Z",
+    );
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer session-token");
+    expect(await blob.text()).toBe("time,account\n");
+  });
+
+  it("throws the server's message when the download is refused", async () => {
+    const client = await freshClient();
+    client.setAccessToken("session-token");
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ detail: "Admin privileges required" }, { status: 403 }),
+        ),
+    );
+
+    await expect(client.downloadActivityCsv({})).rejects.toMatchObject({
+      status: 403,
+      message: "Admin privileges required",
+    });
+  });
+});

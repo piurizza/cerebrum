@@ -1,0 +1,120 @@
+# Activity log
+
+The activity log records who changed which note and which admin actions were
+taken, so a shared Cerebrum can answer "who deleted that?" and "who gave
+`agent-alpha` access to `beta`?". It is off by default, and only admins can
+read it.
+
+It records changes, never reads: opening, searching or listing notes leaves no
+entry.
+
+## Turn it on
+
+Set it in `.env` and apply it with `docker compose up -d`:
+
+```sh
+CEREBRUM_ACTIVITY_LOG=true
+CEREBRUM_ACTIVITY_RETENTION_DAYS=90
+```
+
+The second line is optional, see [Retention](#retention). **Instance settings
+(admin)** in **Settings** shows both values in use.
+
+Nothing is recorded before you turn it on. Turning it off again stops new
+entries and keeps the old ones, which you can still read and download until
+[retention](#retention) deletes them.
+
+## What it records
+
+Each entry has a time, the account, the token, the channel, the vault, an
+action and, for a note, its path.
+
+- **Account** is who acted. An [agent account](agents-and-access.md#agents)
+  shows under its own name.
+- **Token** is the API token used, by its name, and **session** when the
+  person was signed in to the web app.
+- **Channel** is `web` for the web app, `api` for a personal API token over
+  the REST API, and `mcp` for an assistant connected over
+  [MCP](../agents/mcp-setup.md).
+
+A change is recorded after it succeeded, so a refused or failed one leaves no
+entry.
+
+### Note changes
+
+| Action | When |
+|---|---|
+| `create` | A note was created. |
+| `edit` | A note was saved, appended to or changed by an assistant. |
+| `move` | A note was moved or renamed. One entry, with the new path. The links it rewrote in other notes are not logged. |
+| `delete` | A note was deleted. |
+| `attach` | An image or file was uploaded to a note. |
+| `task-add` | A task was added. |
+| `task-done` | A task was ticked. |
+| `task-undone` | A task was unticked. |
+
+### Admin actions
+
+| Action | When |
+|---|---|
+| `access-rule-set` | A vault access rule was added or changed. |
+| `access-rule-removed` | A vault access rule was removed. |
+| `agent-created` | An agent account was created with its first token. |
+| `token-created` | A token was created, for anyone's account. |
+| `token-revoked` | A token was revoked, for anyone's account. |
+| `invite-created` | An invite was generated. |
+| `account-deactivated` | An account was deactivated. |
+
+An entry holds names and ids, never a token or an invite, nor a hash of one.
+
+## Read it in Settings
+
+**Activity log (admin)** in **Settings** lists the entries, newest first.
+Narrow it with the **Vault**, **Account**, **From** and **To** fields. Both
+days are included. Times show in your browser's time zone. **Load older
+entries** shows more.
+
+When the log is off, a notice says so above the list. Entries recorded earlier
+stay readable and downloadable.
+
+## Download it
+
+**Download CSV** saves what the filters show, as `activity.csv`, with one line
+per entry and these columns: `time`, `account`, `token`, `channel`, `vault`,
+`action` and `path`. Times are UTC, in ISO form, so a file reads the same
+wherever it is opened.
+
+A cell that would start with `=`, `+`, `-` or `@`, or with a tab or a carriage
+return, gets a `'` in front. Without it a spreadsheet would run a note path
+such as `=SUM(A1)` as a formula.
+
+## Names stay with the entries
+
+Cerebrum never deletes a token or an account, so an old entry always has a
+name:
+
+- A revoked token reads `name (revoked 2026-03-02)`.
+- A deactivated account reads `name (deactivated)`.
+
+## Retention
+
+By default every entry is kept. Set `CEREBRUM_ACTIVITY_RETENTION_DAYS` to
+delete the older ones: Cerebrum removes entries older than that many days at
+startup and then once a day, in small batches that don't slow sign-ins. Blank
+keeps everything. Download the log first if you need an older record: a
+deleted entry can't be brought back.
+
+The log lives in the accounts database, so
+[backing it up](backups.md) covers it.
+
+## Over the API
+
+Both routes are for admins only. A [read-only token](agents-and-access.md#read-only-tokens)
+is refused, an admin's too.
+
+| Route | What it does |
+|---|---|
+| `GET /api/activity` | A page of entries, newest first, with `enabled` and `retention_days`. Filters: `vault`, `user_id`, `since`, `until` (UTC ISO times, `since` included and `until` not), and `cursor` with `limit` for paging. |
+| `GET /api/activity.csv` | The same filters, as a CSV stream. |
+
+See the [REST API](../reference/rest-api.md) for the full shapes.

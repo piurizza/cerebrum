@@ -1,0 +1,6 @@
+{"query": "budget review plan", "expected": "budget.md"}
+{"query": "supplier", "expected": "suppliers.md"}
+{"query": "garden", "expected": "garden.md"}
+{"query": "japan itinerary", "expected": "travel.md"}
+{"query": "sourdough flour", "expected": "recipes.md"}
+{"query": "how much did we plan to spend", "expected": "budget.md"}

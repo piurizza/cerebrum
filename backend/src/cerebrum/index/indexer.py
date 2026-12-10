@@ -31,8 +31,9 @@ logger = logging.getLogger(__name__)
 # reads back 0 and gets one forced full rescan. Version 2 adds the
 # `wikilinks` table. Version 3 numbers task lines from the top of the
 # file, frontmatter included, where earlier versions counted from the
-# body python-frontmatter returns.
-_SCHEMA_BACKFILL_VERSION = 3
+# body python-frontmatter returns. Version 4 adds each note's
+# frontmatter `description`, stored on `notes` and searched with the title.
+_SCHEMA_BACKFILL_VERSION = 4
 
 
 @dataclass
@@ -177,13 +178,19 @@ def upsert_note(
     with write_lock, conn:
         conn.execute(
             """
-            INSERT INTO notes (path, title, tags, created, updated, content_hash, mtime)
-            VALUES (:path, :title, :tags, :created, :updated, :content_hash, :mtime)
+            INSERT INTO notes (
+                path, title, tags, created, updated, description, content_hash, mtime
+            )
+            VALUES (
+                :path, :title, :tags, :created, :updated, :description,
+                :content_hash, :mtime
+            )
             ON CONFLICT(path) DO UPDATE SET
                 title = excluded.title,
                 tags = excluded.tags,
                 created = excluded.created,
                 updated = excluded.updated,
+                description = excluded.description,
                 content_hash = excluded.content_hash,
                 mtime = excluded.mtime
             """,
@@ -193,6 +200,7 @@ def upsert_note(
                 "tags": json.dumps(parsed.tags),
                 "created": parsed.created.isoformat() if parsed.created else None,
                 "updated": parsed.updated.isoformat() if parsed.updated else None,
+                "description": parsed.description,
                 "content_hash": _hash_content(raw_content),
                 "mtime": file_path.stat().st_mtime,
             },
@@ -216,12 +224,18 @@ def upsert_note(
         )
         conn.execute(
             "INSERT INTO notes_fts (path, title, body) VALUES (?, ?, ?)",
-            (path, parsed.title, parsed.body),
+            (path, _searchable_title(parsed.title, parsed.description), parsed.body),
         )
         conn.executemany(
             "INSERT INTO tasks (source_path, line, checked, text) VALUES (?, ?, ?, ?)",
             [(path, task.line, task.checked, task.text) for task in parsed.tasks],
         )
+
+
+def _searchable_title(title: str, description: str | None) -> str:
+    """What the full-text `title` column holds: the description shares the
+    title's weight, so a note is found by either (KTD1)."""
+    return f"{title}\n{description}" if description else title
 
 
 def remove_note(conn: sqlite3.Connection, path: str) -> None:

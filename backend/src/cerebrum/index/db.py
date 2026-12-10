@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cerebrum.index.search_query import parse_query
-from cerebrum.notes.models import NoteMeta
+from cerebrum.notes.models import NoteMeta, SearchHit
 
 _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
@@ -54,6 +54,12 @@ def _prepare(conn: sqlite3.Connection) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 5000")
     conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    # `CREATE TABLE IF NOT EXISTS` does not add a column to an index made by
+    # an older version, so add `description` here. The schema version bump
+    # in `indexer.py` makes the next scan fill it.
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(notes)")}
+    if "description" not in columns:
+        conn.execute("ALTER TABLE notes ADD COLUMN description TEXT")
     return conn
 
 
@@ -75,37 +81,61 @@ def list_notes(conn: sqlite3.Connection) -> list[NoteMeta]:
     return [row_to_note_meta(row) for row in rows]
 
 
-def search_notes(conn: sqlite3.Connection, query: str) -> list[NoteMeta]:
-    """Full-text search over title + body, backed by `notes_fts` (kept in
-    sync with `notes` on every upsert/delete -- see index/indexer.py),
-    narrowed by the `#tag` / `-#tag` syntax in `index/search_query.py`.
+# Title-plus-description counts five times as much as the body (KTD4); the
+# path column is unindexed. Ties go to the newest note: rounding the score
+# first lets near-equal notes tie, then `updated`, the file's mtime and the
+# path settle the order (KTD5). SQLite sorts a missing date last under DESC.
+_RANKED_SEARCH = """
+    SELECT n.path, n.title, n.tags, n.created, n.updated, n.description
+    FROM notes_fts
+    JOIN notes n ON n.path = notes_fts.path
+    WHERE notes_fts MATCH ?
+    ORDER BY round(bm25(notes_fts, 0.0, 5.0, 1.0), 2),
+             n.updated DESC, n.mtime DESC, n.path
+"""
 
-    Each word in `query` becomes an FTS5 prefix term; all terms must
-    match (across title or body, in any order) for a note to qualify.
-    Results are ranked by relevance (`bm25`), most relevant first. A
-    query of only tags lists every note carrying them, by path.
+
+def _row_to_hit(row: sqlite3.Row) -> SearchHit:
+    return SearchHit(
+        **row_to_note_meta(row).model_dump(), description=row["description"]
+    )
+
+
+def search_notes(
+    conn: sqlite3.Connection, query: str, limit: int | None = None
+) -> list[SearchHit]:
+    """Full-text search over title, description and body, backed by
+    `notes_fts` (kept in sync with `notes` on every upsert/delete -- see
+    index/indexer.py), narrowed by the `#tag` / `-#tag` syntax in
+    `index/search_query.py`.
+
+    Each word in `query` becomes an FTS5 prefix term, and a note matches
+    when it has any of them. Results are ranked by relevance (`bm25`, title
+    and description above body), the most recently updated note first among
+    equals. A query of only tags lists every note carrying them, by path.
+    `limit` caps the result after the tag filter.
     """
     parsed = parse_query(query)
     terms = re.findall(r"\w+", parsed.text)
     if not terms and not parsed.has_tags:
         return []
 
+    # Without a tag filter the database can stop at `limit`; with one it
+    # cannot know how many rows will pass, so the cap is applied below.
+    sql_limit = limit if limit is not None and not parsed.has_tags else None
     with write_lock:
         if terms:
-            match_query = " AND ".join(f"{term}*" for term in terms)
-            rows = conn.execute(
-                """
-                SELECT n.path, n.title, n.tags, n.created, n.updated
-                FROM notes_fts
-                JOIN notes n ON n.path = notes_fts.path
-                WHERE notes_fts MATCH ?
-                ORDER BY bm25(notes_fts)
-                """,
-                (match_query,),
-            ).fetchall()
+            sql = _RANKED_SEARCH
+            args: list[str | int] = [" OR ".join(f"{term}*" for term in terms)]
         else:
-            rows = conn.execute(
-                "SELECT path, title, tags, created, updated FROM notes ORDER BY path"
-            ).fetchall()
-    notes = [row_to_note_meta(row) for row in rows]
-    return [note for note in notes if parsed.matches(note.tags)]
+            sql = (
+                "SELECT path, title, tags, created, updated, description "
+                "FROM notes ORDER BY path"
+            )
+            args = []
+        if sql_limit is not None:
+            sql, args = f"{sql} LIMIT ?", [*args, sql_limit]
+        rows = conn.execute(sql, args).fetchall()
+    hits = (_row_to_hit(row) for row in rows)
+    matching = [hit for hit in hits if parsed.matches(hit.tags)]
+    return matching if limit is None else matching[:limit]

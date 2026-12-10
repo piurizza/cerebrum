@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS notes (
     tags         TEXT NOT NULL DEFAULT '[]',
     created      TEXT,
     updated      TEXT,
+    description  TEXT,
     content_hash TEXT NOT NULL,
     mtime        REAL NOT NULL
 );

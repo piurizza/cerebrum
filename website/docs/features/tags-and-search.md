@@ -19,8 +19,12 @@ A `/` nests tags: `reading/fiction` is inside `reading`. Tags ignore case.
 ## Searching
 
 The search box at the top of the sidebar searches note titles and text as you
-type. Each word must appear, and a word also matches longer words that start
-with it: `garden sh` finds "garden shed".
+type. A note matches when it has any of the words, and a word also matches
+longer words that start with it: `garden sh` finds "garden shed" and
+anything else about a garden. Notes with more of the words come first, and
+a word in a note's title or its `description` (a frontmatter field) counts
+for more than one in the text. Among equal matches the most recently updated
+note comes first.
 
 Results are ranked by relevance. Clear the box to get the folder tree back.
 

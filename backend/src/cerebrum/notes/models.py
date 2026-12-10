@@ -13,6 +13,13 @@ class NoteMeta(BaseModel):
     updated: datetime | None
 
 
+class SearchHit(NoteMeta):
+    """A search result: the note's metadata and its frontmatter
+    `description`, which tells an agent which hit to open."""
+
+    description: str | None
+
+
 class Note(NoteMeta):
     content: str
     # The sha256 of the file's raw bytes as they are on disk. A client
@@ -46,6 +53,9 @@ class ParsedNote(BaseModel):
     created: datetime | None
     updated: datetime | None
     body: str
+    # The frontmatter `description`, when it is a string. Read for search;
+    # the key stays in `extra_metadata`, so a save writes it back as it was.
+    description: str | None = None
     links: list[ParsedLink]
     tasks: list[ParsedTask]
     wikilinks: list[ParsedWikilink] = Field(default_factory=list)

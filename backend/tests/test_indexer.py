@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 import time
@@ -11,7 +12,7 @@ import pytest
 from cerebrum.graph.models import GraphEdge
 from cerebrum.graph.service import get_backlinks, get_graph
 from cerebrum.index import indexer
-from cerebrum.index.db import list_notes, search_notes
+from cerebrum.index.db import connect, list_notes, search_notes
 from cerebrum.index.indexer import (
     _SCHEMA_BACKFILL_VERSION,
     PendingRenameCache,
@@ -199,6 +200,38 @@ def test_rebuild_index_force_backfills_tasks_after_schema_version_reset(
     assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
 
 
+def test_an_index_from_before_descriptions_gains_them_after_one_rescan(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    write_note(vault, "a.md", "---\ntitle: A\ndescription: Supplier contacts\n---\nx\n")
+    rebuild_index(db, vault)
+    # Put the index back the way the previous release left it: no column,
+    # the old version, and a title without the description.
+    db.execute("ALTER TABLE notes DROP COLUMN description")
+    db.execute("DELETE FROM notes_fts")
+    db.execute("INSERT INTO notes_fts (path, title, body) VALUES ('a.md', 'A', 'x')")
+    db.execute("PRAGMA user_version = 3")
+    db.commit()
+
+    reopened = _reopen(db)
+    rebuild_index(reopened, vault)
+
+    assert [h.path for h in search_notes(reopened, "supplier")] == ["a.md"]
+    row = reopened.execute("SELECT description FROM notes").fetchone()
+    assert row["description"] == "Supplier contacts"
+
+
+def test_a_note_is_found_by_its_description_alone(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    write_note(
+        vault, "a.md", "---\ntitle: Alpha\ndescription: supplier list\n---\nzzz\n"
+    )
+    upsert_note(db, vault, "a.md")
+
+    assert [h.path for h in search_notes(db, "supplier")] == ["a.md"]
+
+
 def test_rebuild_index_skips_version_bump_when_backfill_has_a_failure(
     vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -375,13 +408,109 @@ def test_search_notes_is_prefix_match(vault: Path, db: sqlite3.Connection) -> No
     assert [note.path for note in search_notes(db, "bak")] == ["a.md"]
 
 
-def test_search_notes_requires_all_terms(vault: Path, db: sqlite3.Connection) -> None:
-    write_note(vault, "a.md", "---\ntitle: A\n---\nbread and butter.\n")
-    write_note(vault, "b.md", "---\ntitle: B\n---\njust bread.\n")
-    upsert_note(db, vault, "a.md")
-    upsert_note(db, vault, "b.md")
+def _index(vault: Path, db: sqlite3.Connection, notes: dict[str, str]) -> None:
+    for path, content in notes.items():
+        write_note(vault, path, content)
+        upsert_note(db, vault, path)
 
-    assert [note.path for note in search_notes(db, "bread butter")] == ["a.md"]
+
+def test_search_matches_any_word_and_ranks_more_words_first(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    _index(
+        vault,
+        db,
+        {
+            "a.md": "---\ntitle: Quarterly budget\n---\nreview of spend.\n",
+            "b.md": "---\ntitle: B\n---\njust budget.\n",
+            "c.md": "---\ntitle: C\n---\nnothing here.\n",
+        },
+    )
+
+    assert [h.path for h in search_notes(db, "budget review plan")] == [
+        "a.md",
+        "b.md",
+    ]
+
+
+def test_a_title_match_outranks_one_body_mention(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    filler = "lorem ipsum " * 30
+    _index(
+        vault,
+        db,
+        {
+            "body.md": f"---\ntitle: Notes\n---\n{filler} garden {filler}\n",
+            "title.md": f"---\ntitle: Garden\n---\n{filler}\n",
+        },
+    )
+
+    assert [h.path for h in search_notes(db, "garden")] == ["title.md", "body.md"]
+
+
+def test_hits_carry_the_description_or_none(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    _index(
+        vault,
+        db,
+        {
+            "a.md": "---\ntitle: A\ndescription: Supplier contacts\n---\nx\n",
+            "b.md": "---\ntitle: B\n---\nsupplier\n",
+        },
+    )
+
+    hits = {h.path: h.description for h in search_notes(db, "supplier")}
+
+    assert hits == {"a.md": "Supplier contacts", "b.md": None}
+
+
+def test_equal_hits_come_newest_first(vault: Path, db: sqlite3.Connection) -> None:
+    body = "---\ntitle: Same\nupdated: {when}\n---\nsame body\n"
+    _index(
+        vault,
+        db,
+        {
+            "old.md": body.format(when="2026-12-01T10:00:00"),
+            "new.md": body.format(when="2026-12-10T10:00:00"),
+        },
+    )
+
+    assert [h.path for h in search_notes(db, "same")] == ["new.md", "old.md"]
+
+
+def test_equal_hits_without_updated_come_by_file_time(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    for name, mtime in (("old.md", 1_000_000_000), ("new.md", 1_700_000_000)):
+        write_note(vault, name, "---\ntitle: Same\n---\nsame body\n")
+        os.utime(vault / name, (mtime, mtime))
+        upsert_note(db, vault, name)
+
+    assert [h.path for h in search_notes(db, "same")] == ["new.md", "old.md"]
+
+
+def test_the_cap_applies_after_the_tag_filter(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    _index(
+        vault,
+        db,
+        {
+            f"m{i:02}.md": (
+                f"---\ntitle: Meeting {i}\ntags: [{'work' if i < 3 else 'home'}]\n---\n"
+                "meeting\n"
+            )
+            for i in range(12)
+        },
+    )
+
+    assert len(search_notes(db, "meeting")) == 12
+    assert len(search_notes(db, "meeting", limit=10)) == 10
+    tagged = search_notes(db, "meeting #work", limit=10)
+    assert sorted(h.path for h in tagged) == ["m00.md", "m01.md", "m02.md"]
+    assert len(search_notes(db, "meeting -#work", limit=4)) == 4
 
 
 def test_search_notes_empty_query_returns_nothing(
@@ -705,7 +834,7 @@ def test_rebuild_index_reindexes_every_note_from_a_version_2_index(
 
     assert sorted(calls) == ["a.md", "b.md"]
     assert [row["line"] for row in _task_rows(db, "a.md")] == [4]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
 
 
 def _index_row_from_before_hidden_folders_were_skipped(
@@ -823,3 +952,11 @@ def test_watch_batch_never_reads_symlinks_out_of_the_vault(
         vault, {*paths, "real.md"}
     )
     assert set(hashes) == {"real.md"}
+
+
+def _reopen(conn: sqlite3.Connection) -> sqlite3.Connection:
+    """The same database through a new connection, so `_prepare` runs again
+    the way it does at startup."""
+    path = conn.execute("PRAGMA database_list").fetchone()["file"]
+    conn.close()
+    return connect(Path(path))

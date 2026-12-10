@@ -20,7 +20,7 @@ from cerebrum.mcp.context import (
     record_mcp_activity,
     resolve_vault,
 )
-from cerebrum.notes.models import Note, NoteMeta
+from cerebrum.notes.models import Note, NoteMeta, SearchHit
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import (
     InvalidNotePathError,
@@ -36,6 +36,8 @@ from cerebrum.vaults import VaultRuntime
 
 logger = logging.getLogger(__name__)
 
+# Most hits an agent gets back: each one costs it context to read.
+SEARCH_LIMIT = 10
 _READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "idempotentHint": True}
 _CREATE_ANNOTATIONS = {
     "readOnlyHint": False,
@@ -121,9 +123,12 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
     @mcp.tool(
         name="search-notes",
         description=(
-            "Call this to find notes whose title or content matches a query, "
-            "before reading the full one with get-note. Returns matching "
-            "notes' metadata, ranked by relevance -- not their content. "
+            "Call this to find notes about a topic, before reading the full "
+            "one with get-note. A note matches if it has any of the query's "
+            "words (or words starting with them), and notes with more of "
+            "them rank higher, with title and description above body. "
+            "Returns at most 10 notes' metadata and description, best first "
+            "-- not their content. "
             "'#tag' keeps only notes with that tag or a tag nested under it "
             "('#work' also matches 'work/clientA'), '-#tag' drops them, "
             "'#\"two words\"' quotes a tag with a space, and several tags "
@@ -135,9 +140,11 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def search_notes(query: str = "", vault: VaultArg = None) -> list[NoteMeta]:
+    def search_notes(query: str = "", vault: VaultArg = None) -> list[SearchHit]:
         return search_notes_in_index(
-            resolve_vault(app, vault, "read", indexed=True).conn, query
+            resolve_vault(app, vault, "read", indexed=True).conn,
+            query,
+            limit=SEARCH_LIMIT,
         )
 
 

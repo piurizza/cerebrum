@@ -139,6 +139,27 @@ def test_search_notes_filters_by_tag(vault: Path, db: sqlite3.Connection) -> Non
     asyncio.run(run())
 
 
+def test_search_notes_returns_at_most_ten_hits_with_descriptions(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    for i in range(12):
+        _write_note(
+            vault,
+            f"m{i:02}.md",
+            f"---\ntitle: Meeting {i}\ndescription: About meeting {i}\n---\nbody",
+        )
+        upsert_note(db, vault, f"m{i:02}.md")
+    mcp = _mcp_server(db)
+
+    async def run() -> None:
+        async with Client(mcp) as client:
+            result = await client.call_tool("search-notes", {"query": "meeting"})
+            assert len(result.data) == 10
+            assert all(item.description for item in result.data)
+
+    asyncio.run(run())
+
+
 def test_search_notes_with_no_matches_returns_empty_list(
     db: sqlite3.Connection,
 ) -> None:
@@ -901,3 +922,20 @@ def test_read_only_vault_offers_only_the_read_tools(
     asyncio.run(run())
     assert not (vault / "b.md").exists()
     assert not (vault / "daily").exists()
+
+
+def test_the_server_tells_the_agent_how_to_search(db: sqlite3.Connection) -> None:
+    mcp = _mcp_server(db)
+
+    async def run() -> None:
+        async with Client(mcp) as client:
+            instructions = client.initialize_result.instructions
+            assert instructions is not None
+            assert "search-notes" in instructions and "get-note" in instructions
+            assert instructions.count(".") <= 3
+            tools = {t.name: t for t in await client.list_tools()}
+            description = tools["search-notes"].description or ""
+            assert "any of the query's words" in description
+            assert "at most 10" in description
+
+    asyncio.run(run())

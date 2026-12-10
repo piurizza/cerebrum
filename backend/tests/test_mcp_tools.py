@@ -119,7 +119,7 @@ def test_search_notes_with_matching_query_returns_hits(
             result = await client.call_tool(
                 "search-notes", {"query": "unique-search-term"}
             )
-            assert [item.path for item in result.data] == ["a.md"]
+            assert [item["path"] for item in result.data] == ["a.md"]
 
     asyncio.run(run())
 
@@ -134,7 +134,7 @@ def test_search_notes_filters_by_tag(vault: Path, db: sqlite3.Connection) -> Non
     async def run() -> None:
         async with Client(mcp) as client:
             result = await client.call_tool("search-notes", {"query": "#work"})
-            assert [item.path for item in result.data] == ["a.md"]
+            assert [item["path"] for item in result.data] == ["a.md"]
 
     asyncio.run(run())
 
@@ -155,7 +155,7 @@ def test_search_notes_returns_at_most_ten_hits_with_descriptions(
         async with Client(mcp) as client:
             result = await client.call_tool("search-notes", {"query": "meeting"})
             assert len(result.data) == 10
-            assert all(item.description for item in result.data)
+            assert all(item["description"] for item in result.data)
 
     asyncio.run(run())
 
@@ -218,7 +218,7 @@ def test_create_note_on_fresh_path_is_immediately_visible(
             list_result = await client.call_tool("list-notes", {})
             assert [item.path for item in list_result.data] == ["new.md"]
             search_result = await client.call_tool("search-notes", {"query": "hello"})
-            assert [item.path for item in search_result.data] == ["new.md"]
+            assert [item["path"] for item in search_result.data] == ["new.md"]
 
     try:
         asyncio.run(run())
@@ -298,7 +298,7 @@ def test_update_note_on_existing_path_replaces_content_and_is_visible(
             search_result = await client.call_tool(
                 "search-notes", {"query": "replaced"}
             )
-            assert [item.path for item in search_result.data] == ["a.md"]
+            assert [item["path"] for item in search_result.data] == ["a.md"]
 
     try:
         asyncio.run(run())
@@ -761,7 +761,7 @@ def test_edit_and_append_results_are_searchable(
 
     for word in ("zebracorn", "quokka"):
         hits = _call(mcp_with_vault, "search-notes", {"query": word})
-        assert [item.path for item in hits.data] == ["a.md"]
+        assert [item["path"] for item in hits.data] == ["a.md"]
 
 
 def test_delete_note_removes_file_attachments_and_index_entry(
@@ -859,8 +859,8 @@ def test_concurrent_appends_to_the_same_note_are_never_lost(
 @pytest.mark.parametrize(
     ("link_format", "preferred", "also"),
     [
-        ("markdown", "[Shown text](other-note.md)", "[[wikilinks]] also work"),
-        ("wikilink", "[[file-name|Shown text]]", "Markdown links to a .md path"),
+        ("markdown", "[Text](other-note.md)", "[[wikilinks]] also work"),
+        ("wikilink", "[[file-name|Text]]", "Markdown links to a .md path"),
     ],
 )
 def test_note_writing_tools_say_which_link_form_to_write(
@@ -937,5 +937,54 @@ def test_the_server_tells_the_agent_how_to_search(db: sqlite3.Connection) -> Non
             description = tools["search-notes"].description or ""
             assert "any of the query's words" in description
             assert "at most 10" in description
+
+    asyncio.run(run())
+
+
+def test_search_hits_leave_out_what_is_empty_and_the_created_date(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    _write_note(vault, "plain.md", "---\ntitle: Plain\n---\nkeyword")
+    _write_note(
+        vault,
+        "full.md",
+        "---\ntitle: Full\ntags: [work]\ndescription: About it\n"
+        "created: 2026-12-01T10:00:00\nupdated: 2026-12-02T10:00:00\n---\nkeyword",
+    )
+    upsert_note(db, vault, "plain.md")
+    upsert_note(db, vault, "full.md")
+    mcp = _mcp_server(db)
+
+    async def run() -> None:
+        async with Client(mcp) as client:
+            result = await client.call_tool("search-notes", {"query": "keyword"})
+            hits = {hit["path"]: hit for hit in result.data}
+            assert hits["plain.md"] == {"path": "plain.md", "title": "Plain"}
+            assert hits["full.md"] == {
+                "path": "full.md",
+                "title": "Full",
+                "tags": ["work"],
+                "updated": "2026-12-02",
+                "description": "About it",
+            }
+
+    asyncio.run(run())
+
+
+# About 4,000 tokens for the whole tool list (it was 4,700 before the
+# descriptions were shortened).
+_TOOL_LIST_BUDGET_CHARS = 16_500
+
+
+def test_the_tool_list_stays_small(db: sqlite3.Connection) -> None:
+    """Every session pays for the tool list in tokens, so growth is a
+    decision: raise the budget on purpose, with a reason."""
+    mcp = _mcp_server(db)
+
+    async def run() -> None:
+        async with Client(mcp) as client:
+            tools = await client.list_tools()
+            size = sum(len(tool.model_dump_json(exclude_none=True)) for tool in tools)
+            assert size < _TOOL_LIST_BUDGET_CHARS
 
     asyncio.run(run())

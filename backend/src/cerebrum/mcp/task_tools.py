@@ -47,9 +47,8 @@ _SET_DONE_ANNOTATIONS = {
     "idempotentHint": True,
 }
 _DATE_GUIDANCE = (
-    "`date` is the user's today as YYYY-MM-DD; pass it when you know it. "
-    "Without it, today in the vault's time zone is used. The result's "
-    "date_used says which day was used."
+    "`date` is the user's today (YYYY-MM-DD); omit it to use today in the "
+    "vault's time zone (date_used says which)."
 )
 
 
@@ -97,16 +96,13 @@ def _register_task_read_tools(mcp: FastMCP, app: FastAPI) -> None:
     @mcp.tool(
         name="list-tasks",
         description=(
-            "Call this to see the vault's tasks (markdown `- [ ]` checkboxes) "
-            "before ticking one with set-task-done. `status` 'open' lists "
-            "every unticked task; 'done' lists tasks ticked in the last "
-            "`days` days, today included, newest first. Narrow with `tags` "
-            "(the note's tags: 'garden' also matches 'garden/herbs', '-wip' "
-            "drops a tag, all must match, case is ignored), `folder` "
-            "(subfolders included) and `text` (every word must appear in the "
-            "task, any case). Returns each task's path, line, text, done and "
-            "done_date, the note's title and tags, and the total before "
-            f"`limit`. {INDEX_LAG_WARNING}"
+            "Call this to list tasks (`- [ ]` checkboxes), before set-task-done. "
+            "`status` 'open' lists unticked ones; 'done' those ticked in the "
+            "last `days` days, newest first. Narrow with `tags` (the note's; "
+            "'garden' matches 'garden/herbs', '-wip' drops, all must match), "
+            "`folder` (subfolders included) and `text` (every word in the "
+            "task). Gives path, line, text, done, done_date, the note's title "
+            f"and tags, and the total before `limit`. {INDEX_LAG_WARNING}"
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
@@ -170,10 +166,9 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
     @mcp.tool(
         name="add-task",
         description=(
-            "Call this to add a task to the end of a day's daily note, "
-            "creating the note when it doesn't exist yet. `text` is the task "
-            f"on one line, without the `- [ ]`. {_DATE_GUIDANCE} Returns the "
-            "new task with its path and line."
+            "Call this to add a task to a day's daily note (created if "
+            "missing). `text` is one line, without `- [ ]`. "
+            f"{_DATE_GUIDANCE} Returns the task with its path and line."
         ),
         annotations=_ADD_ANNOTATIONS,
     )
@@ -199,13 +194,10 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
     @mcp.tool(
         name="set-task-done",
         description=(
-            "Call this to tick a task (`done` true) or untick it (false). "
-            "Take `path`, `line` and `text` exactly as list-tasks returned "
-            "them: the task is changed only if that line still holds that "
-            "text, and nothing else in the note is touched. A tick adds a "
-            f"done date to the line. {_DATE_GUIDANCE} Fails without writing "
-            "if the note changed since you listed it; call list-tasks again "
-            "then."
+            "Call this to tick (`done` true) or untick a task. Pass `path`, "
+            "`line` and `text` exactly as list-tasks gave them; nothing else "
+            f"changes. A tick adds a done date. {_DATE_GUIDANCE} Fails if the "
+            "note changed since listing: call list-tasks again."
         ),
         annotations=_SET_DONE_ANNOTATIONS,
     )

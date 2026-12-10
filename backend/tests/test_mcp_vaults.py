@@ -179,7 +179,7 @@ def test_read_tools_read_the_vault_they_name(vaults: _Vaults) -> None:
 
         assert note.data.title == f"{name} A"
         assert [item.title for item in listed.data] == [f"{name} A"]
-        assert [item.title for item in found.data] == [f"{name} A"]
+        assert [item["title"] for item in found.data] == [f"{name} A"]
         assert [node.title for node in graph.data.nodes] == [f"{name} A"]
         assert _call(vaults.mcp, "get-backlinks", {"path": "a.md", "vault": name})
 
@@ -211,7 +211,7 @@ def test_vaults_with_different_link_formats_point_to_list_vaults(
             tools = {tool.name: tool for tool in await client.list_tools()}
             for name in ("create-note", "update-note", "append-to-note", "edit-note"):
                 description = tools[name].description or ""
-                assert "list-vaults gives each vault's link_format" in description
+                assert "link_format in list-vaults" in description
 
     try:
         with multi_vault_mcp(db, auth_db) as mcp:
@@ -259,10 +259,7 @@ def test_a_multi_vault_server_with_only_read_only_vaults_offers_no_writes(
 # The `vault` argument and the unknown-vault error say what this server
 # offers: list-vaults only exists with more than one vault.
 
-_SEVERAL_VAULTS_ARG = (
-    "The vault to use, by name as list-vaults gives it. Leave it out for the "
-    "main vault."
-)
+_SEVERAL_VAULTS_ARG = "Vault name from list-vaults; omit for the main vault."
 _ONE_VAULT_ARG = "Leave it out; this server has one vault."
 
 

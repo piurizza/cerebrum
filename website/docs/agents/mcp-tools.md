@@ -30,7 +30,7 @@ With a read-only token, every role is `read`.
 |---|---|---|
 | `list-notes` | none | Every note's path, title, tags and last update. |
 | `get-note` | `path` | One note's full markdown and its parsed metadata. |
-| `search-notes` | `query` | Full-text search, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its `description`. |
+| `search-notes` | `query` | Full-text search, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out). |
 | `get-graph` | none | The whole link graph, including links to notes that don't exist yet. |
 | `get-backlinks` | `path` | The notes that link to a note. |
 | `list-tasks` | `status`, `days`, `tags`, `folder`, `text`, `limit`, all optional | Open tasks, or with `status` `done` the tasks ticked in the last `days` days (default 14). Each comes with its note's path, the task's line and its done date. |

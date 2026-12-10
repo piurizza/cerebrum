@@ -504,6 +504,29 @@ describe("syncAllVaults", () => {
     ]);
   });
 
+  it("skips a vault still indexing, keeping its old copy and last-synced time", async () => {
+    const fake = new FakeCacheStorage();
+    fake.seed("api-notes", `${origin}/api/v/support/notes`);
+    installCaches(fake);
+    window.localStorage.setItem(
+      `${LAST_SYNCED_AT_KEY}:support`,
+      "2026-12-01T00:00:00.000Z",
+    );
+    mockListVaults.mockResolvedValue([
+      makeVaultInfo("default", { is_default: true }),
+      makeVaultInfo("support", { status: "indexing", source: "runtime" }),
+    ]);
+
+    await syncAllVaults();
+
+    expect(mockListNotes).not.toHaveBeenCalledWith("support");
+    expect(mockListNotes).toHaveBeenCalledWith(MAIN_VAULT);
+    expect(window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:support`)).toBe(
+      "2026-12-01T00:00:00.000Z",
+    );
+    expect(fake.urls("api-notes")).toEqual([`${origin}/api/v/support/notes`]);
+  });
+
   // Logging out while a sync is still fetching: the service worker caches
   // each response as it lands, so a sync that kept going would put another
   // vault's notes and last-synced time back after logout cleared them.

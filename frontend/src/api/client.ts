@@ -27,7 +27,12 @@ import type {
   TaskItem,
   TaskWriteResult,
 } from "../types/note";
-import type { VaultInfo, VaultSettings } from "../types/vault";
+import type {
+  CreatedVault,
+  RemovedVault,
+  VaultInfo,
+  VaultSettings,
+} from "../types/vault";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
@@ -449,6 +454,29 @@ function noteApiPath(vault: VaultRef, path: string): string {
 // The vaults this account may use, the main vault first. Not vault-scoped.
 export function listVaults(): Promise<VaultInfo[]> {
   return request<VaultInfo[]>("/vaults");
+}
+
+// Vaults created, removed and restored while the server runs (admin).
+export function createVault(name: string): Promise<CreatedVault> {
+  return request<CreatedVault>("/vaults", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function removeVault(name: string): Promise<void> {
+  return request<void>(`/vaults/${encodeURIComponent(name)}`, { method: "DELETE" });
+}
+
+export function restoreVault(name: string): Promise<CreatedVault> {
+  return request<CreatedVault>(`/vaults/${encodeURIComponent(name)}/restore`, {
+    method: "POST",
+  });
+}
+
+export function listRemovedVaults(): Promise<RemovedVault[]> {
+  return request<RemovedVault[]>("/vaults/removed");
 }
 
 export function listNotes(vault: VaultRef): Promise<NoteMeta[]> {

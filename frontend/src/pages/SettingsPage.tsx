@@ -28,6 +28,7 @@ import { InstanceSettingsSection } from "../components/Settings/InstanceSettings
 import { OneTimeSecret } from "../components/Settings/OneTimeSecret";
 import { AccountTokens, TokenList } from "../components/Settings/TokenList";
 import { VaultAccessSection } from "../components/Settings/VaultAccessSection";
+import { VaultsSection } from "../components/Settings/VaultsSection";
 import { useAuth } from "../context/AuthContext";
 import { useOffline } from "../context/OfflineContext";
 import { useAuthMethods, useOneShotSearchParams } from "../hooks/useAuthMethods";
@@ -633,6 +634,9 @@ export function SettingsPage() {
   const passwordUsable = typeof identity !== "object" || identity.password_usable;
   const linkError = oidcErrorMessage(oidcError);
   const { accounts, reload: reloadAccounts } = useAdminAccounts();
+  // Bumped when a vault is created, removed or restored, so the access
+  // section (which loads the vault list once) shows the change.
+  const [vaultsVersion, setVaultsVersion] = useState(0);
 
   return (
     <div className="settings-page">
@@ -658,7 +662,10 @@ export function SettingsPage() {
       {accounts.status === "ready" && (
         <AdminSection accounts={accounts.value} onChanged={reloadAccounts} />
       )}
-      {accounts.status === "ready" && <VaultAccessSection accounts={accounts.value} />}
+      <VaultsSection onChanged={() => setVaultsVersion((n) => n + 1)} />
+      {accounts.status === "ready" && (
+        <VaultAccessSection key={vaultsVersion} accounts={accounts.value} />
+      )}
       <AgentsSection
         accounts={accounts}
         onRetry={reloadAccounts}

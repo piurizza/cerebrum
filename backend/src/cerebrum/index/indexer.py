@@ -250,12 +250,24 @@ def sync_note_in_index(conn: sqlite3.Connection, vault_root: Path, path: str) ->
         logger.exception("Failed to update index for %s after a write", path)
 
 
-def rebuild_index(
+def _saved_since(file: Path, moment: float) -> bool:
+    """Whether `file` was written at or after `moment`. A note saved while
+    a rescan was still scanning has an index row but is missing from the
+    scan result, and must keep that row; a file untouched since, which the
+    scan now skips (a hidden or excluded one), loses it."""
+    try:
+        return file.stat().st_mtime >= moment
+    except OSError:
+        return False
+
+
+def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     conn: sqlite3.Connection,
     vault_root: Path,
     pending_renames: PendingRenameCache | None = None,
     *,
     folder_ids: set[tuple[int, int]] | None = None,
+    stop: threading.Event | None = None,
 ) -> None:
     """Full rescan: upsert changed/new notes, drop rows for deleted ones.
 
@@ -286,7 +298,13 @@ def rebuild_index(
 
     `folder_ids` is passed on to `iter_note_paths`, which fills it with
     the folders the scan entered.
+
+    `stop`, when set from another thread, ends the scan early, checked
+    between notes (KTD12): a vault removed while it indexes does not wait
+    for the whole folder. The index is left as far as it got, which is a
+    valid state, and the schema version is not bumped.
     """
+    scan_began = time.time()
     current_paths = set(iter_note_paths(vault_root, folder_ids))
     if pending_renames is not None:
         _prepare_pending_renames(pending_renames, current_paths, time.monotonic())
@@ -315,13 +333,19 @@ def rebuild_index(
     backfill_had_failures = False
 
     for path in existing_mtimes:
-        if path not in current_paths:
+        if stop is not None and stop.is_set():
+            return
+        if path not in current_paths and not _saved_since(
+            vault_root / path, scan_began
+        ):
             try:
                 remove_note(conn, path)
             except Exception:  # noqa: BLE001 -- one bad row must not abort the rescan
                 logger.exception("Failed to remove stale index entry for %s", path)
 
     for path in current_paths:
+        if stop is not None and stop.is_set():
+            return
         try:
             mtime = (vault_root / path).stat().st_mtime
             if not needs_schema_backfill and existing_mtimes.get(path) == mtime:

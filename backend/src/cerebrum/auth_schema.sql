@@ -115,3 +115,15 @@ CREATE TABLE IF NOT EXISTS activity (
     detail   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_activity_at ON activity(at);
+
+-- Vaults an admin created from the app, under CEREBRUM_VAULTS_DIR. The folder
+-- is `<base>/<name>`. A row with `removed_at` set is a removed vault: its name
+-- stays taken (devices and MCP clients key their copies and settings by vault
+-- name) until an admin restores it. `created_by` is the creating account's
+-- username, kept as text so it survives that account's deletion.
+CREATE TABLE IF NOT EXISTS runtime_vaults (
+    name       TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    created_by TEXT,
+    removed_at TEXT
+);

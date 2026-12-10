@@ -612,6 +612,8 @@ describe("SettingsPage tokens and admin sections", () => {
       main_vault_access: "none",
       activity_log: false,
       activity_retention_days: null,
+      vaults_dir: "",
+      vaults_dir_not_mounted: false,
     });
     renderSettings();
 

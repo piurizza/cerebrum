@@ -322,3 +322,85 @@ describe("VaultProvider without the main vault", () => {
     expect(router.state.location.pathname).toBe("/");
   });
 });
+
+describe("VaultProvider while a vault is indexing", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("asks for the list every 2 seconds until no vault is indexing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const indexing = makeVaultInfo("support", {
+      status: "indexing",
+      source: "runtime",
+    });
+    mockListVaults.mockResolvedValue([MAIN, indexing]);
+
+    renderWithVault(<UnavailableProbe />, { path: "/v/support/" });
+    expect(await screen.findByText("support, unavailable: no")).toBeInTheDocument();
+    expect(mockListVaults).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(mockListVaults).toHaveBeenCalledTimes(2);
+
+    mockListVaults.mockResolvedValue([
+      MAIN,
+      makeVaultInfo("support", { source: "runtime" }),
+    ]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(mockListVaults).toHaveBeenCalledTimes(3);
+
+    // Nothing indexing any more: no further requests.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(mockListVaults).toHaveBeenCalledTimes(3);
+  });
+
+  it("never polls when no vault is indexing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockListVaults.mockResolvedValue([MAIN, WORK]);
+
+    renderWithVault(<UnavailableProbe />, { path: "/v/work/" });
+    expect(await screen.findByText("work, unavailable: no")).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(mockListVaults).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the indexing message on an indexing vault, and none once it is ready", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockListVaults.mockResolvedValue([
+      MAIN,
+      makeVaultInfo("support", { status: "indexing", source: "runtime" }),
+    ]);
+
+    renderWithVault(<VaultUnavailableBanner />, { path: "/v/support/" });
+    expect(await screen.findByRole("status")).toHaveTextContent(/still indexing/i);
+
+    mockListVaults.mockResolvedValue([
+      MAIN,
+      makeVaultInfo("support", { source: "runtime" }),
+    ]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.queryByText(/still indexing/i)).toBeNull();
+  });
+
+  it("keeps today's banner for an unavailable vault", async () => {
+    mockListVaults.mockResolvedValue([
+      MAIN,
+      makeVaultInfo("work", { ok: false, unavailable_reason: "folder missing" }),
+    ]);
+
+    renderWithVault(<VaultUnavailableBanner />, { path: "/v/work/" });
+    await waitFor(() => expect(mockListVaults).toHaveBeenCalled());
+    expect(screen.queryByText(/still indexing/i)).toBeNull();
+  });
+});

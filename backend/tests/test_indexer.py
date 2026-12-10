@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -48,6 +49,26 @@ def test_rebuild_index_removes_deleted_notes(
     rebuild_index(db, vault)
 
     assert list_notes(db) == []
+
+
+def test_rebuild_index_keeps_a_note_saved_after_the_disk_scan(
+    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A note written (and indexed) while the rescan is still scanning is
+    not in the scan result, but its file exists, so its row stays."""
+    write_note(vault, "late.md", "saved while the scan ran")
+    rebuild_index(db, vault)
+
+    def scan_then_save(*_args: object) -> Iterator[str]:
+        # The scan finds nothing; a save lands before it ends.
+        write_note(vault, "late.md", "saved while the scan ran, again")
+        return iter(())
+
+    monkeypatch.setattr(indexer, "iter_note_paths", scan_then_save)
+
+    rebuild_index(db, vault)
+
+    assert {note.path for note in list_notes(db)} == {"late.md"}
 
 
 def test_upsert_note_updates_backlinks(vault: Path, db: sqlite3.Connection) -> None:

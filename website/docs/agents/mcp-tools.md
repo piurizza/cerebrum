@@ -13,7 +13,11 @@ way as one that doesn't exist.
 |---|---|---|
 | `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, the account's role in it (`write` or `read`), whether it is read-only, its link format, and whether its folder is there. A vault without its folder refuses writes. |
 
-`list-vaults` appears only when the server has more than one vault. It lists
+`list-vaults` appears only when the server has more than one vault, or when
+`CEREBRUM_VAULTS_DIR` is set, so that vaults created later are found. With
+`CEREBRUM_VAULTS_DIR` set, the `vault` argument is always there too. A vault
+that is still indexing asks a search, listing, graph, backlinks or task tool
+to try again shortly; reading a note by its path and writing still work. It lists
 the vaults the token's account can use, as set under
 [Vault access and agents](../running/agents-and-access.md): every vault for
 an admin's token, and only its own for an

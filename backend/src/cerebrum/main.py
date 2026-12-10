@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import os
 import sqlite3
@@ -27,8 +28,17 @@ from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.server import create_mcp_server
 from cerebrum.notes.service import vault_folder_ids
 from cerebrum.read_only import VaultFolderMissingError
+from cerebrum.runtime_vaults import (
+    close_vault_connections,
+    startup_runtime_configs,
+    stop_all_vault_tasks,
+)
 from cerebrum.settings import Settings, VaultConfig, get_settings
-from cerebrum.vaults import VaultRuntime
+from cerebrum.vault_registry import (
+    check_vaults_dir_at_startup,
+    refuse_names_of_runtime_vaults,
+)
+from cerebrum.vaults import VaultRuntime, VaultSource
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +103,13 @@ def _refuse_unmoved_accounts_db(settings: Settings) -> None:
         f"is and create an empty file at {configured} instead, so this "
         "instance starts with accounts of its own."
     )
+
+
+def _check_settings_at_startup(app: FastAPI, settings: Settings) -> None:
+    """Refuse the settings that would start the server on the wrong state,
+    and record whether `CEREBRUM_VAULTS_DIR` is missing its mount."""
+    _refuse_unmoved_accounts_db(settings)
+    app.state.vaults_dir_not_mounted = check_vaults_dir_at_startup(settings)
 
 
 def _prepare_vault_folder(config: VaultConfig) -> bool:
@@ -160,6 +177,16 @@ def _unscanned_folder_ids(config: VaultConfig) -> set[tuple[int, int]]:
     return vault_folder_ids(config.root)
 
 
+def _mark_unavailable(runtime: VaultRuntime, reason: str) -> None:
+    """Serve a runtime vault empty, without a watcher, from now on: its
+    folder turned out to be inside another vault on the host."""
+    if runtime.reason is None:
+        runtime.reason = reason
+    runtime.available = False
+    runtime.conn.close()
+    runtime.conn = connect_in_memory()
+
+
 def _refuse_vaults_nested_on_the_host(
     vaults: dict[str, VaultRuntime], walked: dict[str, set[tuple[int, int]]]
 ) -> None:
@@ -168,25 +195,40 @@ def _refuse_vaults_nested_on_the_host(
     nest; this catches what paths can't show, such as Docker bind mounts
     of `~/notes` and `~/notes/work` at unrelated container paths. `walked`
     holds, per vault, the `(st_dev, st_ino)` of every folder its startup
-    scan entered. A missing folder can't nest."""
+    scan entered. A missing folder can't nest.
+
+    A vault created in the app is never the reason to stop (KTD16): of the
+    two, it is marked `unavailable` with the reason instead, so one bad
+    folder can't block a restart."""
     for name, runtime in vaults.items():
         try:
             stat = os.stat(runtime.config.root)
         except OSError:
             continue
         for other, folder_ids in walked.items():
-            if other != name and (stat.st_dev, stat.st_ino) in folder_ids:
-                raise RuntimeError(
-                    f"vault {name!r} ({runtime.config.root}) is the same folder "
-                    f"as vault {other!r} ({vaults[other].config.root}), or a "
-                    "folder inside it, on the host: mount each vault from a "
-                    "host folder of its own, none inside another"
-                )
+            if other == name or (stat.st_dev, stat.st_ino) not in folder_ids:
+                continue
+            message = (
+                f"vault {name!r} ({runtime.config.root}) is the same folder "
+                f"as vault {other!r} ({vaults[other].config.root}), or a "
+                "folder inside it, on the host: mount each vault from a "
+                "host folder of its own, none inside another"
+            )
+            culprit = next(
+                (r for r in (runtime, vaults[other]) if r.source == "runtime"), None
+            )
+            if culprit is None:
+                raise RuntimeError(message)
+            logger.error(
+                "runtime vault %r is unavailable: %s", culprit.config.name, message
+            )
+            _mark_unavailable(culprit, message)
+            walked[culprit.config.name] = set()
+            if culprit is runtime:
+                break
 
 
-def _start_background_tasks(
-    runtime: VaultRuntime, settings: Settings, stop_event: asyncio.Event
-) -> None:
+def _start_background_tasks(runtime: VaultRuntime, settings: Settings) -> None:
     """Start one vault's watcher and backstop rescan. Both get the
     vault's own `pending_renames` (R9), so a rename whose delete and
     create land in separate watcher debounce batches also survives a
@@ -202,7 +244,11 @@ def _start_background_tasks(
         if root.is_dir():
             runtime.watcher_task = asyncio.create_task(
                 watch_vault(
-                    runtime.conn, root, settings, stop_event, runtime.pending_renames
+                    runtime.conn,
+                    root,
+                    settings,
+                    runtime.stop_event,
+                    runtime.pending_renames,
                 )
             )
         runtime.backstop_task = asyncio.create_task(
@@ -221,70 +267,118 @@ def _start_background_tasks(
         )
 
 
-async def _stop_background_tasks(
-    runtimes: list[VaultRuntime], stop_event: asyncio.Event
-) -> None:
-    """Stop every vault's watcher and backstop, and wait for them."""
-    stop_event.set()
-    tasks = [
-        task
-        for runtime in runtimes
-        for task in (runtime.watcher_task, runtime.backstop_task)
-        if task is not None
-    ]
-    for task in tasks:
-        task.cancel()
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-    for result in results:
-        if isinstance(result, BaseException) and not isinstance(
-            result, asyncio.CancelledError
-        ):
-            logger.warning(
-                "watcher/backstop task did not shut down cleanly: %s", result
-            )
+def _build_runtime(
+    config: VaultConfig,
+    settings: Settings,
+    stack: AsyncExitStack,
+    *,
+    source: VaultSource,
+    reason: str | None = None,
+) -> VaultRuntime:
+    """One vault's runtime with its index opened, closed again when `stack`
+    unwinds. `reason` is why a runtime vault's folder failed the KTD16
+    check: it starts `unavailable` over an empty in-memory index, and its
+    folder is left alone. An extra vault whose index can't open does the
+    same; the main vault's failure stops startup."""
+    available = reason is None
+    if reason is not None:
+        conn = connect_in_memory()
+    else:
+        folder_exists = _prepare_vault_folder(config)
+        try:
+            conn = _open_index(config, folder_exists)
+        except Exception as exc:
+            if config.is_default:
+                raise
+            conn = _unavailable_index(config, "open", exc)
+            available = False
+    stack.callback(conn.close)
+    # `retarget=False` keeps a read-only vault's renames from rewriting the
+    # notes that link to them (see PendingRenameCache).
+    return VaultRuntime(
+        config=config,
+        conn=conn,
+        pending_renames=PendingRenameCache(
+            settings.watcher_rename_pairing_window_seconds,
+            retarget=not config.read_only,
+        ),
+        available=available,
+        source=source,
+        reason=reason,
+    )
+
+
+def _scan_vaults(
+    vaults: dict[str, VaultRuntime], stack: AsyncExitStack
+) -> dict[str, set[tuple[int, int]]]:
+    """Build every available vault's index, and return the folders each
+    scan entered, for `_refuse_vaults_nested_on_the_host`."""
+    walked: dict[str, set[tuple[int, int]]] = {}
+    for runtime in vaults.values():
+        walked[runtime.config.name] = set()
+        if runtime.available:
+            try:
+                rebuild_index(
+                    runtime.conn,
+                    runtime.config.root,
+                    folder_ids=walked[runtime.config.name],
+                )
+            except Exception as exc:
+                if runtime.config.is_default:
+                    raise
+                runtime.conn.close()
+                runtime.conn = _unavailable_index(runtime.config, "build", exc)
+                stack.callback(runtime.conn.close)
+                runtime.available = False
+        # A vault whose folder failed the KTD16 check is not walked: its
+        # folder is not its own, and the vault it overlaps is walked itself.
+        if not runtime.available and runtime.reason is None:
+            walked[runtime.config.name] = _unscanned_folder_ids(runtime.config)
+    return walked
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    _refuse_unmoved_accounts_db(settings)
+    _check_settings_at_startup(app, settings)
     async with AsyncExitStack() as stack:
-        # One runtime per served vault (KTD3), each with its own index.
-        # `retarget=False` keeps a read-only vault's renames from
-        # rewriting the notes that link to them (see PendingRenameCache).
+        # The accounts database opens before the vaults, which load the
+        # runtime vaults recorded in it (KTD12). A separate database and
+        # connection, same open/close shape as the index connections --
+        # see auth_db.py for why this can't just be another table in an
+        # index db (that one is a disposable cache; this one is the sole
+        # record of accounts/sessions/tokens).
+        app.state.auth_db = connect_auth_db(settings.auth_db_path)
+        stack.callback(app.state.auth_db.close)
         configs = settings.vault_configs()
-        vaults: dict[str, VaultRuntime] = {}
-        for config in configs:
-            folder_exists = _prepare_vault_folder(config)
-            available = True
-            try:
-                conn = _open_index(config, folder_exists)
-            except Exception as exc:
-                if config.is_default:
-                    raise
-                conn = _unavailable_index(config, "open", exc)
-                available = False
-            stack.callback(conn.close)
-            vaults[config.name] = VaultRuntime(
-                config=config,
-                conn=conn,
-                pending_renames=PendingRenameCache(
-                    settings.watcher_rename_pairing_window_seconds,
-                    retarget=not config.read_only,
-                ),
-                available=available,
+        refuse_names_of_runtime_vaults(app.state.auth_db, configs)
+
+        # One runtime per served vault (KTD3), each with its own index:
+        # the settings' vaults, then the runtime vaults.
+        vaults = {
+            config.name: _build_runtime(config, settings, stack, source="env")
+            for config in configs
+        }
+        for config, reason in startup_runtime_configs(
+            settings, app.state.auth_db, configs
+        ):
+            vaults[config.name] = _build_runtime(
+                config, settings, stack, source="runtime", reason=reason
             )
         # `vault_configs()` lists the main vault first.
         main = vaults[configs[0].name]
         app.state.vaults = vaults
         app.state.default_vault = main.config.name
-
-        # Separate database, separate connection, same open/close shape as
-        # the index connections above -- see auth_db.py for why this can't
-        # just be another table in an index db (that one is a disposable
-        # cache; this one is the sole record of accounts/sessions/tokens).
-        app.state.auth_db = connect_auth_db(settings.auth_db_path)
-        stack.callback(app.state.auth_db.close)
+        # The registry is replaced, never mutated, under this lock
+        # (`runtime_vaults.py`); a removed vault's connection waits in
+        # `retired_conns` for shutdown, which closes every connection after
+        # the tasks have stopped.
+        app.state.vaults_lock = asyncio.Lock()
+        app.state.retired_conns = []
+        app.state.start_vault_tasks = functools.partial(
+            _start_background_tasks, settings=settings
+        )
+        stack.callback(close_vault_connections, app)
 
         # FastMCP's ASGI sub-app has its own lifespan (managing its internal
         # task group/session manager) that is never invoked just by being
@@ -305,26 +399,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if mcp_app is not None:
             await stack.enter_async_context(mcp_app.lifespan(mcp_app))
 
-        walked: dict[str, set[tuple[int, int]]] = {}
-        for runtime in vaults.values():
-            walked[runtime.config.name] = set()
-            if runtime.available:
-                try:
-                    rebuild_index(
-                        runtime.conn,
-                        runtime.config.root,
-                        folder_ids=walked[runtime.config.name],
-                    )
-                except Exception as exc:
-                    if runtime.config.is_default:
-                        raise
-                    runtime.conn.close()
-                    runtime.conn = _unavailable_index(runtime.config, "build", exc)
-                    stack.callback(runtime.conn.close)
-                    runtime.available = False
-            if not runtime.available:
-                walked[runtime.config.name] = _unscanned_folder_ids(runtime.config)
-        _refuse_vaults_nested_on_the_host(vaults, walked)
+        _refuse_vaults_nested_on_the_host(vaults, _scan_vaults(vaults, stack))
 
         # Started after rebuild_index (not before): the tasks assume each
         # index already reflects an initial full scan, and they all stop
@@ -332,24 +407,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # after MCP and rebuild_index -- so they stop before the index and
         # accounts connections close on shutdown (KTD2).
         if settings.watcher_enabled:
-            stop_event = asyncio.Event()
             for runtime in vaults.values():
                 # An unavailable vault stays empty until a restart: its
                 # backstop would only fail the same way every tick.
                 if runtime.available:
-                    _start_background_tasks(runtime, settings, stop_event)
+                    _start_background_tasks(runtime, settings)
             # Exposed so tests can check the main vault's tasks are alive.
             app.state.watcher_task = main.watcher_task
             app.state.backstop_task = main.backstop_task
-            stack.push_async_callback(
-                _stop_background_tasks, list(vaults.values()), stop_event
-            )
+        else:
+            app.state.start_vault_tasks = _no_background_tasks
+        # Also stops a runtime vault's index build, so it runs with the
+        # watcher off too, and covers the vaults created while running.
+        stack.push_async_callback(stop_all_vault_tasks, app)
 
         # Independent of the watcher: the log can be on with it off. Started
         # after the accounts database opens and stopped before it closes.
         _start_activity_prune(app, settings, stack)
 
         yield
+
+
+def _no_background_tasks(_runtime: VaultRuntime) -> None:
+    """What `app.state.start_vault_tasks` is while the watcher is off."""
 
 
 def _start_activity_prune(

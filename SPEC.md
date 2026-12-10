@@ -130,6 +130,34 @@ uses none of it behaves as before, with nothing new to configure.
   With
   `CEREBRUM_VAULTS` unset, behavior, addresses and storage are those of a
   single-vault install.
+- **Runtime vaults.** With `CEREBRUM_VAULTS_DIR` set (a folder inside the
+  container; Docker installs mount a host folder there), an admin creates a
+  vault by name while the server runs. Each is one row of `runtime_vaults(name,
+  created_at, created_by, removed_at)` in the accounts database, kept in
+  `app.state.vaults` beside the env vaults (`source: "runtime"` against
+  `"env"`; `runtime_vaults.py`, `vault_registry.py`). Its folder is
+  `<base>/<name>`, created empty or, when it exists, adopted as it is; its
+  index is `<base>/<name>/.cerebrum/index.sqlite3`; it is always writable and
+  uses the main vault's link, daily-note and templates settings. The folder
+  must be its own: not a symlink, directly inside the resolved base folder,
+  and neither the same as, nested with, nor sharing a bind-mounted tree with
+  another vault's folder or index or the accounts database. A failed check
+  refuses a create or restore (409); at startup it serves that vault
+  `unavailable` with a reason instead of failing startup, and startup refuses
+  a base folder that overlaps another vault, an index or the accounts
+  database. Create, remove and restore hold one lock from copying the
+  registry to assigning it, and the registry is replaced, never mutated. A
+  new vault is listed at once as `indexing` and its index is built in the
+  background; writes are accepted meanwhile. Removal sets `removed_at`, ends
+  access (404), stops the vault's watcher, backstop and rebuild, deletes its
+  index database and keeps the folder, the `vault_rules` rows and the name: a
+  removed name can't be created again (409, with a hint to restore it).
+  Restore clears `removed_at`, creates the folder empty if it is gone, and
+  starts the vault like a create, with its rules in effect again. An unmounted
+  base folder in a container is reported (`vaults_dir_not_mounted`) because
+  the vaults are lost when the container is recreated. Env vaults are
+  unchanged and can't be removed in the app. A downgraded server ignores the
+  table and doesn't serve runtime vaults.
 
 ## 3. Note format
 
@@ -325,7 +353,11 @@ recreates its missing folder.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | Liveness, unauthenticated: `ok`, or `degraded` when any served vault isn't `ok` (its folder is missing or not a folder, or it failed to start) -- with a 503 only when it is the main vault, so a missing extra vault doesn't keep the frontend container or the desktop app from starting. Same keys either way; it never names the vault; the startup log does |
-| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, role, link_format, ok }` each, where `role` is the caller's `vault_role` (`write` or `read`), capped at `read` for a read-only token, `read_only` the same answer as a boolean, and `ok` is false when the folder is missing or not a folder, or the vault failed to start. Vaults the caller may not use are left out |
+| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, role, link_format, ok, status, source, unavailable_reason }` each, where `role` is the caller's `vault_role` (`write` or `read`), capped at `read` for a read-only token, `read_only` the same answer as a boolean, and `ok` is false when the folder is missing or not a folder, or the vault failed to start. `status` is `ready`, `indexing` (a vault created in the app that is building its first index; `ok` stays true and writes are accepted) or `unavailable` (`ok` false); `source` is `env` (the main vault and `CEREBRUM_VAULTS`) or `runtime` (created in the app); `unavailable_reason` is set for an admin caller only, as it names server paths. Vaults the caller may not use are left out |
+| POST | `/api/vaults` | Admin only. Body `{ name }`: create the runtime vault `<CEREBRUM_VAULTS_DIR>/<name>`, adopting an existing folder. 201 with `{ vault: VaultInfo, adopted }`, listed as `indexing`. 409 for a blank base folder, a taken name (a removed vault's name too, with a hint to restore it) or a folder that fails the checks; 400 for an invalid name |
+| GET | `/api/vaults/removed` | Admin only. The removed runtime vaults, each `{ name, removed_at }` |
+| DELETE | `/api/vaults/{name}` | Admin only, runtime vaults only. Ends access, keeps the folder, the vault's rules and the name. 204; 404 for an unknown name; 400 for the main vault or an env vault |
+| POST | `/api/vaults/{name}/restore` | Admin only. Restores a removed vault with its folder (created empty if gone) and its rules. 200 with `{ vault, adopted }`; 404 for an unknown name; 409 for a vault that isn't removed or a folder that fails the checks |
 | GET | `/api/notes` | List notes (path, title, tags, updated) from the index |
 | GET | `/api/notes/{path:path}` | Fetch one note: raw markdown + parsed metadata + `version` (sha256 of the file's bytes on disk) |
 | PUT | `/api/notes/{path:path}` | Create or update a note (body = raw markdown). Optional conditions, checked under the same per-file lock as the write: `X-Base-Version: <version>` refuses with 412 if the file changed or was deleted since that version was loaded; `X-Create-Only: 1` refuses with 412 if a note already exists. Custom headers rather than `If-Match`/`If-None-Match`, which nginx's not-modified filter evaluates itself. Without them, the save is unconditional as before |
@@ -359,7 +391,7 @@ A read-only API token (see [Access](#access)) is refused with 403 at four layers
 
 The admin routes that manage access (`/api/vault-rules`, `POST /api/accounts/agents`, `/api/accounts/{account_id}/tokens`, `GET /api/instance-settings`, `GET /api/activity`, `GET /api/activity.csv`) are listed in the docs' generated REST API reference. The rules API names every vault by its current name, the main vault included, and translates the main vault's to and from the stored `@main`.
 
-The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated with a personal API token. A read-only token's `token_id` and `read_only` travel in the MCP access token's claims; the tool list is the same for every caller, and each write tool refuses a read-only token per call, after the access check, so the refusal never confirms a vault the account can't use. Every vault-scoped tool takes an optional `vault` (a name); without it the tool uses the main vault. Each call resolves the vault through `vault_role`, as REST does: an unknown vault and one the caller may not use fail with the same message, and a write to a vault the caller may only read fails without writing. With more than one vault, a `list-vaults` tool returns what `GET /api/vaults` returns, and the `vault` argument and the unknown-vault error point to it; with one, it isn't registered, so a single-vault server's tool list is unchanged, and the argument and the error say to leave `vault` out.
+The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated with a personal API token. A read-only token's `token_id` and `read_only` travel in the MCP access token's claims; the tool list is the same for every caller, and each write tool refuses a read-only token per call, after the access check, so the refusal never confirms a vault the account can't use. Every vault-scoped tool takes an optional `vault` (a name); without it the tool uses the main vault. Each call resolves the vault through `vault_role`, as REST does: an unknown vault and one the caller may not use fail with the same message, and a write to a vault the caller may only read fails without writing. With more than one vault, or with `CEREBRUM_VAULTS_DIR` set (tools are registered for the vaults that can exist, not the current ones), a `list-vaults` tool returns what `GET /api/vaults` returns, and the `vault` argument and the unknown-vault error point to it; otherwise it isn't registered, so a single-vault server's tool list is unchanged, and the argument and the error say to leave `vault` out. While a vault is `indexing`, the tools that depend on its index (search, listing, graph, backlinks, tasks) fail with an error asking the caller to retry; reading a note by path and the write tools work.
 
 | Tool | Purpose |
 |---|---|
@@ -777,13 +809,24 @@ reason.
       and revoke any account's tokens, but mints tokens only for accounts
       that can't sign in, recording itself in `api_tokens.created_by`, so
       no admin can mint a credential that acts as a person.
+- (admin) create, remove and restore vaults in Settings (Vaults) when
+      `CEREBRUM_VAULTS_DIR` is set, with no restart: a name creates
+      `<base>/<name>` (an existing folder is adopted), the list shows
+      Indexing until the index is built (polled every 2 seconds only while
+      one is indexing), Remove asks first and keeps the folder, rules and
+      name, and Removed lists vaults with Restore. Vaults set in the
+      environment are shown but can't be removed. A new vault has no rules,
+      so only admins see it (rules default to `none` outside the main vault).
+      Settings warns when the base folder isn't a mount. Offline sync skips a
+      vault that isn't `ready`.
 - (admin) keep an activity log, off unless `CEREBRUM_ACTIVITY_LOG` is on.
       While on, `activity.py`'s `record_activity` adds one row to the
       accounts database's `activity` table after each change has
       succeeded: note create, edit, move, delete, attachment and task
       changes over REST (`web` for a session, `api` for a token) and the
       seven MCP write tools (`mcp`), plus admin actions (access rules,
-      tokens, invites, agents, deactivation). A row holds the account,
+      tokens, invites, agents, deactivation, vault creation, removal and
+      restore). A row holds the account,
       token, channel, vault, action, path and, for a move, the old path;
       `detail` holds ids, names and old paths only, never a token, invite
       or hash. A failed insert logs a warning and never fails the change.
@@ -1035,8 +1078,9 @@ how consistently each was cited as high-value across that research.
   groups would copy them into `vault_rules` at sign-in, as the admin flag
   is. Invites carry no access: the admin sets rules once the account
   exists. There are no per-folder rules. Search, the graph and tasks show
-  one vault at a time, with no combined view across vaults. Adding or
-  removing a vault is configuration and needs a restart. A removed vault's
+  one vault at a time, with no combined view across vaults. Vaults in
+  `CEREBRUM_VAULTS` are configuration and need a restart to add or remove;
+  vaults created in the app (`CEREBRUM_VAULTS_DIR`) don't. A removed vault's
   offline copy stays on a device until that device's next online sync
   deletes it, including after logging out there.
 - **The watcher still watches hidden folders.** `watchfiles` filters events

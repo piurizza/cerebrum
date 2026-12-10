@@ -40,7 +40,12 @@ interface VaultContextValue {
    * main-vault 404 then shows no error (`useIsHiddenVaultMiss`), as the
    * list on its way moves the page to a vault the account has. */
   mainMayBeHidden: boolean;
+  /** Asks for the vault list again now, after the vaults changed (one
+   * created, removed or restored in Settings). */
+  refreshVaults: () => void;
 }
+
+const NO_REFRESH = () => {};
 
 // Outside a provider (most component tests, and nothing in the app) the
 // main vault, as a single-vault install has it.
@@ -50,9 +55,13 @@ const VaultContext = createContext<VaultContextValue>({
   shownName: null,
   unavailable: false,
   mainMayBeHidden: false,
+  refreshVaults: NO_REFRESH,
 });
 
 const NO_VAULTS: VaultInfo[] = [];
+
+// How often the list is asked for again while a vault is indexing (KTD13).
+const INDEXING_POLL_MS = 2000;
 
 // Pages that belong to no vault (`vaultRoute`'s docstring). The others at a
 // bare address are the main vault's.
@@ -137,6 +146,29 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     };
   }, [attempt, isOffline]);
 
+  // A vault building its first index changes status without anything the
+  // page did: ask again every 2 seconds until none is indexing. A failed
+  // poll keeps the list and the next one tries again.
+  const anyIndexing = loaded?.some((v) => v.status === "indexing") ?? false;
+  useEffect(() => {
+    if (!anyIndexing) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      listVaults()
+        .then((vaults) => {
+          if (cancelled) return;
+          setLoaded(vaults);
+          writeCachedVaults(vaults);
+        })
+        .catch(() => {});
+    }, INDEXING_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [anyIndexing]);
+  const refreshVaults = useCallback(() => setAttempt((n) => n + 1), []);
+
   const known = loaded ?? cached;
   const { name, rest } = parseVaultPath(pathname);
   const info = name === null ? null : (known?.find((v) => v.name === name) ?? null);
@@ -185,8 +217,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [shownName]);
 
   const value = useMemo(
-    () => ({ vault, vaults, shownName, unavailable, mainMayBeHidden }),
-    [vault, vaults, shownName, unavailable, mainMayBeHidden],
+    () => ({ vault, vaults, shownName, unavailable, mainMayBeHidden, refreshVaults }),
+    [vault, vaults, shownName, unavailable, mainMayBeHidden, refreshVaults],
   );
 
   if (name !== null && info?.is_default) {

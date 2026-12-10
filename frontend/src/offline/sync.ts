@@ -160,7 +160,10 @@ async function syncAllVaultsIn(generation: number): Promise<void> {
     // A vault the server can't serve right now (`ok: false`) answers with
     // an empty index, which would replace the note list kept offline from
     // its last good sync. It stays visible, so nothing of it is deleted.
-    vaults = listed.filter((info) => info.ok !== false).map(vaultRefOf);
+    // The same holds for a vault still building its first index.
+    vaults = listed
+      .filter((info) => info.ok !== false && (info.status ?? "ready") === "ready")
+      .map(vaultRefOf);
     visible = listed.filter((info) => !info.is_default).map((info) => info.name);
     mainListed = listed.some((info) => info.is_default);
   } catch (err) {

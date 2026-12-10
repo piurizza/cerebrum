@@ -2,14 +2,29 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from cerebrum.accounts.vault_access import VaultRole
-from cerebrum.api.deps import get_auth_db, get_caller
+from cerebrum.activity import record_admin_activity
+from cerebrum.api.deps import get_auth_db, get_caller, require_admin
 from cerebrum.auth import Caller
+from cerebrum.auth_db import auth_write_lock
+from cerebrum.runtime_vaults import (
+    RemovedVault,
+    RuntimeVaultError,
+    create_vault,
+    list_removed,
+    remove_vault,
+    restore_vault,
+)
 from cerebrum.settings import LinkFormat
-from cerebrum.vaults import VaultRuntime, caller_role
+from cerebrum.vaults import (
+    VaultRuntime,
+    VaultSource,
+    VaultStatus,
+    caller_role,
+)
 
 router = APIRouter()
 
@@ -30,6 +45,16 @@ class VaultInfo(BaseModel):
     # check answers `degraded`). The main vault's write recreates its
     # missing folder instead.
     ok: bool
+    # `indexing` while a vault created in the app builds its first index
+    # (`ok` stays true then, and writes are accepted); `unavailable` is
+    # `ok: false`; `ready` otherwise.
+    status: VaultStatus
+    # `env` for the main vault and `CEREBRUM_VAULTS`, `runtime` for a vault
+    # an admin created in the app.
+    source: VaultSource
+    # Why an `unavailable` vault is, for an admin caller only: it names
+    # server paths, so a member never sees it.
+    unavailable_reason: str | None = None
 
 
 @router.get("/vaults", response_model=list[VaultInfo])
@@ -51,8 +76,9 @@ def vaults_for(
     with the role `caller_role` gives, so a read-only token sees `read`
     everywhere."""
     listed = []
+    admin = _is_admin(auth_db, caller)
     for runtime in vaults.values():
-        role = caller_role(auth_db, caller, runtime)
+        role = None if runtime.removed else caller_role(auth_db, caller, runtime)
         if role is None:
             continue
         listed.append(
@@ -63,6 +89,123 @@ def vaults_for(
                 role=role,
                 link_format=runtime.config.link_format,
                 ok=runtime.ok,
+                status=runtime.status,
+                source=runtime.source,
+                unavailable_reason=runtime.unavailable_reason if admin else None,
             )
         )
     return listed
+
+
+def _is_admin(auth_db: sqlite3.Connection, caller: Caller) -> bool:
+    """Whether `caller` is an admin and not a read-only token, the two
+    things `require_admin` checks."""
+    if caller.read_only:
+        return False
+    with auth_write_lock:
+        row = auth_db.execute(
+            "SELECT is_admin FROM users WHERE id = ?", (caller.user_id,)
+        ).fetchone()
+    return row is not None and bool(row["is_admin"])
+
+
+# Vaults created, removed and restored while the server runs (U10). Each
+# route is admin-only, which also refuses a read-only token.
+
+
+class CreateVaultRequest(BaseModel):
+    name: str
+
+
+class CreatedVault(BaseModel):
+    vault: VaultInfo
+    # True when the folder already existed and was taken over as it was;
+    # false when it was created empty.
+    adopted: bool
+
+
+def _refusal(exc: RuntimeVaultError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+def _created(
+    auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime, adopted: bool
+) -> CreatedVault:
+    listed = vaults_for(auth_db, caller, {runtime.config.name: runtime})
+    return CreatedVault(vault=listed[0], adopted=adopted)
+
+
+@router.post("/vaults", response_model=CreatedVault, status_code=201)
+async def create_vault_route(
+    body: CreateVaultRequest,
+    request: Request,
+    caller: Caller = Depends(get_caller),
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> CreatedVault:
+    """Create the vault `name` in `CEREBRUM_VAULTS_DIR`, adopting a folder
+    that is already there. It lists as `indexing` at once."""
+    try:
+        runtime, adopted = await create_vault(request.app, auth_db, caller, body.name)
+    except RuntimeVaultError as exc:
+        raise _refusal(exc) from exc
+    record_admin_activity(
+        auth_db,
+        caller,
+        "vault-created",
+        vault=body.name,
+        detail={"name": body.name, "adopted": adopted},
+    )
+    return _created(auth_db, caller, runtime, adopted)
+
+
+@router.get("/vaults/removed", response_model=list[RemovedVault])
+def list_removed_vaults(
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> list[RemovedVault]:
+    """Removed runtime vaults, which an admin can restore."""
+    return list_removed(auth_db)
+
+
+@router.delete("/vaults/{name}", status_code=204)
+async def remove_vault_route(
+    name: str,
+    request: Request,
+    caller: Caller = Depends(get_caller),
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> Response:
+    """Remove a vault created in the app: access ends, the folder and the
+    vault's rules stay, and the name stays taken until it is restored."""
+    try:
+        await remove_vault(request.app, auth_db, name)
+    except RuntimeVaultError as exc:
+        raise _refusal(exc) from exc
+    record_admin_activity(
+        auth_db, caller, "vault-removed", vault=name, detail={"name": name}
+    )
+    return Response(status_code=204)
+
+
+@router.post("/vaults/{name}/restore", response_model=CreatedVault)
+async def restore_vault_route(
+    name: str,
+    request: Request,
+    caller: Caller = Depends(get_caller),
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> CreatedVault:
+    """Restore a removed vault with its folder and the access it had."""
+    try:
+        runtime, adopted = await restore_vault(request.app, auth_db, name)
+    except RuntimeVaultError as exc:
+        raise _refusal(exc) from exc
+    record_admin_activity(
+        auth_db,
+        caller,
+        "vault-restored",
+        vault=name,
+        detail={"name": name, "adopted": adopted},
+    )
+    return _created(auth_db, caller, runtime, adopted)

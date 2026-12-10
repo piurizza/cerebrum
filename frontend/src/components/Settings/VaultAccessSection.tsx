@@ -23,6 +23,11 @@ const ROLE_LABELS: Record<AccessRole, string> = {
   none: "No access",
 };
 
+/** The id of a vault's block here, which the vaults section links to. */
+export function vaultAccessAnchor(name: string): string {
+  return `vault-access-${name}`;
+}
+
 const ROLES: AccessRole[] = ["read", "write", "none"];
 
 interface VaultBlock {
@@ -229,7 +234,11 @@ function VaultRules({
   );
 
   return (
-    <section className="settings-subsection" aria-labelledby={headingId}>
+    <section
+      id={vaultAccessAnchor(vault.name)}
+      className="settings-subsection"
+      aria-labelledby={headingId}
+    >
       <h3 id={headingId} className="settings-subsection-title">
         {vault.name}
         {vault.isMain && <span className="tag-pill">Main vault</span>}

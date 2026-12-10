@@ -104,6 +104,12 @@ vault later, the new vault starts with no access for everyone but admins.
 A **No access** rule on the main vault keeps one account out of it even when
 everyone else gets `write` there.
 
+A vault an admin creates in the app (see
+[Create vaults in the app](several-vaults.md#create-vaults-in-the-app))
+starts with no rules, so only admins can use it. Add the account's or agent's
+rule as for any other vault. Removing such a vault keeps its rules, and
+restoring it brings them back.
+
 Rules on the main vault follow it when you rename it with
 `CEREBRUM_VAULT_NAME`. Rules on an extra vault are kept by its name: when you
 remove an extra vault from `CEREBRUM_VAULTS`, its block stays, marked as not

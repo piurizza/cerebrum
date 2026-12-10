@@ -121,7 +121,7 @@ def _register_task_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         limit: Annotated[int, Field(ge=1)] = 100,
         vault: VaultArg = None,
     ) -> TaskList:
-        runtime = resolve_vault(app, vault, "read")
+        runtime = resolve_vault(app, vault, "read", indexed=True)
         templates_folder = runtime.config.templates_folder
         today: date | None = None
         since: date | None = None

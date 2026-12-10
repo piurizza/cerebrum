@@ -761,6 +761,8 @@ a {
   max-width: 420px;
   max-height: calc(100dvh - 4rem);
   overflow-y: auto;
+  /* A long folder path in a confirmation breaks instead of running off. */
+  overflow-wrap: anywhere;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1873,6 +1875,49 @@ a {
   flex: 1 1 100%;
 }
 
+/* Vaults section: a status badge per vault, with a spinner while its
+   first index builds. */
+.vault-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: default;
+}
+
+.vault-status-unavailable {
+  border-color: var(--danger);
+}
+
+.vault-spinner {
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent, currentColor);
+  border-radius: 50%;
+  animation: vault-spin 0.8s linear infinite;
+}
+
+@keyframes vault-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vault-spinner {
+    animation-duration: 3s;
+  }
+}
+
+.vault-notice {
+  margin: 0;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+  font-size: 0.9rem;
+}
+
 .settings-load-error {
   display: flex;
   align-items: center;
@@ -2091,6 +2136,21 @@ a {
   .task-tab,
   .task-row-open {
     min-height: 44px;
+  }
+
+  /* A vault row stacks: name and badges, then its details, then its action. */
+  .vault-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .vault-row .settings-list-item-main {
+    flex-wrap: wrap;
+  }
+
+  .vault-row > .btn {
+    margin-left: 0;
+    align-self: flex-start;
   }
 
   /* The activity table stacks: each entry becomes a block, each cell a

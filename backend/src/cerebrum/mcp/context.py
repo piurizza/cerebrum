@@ -17,7 +17,7 @@ from pydantic import Field
 from cerebrum.activity import record_activity
 from cerebrum.auth import Caller
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
-from cerebrum.settings import LinkFormat, VaultConfig
+from cerebrum.settings import LinkFormat, VaultConfig, get_settings
 from cerebrum.vaults import (
     VaultFailedToStartError,
     VaultNotFoundError,
@@ -108,8 +108,19 @@ def record_mcp_activity(
     )
 
 
+def vault_set_can_change() -> bool:
+    """Whether vaults can appear while the server runs: the base folder
+    (`CEREBRUM_VAULTS_DIR`) is set. The tools are then offered for the
+    vaults there may be, not the ones there are (KTD14)."""
+    return get_settings().cerebrum_vaults_dir is not None
+
+
 def resolve_vault(
-    app: FastAPI, name: str | None, need: Literal["read", "write"]
+    app: FastAPI,
+    name: str | None,
+    need: Literal["read", "write"],
+    *,
+    indexed: bool = False,
 ) -> VaultRuntime:
     """The vault a tool call addresses -- `name`, or the main vault when
     it is left out -- after checking the caller may use it the way `need`
@@ -122,13 +133,19 @@ def resolve_vault(
     write to a read-only vault, with a read-only token, or to an extra
     vault whose folder is missing or whose index failed to start, is
     refused. Access is checked first, so a read-only token's refusal
-    never confirms a vault the account cannot use."""
+    never confirms a vault the account cannot use.
+
+    `indexed` is for the tools that answer from the search index: they
+    refuse a vault that is still building its first index with a retry
+    message (R16), after access is checked so the message never names a
+    vault the caller cannot use. Reading a note by path and writing do
+    not need the index."""
     caller = require_caller()
     resolved = name or app.state.default_vault
     try:
-        return access_vault(app.state, get_auth_db(app), caller, name, need).runtime
+        runtime = access_vault(app.state, get_auth_db(app), caller, name, need).runtime
     except VaultNotFoundError as exc:
-        several = len(app.state.vaults) > 1
+        several = len(app.state.vaults) > 1 or vault_set_can_change()
         if name is None:
             # `vault` was left out, so the main vault was implied and this
             # account may not use it. Naming it, or telling the agent to
@@ -163,6 +180,12 @@ def resolve_vault(
             f"The vault '{resolved}' failed to start (its index could not be "
             "opened or built); see the server log, nothing was written"
         ) from exc
+    if indexed and runtime.status == "indexing":
+        raise ToolError(
+            f"The vault '{resolved}' is still building its index; "
+            "retry in a few seconds"
+        )
+    return runtime
 
 
 def _folder_missing(name: str) -> ToolError:
@@ -206,17 +229,19 @@ def _describe_vault_argument(tool: Tool) -> Tool:
 
 def offers_writes(configs: list[VaultConfig]) -> bool:
     """Whether the write tools are offered: when at least one vault can be
-    written. A single read-only vault gets only the read tools, so
+    written, or vaults can be created later (`vault_set_can_change`), which
+    may be writable. A single read-only vault gets only the read tools, so
     `tools/list` never offers an agent a write it would always be refused;
     otherwise `resolve_vault` refuses a read-only target per call."""
-    return any(not config.read_only for config in configs)
+    return vault_set_can_change() or any(not config.read_only for config in configs)
 
 
 def link_guidance(configs: list[VaultConfig]) -> str:
     """How the note-writing tools tell an assistant to write links: the
-    vaults' link format when they all agree, otherwise a pointer to
+    vaults' link format when they all agree and no vault can appear later,
+    otherwise a pointer to
     list-vaults, which gives each vault's."""
     formats = {config.link_format for config in configs}
-    if len(formats) == 1:
+    if len(formats) == 1 and not vault_set_can_change():
         return _LINK_GUIDANCE[formats.pop()]
     return _MIXED_LINK_GUIDANCE

@@ -203,6 +203,8 @@ def test_instance_settings_report_the_default_main_vault_access(
         "main_vault_access": "write",
         "activity_log": False,
         "activity_retention_days": None,
+        "vaults_dir": "",
+        "vaults_dir_not_mounted": False,
     }
 
 
@@ -227,6 +229,8 @@ def test_instance_settings_report_the_configured_main_vault_access(
         "main_vault_access": "read",
         "activity_log": False,
         "activity_retention_days": None,
+        "vaults_dir": "",
+        "vaults_dir_not_mounted": False,
     }
 
 

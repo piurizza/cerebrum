@@ -96,7 +96,7 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         annotations=_READ_ONLY_ANNOTATIONS,
     )
     def list_notes(vault: VaultArg = None) -> list[NoteMeta]:
-        return list_notes_in_index(resolve_vault(app, vault, "read").conn)
+        return list_notes_in_index(resolve_vault(app, vault, "read", indexed=True).conn)
 
     @mcp.tool(
         name="get-note",
@@ -136,7 +136,9 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         annotations=_READ_ONLY_ANNOTATIONS,
     )
     def search_notes(query: str = "", vault: VaultArg = None) -> list[NoteMeta]:
-        return search_notes_in_index(resolve_vault(app, vault, "read").conn, query)
+        return search_notes_in_index(
+            resolve_vault(app, vault, "read", indexed=True).conn, query
+        )
 
 
 def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) -> None:

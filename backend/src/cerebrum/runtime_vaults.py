@@ -400,7 +400,8 @@ async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:
     runtime.rebuild_stop.set()
     if runtime.index_task is not None:
         await asyncio.gather(runtime.index_task, return_exceptions=True)
-    _delete_index_files(runtime.config.index_path)
+    if runtime.reason is None:
+        _delete_index_files(runtime.config.index_path)
     app.state.retired_conns.append(runtime.conn)
 
 

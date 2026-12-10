@@ -729,7 +729,7 @@ def test_a_runtime_vault_whose_folder_became_a_link_starts_unavailable(
             ("other", "ready"),
         ]
         assert "symbolic link" in listed["support"]["unavailable_reason"]
-        assert refused.status_code == 503
+        assert refused.status_code == 404
         assert (runtime.watcher_task, runtime.backstop_task) == (None, None)
         assert client.get("/api/health").json()["status"] == "degraded"
 
@@ -823,6 +823,89 @@ def test_create_remove_and_restore_are_recorded_in_the_activity_log(
         ("vault-removed", "support", '{"name": "support"}'),
         ("vault-restored", "support", '{"adopted": true, "name": "support"}'),
     ]
+
+
+def test_a_vault_refused_at_startup_is_not_readable_by_a_member(
+    vault: Path, vaults_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    with mcp_test_client(vault, monkeypatch) as client:
+        token = issue_test_access_token(client)
+        client.headers.update({"Authorization": f"Bearer {token}"})
+        _write_note(vaults_dir / "support", "guide.md")
+        _create_ready(client, "support")
+        member = sign_up_member(client)
+        _put_rule(client, _account_id(client, "member"), "support", "read")
+        assert client.get("/api/v/support/notes", headers=member).status_code == 200
+    (vaults_dir / "support").rename(tmp_path / "moved")
+    (vaults_dir / "support").symlink_to(tmp_path / "moved", target_is_directory=True)
+
+    with mcp_test_client(vault, monkeypatch) as client:
+        token = issue_test_access_token(client)
+        client.headers.update({"Authorization": f"Bearer {token}"})
+        member = {"Authorization": member["Authorization"]}
+
+        assert _listing(client)["support"]["status"] == "unavailable"
+        for path in ("/api/v/support/notes", "/api/v/support/notes/guide.md"):
+            assert client.get(path, headers=member).status_code == 404
+
+
+def test_removing_a_vault_that_started_unavailable_keeps_the_other_index(
+    vault: Path, vaults_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with mcp_test_client(vault, monkeypatch) as client:
+        token = issue_test_access_token(client)
+        client.headers.update({"Authorization": f"Bearer {token}"})
+        _write_note(vaults_dir / "other", "guide.md")
+        _create_ready(client, "support")
+        _create_ready(client, "other")
+    other_index = vaults_dir / "other" / ".cerebrum" / "index.sqlite3"
+    assert other_index.is_file()
+    (vaults_dir / "support").rename(vaults_dir / "moved")
+    (vaults_dir / "support").symlink_to(vaults_dir / "other", target_is_directory=True)
+
+    with mcp_test_client(vault, monkeypatch) as client:
+        token = issue_test_access_token(client)
+        client.headers.update({"Authorization": f"Bearer {token}"})
+        assert _listing(client)["support"]["status"] == "unavailable"
+
+        assert client.delete("/api/vaults/support").status_code == 204
+
+        assert other_index.is_file()
+        assert _listing(client)["other"]["status"] == "ready"
+
+
+def test_the_watcher_and_backstop_start_once_indexing_ends(
+    vault: Path, vaults_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del vaults_dir
+
+    async def scenario(app: FastAPI) -> VaultRuntime:
+        await create_vault(app, app.state.auth_db, _CALLER, "alpha")
+        await _until(_ready(app, "alpha"))
+        return cast(VaultRuntime, app.state.vaults["alpha"])
+
+    async def checked(app: FastAPI) -> tuple[bool, bool]:
+        runtime = await scenario(app)
+        tasks = (runtime.watcher_task, runtime.backstop_task)
+        return tuple(t is not None and not t.done() for t in tasks)  # type: ignore[return-value]
+
+    assert _run_app(vault, monkeypatch, checked) == (True, True)
+
+
+def test_no_watcher_starts_for_a_new_vault_when_watching_is_off(
+    vault: Path, vaults_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del vaults_dir
+    monkeypatch.setenv("WATCHER_ENABLED", "false")
+
+    async def scenario(app: FastAPI) -> VaultRuntime:
+        await create_vault(app, app.state.auth_db, _CALLER, "alpha")
+        await _until(_ready(app, "alpha"))
+        return cast(VaultRuntime, app.state.vaults["alpha"])
+
+    runtime = _run_app(vault, monkeypatch, scenario)
+
+    assert (runtime.watcher_task, runtime.backstop_task) == (None, None)
 
 
 # Shutdown.

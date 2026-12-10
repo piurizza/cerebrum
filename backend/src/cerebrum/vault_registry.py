@@ -18,6 +18,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from cerebrum.auth_db import auth_write_lock
 from cerebrum.notes.service import vault_folder_ids
 from cerebrum.settings import _VAULT_NAME, _VAULT_NAME_RULE, Settings, VaultConfig
 
@@ -53,7 +54,8 @@ def validate_vault_name(name: str) -> str:
 
 def runtime_vault_names(auth_db: sqlite3.Connection) -> dict[str, bool]:
     """Every runtime vault name, mapped to whether it is removed."""
-    rows = auth_db.execute("SELECT name, removed_at FROM runtime_vaults").fetchall()
+    with auth_write_lock:
+        rows = auth_db.execute("SELECT name, removed_at FROM runtime_vaults").fetchall()
     return {row[0]: row[1] is not None for row in rows}
 
 

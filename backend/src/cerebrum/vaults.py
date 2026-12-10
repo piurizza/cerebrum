@@ -155,6 +155,11 @@ def access_vault(
     runtime: VaultRuntime | None = state.vaults.get(resolved)
     if runtime is not None and runtime.removed:
         runtime = None
+    # A vault refused at startup (KTD16) is not served at all: its folder may
+    # be a link or nested in another vault. Admins still see it, with its
+    # reason, in `GET /api/vaults`.
+    if runtime is not None and runtime.reason is not None:
+        runtime = None
     role = caller_role(auth_db, caller, runtime) if runtime else None
     if runtime is None or role is None:
         raise VaultNotFoundError(resolved)

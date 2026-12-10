@@ -322,6 +322,59 @@ describe("VaultsSection", () => {
     expect(screen.queryByRole("button", { name: "Remove alpha" })).toBeNull();
   });
 
+  it("says a restore failed and leaves the removed vault listed", async () => {
+    mockListRemovedVaults.mockResolvedValue([
+      { name: "beta", removed_at: "2026-12-01T10:00:00Z" },
+    ]);
+    await openSection();
+    const removed = screen.getByRole("region", { name: "Removed vaults" });
+    mockRestoreVault.mockRejectedValue(new ApiError("folder is missing", 409));
+
+    await userEvent.click(
+      within(removed).getByRole("button", { name: "Restore beta" }),
+    );
+
+    expect(
+      await screen.findByText(/Could not restore beta: folder is missing/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Removed vaults" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove beta" })).toBeNull();
+  });
+
+  it("keeps the dialog open with the error when a removal fails", async () => {
+    await openSection();
+    await userEvent.click(screen.getByRole("button", { name: "Remove alpha" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove alpha" });
+    mockRemoveVault.mockRejectedValue(new ApiError("database is locked", 500));
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove vault" }));
+
+    expect(await within(dialog).findByText(/database is locked/)).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Remove alpha" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove alpha" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Removed vaults" })).toBeNull();
+  });
+
+  it("drops an old create error once a vault is removed", async () => {
+    await openSection();
+    mockCreateVault.mockRejectedValue(new ApiError("vault name 'alpha' is taken", 409));
+    await userEvent.type(screen.getByLabelText("New vault name"), "alpha");
+    await userEvent.click(screen.getByRole("button", { name: "Create vault" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("is taken");
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove alpha" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove alpha" });
+    mockRemoveVault.mockResolvedValue(undefined);
+    mockListVaults.mockResolvedValue([MAIN]);
+    mockListRemovedVaults.mockResolvedValue([
+      { name: "alpha", removed_at: "2026-12-10T10:00:00Z" },
+    ]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove vault" }));
+
+    await screen.findByRole("region", { name: "Removed vaults" });
+    expect(screen.queryByText(/is taken/)).toBeNull();
+  });
+
   it("replaces the form with a hint when the base folder is blank", async () => {
     mockGetInstanceSettings.mockResolvedValue(settings({ vaults_dir: "" }));
     await openSection();

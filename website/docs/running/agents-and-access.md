@@ -30,61 +30,61 @@ next request, with no need to sign in again.
 
 ## The example
 
-This page follows one setup: a company keeps its handbook in the main vault,
+This page follows one setup: a small group keeps shared notes in the main vault,
 and each team has a vault of its own.
 
 | Vault | What it holds |
 |---|---|
-| `company` | The handbook. The main vault: everyone reads it, admins edit it. |
-| `sales` | The sales team's notes, which their agent `agent-sales` also reads and writes. |
-| `hr` | HR's notes, which nobody else may see. |
+| `shared` | The shared notes. The main vault: everyone reads it, admins edit it. |
+| `alpha` | The alpha team's notes, which their agent `agent-alpha` also reads and writes. |
+| `beta` | The beta team's notes, which nobody else may see. |
 
 The end result:
 
-| Account | `company` | `sales` | `hr` |
+| Account | `shared` | `alpha` | `beta` |
 |---|---|---|---|
 | Admins | Write | Write | Write |
-| `sales-lead` | Read | Write | No access |
-| `hr-lead` | Read | No access | Write |
-| `agent-sales` | No access | Write | No access |
+| `alpha-lead` | Read | Write | No access |
+| `beta-lead` | Read | No access | Write |
+| `agent-alpha` | No access | Write | No access |
 
 ## Set it up
 
-1. **Serve the vaults.** Add `sales` and `hr` as extra vaults, as in
+1. **Serve the vaults.** Add `alpha` and `beta` as extra vaults, as in
    [Several vaults](several-vaults.md#set-it-up), and set the main vault's
    default in `.env`:
 
     ```sh
-    CEREBRUM_VAULT_NAME=company
-    CEREBRUM_VAULTS=[{"name": "sales", "path": "/data/vaults/sales"}, {"name": "hr", "path": "/data/vaults/hr"}]
+    CEREBRUM_VAULT_NAME=shared
+    CEREBRUM_VAULTS=[{"name": "alpha", "path": "/data/vaults/alpha"}, {"name": "beta", "path": "/data/vaults/beta"}]
     CEREBRUM_MAIN_VAULT_ACCESS=read
     ```
 
     Apply it with `docker compose up -d`. `read` lets every account read
-    the handbook and only admins change it.
+    the shared notes and only admins change it.
 
 2. **Invite the people, then give them access.** Under **Accounts (admin)**
    in **Settings**, choose **Generate invite** and send it, as in
    [Accounts and invites](accounts.md#inviting-people). An invite carries no
-   access, so once `sales-lead` has registered, open
-   **Vault access (admin)** and, under `sales`, pick `sales-lead` and
-   **Write**, then **Add access**. Do the same for `hr-lead` under `hr`.
+   access, so once `alpha-lead` has registered, open
+   **Vault access (admin)** and, under `alpha`, pick `alpha-lead` and
+   **Write**, then **Add access**. Do the same for `beta-lead` under `beta`.
 
 3. **Create the agent.** Under **Agents (admin)**, choose **New agent** and
    fill in:
 
     | Field | Value |
     |---|---|
-    | **Username** | `agent-sales` |
+    | **Username** | `agent-alpha` |
     | **Token name** | The tool that will use it, such as `assistant` |
-    | **Vault** | `sales` |
+    | **Vault** | `alpha` |
     | **Role in that vault** | **Write** |
 
     For an agent that only reads, also tick **Read-only token**. Choose
     **Create agent**. The token is shown once: copy it now. Connect the agent
     with it as in [Connect an assistant](../agents/mcp-setup.md).
 
-The agent also gets **No access** on the main vault, so it reaches `sales`
+The agent also gets **No access** on the main vault, so it reaches `alpha`
 and nothing else, whatever `CEREBRUM_MAIN_VAULT_ACCESS` says. When you add a
 vault later, the new vault starts with no access for everyone but admins.
 
@@ -184,13 +184,13 @@ for admins only, named by vault name, the main vault included:
 | `DELETE /api/accounts/{account_id}/tokens/{token_id}` | Revokes any account's token. |
 | `GET /api/instance-settings` | `CEREBRUM_MAIN_VAULT_ACCESS`, as Settings shows it. |
 
-For example, creating `agent-sales` with an admin's token:
+For example, creating `agent-alpha` with an admin's token:
 
 ```sh
 curl -X POST https://<your-address>/api/accounts/agents \
   -H "Authorization: Bearer <admin token>" \
   -H "Content-Type: application/json" \
-  -d '{"username": "agent-sales", "token_name": "assistant", "vault": "sales", "role": "write"}'
+  -d '{"username": "agent-alpha", "token_name": "assistant", "vault": "alpha", "role": "write"}'
 ```
 
 The answer holds the new token in `token`, once. Add `"read_only": true` for

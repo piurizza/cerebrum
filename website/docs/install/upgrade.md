@@ -62,6 +62,11 @@ moved where Cerebrum keeps its state needs that step undone too.
     accounts. Don't go back on a read-only instance: an older release would
     write to the vault.
 
+!!! warning "Going back to 0.6.0 or older"
+    Releases before 0.7.0 ignore vault access rules and refuse read-only and
+    agent tokens. See [0.7.0](../upgrade/0.7.0.md) for what changes for
+    each account.
+
 ## Upgrade the apps
 
 - **Phone app and browser:** pick up the new version on their own. When it's

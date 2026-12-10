@@ -7,6 +7,7 @@ and the one you're moving to. How to upgrade is in
 
 | Release | Action needed |
 |---|---|
+| [0.7.0](0.7.0.md) | None. Read it before going back to 0.6.0. |
 | [0.6.0](0.6.0.md) | None. |
 | [0.5.0](0.5.0.md) | Check for notes in folders whose name starts with a dot. |
 | [0.4.0](0.4.0.md) | None. |

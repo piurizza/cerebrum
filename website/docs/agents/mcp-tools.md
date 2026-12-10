@@ -13,10 +13,12 @@ way as one that doesn't exist.
 |---|---|---|
 | `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, the account's role in it (`write` or `read`), whether it is read-only, its link format, and whether its folder is there. A vault without its folder refuses writes. |
 
-`list-vaults` appears only when the server has more than one vault. Only
-admins can use the extra vaults, so an assistant connected with an admin's
-token reaches all of them, and one with another account's token sees only
-the main vault.
+`list-vaults` appears only when the server has more than one vault. It lists
+the vaults the token's account can use, as set under
+[Vault access and agents](../running/agents-and-access.md): every vault for
+an admin's token, and only its own for an
+[agent account](../running/agents-and-access.md#agents) made for one vault.
+With a read-only token, every role is `read`.
 
 ## Reading
 
@@ -35,6 +37,11 @@ These are hidden when the vault is [read-only](../features/read-only.md): an
 assistant then sees only the reading tools. On a server with several vaults
 they are hidden only when every vault is read-only; a write to a read-only
 vault fails and writes nothing.
+
+An assistant connected with a
+[read-only token](../running/agents-and-access.md#read-only-tokens) still sees
+them, and every call fails and writes nothing. So does a write to a vault the
+account may only read.
 
 | Tool | Arguments | What it does |
 |---|---|---|

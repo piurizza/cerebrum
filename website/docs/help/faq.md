@@ -36,10 +36,13 @@ the server, with no conflicts to resolve.
 
 ## Can several people share one Cerebrum?
 
-Yes: invite them from **Settings**. Everyone with an account sees and edits
-the main vault; there are no per-folder permissions. Only admins can use
-[extra vaults](../running/several-vaults.md), so keep notes meant to stay
-private there.
+Yes: invite them from **Settings**. By default everyone with an account sees
+and edits the main vault, and only admins use the
+[extra vaults](../running/several-vaults.md). An admin can give each account
+**Write**, **Read** or **No access** per vault, and give AI agents accounts of
+their own; see [Vault access and agents](../running/agents-and-access.md).
+There are no per-folder permissions, so keep notes meant for fewer people in
+a vault of their own.
 
 ## Does it work with Obsidian?
 

@@ -27,9 +27,12 @@ same address as the web app.
 
 Except for `/api/health` and the sign-in routes under `/api/auth`, every
 request needs an `Authorization: Bearer <token>` header. The token is either
-the access token returned by `POST /api/auth/login`, or a personal API token
-created in **Settings** (it starts with `cbm_pat_`). Agents usually connect
-through [MCP](../agents/index.md) instead.
+the access token returned by `POST /api/auth/login`, or an API token created
+in **Settings**: a person's full token starts with `cbm_pat_`, a read-only
+token with `ro_` and an agent account's token with `ag_`. A read-only token
+gets 403 on every route except `GET /api/vaults` and a vault's `GET` routes.
+Agents usually connect through [MCP](../agents/index.md) instead; see
+[Vault access and agents](../running/agents-and-access.md).
 
 A server can serve several vaults. Routes that read or write a vault are
 listed under `/api/v/{vault}/`, where `{vault}` is a name from

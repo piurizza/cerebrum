@@ -9,12 +9,14 @@ task list, and a link never reaches into another vault. Nothing is shared
 between vaults except the accounts.
 
 !!! warning "Who can use which vault"
-    Every account can read and write the **main vault**. Only **admins** can
-    see and use the **extra vaults**; to everyone else they don't exist.
+    **Admins** can use every vault. Every other account can read and write
+    the **main vault**, and an **extra vault** doesn't exist for it until an
+    admin gives it access. Change either per account in **Settings**; see
+    [Vault access and agents](agents-and-access.md).
 
-    That includes accounts made admin through your identity provider's admin
-    group (`OIDC_ADMIN_GROUP`), and every API token an admin creates: an
-    assistant connected with an admin's token can reach every vault.
+    Accounts made admin through your identity provider's admin group
+    (`OIDC_ADMIN_GROUP`) count as admins, and an assistant connected with an
+    admin's token can reach every vault.
 
     If you invite other people, keep the notes meant to stay private in an
     extra vault, not in the main one.
@@ -141,7 +143,8 @@ only when the server has more than one vault.
 
 You don't need a new connection per vault: one connection to the server
 reaches every vault the token's account can use. Writes to a read-only vault
-are refused.
+are refused. To keep an assistant to some vaults, give it an
+[agent account](agents-and-access.md#agents) with access to those only.
 
 For scripts, the [REST API](../reference/rest-api.md) serves each vault under
 `/api/v/<name>/`, and `GET /api/vaults` lists the ones you can use.
@@ -212,15 +215,17 @@ main one:
    `/home/<you>/cerebrum-work/vault:/data/vaults/work`, and add it to
    `CEREBRUM_VAULTS`. Start the main instance.
 3. Point your assistant connections at the main server, with a token from an
-   admin account there, and have them pass `vault` with the vault's name.
+   account that can use the vault, such as an
+   [agent account](agents-and-access.md#agents) made for it, and have them
+   pass `vault` with the vault's name.
 4. Remove the old container, its accounts database
    (`vault/.cerebrum/auth.sqlite3` and its `-wal` and `-shm` files, unless you
    moved it) and its phone-app install.
 
-People you invited to the second instance have no account on the main one,
-and only admins can use extra vaults. Keep the second instance for them until
-Cerebrum has per-person vault access.
+People you invited to the second instance have no account on the main one.
+Invite them there, then give them the vault under **Vault access (admin)**.
 
-A read-only second instance over the main vault's own folder has no
-equivalent here: vault folders can't overlap, and there are no read-only
-accounts on a writable vault.
+A read-only second instance over the main vault's own folder isn't needed
+any more either: give those accounts **Read** on the main vault, or set
+`CEREBRUM_MAIN_VAULT_ACCESS=read`; see
+[Vault access and agents](agents-and-access.md).

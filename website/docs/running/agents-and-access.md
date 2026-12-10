@@ -1,0 +1,209 @@
+# Vault access and agents
+
+One Cerebrum can be shared memory for a small team: its people, and the AI
+agents that work for them. An admin decides who may read or write each vault,
+gives each agent an account of its own, and hands out tokens that can only
+read.
+
+None of this is needed for one person. Without rules, and with
+`CEREBRUM_MAIN_VAULT_ACCESS` unset, every account can read and write the main
+vault and only admins can use the [extra vaults](several-vaults.md), as
+before.
+
+## How access is decided
+
+For each account and each vault, Cerebrum asks in this order:
+
+1. **Admins** can write in every vault. Rules on an admin's account are
+   ignored.
+2. **A rule** on the account and the vault gives its role: **Write**,
+   **Read** or **No access**.
+3. **Without a rule,** the main vault gives what `CEREBRUM_MAIN_VAULT_ACCESS`
+   says (`write` unless you set it), and every other vault gives nothing.
+4. **A [read-only vault](read-only-and-second-instance.md)** lets everyone,
+   admins too, only read.
+
+A vault an account can't use looks like one that doesn't exist: the web app
+shows "Vault not found", the REST API answers 404, and an assistant gets the
+same error as for a made-up name. A change to a rule applies at the account's
+next request, with no need to sign in again.
+
+## The example
+
+This page follows one setup: a company keeps its handbook in the main vault,
+and each team has a vault of its own.
+
+| Vault | What it holds |
+|---|---|
+| `company` | The handbook. The main vault: everyone reads it, admins edit it. |
+| `sales` | The sales team's notes, which their agent `agent-sales` also reads and writes. |
+| `hr` | HR's notes, which nobody else may see. |
+
+The end result:
+
+| Account | `company` | `sales` | `hr` |
+|---|---|---|---|
+| Admins | Write | Write | Write |
+| `sales-lead` | Read | Write | No access |
+| `hr-lead` | Read | No access | Write |
+| `agent-sales` | No access | Write | No access |
+
+## Set it up
+
+1. **Serve the vaults.** Add `sales` and `hr` as extra vaults, as in
+   [Several vaults](several-vaults.md#set-it-up), and set the main vault's
+   default in `.env`:
+
+    ```sh
+    CEREBRUM_VAULT_NAME=company
+    CEREBRUM_VAULTS=[{"name": "sales", "path": "/data/vaults/sales"}, {"name": "hr", "path": "/data/vaults/hr"}]
+    CEREBRUM_MAIN_VAULT_ACCESS=read
+    ```
+
+    Apply it with `docker compose up -d`. `read` lets every account read
+    the handbook and only admins change it.
+
+2. **Invite the people, then give them access.** Under **Accounts (admin)**
+   in **Settings**, choose **Generate invite** and send it, as in
+   [Accounts and invites](accounts.md#inviting-people). An invite carries no
+   access, so once `sales-lead` has registered, open
+   **Vault access (admin)** and, under `sales`, pick `sales-lead` and
+   **Write**, then **Add access**. Do the same for `hr-lead` under `hr`.
+
+3. **Create the agent.** Under **Agents (admin)**, choose **New agent** and
+   fill in:
+
+    | Field | Value |
+    |---|---|
+    | **Username** | `agent-sales` |
+    | **Token name** | The tool that will use it, such as `assistant` |
+    | **Vault** | `sales` |
+    | **Role in that vault** | **Write** |
+
+    For an agent that only reads, also tick **Read-only token**. Choose
+    **Create agent**. The token is shown once: copy it now. Connect the agent
+    with it as in [Connect an assistant](../agents/mcp-setup.md).
+
+The agent also gets **No access** on the main vault, so it reaches `sales`
+and nothing else, whatever `CEREBRUM_MAIN_VAULT_ACCESS` says. When you add a
+vault later, the new vault starts with no access for everyone but admins.
+
+## Vault access in Settings
+
+**Vault access (admin)** has one block per vault, the main vault first:
+
+- **Everyone else** shows what an account without a rule gets there: the
+  `CEREBRUM_MAIN_VAULT_ACCESS` value on the main vault, **No access** on the
+  others.
+- **Admins** lists the admin accounts, with **Write everywhere**.
+- Each rule has a row. Changing its **Role** saves at once. **Remove** drops
+  the rule, so the vault's default applies again.
+- **Add access** gives an account a rule. Admins and deactivated accounts
+  aren't offered.
+
+A **No access** rule on the main vault keeps one account out of it even when
+everyone else gets `write` there.
+
+Rules on the main vault follow it when you rename it with
+`CEREBRUM_VAULT_NAME`. Rules on an extra vault are kept by its name: when you
+remove an extra vault from `CEREBRUM_VAULTS`, its block stays, marked as not
+served, and its rules give nothing until a vault of that name is back. Only
+**Remove** works there.
+
+## The main vault default
+
+`CEREBRUM_MAIN_VAULT_ACCESS` decides what an account without a rule gets on
+the main vault:
+
+| Value | Every account without a rule |
+|---|---|
+| `write` (default) | Reads and writes the main vault, as before. |
+| `read` | Reads it. |
+| `none` | Doesn't see it. |
+
+**Instance settings (admin)** in **Settings** shows the value in use, as
+**Main vault access without a rule**. To change it, set the variable in
+`.env` and run `docker compose up -d`.
+
+An account that can't use the main vault opens its first vault instead, or
+a "No vaults available" page when it has none. Its offline copy of the main
+vault is deleted at the next sync with a connection.
+
+## Agents
+
+An agent account is an account for a program, such as an AI assistant. It has
+no password and can't sign in: it works through its API tokens only. Its
+tokens start with `ag_`, or `ro_` for a read-only one. Give each agent its own account, with only the
+vaults it needs, rather than a person's token: then a leaked token reaches
+one team's notes, and you can tell the agent apart from the people.
+
+- **More vaults:** add the agent under **Vault access (admin)**, as you would
+  a person.
+- **More tokens:** under **Agents (admin)**, each agent has its token list.
+  Give the token a name and choose **Generate token**, with **Read-only**
+  ticked for a token that may only read. One token per tool lets you revoke
+  them one at a time.
+- **Stop an agent:** **Revoke** one of its tokens, or **Deactivate** the
+  account under **Accounts (admin)**, which ends all of them at once.
+
+An admin creates tokens for agent accounts only. A person's tokens are theirs:
+an admin can list and revoke them with **Tokens** next to the account under
+**Accounts (admin)**, but not create one, so no admin can make a credential
+that acts as someone else. A token an admin created is marked
+**Made by an admin**.
+
+## Read-only tokens
+
+Any account can create a token that may only read: tick **Read-only** next to
+**Generate new token** under **Personal API tokens**. A read-only token starts
+with `ro_`.
+
+It reads notes, search, the graph and tasks in every vault its account can
+use. Everything else is refused, for an admin's token too: saving or deleting
+notes, tasks and images, creating or listing tokens, account settings and
+every admin action. An assistant connected with it still sees the writing
+tools, and each call fails without writing.
+
+Use one for an assistant that only needs to read your notes. It reads
+everything your account can, so for less, use an agent account with a
+`read` rule on the vaults it needs.
+
+## Over the API
+
+Every screen above has a route in the [REST API](../reference/rest-api.md),
+for admins only, named by vault name, the main vault included:
+
+| Route | What it does |
+|---|---|
+| `GET /api/vault-rules` | Every rule. |
+| `PUT /api/vault-rules/{user_id}/{vault}` | Sets a rule, with `{"role": "write"}`, `read` or `none`. |
+| `DELETE /api/vault-rules/{user_id}/{vault}` | Removes a rule. |
+| `POST /api/accounts/agents` | Creates an agent, its rule and its first token. |
+| `GET /api/accounts/{account_id}/tokens` | Lists any account's tokens. |
+| `POST /api/accounts/{account_id}/tokens` | Creates a token for an agent account; 403 for a person's. |
+| `DELETE /api/accounts/{account_id}/tokens/{token_id}` | Revokes any account's token. |
+| `GET /api/instance-settings` | `CEREBRUM_MAIN_VAULT_ACCESS`, as Settings shows it. |
+
+For example, creating `agent-sales` with an admin's token:
+
+```sh
+curl -X POST https://<your-address>/api/accounts/agents \
+  -H "Authorization: Bearer <admin token>" \
+  -H "Content-Type: application/json" \
+  -d '{"username": "agent-sales", "token_name": "assistant", "vault": "sales", "role": "write"}'
+```
+
+The answer holds the new token in `token`, once. Add `"read_only": true` for
+a read-only first token.
+
+## Limits
+
+- **Provider groups don't grant vault access yet.** With an
+  [identity provider](identity-provider.md), `OIDC_ADMIN_GROUP` makes admins,
+  and every other rule is set per account in **Settings**.
+- **Invites carry no access.** Invite first, then add the rules once the
+  account exists.
+- **A token is full or read-only.** It can't be limited to some of its
+  account's vaults; use an agent account with only those vaults instead.
+- **No per-folder rules.** Use one vault per team, or per agent.
+- **Adding a vault needs a restart,** as in [Several vaults](several-vaults.md).

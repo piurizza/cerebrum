@@ -6,10 +6,13 @@ import asyncio
 import sqlite3
 from pathlib import Path
 
+import pytest
 from fastmcp import Client
 
 from cerebrum.index.indexer import upsert_note
 from tests.test_mcp_tools import _mcp_server, _write_note
+
+pytestmark = pytest.mark.usefixtures("mcp_caller")
 
 
 def test_search_hits_leave_out_what_is_empty_and_the_created_date(

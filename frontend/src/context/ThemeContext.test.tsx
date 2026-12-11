@@ -56,3 +56,84 @@ describe("ThemeProvider theme-color sync (U7)", () => {
     expect(themeColors()).toEqual(["#26221d", "#26221d", "#26221d"]);
   });
 });
+
+function Picker() {
+  const { theme, themeId, setThemeId, toggleTheme } = useTheme();
+  return (
+    <>
+      <p data-testid="state">{`${themeId}/${theme}`}</p>
+      <button type="button" onClick={() => setThemeId("midnight")}>
+        midnight
+      </button>
+      <button type="button" onClick={() => setThemeId("paper")}>
+        paper
+      </button>
+      <button type="button" onClick={() => setThemeId("nonsense")}>
+        nonsense
+      </button>
+      <button type="button" onClick={toggleTheme}>
+        toggle
+      </button>
+    </>
+  );
+}
+
+const state = () => screen.getByTestId("state").textContent;
+
+describe("ThemeProvider themes", () => {
+  it("applies a chosen theme to the root, the status bar and storage", async () => {
+    render(<Picker />, { wrapper: ThemeProvider });
+
+    await act(() => userEvent.click(screen.getByText("midnight")));
+
+    expect(state()).toBe("midnight/dark");
+    expect(document.documentElement.dataset.theme).toBe("midnight");
+    expect(document.documentElement.style.colorScheme).toBe("dark");
+    expect(themeColors()).toEqual(["#141a24", "#141a24", "#141a24"]);
+    expect(window.localStorage.getItem("cerebrum-theme")).toBe("midnight");
+  });
+
+  it("restores the stored theme, including the old light and dark values", () => {
+    window.localStorage.setItem("cerebrum-theme", "paper");
+    const { unmount } = render(<Picker />, { wrapper: ThemeProvider });
+    expect(state()).toBe("paper/light");
+    unmount();
+
+    window.localStorage.setItem("cerebrum-theme", "dark");
+    render(<Picker />, { wrapper: ThemeProvider });
+    expect(state()).toBe("dark/dark");
+  });
+
+  it("ignores a stored or requested theme it does not know", async () => {
+    window.localStorage.setItem("cerebrum-theme", "gone");
+    render(<Picker />, { wrapper: ThemeProvider });
+    expect(state()).toBe("light/light");
+
+    await act(() => userEvent.click(screen.getByText("nonsense")));
+
+    expect(state()).toBe("light/light");
+  });
+
+  it("toggles to the last theme used in the other mode", async () => {
+    render(<Picker />, { wrapper: ThemeProvider });
+    await act(() => userEvent.click(screen.getByText("midnight")));
+    await act(() => userEvent.click(screen.getByText("paper")));
+    expect(state()).toBe("paper/light");
+
+    await act(() => userEvent.click(screen.getByText("toggle")));
+    expect(state()).toBe("midnight/dark");
+
+    await act(() => userEvent.click(screen.getByText("toggle")));
+    expect(state()).toBe("paper/light");
+  });
+
+  it("toggles to the default theme of a mode that was never chosen", async () => {
+    window.localStorage.setItem("cerebrum-theme", "paper");
+    window.localStorage.removeItem("cerebrum-theme-last-dark");
+    render(<Picker />, { wrapper: ThemeProvider });
+
+    await act(() => userEvent.click(screen.getByText("toggle")));
+
+    expect(state()).toBe("dark/dark");
+  });
+});

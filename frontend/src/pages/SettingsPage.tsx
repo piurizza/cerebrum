@@ -24,6 +24,7 @@ import {
 import { ConfirmDialog } from "../components/ConfirmDialog/ConfirmDialog";
 import { ActivitySection } from "../components/Settings/ActivitySection";
 import { AgentsSection } from "../components/Settings/AgentsSection";
+import { AppearanceSection } from "../components/Settings/AppearanceSection";
 import { type AdminLoad, adminLoadFailure } from "../components/Settings/adminLoad";
 import { InstanceSettingsSection } from "../components/Settings/InstanceSettingsSection";
 import { OneTimeSecret } from "../components/Settings/OneTimeSecret";
@@ -687,6 +688,7 @@ export function SettingsPage() {
           />
         )}
         <ApiTokensSection />
+        <AppearanceSection />
         <InstallSection />
       </SettingsTabPanel>
       {isAdmin && (

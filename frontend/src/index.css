@@ -84,6 +84,71 @@
   --highlight-bg: rgb(217 165 74 / 22%);
 }
 
+/* More themes. Each is a literal block like the two above, picked in
+   Settings (Account > Appearance) and set on the root by ThemeContext. Every
+   text token clears 4.5:1 on all three backgrounds (the high-contrast pair
+   clears 7:1 for text and accent); lib/themes.ts repeats --bg, the text and
+   the accent for the swatches, and a test keeps them in step. */
+:root[data-theme="paper"] {
+  --bg: #fafaf7;
+  --bg-sidebar: #eeeeea;
+  --bg-subtle: #e1e1dc;
+  --border: #c9c9c2;
+  --text: #1a1a1a;
+  --text-muted: #4a4a4a;
+  --text-faint: #555555;
+  --accent: #1f5fae;
+  --accent-fg: #ffffff;
+  --danger: #b3261e;
+  --danger-bg: #fbe9e7;
+  --highlight-bg: rgb(31 95 174 / 18%);
+}
+
+:root[data-theme="hc-light"] {
+  --bg: #ffffff;
+  --bg-sidebar: #f0f0f0;
+  --bg-subtle: #e0e0e0;
+  --border: #595959;
+  --text: #000000;
+  --text-muted: #1a1a1a;
+  --text-faint: #333333;
+  --accent: #0033a0;
+  --accent-fg: #ffffff;
+  --danger: #8f0000;
+  --danger-bg: #ffe5e5;
+  --highlight-bg: rgb(0 51 160 / 22%);
+}
+
+:root[data-theme="midnight"] {
+  --bg: #141a24;
+  --bg-sidebar: #1b2230;
+  --bg-subtle: #252e40;
+  --border: #3a4660;
+  --text: #e6ebf5;
+  --text-muted: #b4bfd4;
+  --text-faint: #9aa7c0;
+  --accent: #8fb4ff;
+  --accent-fg: #0d1526;
+  --danger: #ff8f7a;
+  --danger-bg: #3a1d1d;
+  --highlight-bg: rgb(143 180 255 / 22%);
+}
+
+:root[data-theme="hc-dark"] {
+  --bg: #000000;
+  --bg-sidebar: #0d0d0d;
+  --bg-subtle: #1c1c1c;
+  --border: #9a9a9a;
+  --text: #ffffff;
+  --text-muted: #e6e6e6;
+  --text-faint: #cfcfcf;
+  --accent: #ffd24a;
+  --accent-fg: #000000;
+  --danger: #ff9a8a;
+  --danger-bg: #2a0a0a;
+  --highlight-bg: rgb(255 210 74 / 28%);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -1743,6 +1808,90 @@ a {
 
 .settings-panel[hidden] {
   display: none;
+}
+
+/* Appearance: a grid of theme cards. The radio is visually hidden but stays
+   the control, so the arrow keys and the label click work natively; the
+   card around it shows the choice and the focus. */
+.theme-group {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.theme-group legend {
+  padding: 0;
+  margin-bottom: 0.4rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.6rem;
+}
+
+.theme-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+  cursor: pointer;
+}
+
+.theme-option input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.theme-option:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.theme-option:has(input:focus-visible) {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.theme-swatch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid rgb(128 128 128 / 40%);
+  border-radius: calc(var(--radius) - 2px);
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+.theme-swatch-accent {
+  width: 1.4rem;
+  height: 0.7rem;
+  border-radius: 999px;
+}
+
+.theme-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.theme-option-name {
+  font-weight: 600;
+}
+
+.theme-option-description {
+  font-size: 0.8rem;
+  color: var(--text-muted);
 }
 
 .settings-section {

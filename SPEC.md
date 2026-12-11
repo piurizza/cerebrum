@@ -796,6 +796,7 @@ reason.
       address to its first listed vault, or to a "No vaults available"
       page, once a vault list arrives; offline sync deletes the main
       vault's copy only after a successful list that lacks it.
+- Colour themes: six, chosen in Settings > Account > Appearance and kept per device in localStorage (`cerebrum-theme`, plus the last light and dark pick for the Light/Dark button). Each is a `:root[data-theme=<id>]` block in `index.css`; `lib/themes.ts` repeats its background, text and accent for the swatches and the phone status bar, and a test keeps them equal. `theme` in `ThemeContext` stays light or dark for the editor, diagrams and graph.
 - Settings is four tabs kept in the URL hash: Account (password, sign-in provider, personal tokens), and, for admins only, Access (accounts, vault access, agents), Vaults and Server (instance settings, activity log). Every panel stays mounted and inactive ones are hidden; the admin tabs appear once the accounts list loads, and a member never sees them or loads their data.
 - (admin) set access per account and per vault in Settings (Vault
       access), shown one block per vault with the default for everyone

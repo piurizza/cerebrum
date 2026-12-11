@@ -1,3 +1,7 @@
+-- auth_db.py's migration step 3 adds `responsible_user_id` to `users`: the
+-- person answerable for an agent account (one that cannot sign in), never
+-- empty for an agent and always empty for a person. It is not declared
+-- here, so a new database and an upgraded one reach it the same way.
 CREATE TABLE IF NOT EXISTS users (
     id                    INTEGER PRIMARY KEY AUTOINCREMENT,
     username              TEXT NOT NULL UNIQUE,
@@ -80,13 +84,31 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_oidc_identities_user_issuer
 -- An admin's rule for one account on one vault, at most one per pair.
 -- `vault_name` is the vault's name, except that rules on the main vault use
 -- the reserved key `@main` (which no vault name can be), so renaming the
--- main vault through CEREBRUM_VAULT_NAME keeps its rules. `none` keeps the
--- account out of the vault whatever the vault's default would allow.
+-- main vault through CEREBRUM_VAULT_NAME keeps its rules. `role` is a rung of
+-- the ladder, each including the ones below it; `none` keeps the account out
+-- of the vault whatever the vault's default would allow. Databases from
+-- before the ladder had `read`, `write` and `none` only: auth_db.py's
+-- migration step 2 rebuilds their table to this one.
 CREATE TABLE IF NOT EXISTS vault_rules (
     user_id    INTEGER NOT NULL REFERENCES users(id),
     vault_name TEXT NOT NULL,
-    role       TEXT NOT NULL CHECK (role IN ('read', 'write', 'none')),
+    role       TEXT NOT NULL CHECK (
+        role IN ('none', 'read', 'propose', 'write', 'maintainer', 'owner')
+    ),
     UNIQUE (user_id, vault_name)
+);
+
+-- An admin's settings for one vault, at most one row per vault, under the
+-- same key as `vault_rules.vault_name`. A column left NULL falls back to the
+-- instance default. `access_without_rule` is what an account without a rule
+-- may do there; it stops at `write`, so no vault hands out the maintainer or
+-- owner rung by default. `review_period_days` is how long a proposal waits.
+CREATE TABLE IF NOT EXISTS vault_settings (
+    vault_name          TEXT PRIMARY KEY,
+    access_without_rule TEXT CHECK (
+        access_without_rule IN ('none', 'read', 'propose', 'write')
+    ),
+    review_period_days  INTEGER CHECK (review_period_days >= 1)
 );
 
 -- One row: this accounts database's own identity, generated the first time

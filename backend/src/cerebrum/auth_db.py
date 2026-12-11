@@ -103,14 +103,93 @@ def _add_token_read_only_and_created_by(conn: sqlite3.Connection) -> None:
         )
 
 
+def _rebuild_vault_rules_for_the_ladder(conn: sqlite3.Connection) -> None:
+    """Step 2: `vault_rules.role` takes every rung of the ladder (none,
+    read, propose, write, maintainer, owner) where it took `read`, `write`
+    and `none`. SQLite cannot change a CHECK in place, so the table is
+    rebuilt and its rows copied across. A table that already allows the new
+    rungs -- one created by auth_schema.sql on a new database -- is left
+    alone."""
+    sql = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'vault_rules'"
+    ).fetchone()
+    if sql is None or "maintainer" in sql["sql"]:
+        return
+    conn.execute("ALTER TABLE vault_rules RENAME TO vault_rules_before_ladder")
+    conn.execute(
+        """
+        CREATE TABLE vault_rules (
+            user_id    INTEGER NOT NULL REFERENCES users(id),
+            vault_name TEXT NOT NULL,
+            role       TEXT NOT NULL CHECK (
+                role IN ('none', 'read', 'propose', 'write', 'maintainer', 'owner')
+            ),
+            UNIQUE (user_id, vault_name)
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO vault_rules (user_id, vault_name, role)"
+        " SELECT user_id, vault_name, role FROM vault_rules_before_ladder"
+        " ORDER BY rowid"
+    )
+    conn.execute("DROP TABLE vault_rules_before_ladder")
+
+
+def _add_responsible_user(conn: sqlite3.Connection) -> None:
+    """Step 3: `users.responsible_user_id`, the person answerable for an
+    agent account (see auth_schema.sql). An agent is an account with no
+    password and no linked provider identity -- the test
+    `accounts/service.can_sign_in` makes, spelled out here so this step
+    stays what it was when it shipped.
+
+    Each existing agent's person is the admin who minted its earliest
+    admin-minted token, as long as that admin is still active; failing that
+    the first active admin, so an upgrade never stops an agent that worked
+    the day before. With no active admin at all the agent is left without
+    one and is refused until an admin assigns a person."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+    if "responsible_user_id" not in columns:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN responsible_user_id INTEGER"
+            " REFERENCES users(id)"
+        )
+    conn.execute(
+        """
+        UPDATE users SET responsible_user_id = COALESCE(
+            (
+                SELECT creator.id FROM users AS creator
+                WHERE creator.is_active = 1 AND creator.id = (
+                    SELECT first.created_by FROM api_tokens AS first
+                    WHERE first.user_id = users.id AND first.created_by IS NOT NULL
+                    ORDER BY first.created_at, first.id LIMIT 1
+                )
+            ),
+            (
+                SELECT MIN(admin.id) FROM users AS admin
+                WHERE admin.is_admin = 1 AND admin.is_active = 1
+            )
+        )
+        WHERE users.responsible_user_id IS NULL
+            AND users.password_hash = '!no-password'
+            AND NOT EXISTS (
+                SELECT 1 FROM oidc_identities WHERE user_id = users.id
+            )
+        """
+    )
+
+
 # Changes to tables that already exist, in order: step N takes the database
 # from `PRAGMA user_version` N - 1 to N. A brand-new database starts at 0
 # and runs every step, so a fresh install and an upgraded one end with the
 # same columns. A new table needs no step -- auth_schema.sql's
-# `CREATE TABLE IF NOT EXISTS` already adds it to an existing database.
+# `CREATE TABLE IF NOT EXISTS` already adds it to an existing database
+# (that is how `vault_settings` arrived).
 # Append only: a step that has shipped never changes.
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _add_token_read_only_and_created_by,
+    _rebuild_vault_rules_for_the_ladder,
+    _add_responsible_user,
 )
 
 

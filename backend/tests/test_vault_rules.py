@@ -299,6 +299,7 @@ def test_creating_an_agent_returns_the_account_and_the_minting_admin(
         "is_admin": False,
         "is_active": True,
         "can_sign_in": False,
+        "responsible_user_id": admin_id,
     }
 
 

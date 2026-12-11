@@ -21,7 +21,7 @@ from cerebrum.accounts.tokens import ApiTokenMeta, insert_api_token, list_api_to
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
 from cerebrum.accounts.vault_rules import set_vault_rule_locked
 from cerebrum.auth_db import auth_write_lock, hash_token
-from cerebrum.settings import AccessLevel
+from cerebrum.settings import AccessRole
 
 # How long an admin-generated invite stays redeemable. A few days is
 # generous enough for the invited person to actually receive and act on
@@ -46,6 +46,8 @@ class AccountSummary(BaseModel):
     # False for an agent account: no password and no identity linked at a
     # sign-in provider, so it is reached through its tokens only (KTD6).
     can_sign_in: bool
+    # The person answerable for an agent account (R9); None for a person.
+    responsible_user_id: int | None = None
 
 
 # What an admin is told when minting a token for an account that can sign
@@ -54,6 +56,12 @@ AGENT_TOKENS_ONLY = (
     "Tokens can be minted for agent accounts only; "
     "a person creates their own in Settings"
 )
+
+
+# What an admin is told when handing over something that is not an agent, or
+# to an account that cannot answer for one (R9).
+NOT_AN_AGENT = "Only an agent account has a responsible person"
+AGENT_NOT_RESPONSIBLE = "An agent cannot be responsible for an agent: choose a person"
 
 
 def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
@@ -68,7 +76,7 @@ def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
         # `can_sign_in` is `service.can_sign_in()`'s test, for every row.
         rows = auth_db.execute(
             """
-            SELECT id, username, is_admin, is_active,
+            SELECT id, username, is_admin, is_active, responsible_user_id,
                 password_hash != ? OR EXISTS (
                     SELECT 1 FROM oidc_identities WHERE user_id = users.id
                 ) AS can_sign_in
@@ -84,6 +92,7 @@ def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
             is_admin=bool(row["is_admin"]),
             is_active=bool(row["is_active"]),
             can_sign_in=bool(row["can_sign_in"]),
+            responsible_user_id=row["responsible_user_id"],
         )
         for row in rows
     ]
@@ -195,7 +204,7 @@ class NewAgent:
     read_only: bool
     # The `rule_key` of the one vault it is made for, and its role there.
     vault_key: str
-    role: AccessLevel
+    role: AccessRole
 
 
 def create_agent_account(
@@ -210,8 +219,11 @@ def create_agent_account(
     the agent also gets a `none` rule on the main vault, so it reaches the
     one vault it was made for whatever `CEREBRUM_MAIN_VAULT_ACCESS` says.
 
-    One locked transaction, like `deactivate_account`: a taken username
-    (`UsernameTakenError`) leaves no rule and no token behind.
+    The creating admin is the agent's responsible person (R9); a role
+    above write is refused (`ForbiddenError`, R28).
+
+    One locked transaction, like `deactivate_account`: a taken username or
+    a refused role leaves no rule and no token behind.
     """
     created_at = datetime.now(UTC).isoformat()
     with auth_write_lock, auth_db:
@@ -219,10 +231,11 @@ def create_agent_account(
             cursor = auth_db.execute(
                 """
                 INSERT INTO users
-                    (username, password_hash, is_admin, is_active, created_at)
-                VALUES (?, ?, 0, 1, ?)
+                    (username, password_hash, is_admin, is_active, created_at,
+                     responsible_user_id)
+                VALUES (?, ?, 0, 1, ?, ?)
                 """,
-                (agent.username, NO_PASSWORD_HASH, created_at),
+                (agent.username, NO_PASSWORD_HASH, created_at, admin_user_id),
             )
         except sqlite3.IntegrityError as exc:
             # The UNIQUE constraint on `users.username` is the sole arbiter,
@@ -245,6 +258,7 @@ def create_agent_account(
         is_admin=False,
         is_active=True,
         can_sign_in=False,
+        responsible_user_id=admin_user_id,
     )
     return account, token, meta
 
@@ -297,3 +311,46 @@ def create_agent_token(
             read_only=read_only,
             created_by=admin_user_id,
         )
+
+
+def reassign_responsible_person(
+    agent_id: int, person_id: int, auth_db: sqlite3.Connection
+) -> tuple[int | None, AccountSummary]:
+    """Make `person_id` the responsible person of the agent account
+    `agent_id` (R9), returning who it was before and the agent as it is now.
+    There is no way to clear it: the new person must be an active account
+    that can sign in, never another agent.
+
+    Raises `NotFoundError` for an unknown agent or person and
+    `ForbiddenError` for an account that is not an agent, a person who is
+    deactivated, or an agent as the person. The checks and the update share
+    one locked transaction, so the person cannot be deactivated or the agent
+    gain a password in between."""
+    with auth_write_lock, auth_db:
+        agent = _require_account(auth_db, agent_id)
+        person = _require_account(auth_db, person_id)
+        if can_sign_in(auth_db, agent_id):
+            raise ForbiddenError(NOT_AN_AGENT)
+        if not person["is_active"]:
+            raise ForbiddenError("The responsible person must be an active account")
+        if not can_sign_in(auth_db, person_id):
+            raise ForbiddenError(AGENT_NOT_RESPONSIBLE)
+        before = auth_db.execute(
+            "SELECT responsible_user_id FROM users WHERE id = ?", (agent_id,)
+        ).fetchone()[0]
+        auth_db.execute(
+            "UPDATE users SET responsible_user_id = ? WHERE id = ?",
+            (person_id, agent_id),
+        )
+        username = auth_db.execute(
+            "SELECT username FROM users WHERE id = ?", (agent_id,)
+        ).fetchone()[0]
+    summary = AccountSummary(
+        id=agent_id,
+        username=username,
+        is_admin=False,
+        is_active=bool(agent["is_active"]),
+        can_sign_in=False,
+        responsible_user_id=person_id,
+    )
+    return before, summary

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 
+from cerebrum.accounts.service import NO_PASSWORD_HASH
 from cerebrum.accounts.tokens import api_token_hash
 from cerebrum.auth_db import auth_write_lock, token_audience
 from cerebrum.settings import get_settings
@@ -33,6 +34,25 @@ class Caller:
 
 class AuthenticationError(Exception):
     """Raised by `verify_credential()` when a credential fails verification."""
+
+
+class ResponsiblePersonError(AuthenticationError):
+    """An agent's token was refused because the agent has no active
+    responsible person (R27, KTD8): theirs was deactivated, or it never had
+    one. Unlike the plain `AuthenticationError`, its message says why and is
+    meant for the caller -- the token itself was valid, so the reason leaks
+    nothing -- so an admin knows to name a new person."""
+
+
+# What a refused agent is told (R27). Names the way out.
+RESPONSIBLE_PERSON_INACTIVE = (
+    "This agent's responsible person is deactivated, so the agent is "
+    "stopped: an admin must assign it a new responsible person"
+)
+RESPONSIBLE_PERSON_MISSING = (
+    "This agent has no responsible person, so the agent is stopped: "
+    "an admin must assign it one"
+)
 
 
 class NotASessionError(Exception):
@@ -183,6 +203,11 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
 
     The hash form follows the token's prefix (`api_token_hash()`, KTD17);
     whether the token is read-only comes from its row.
+
+    An agent account (no password, no provider identity) is refused with a
+    `ResponsiblePersonError` when its responsible person is deactivated or
+    missing (R27, KTD8). This is the one place that checks, so REST, MCP
+    and any later credential path inherit it.
     """
     token_hash = api_token_hash(credential)
     with auth_write_lock:
@@ -191,16 +216,30 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
             SELECT api_tokens.id AS token_id, api_tokens.user_id AS user_id,
                    api_tokens.last_used_at AS last_used_at,
                    api_tokens.read_only AS read_only,
-                   users.is_active AS is_active
+                   users.is_active AS is_active,
+                   users.responsible_user_id AS responsible_user_id,
+                   responsible.is_active AS responsible_is_active,
+                   (users.password_hash = ? AND NOT EXISTS (
+                       SELECT 1 FROM oidc_identities
+                       WHERE oidc_identities.user_id = users.id
+                   )) AS is_agent
             FROM api_tokens
             JOIN users ON users.id = api_tokens.user_id
+            LEFT JOIN users AS responsible
+                ON responsible.id = users.responsible_user_id
             WHERE api_tokens.token_hash = ? AND api_tokens.revoked_at IS NULL
             """,
-            (token_hash,),
+            (NO_PASSWORD_HASH, token_hash),
         ).fetchone()
 
     if row is None or not row["is_active"]:
         raise AuthenticationError("invalid credential")
+    if row["is_agent"]:
+        # An agent works only while a person answers for it (R27, KTD8).
+        if row["responsible_user_id"] is None:
+            raise ResponsiblePersonError(RESPONSIBLE_PERSON_MISSING)
+        if not row["responsible_is_active"]:
+            raise ResponsiblePersonError(RESPONSIBLE_PERSON_INACTIVE)
 
     now = datetime.now(UTC)
     last_used_at = row["last_used_at"]

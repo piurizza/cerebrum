@@ -60,6 +60,7 @@ entry.
 | `access-rule-set` | A vault access rule was added or changed. |
 | `access-rule-removed` | A vault access rule was removed. |
 | `agent-created` | An agent account was created with its first token. |
+| `agent-responsible-changed` | An agent account was handed to another responsible person. |
 | `token-created` | A token was created, for anyone's account. |
 | `token-revoked` | A token was revoked, for anyone's account. |
 | `invite-created` | An invite was generated. |

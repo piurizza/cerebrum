@@ -19,7 +19,10 @@ import { type AdminLoad, adminLoadFailure } from "./adminLoad";
 
 const ROLE_LABELS: Record<AccessRole, string> = {
   read: "Read",
+  propose: "Propose",
   write: "Write",
+  maintainer: "Maintainer",
+  owner: "Owner",
   none: "No access",
 };
 

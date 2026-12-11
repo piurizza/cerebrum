@@ -216,7 +216,9 @@ def test_admin_lists_accounts_with_metadata_only(client: TestClient) -> None:
         "is_admin",
         "is_active",
         "can_sign_in",
+        "responsible_user_id",
     }
+    assert target["responsible_user_id"] is None
 
 
 # Agent accounts (KTD6) and the account-scoped token routes (KTD7).

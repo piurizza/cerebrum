@@ -59,4 +59,6 @@ def vault_role(
         role = vault.access_without_rule
     if role == "none":
         return None
-    return "read" if vault.read_only or role == "read" else "write"
+    # `propose` is stored but not given out yet: it is no more than `read`
+    # until proposals exist, so a stored one never lets a write through.
+    return "read" if vault.read_only or role in ("read", "propose") else "write"

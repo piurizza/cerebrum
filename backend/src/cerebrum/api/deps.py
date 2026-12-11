@@ -5,7 +5,12 @@ from typing import cast
 
 from fastapi import Depends, HTTPException, Request
 
-from cerebrum.auth import AuthenticationError, Caller, verify_credential
+from cerebrum.auth import (
+    AuthenticationError,
+    Caller,
+    ResponsiblePersonError,
+    verify_credential,
+)
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.vaults import (
@@ -53,6 +58,9 @@ async def get_caller(
     """
     try:
         return await verify_credential(bearer_credential(request), auth_db)
+    except ResponsiblePersonError as exc:
+        # A valid agent token whose responsible person is gone: say why.
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
     except AuthenticationError as exc:
         raise HTTPException(status_code=401, detail="Not authenticated") from exc
 

@@ -71,6 +71,18 @@ Deactivate account
 |---|---|---|---|
 | `account_id` | path | yes | integer |
 
+### `PUT /api/accounts/{account_id}/responsible-person`
+
+Set responsible person
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `account_id` | path | yes | integer |
+
+Request body: `application/json` ([`SetResponsiblePersonRequest`](#setresponsiblepersonrequest))
+
+Returns: [`AccountSummary`](#accountsummary)
+
 ### `GET /api/accounts/{account_id}/tokens`
 
 List account tokens
@@ -536,6 +548,7 @@ Returns: [`CreatedVault`](#createdvault)
 | `is_admin` | boolean | yes |
 | `is_active` | boolean | yes |
 | `can_sign_in` | boolean | yes |
+| `responsible_user_id` | integer or null | no |
 
 ### ActivityEntry
 
@@ -800,6 +813,12 @@ Returns: [`CreatedVault`](#createdvault)
 | `updated` | string or null | yes |
 | `description` | string or null | yes |
 
+### SetResponsiblePersonRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `responsible_user_id` | integer | yes |
+
 ### SetTaskDoneRequest
 
 | Field | Type | Required |
@@ -875,7 +894,7 @@ Returns: [`CreatedVault`](#createdvault)
 |---|---|---|
 | `user_id` | integer | yes |
 | `vault` | string | yes |
-| `role` | `write` or `read` or `none` | yes |
+| `role` | `none` or `read` or `propose` or `write` or `maintainer` or `owner` | yes |
 
 ### VaultSettings
 

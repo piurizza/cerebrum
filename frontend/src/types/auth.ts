@@ -48,7 +48,7 @@ export type AccountSummary = components["schemas"]["AccountSummary"];
 export type _PinAccountSummary = Expect<
   EqualKeys<
     AccountSummary,
-    "id" | "username" | "is_admin" | "is_active" | "can_sign_in"
+    "id" | "username" | "is_admin" | "is_active" | "can_sign_in" | "responsible_user_id"
   >
 >;
 

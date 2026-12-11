@@ -259,10 +259,11 @@ def _username(auth_db: sqlite3.Connection, caller: Caller) -> str | None:
 
 
 def _commit_creation(auth_db: sqlite3.Connection, caller: Caller, name: str) -> None:
-    """Record the new vault and delete any rules left under its name from
-    an earlier env vault, which must not be inherited."""
+    """Record the new vault and delete any rules and settings left under its
+    name from an earlier env vault, which must not be inherited."""
     with auth_write_lock, auth_db:
         auth_db.execute("DELETE FROM vault_rules WHERE vault_name = ?", (name,))
+        auth_db.execute("DELETE FROM vault_settings WHERE vault_name = ?", (name,))
         auth_db.execute(
             "INSERT INTO runtime_vaults (name, created_at, created_by)"
             " VALUES (?, ?, ?)",

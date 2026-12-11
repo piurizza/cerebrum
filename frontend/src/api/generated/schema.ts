@@ -465,6 +465,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/accounts/{account_id}/responsible-person": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Responsible Person Route
+         * @description Hand an agent account to another active person -- the way back for
+         *     agents stopped by their person's deactivation (R27).
+         */
+        put: operations["set_responsible_person_route_api_accounts__account_id__responsible_person_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/accounts/{account_id}/tokens": {
         parameters: {
             query?: never;
@@ -780,6 +801,8 @@ export interface components {
             is_active: boolean;
             /** Can Sign In */
             can_sign_in: boolean;
+            /** Responsible User Id */
+            responsible_user_id?: number | null;
         };
         /** ActivityEntry */
         ActivityEntry: {
@@ -1141,6 +1164,11 @@ export interface components {
             /** Description */
             description: string | null;
         };
+        /** SetResponsiblePersonRequest */
+        SetResponsiblePersonRequest: {
+            /** Responsible User Id */
+            responsible_user_id: number;
+        };
         /** SetTaskDoneRequest */
         SetTaskDoneRequest: {
             /** Path */
@@ -1248,9 +1276,9 @@ export interface components {
         };
         /**
          * VaultRule
-         * @description An admin's rule for one account on one vault (KTD1): `read`,
-         *     `write`, or `none`, which keeps the account out of the vault whatever
-         *     the vault's default would allow. `vault` is the vault's current name,
+         * @description An admin's rule for one account on one vault (KTD1): a rung of the
+         *     ladder (`AccessRole`), where `none` keeps the account out of the vault
+         *     whatever the vault's default would allow. `vault` is the vault's current name,
          *     the main vault's included -- never the stored `@main` key.
          */
         VaultRule: {
@@ -1262,7 +1290,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "write" | "read" | "none";
+            role: "none" | "read" | "propose" | "write" | "maintainer" | "owner";
         };
         /** VaultSettings */
         VaultSettings: {
@@ -2206,6 +2234,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreateAgentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_responsible_person_route_api_accounts__account_id__responsible_person_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetResponsiblePersonRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSummary"];
                 };
             };
             /** @description Validation Error */

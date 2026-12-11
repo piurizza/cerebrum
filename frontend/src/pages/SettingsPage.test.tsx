@@ -1,7 +1,8 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider } from "../context/ThemeContext";
 import { makeAccount, makeApiToken } from "../test/factories";
 import type {
   AccountSummary,
@@ -279,7 +280,11 @@ function renderSettings(entry = "/settings") {
       initialEntries: [entry],
     },
   );
-  render(<RouterProvider router={router} />);
+  render(
+    <ThemeProvider>
+      <RouterProvider router={router} />
+    </ThemeProvider>,
+  );
   return router;
 }
 
@@ -599,10 +604,13 @@ describe("SettingsPage tokens and admin sections", () => {
   it("shows no admin section to a member", async () => {
     renderSettings();
 
-    await waitFor(() => expect(mockGetInstanceSettings).toHaveBeenCalled());
     await screen.findByText("No API tokens yet.");
+    await waitFor(() => expect(mockListAccounts).toHaveBeenCalled());
     expect(screen.queryByRole("heading", { name: /\(admin\)/ })).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
     expect(mockListVaultRules).not.toHaveBeenCalled();
+    // The admin sections are not even mounted, so they ask for nothing.
+    expect(mockGetInstanceSettings).not.toHaveBeenCalled();
   });
 
   it("shows an admin every admin section", async () => {
@@ -615,16 +623,15 @@ describe("SettingsPage tokens and admin sections", () => {
       vaults_dir: "",
       vaults_dir_not_mounted: false,
     });
-    renderSettings();
+    renderSettings("/settings#access");
 
-    for (const name of [
-      "Accounts (admin)",
-      "Vault access (admin)",
-      "Agents (admin)",
-      "Instance settings (admin)",
-    ]) {
+    for (const name of ["Accounts (admin)", "Vault access (admin)", "Agents (admin)"]) {
       expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
     }
+    await userEvent.click(screen.getByRole("tab", { name: "Server" }));
+    expect(
+      await screen.findByRole("heading", { name: "Instance settings (admin)" }),
+    ).toBeInTheDocument();
     const instance = screen.getByRole("region", { name: "Instance settings (admin)" });
     expect(
       within(instance).getByText("CEREBRUM_MAIN_VAULT_ACCESS"),
@@ -641,7 +648,7 @@ describe("SettingsPage tokens and admin sections", () => {
     mockListAccountTokens.mockResolvedValue([
       makeApiToken(5, "phone", { read_only: true }),
     ]);
-    renderSettings();
+    renderSettings("/settings#access");
 
     // An agent's tokens are in the Agents section, not behind a toggle.
     expect(
@@ -660,5 +667,113 @@ describe("SettingsPage tokens and admin sections", () => {
     ).toBeInTheDocument();
     expect(within(item).queryByRole("button", { name: /Generate/ })).toBeNull();
     expect(within(item).queryByLabelText(/Token name/)).toBeNull();
+  });
+
+  describe("tabs", () => {
+    function asAdmin() {
+      mockListAccounts.mockResolvedValue([makeAccount(1, "admin", { is_admin: true })]);
+      mockListVaultRules.mockResolvedValue([]);
+      mockGetInstanceSettings.mockResolvedValue({
+        main_vault_access: "write",
+        activity_log: false,
+        activity_retention_days: null,
+        vaults_dir: "",
+        vaults_dir_not_mounted: false,
+      });
+    }
+
+    it("gives an admin Account, Access, Vaults and Server, opening on Account", async () => {
+      asAdmin();
+      renderSettings();
+
+      const tabs = await screen.findAllByRole("tab");
+      expect(tabs.map((tab) => tab.textContent)).toEqual([
+        "Account",
+        "Access",
+        "Vaults",
+        "Server",
+      ]);
+      expect(screen.getByRole("tab", { name: "Account" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(
+        screen.getByRole("heading", { name: "Personal API tokens" }),
+      ).toBeVisible();
+      expect(screen.queryByRole("heading", { name: "Accounts (admin)" })).toBeNull();
+    });
+
+    it("shows one tab's sections at a time and keeps it in the URL", async () => {
+      asAdmin();
+      const router = renderSettings();
+
+      await userEvent.click(await screen.findByRole("tab", { name: "Vaults" }));
+
+      expect(router.state.location.hash).toBe("#vaults");
+      expect(screen.getByRole("tab", { name: "Vaults" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.getByRole("tabpanel", { name: "Vaults" })).toBeVisible();
+      expect(screen.queryByRole("heading", { name: "Personal API tokens" })).toBeNull();
+    });
+
+    it("opens the tab in the URL, and Account for an unknown one", async () => {
+      asAdmin();
+      renderSettings("/settings#server");
+      expect(
+        await screen.findByRole("heading", { name: "Instance settings (admin)" }),
+      ).toBeVisible();
+
+      cleanup();
+      renderSettings("/settings#nonsense");
+      expect(await screen.findByRole("tab", { name: "Account" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    it("moves between tabs with the arrow keys, Home and End", async () => {
+      asAdmin();
+      renderSettings();
+      const account = await screen.findByRole("tab", { name: "Account" });
+      account.focus();
+
+      await userEvent.keyboard("{ArrowRight}");
+      expect(screen.getByRole("tab", { name: "Access" })).toHaveFocus();
+      expect(screen.getByRole("tab", { name: "Access" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await userEvent.keyboard("{End}");
+      expect(screen.getByRole("tab", { name: "Server" })).toHaveFocus();
+      await userEvent.keyboard("{ArrowRight}");
+      expect(screen.getByRole("tab", { name: "Account" })).toHaveFocus();
+      await userEvent.keyboard("{ArrowLeft}");
+      expect(screen.getByRole("tab", { name: "Server" })).toHaveFocus();
+    });
+
+    it("keeps a hidden tab's sections mounted, so nothing typed is lost", async () => {
+      asAdmin();
+      renderSettings();
+      await screen.findByRole("tab", { name: "Account" });
+      await userEvent.type(screen.getByLabelText("Current password"), "typed");
+
+      await userEvent.click(screen.getByRole("tab", { name: "Server" }));
+      await userEvent.click(screen.getByRole("tab", { name: "Account" }));
+
+      expect(screen.getByLabelText("Current password")).toHaveValue("typed");
+    });
+
+    it("sends a member who opens an admin tab's link to Account", async () => {
+      renderSettings("/settings#vaults");
+
+      await screen.findByText("No API tokens yet.");
+      await waitFor(() => expect(mockListAccounts).toHaveBeenCalled());
+      expect(
+        screen.getByRole("heading", { name: "Personal API tokens" }),
+      ).toBeVisible();
+      expect(screen.queryByRole("tab")).toBeNull();
+    });
   });
 });

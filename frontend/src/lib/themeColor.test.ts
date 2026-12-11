@@ -32,6 +32,15 @@ describe("setThemeColor", () => {
     expect(contents).toEqual(["#f4ede0", "#f4ede0", "#f4ede0"]);
   });
 
+  it("uses the colour of the theme named, not only light or dark", () => {
+    addThemeColorTags();
+    setThemeColor("midnight");
+    const contents = [
+      ...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'),
+    ].map((m) => m.content);
+    expect(contents).toEqual(["#141a24", "#141a24", "#141a24"]);
+  });
+
   it("is a no-op (does not throw) when no theme-color meta exists", () => {
     expect(() => setThemeColor("dark")).not.toThrow();
   });

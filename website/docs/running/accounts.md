@@ -12,6 +12,23 @@ an assistant connected with an admin's token reaches every vault. There are
 no per-folder permissions: keep notes meant for fewer people in a vault of
 their own.
 
+## Where things are in Settings
+
+**Settings** has four tabs, and a link can open one directly (`/settings#vaults`).
+Everyone sees **Account**: change password, the sign-in provider, personal
+API tokens and **Appearance**. Admins also see **Access** (accounts, vault access, agents),
+**Vaults** and **Server** (instance settings and the activity log).
+
+### Themes
+
+**Appearance** offers six colour themes for the device you are on: three
+light (Parchment, Paper and a high-contrast one) and three dark (Ember,
+Midnight and a high-contrast one). The choice applies at once and is kept in
+the browser, so each device can differ. The **Light**/**Dark** button on a
+note switches between the last light and the last dark theme you picked.
+Diagrams follow only light or dark, so they look the same in every theme of a
+kind.
+
 ## The first account
 
 The first account is created with the invite token in `AUTH_SETUP_TOKEN` in

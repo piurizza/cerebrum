@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   changePassword,
   createApiToken,
@@ -23,9 +24,11 @@ import {
 import { ConfirmDialog } from "../components/ConfirmDialog/ConfirmDialog";
 import { ActivitySection } from "../components/Settings/ActivitySection";
 import { AgentsSection } from "../components/Settings/AgentsSection";
+import { AppearanceSection } from "../components/Settings/AppearanceSection";
 import { type AdminLoad, adminLoadFailure } from "../components/Settings/adminLoad";
 import { InstanceSettingsSection } from "../components/Settings/InstanceSettingsSection";
 import { OneTimeSecret } from "../components/Settings/OneTimeSecret";
+import { SettingsTabList, SettingsTabPanel } from "../components/Settings/SettingsTabs";
 import { AccountTokens, TokenList } from "../components/Settings/TokenList";
 import { VaultAccessSection } from "../components/Settings/VaultAccessSection";
 import { VaultsSection } from "../components/Settings/VaultsSection";
@@ -607,6 +610,14 @@ export function InstallSection() {
 
 const SETTINGS_QUERY_PARAMS = ["oidc_error"] as const;
 
+const MEMBER_TABS = [{ id: "account", label: "Account" }];
+const ADMIN_TABS = [
+  ...MEMBER_TABS,
+  { id: "access", label: "Access" },
+  { id: "vaults", label: "Vaults" },
+  { id: "server", label: "Server" },
+];
+
 export function SettingsPage() {
   const { oidc_error: oidcError } = useOneShotSearchParams(SETTINGS_QUERY_PARAMS);
   // Says whether a provider is configured before the identity call
@@ -638,6 +649,20 @@ export function SettingsPage() {
   // section (which loads the vault list once) shows the change.
   const [vaultsVersion, setVaultsVersion] = useState(0);
 
+  // The admin tabs appear once the accounts list has answered with anything
+  // but a member's 403 (`hidden`): until then nothing says this account is
+  // an admin, so a member never sees them flash up.
+  const isAdmin = accounts.status === "ready" || accounts.status === "error";
+  const tabs = isAdmin ? ADMIN_TABS : MEMBER_TABS;
+  // The selected tab lives in the URL hash (`/settings#vaults`), so a link
+  // opens it; an unknown one, or an admin tab for a member, shows Account.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const wanted = location.hash.slice(1);
+  const active = tabs.some((tab) => tab.id === wanted) ? wanted : "account";
+  const select = (id: string) =>
+    navigate({ search: location.search, hash: id }, { replace: true });
+
   return (
     <div className="settings-page">
       <h1>Settings</h1>
@@ -649,31 +674,49 @@ export function SettingsPage() {
             {linkError}
           </p>
         )}
-      {passwordUsable && <ChangePasswordSection />}
-      {providerName && (
-        <SignInProviderSection
-          providerName={providerName}
-          identity={identity}
-          initialError={linkError}
-          onChanged={loadIdentity}
-        />
+      {tabs.length > 1 && (
+        <SettingsTabList tabs={tabs} active={active} onSelect={select} />
       )}
-      <ApiTokensSection />
-      {accounts.status === "ready" && (
-        <AdminSection accounts={accounts.value} onChanged={reloadAccounts} />
+      <SettingsTabPanel id="account" active={active === "account"}>
+        {passwordUsable && <ChangePasswordSection />}
+        {providerName && (
+          <SignInProviderSection
+            providerName={providerName}
+            identity={identity}
+            initialError={linkError}
+            onChanged={loadIdentity}
+          />
+        )}
+        <ApiTokensSection />
+        <AppearanceSection />
+        <InstallSection />
+      </SettingsTabPanel>
+      {isAdmin && (
+        <>
+          <SettingsTabPanel id="access" active={active === "access"}>
+            {accounts.status === "ready" && (
+              <AdminSection accounts={accounts.value} onChanged={reloadAccounts} />
+            )}
+            {accounts.status === "ready" && (
+              <VaultAccessSection key={vaultsVersion} accounts={accounts.value} />
+            )}
+            <AgentsSection
+              accounts={accounts}
+              onRetry={reloadAccounts}
+              onChanged={reloadAccounts}
+            />
+          </SettingsTabPanel>
+          <SettingsTabPanel id="vaults" active={active === "vaults"}>
+            <VaultsSection onChanged={() => setVaultsVersion((n) => n + 1)} />
+          </SettingsTabPanel>
+          <SettingsTabPanel id="server" active={active === "server"}>
+            <InstanceSettingsSection />
+            {accounts.status === "ready" && (
+              <ActivitySection accounts={accounts.value} />
+            )}
+          </SettingsTabPanel>
+        </>
       )}
-      <VaultsSection onChanged={() => setVaultsVersion((n) => n + 1)} />
-      {accounts.status === "ready" && (
-        <VaultAccessSection key={vaultsVersion} accounts={accounts.value} />
-      )}
-      <AgentsSection
-        accounts={accounts}
-        onRetry={reloadAccounts}
-        onChanged={reloadAccounts}
-      />
-      <InstanceSettingsSection />
-      {accounts.status === "ready" && <ActivitySection accounts={accounts.value} />}
-      <InstallSection />
     </div>
   );
 }

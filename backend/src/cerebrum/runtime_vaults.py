@@ -160,11 +160,20 @@ def _delete_index_files(index_path: Path) -> None:
 # Starting a vault.
 
 
+def start_indexing(app: FastAPI, runtime: VaultRuntime) -> None:
+    """Build `runtime`'s index in the background, then start its watcher
+    and backstop. The one path every vault takes -- the settings' vaults
+    and restored runtime vaults at startup (KTD9), and a vault created or
+    restored while the server runs (KTD13) -- so `stop_all_vault_tasks`
+    stops every scan in flight at shutdown."""
+    runtime.index_task = asyncio.create_task(_index_then_watch(app, runtime))
+
+
 async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
     """Build the vault's index off the event loop, then start its watcher
     and backstop (KTD13). A removed vault, or a shutdown, ends it early
     without starting them. A failed build leaves the vault `unavailable`
-    and refusing writes, like an env vault whose index failed at startup."""
+    and refusing writes -- the main vault included (KTD9)."""
     try:
         await asyncio.to_thread(
             rebuild_index,
@@ -229,7 +238,7 @@ def _publish(app: FastAPI, runtime: VaultRuntime) -> None:
     """Add `runtime` to the registry in one assignment and start indexing it."""
     app.state.vaults = {**app.state.vaults, runtime.config.name: runtime}
     if runtime.available:
-        runtime.index_task = asyncio.create_task(_index_then_watch(app, runtime))
+        start_indexing(app, runtime)
 
 
 def _prepare_folder(

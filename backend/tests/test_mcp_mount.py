@@ -52,10 +52,11 @@ def test_mcp_mount_absent_when_disabled(
 def test_lifespan_teardown_on_startup_failure(
     vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """If startup fails partway through (`rebuild_index()` raises, which
-    `main.py` deliberately runs after the MCP session manager is entered --
-    see the ordering comment there), both the db connection and the FastMCP
-    session manager must be torn down cleanly -- exercises the shared
+    """If startup fails partway through (the host-nesting check's folder
+    walk raises, which `main.py` deliberately runs after the MCP session
+    manager is entered -- see the ordering comment there), both the db
+    connection and the FastMCP session manager must be torn down
+    cleanly -- exercises the shared
     `AsyncExitStack`'s unwind through an already-entered MCP context, not
     just the happy path (KTD3). Asserted concretely: a closed
     `sqlite3.Connection` raises on any further use, so a successful raise
@@ -71,7 +72,7 @@ def test_lifespan_teardown_on_startup_failure(
     def _boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("cerebrum.main.rebuild_index", _boom)
+    monkeypatch.setattr("cerebrum.main.vault_folder_ids", _boom)
     app = create_app()
     try:
         # Once the MCP session manager is entered, its own anyio task group

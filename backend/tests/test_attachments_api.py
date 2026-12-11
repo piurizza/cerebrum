@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from cerebrum.main import create_app
 from cerebrum.settings import get_settings
-from tests.mcp_test_support import issue_test_access_token
+from tests.mcp_test_support import issue_test_access_token, wait_for_indexing
 
 # Minimal valid PNG signature -- matches test_attachments_service.py's
 # convention: the 8-byte header is all `_magic_bytes_match` inspects, so
@@ -53,6 +53,7 @@ def small_cap_client(
     get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as test_client:
+        wait_for_indexing(test_client)
         token = issue_test_access_token(test_client)
         test_client.headers.update({"Authorization": f"Bearer {token}"})
         yield test_client

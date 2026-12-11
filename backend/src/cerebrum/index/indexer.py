@@ -36,6 +36,18 @@ logger = logging.getLogger(__name__)
 _SCHEMA_BACKFILL_VERSION = 4
 
 
+def index_is_current(conn: sqlite3.Connection) -> bool:
+    """Whether a full scan already built this index at the current schema.
+    `rebuild_index` is the only writer of the index's `PRAGMA user_version`
+    and sets it to `_SCHEMA_BACKFILL_VERSION` only at the end of a scan
+    that was neither stopped nor hit a failing note during a backfill, so
+    the version alone says "indexed before": a new index reads 0, and an
+    older one needs a backfill. An empty vault indexed before counts."""
+    with write_lock:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    return bool(version == _SCHEMA_BACKFILL_VERSION)
+
+
 @dataclass
 class _PendingDeletion:
     path: str

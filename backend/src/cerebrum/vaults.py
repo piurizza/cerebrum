@@ -46,9 +46,11 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
     # None when the watcher is turned off or failed to start.
     watcher_task: asyncio.Task[None] | None = None
     backstop_task: asyncio.Task[None] | None = None
-    # False for an extra vault whose index could not be opened or built at
-    # startup (`main.py`): it is served empty from an in-memory index, with
-    # no watcher, and refuses writes like a vault whose folder is missing.
+    # False for an extra vault whose index could not be opened at startup
+    # (`main.py`), or any vault whose index build failed
+    # (`runtime_vaults.py`): it is served empty from an in-memory index,
+    # with no watcher, and refuses writes like a vault whose folder is
+    # missing.
     available: bool = True
     # Where the vault comes from: the settings (`env`, the main vault
     # included) or an admin creating it in the app (`runtime`, KTD11).
@@ -56,7 +58,10 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
     # Why a runtime vault was marked unavailable at startup (its folder
     # failed the KTD16 check, or sits inside another vault on the host).
     reason: str | None = None
-    # True from a vault's creation until its first index build ends (KTD13).
+    # True while a vault's index is not yet built: from a vault's creation,
+    # or from startup for an index that is new or needs a backfill, until
+    # that build ends (KTD9, KTD13). A vault whose index is current starts
+    # False while its startup rescan still runs (`index_task`).
     indexing: bool = False
     # Set the moment an admin removes a runtime vault (KTD12), before it is
     # taken out of the registry: a lookup that still holds the old registry
@@ -211,6 +216,10 @@ def check_writable(access: VaultAccess, need: AccessNeeded = "write") -> None:
         raise WriteAccessRequiredError
     runtime = access.runtime
     if runtime.config.is_default:
+        # Its scan can fail in the background (KTD9): the vault is served
+        # empty then, and refuses writes like an extra vault would.
+        if not runtime.available:
+            raise VaultFailedToStartError
         return
     if not runtime.config.root.is_dir():
         raise VaultFolderMissingError

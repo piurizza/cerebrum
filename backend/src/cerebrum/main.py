@@ -24,7 +24,7 @@ from cerebrum.api.oidc import oidc_router
 from cerebrum.api.router import api_router
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.index.db import connect, connect_in_memory
-from cerebrum.index.indexer import PendingRenameCache, rebuild_index
+from cerebrum.index.indexer import PendingRenameCache, index_is_current, rebuild_index
 from cerebrum.index.watcher import watch_vault
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.server import create_mcp_server
@@ -32,6 +32,7 @@ from cerebrum.notes.service import vault_folder_ids
 from cerebrum.read_only import VaultFolderMissingError
 from cerebrum.runtime_vaults import (
     close_vault_connections,
+    start_indexing,
     startup_runtime_configs,
     stop_all_vault_tasks,
 )
@@ -151,11 +152,12 @@ def _unavailable_index(
     config: VaultConfig, step: str, exc: Exception
 ) -> sqlite3.Connection:
     """An empty in-memory index for an extra vault whose own index failed
-    to `step` (open or build) at startup -- an unwritable folder, a
-    corrupt file. One extra vault must not take the server and the other
-    vaults down with it, so it is served unavailable instead: empty,
-    `ok: false`, refusing writes, without a watcher (`VaultRuntime`).
-    The main vault's failure still stops startup."""
+    to `step` at startup -- an unwritable folder, a corrupt file. One
+    extra vault must not take the server and the other vaults down with
+    it, so it is served unavailable instead: empty, `ok: false`, refusing
+    writes, without a watcher (`VaultRuntime`). The main vault failing to
+    open its index still stops startup; any vault whose background build
+    fails is handled the same way by `runtime_vaults._index_then_watch`."""
     logger.error(
         "vault %r: could not %s its index at %s (%s); it is served empty and "
         "refuses writes until Cerebrum restarts with this fixed",
@@ -167,16 +169,26 @@ def _unavailable_index(
     return connect_in_memory()
 
 
-def _unscanned_folder_ids(config: VaultConfig) -> set[tuple[int, int]]:
-    """The folder ids `_refuse_vaults_nested_on_the_host` needs for an
-    extra vault served unavailable, which no startup scan entered (or one
-    that failed partway): its folder is still on disk, so another vault
-    inside it would still show its notes twice. A walk of its folders
-    only, with the scan's rules (`vault_folder_ids`); none for a missing
-    folder, which can't nest."""
-    if not config.root.is_dir():
-        return set()
-    return vault_folder_ids(config.root)
+def _host_folder_ids(
+    vaults: dict[str, VaultRuntime],
+) -> dict[str, set[tuple[int, int]]]:
+    """Per vault, the `(st_dev, st_ino)` of every folder its scan would
+    enter, for `_refuse_vaults_nested_on_the_host`. The scans run in the
+    background once the API answers (KTD9), so this walks the folders
+    only, with the scan's rules (`vault_folder_ids`), without reading a
+    note. A vault served unavailable is walked too: its folder is still on
+    disk, so another vault inside it would still show its notes twice. A
+    missing folder can't nest. A vault whose folder failed the KTD16 check
+    is not walked: its folder is not its own, and the vault it overlaps is
+    walked itself."""
+    return {
+        name: (
+            vault_folder_ids(runtime.config.root)
+            if runtime.reason is None and runtime.config.root.is_dir()
+            else set()
+        )
+        for name, runtime in vaults.items()
+    }
 
 
 def _mark_unavailable(runtime: VaultRuntime, reason: str) -> None:
@@ -196,8 +208,8 @@ def _refuse_vaults_nested_on_the_host(
     a folder inside it, on disk. The settings already refuse paths that
     nest; this catches what paths can't show, such as Docker bind mounts
     of `~/notes` and `~/notes/work` at unrelated container paths. `walked`
-    holds, per vault, the `(st_dev, st_ino)` of every folder its startup
-    scan entered. A missing folder can't nest.
+    holds, per vault, the `(st_dev, st_ino)` of every folder its scan
+    would enter (`_host_folder_ids`). A missing folder can't nest.
 
     A vault created in the app is never the reason to stop (KTD16): of the
     two, it is marked `unavailable` with the reason instead, so one bad
@@ -310,33 +322,17 @@ def _build_runtime(
     )
 
 
-def _scan_vaults(
-    vaults: dict[str, VaultRuntime], stack: AsyncExitStack
-) -> dict[str, set[tuple[int, int]]]:
-    """Build every available vault's index, and return the folders each
-    scan entered, for `_refuse_vaults_nested_on_the_host`."""
-    walked: dict[str, set[tuple[int, int]]] = {}
+def _start_indexing_every_vault(app: FastAPI, vaults: dict[str, VaultRuntime]) -> None:
+    """Index every available vault in the background (KTD9), its watcher
+    and backstop starting when its scan ends. A vault whose index is
+    current (`index_is_current`) is `ready` at once and rescans behind,
+    stale reads meanwhile being acceptable; any other is `indexing` until
+    its scan ends, so the search tools ask for a retry. A scan that fails
+    leaves the vault `unavailable`."""
     for runtime in vaults.values():
-        walked[runtime.config.name] = set()
         if runtime.available:
-            try:
-                rebuild_index(
-                    runtime.conn,
-                    runtime.config.root,
-                    folder_ids=walked[runtime.config.name],
-                )
-            except Exception as exc:
-                if runtime.config.is_default:
-                    raise
-                runtime.conn.close()
-                runtime.conn = _unavailable_index(runtime.config, "build", exc)
-                stack.callback(runtime.conn.close)
-                runtime.available = False
-        # A vault whose folder failed the KTD16 check is not walked: its
-        # folder is not its own, and the vault it overlaps is walked itself.
-        if not runtime.available and runtime.reason is None:
-            walked[runtime.config.name] = _unscanned_folder_ids(runtime.config)
-    return walked
+            runtime.indexing = not index_is_current(runtime.conn)
+            start_indexing(app, runtime)
 
 
 @asynccontextmanager
@@ -371,14 +367,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 config, settings, stack, source="runtime", reason=reason
             )
         # `vault_configs()` lists the main vault first.
-        main = vaults[configs[0].name]
         # A vault's default access applies to people only; an agent that
         # reached a vault through one gets the same level as a rule (once).
         backfill_agent_rules(
             app.state.auth_db, [runtime.config for runtime in vaults.values()]
         )
         app.state.vaults = vaults
-        app.state.default_vault = main.config.name
+        app.state.default_vault = configs[0].name
         # The registry is replaced, never mutated, under this lock
         # (`runtime_vaults.py`); a removed vault's connection waits in
         # `retired_conns` for shutdown, which closes every connection after
@@ -400,36 +395,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # is constructed with this `lifespan` reference, so the mount can't
         # be captured by this function's closure at definition time.
         #
-        # Entered before rebuild_index() (not after) so that a rebuild_index
-        # failure -- this lifespan's only other failure-prone step -- exercises
-        # the AsyncExitStack's unwind through an *already-entered* MCP session
-        # manager, not just the db connections; the two steps don't depend on
-        # each other, so this ordering is free.
+        # Entered before the host-nesting check (not after) so that its
+        # refusal -- this lifespan's only other failure-prone step --
+        # exercises the AsyncExitStack's unwind through an *already-entered*
+        # MCP session manager, not just the db connections; the two steps
+        # don't depend on each other, so this ordering is free.
         mcp_app: StarletteWithLifespan | None = getattr(app.state, "mcp_app", None)
         if mcp_app is not None:
             await stack.enter_async_context(mcp_app.lifespan(mcp_app))
 
-        _refuse_vaults_nested_on_the_host(vaults, _scan_vaults(vaults, stack))
+        # Before any scan, and before the API answers: a folder walk is
+        # enough to see two vaults that are one folder on the host.
+        _refuse_vaults_nested_on_the_host(vaults, _host_folder_ids(vaults))
 
-        # Started after rebuild_index (not before): the tasks assume each
-        # index already reflects an initial full scan, and they all stop
-        # via a single stack.push_async_callback registered last, below --
-        # after MCP and rebuild_index -- so they stop before the index and
-        # accounts connections close on shutdown (KTD2).
-        if settings.watcher_enabled:
-            for runtime in vaults.values():
-                # An unavailable vault stays empty until a restart: its
-                # backstop would only fail the same way every tick.
-                if runtime.available:
-                    _start_background_tasks(runtime, settings)
-            # Exposed so tests can check the main vault's tasks are alive.
-            app.state.watcher_task = main.watcher_task
-            app.state.backstop_task = main.backstop_task
-        else:
+        if not settings.watcher_enabled:
             app.state.start_vault_tasks = _no_background_tasks
-        # Also stops a runtime vault's index build, so it runs with the
-        # watcher off too, and covers the vaults created while running.
+        # Registered before any scan starts, and after MCP, so on shutdown
+        # every scan in flight stops first, then the watchers and backstops
+        # -- before the index and accounts connections close (KTD2). Covers
+        # the vaults created while running too.
         stack.push_async_callback(stop_all_vault_tasks, app)
+        # Each vault's watcher and backstop start when its scan ends: they
+        # assume the index already reflects an initial full scan. An
+        # unavailable vault gets neither and stays empty until a restart.
+        _start_indexing_every_vault(app, vaults)
 
         # Independent of the watcher: the log can be on with it off. Started
         # after the accounts database opens and stopped before it closes.

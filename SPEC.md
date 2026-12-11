@@ -796,6 +796,7 @@ reason.
       address to its first listed vault, or to a "No vaults available"
       page, once a vault list arrives; offline sync deletes the main
       vault's copy only after a successful list that lacks it.
+- Settings is four tabs kept in the URL hash: Account (password, sign-in provider, personal tokens), and, for admins only, Access (accounts, vault access, agents), Vaults and Server (instance settings, activity log). Every panel stays mounted and inactive ones are hidden; the admin tabs appear once the accounts list loads, and a member never sees them or loads their data.
 - (admin) set access per account and per vault in Settings (Vault
       access), shown one block per vault with the default for everyone
       else, the admins, and a row per rule. The instance-wide

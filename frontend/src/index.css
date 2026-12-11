@@ -1698,6 +1698,53 @@ a {
   gap: 2rem;
 }
 
+/* The tab row: a section per tab, short labels so all four fit a phone, and
+   a horizontal scroll rather than wrapping if they ever do not. */
+.settings-tabs {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  margin-top: -1rem;
+}
+
+.settings-tab {
+  flex: 0 0 auto;
+  padding: 0.5rem 0.9rem;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted, var(--text));
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.settings-tab:hover {
+  color: var(--text);
+}
+
+.settings-tab[aria-selected="true"] {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent, currentColor);
+}
+
+.settings-tab:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: -2px;
+}
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+}
+
+.settings-panel[hidden] {
+  display: none;
+}
+
 .settings-section {
   display: flex;
   flex-direction: column;
@@ -1851,6 +1898,9 @@ a {
 .settings-row-value {
   font-size: 0.85rem;
   color: var(--text-muted);
+  /* A long folder path breaks instead of widening the page on a phone. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .settings-row-field {

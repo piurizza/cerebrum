@@ -12,6 +12,13 @@ an assistant connected with an admin's token reaches every vault. There are
 no per-folder permissions: keep notes meant for fewer people in a vault of
 their own.
 
+## Where things are in Settings
+
+**Settings** has four tabs, and a link can open one directly (`/settings#vaults`).
+Everyone sees **Account**: change password, the sign-in provider and personal
+API tokens. Admins also see **Access** (accounts, vault access, agents),
+**Vaults** and **Server** (instance settings and the activity log).
+
 ## The first account
 
 The first account is created with the invite token in `AUTH_SETUP_TOKEN` in

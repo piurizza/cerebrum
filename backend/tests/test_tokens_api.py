@@ -308,33 +308,22 @@ def _agent_session(client: TestClient, *, linked: bool = False) -> str:
     return access_token
 
 
-def test_an_account_that_cannot_sign_in_mints_an_agent_token(
-    client: TestClient,
+@pytest.mark.parametrize("read_only", [False, True])
+def test_an_agent_account_cannot_mint_itself_a_token(
+    client: TestClient, read_only: bool
 ) -> None:
-    """KTD17: a full token for an agent account is stored out of v0.6.0's
-    reach too, since v0.6.0 would ignore the account's vault rules."""
+    """A leaked agent token must not be able to mint copies that outlive
+    revoking it: only an admin mints an agent's tokens (in Settings)."""
     agent = _with_bearer(client, _agent_session(client))
 
-    body = _create_token(agent, "agent-token")
-    token = str(body["token"])
+    response = agent.post("/api/tokens", json={"name": "copy", "read_only": read_only})
 
-    assert token.startswith("ag_")
-    assert body["read_only"] is False
-    stored = _stored_hash(agent, body["id"])
-    assert stored != hash_token(token)
-    assert stored == api_token_hash(token)
-    still_works = client.get("/api/notes", headers={"Authorization": f"Bearer {token}"})
-    assert still_works.status_code == 200
-
-
-def test_an_agent_accounts_read_only_token_is_a_read_only_one(
-    client: TestClient,
-) -> None:
-    agent = _with_bearer(client, _agent_session(client))
-
-    body = _create_token(agent, "agent-token", read_only=True)
-
-    assert str(body["token"]).startswith("ro_")
+    assert response.status_code == 403
+    assert "admin" in response.json()["detail"]
+    count = agent.app.state.auth_db.execute(  # type: ignore[attr-defined]
+        "SELECT COUNT(*) FROM api_tokens"
+    ).fetchone()[0]
+    assert count == 0
 
 
 def test_a_provider_accounts_token_is_a_persons_token(client: TestClient) -> None:

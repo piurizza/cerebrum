@@ -128,6 +128,17 @@ describe("MarkdownPreview", () => {
     expect(mockFetchAttachmentBlobUrl).not.toHaveBeenCalled();
   });
 
+  it("says a remote image was not shown when the browser blocks it", () => {
+    renderPreview("![chart](https://images.example.com/chart.png)");
+
+    fireEvent.error(screen.getByRole("img", { name: "chart" }));
+
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(
+      screen.getByText("Image from another site not shown (images.example.com)"),
+    ).toBeInTheDocument();
+  });
+
   describe("mermaid blocks", () => {
     const fence = "```";
 

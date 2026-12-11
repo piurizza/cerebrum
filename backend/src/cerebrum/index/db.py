@@ -53,6 +53,11 @@ def _prepare(conn: sqlite3.Connection) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 5000")
+    # In WAL mode NORMAL is still safe against corruption: a power cut can
+    # only lose the last commits, which the next scan rebuilds from the
+    # notes (the index is derived data). FULL fsyncs every commit, and each
+    # saved note is its own commit.
+    conn.execute("PRAGMA synchronous = NORMAL")
     conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
     # `CREATE TABLE IF NOT EXISTS` does not add a column to an index made by
     # an older version, so add `description` here. The schema version bump
@@ -101,6 +106,11 @@ def _row_to_hit(row: sqlite3.Row) -> SearchHit:
     return SearchHit(
         **row_to_note_meta(row).model_dump(), description=row["description"]
     )
+
+
+def has_search_words(query: str) -> bool:
+    """Whether `query` has words to match, not only `#tag` filters."""
+    return bool(re.findall(r"\w+", parse_query(query).text))
 
 
 def search_notes(

@@ -36,9 +36,11 @@ whenever Cerebrum is reached over a network; see [HTTPS](https.md).
 
 - A full personal API token can do anything its account can do through the
   API, except link a sign-in provider: read and change notes, create more
-  tokens and, for an admin, create invites, change vault access and
+  tokens (a person's, not an agent's) and, for an admin, create invites, change vault access and
   deactivate accounts. Treat it like a password. Cerebrum stores only a hash
   of each.
+- An agent account's token can't create tokens: only an admin creates them,
+  in **Settings**. Revoking a leaked agent token therefore ends its access.
 - A [read-only token](agents-and-access.md#read-only-tokens) can only read
   notes, even an admin's: it can't write, create tokens or do anything an
   admin can.
@@ -55,7 +57,11 @@ whenever Cerebrum is reached over a network; see [HTTPS](https.md).
   token. `MCP_ENABLED=false` turns it off.
 - Anything that can write notes, an account or an AI assistant, can put any
   text in them. Cerebrum treats note content as untrusted when it shows it:
-  diagrams are drawn in a restricted mode and cleaned before display.
+  diagrams are drawn in a restricted mode and cleaned before display, and
+  the page loads nothing from other sites: images from other sites in notes
+  are blocked (`CEREBRUM_ALLOW_REMOTE_IMAGES` shows them) and the font is
+  served by Cerebrum itself. So a note an assistant wrote can't send what it
+  contains to another server just by being opened.
 - An assistant acts on what it reads, including instructions written into
   notes. For an assistant that only needs to read, give it a
   [read-only token](agents-and-access.md#read-only-tokens), and keep

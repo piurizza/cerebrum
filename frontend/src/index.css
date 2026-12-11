@@ -155,14 +155,17 @@
 
 body {
   margin: 0;
-  /* Atkinson Hyperlegible Next (loaded in index.html): designed and
+  /* Atkinson Hyperlegible Next (bundled from @fontsource-variable in
+     main.tsx, so no request leaves the server): designed and
      iterated against legibility research -- character disambiguation
      (1/l/I, 0/O), open counters, generous x-height -- rather than a
      generic system-font stack. Used for both UI chrome and reading
      content (see .markdown-preview below) so the whole app benefits,
      not just the sans-vs-serif question, which the evidence doesn't
      clearly settle for screen reading either way. */
-  font-family: "Atkinson Hyperlegible Next", system-ui, "Segoe UI", Roboto, sans-serif;
+  font-family:
+    "Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Next", system-ui,
+    "Segoe UI", Roboto, sans-serif;
   font-size: 15px;
   line-height: 1.5;
   color: var(--text);

@@ -114,6 +114,29 @@ function AttachmentImage({ attachmentPath, alt }: AttachmentImageProps) {
   return <img src={blobUrl} alt={alt} />;
 }
 
+// An image from another site (`![](https://...)`). The server's content
+// security policy blocks these unless CEREBRUM_ALLOW_REMOTE_IMAGES is set,
+// so a note an assistant wrote cannot send what it read to another server by
+// being opened. A blocked one says so, with the site's name, instead of
+// showing a broken image.
+function RemoteImage({ src, alt }: { src?: string; alt?: string }) {
+  const [blocked, setBlocked] = useState(false);
+  if (blocked) {
+    let host = "";
+    try {
+      host = new URL(src ?? "").host;
+    } catch {
+      // Not a full URL: show no site name.
+    }
+    return (
+      <span className="markdown-preview__image-error">
+        {`Image from another site not shown${host ? ` (${host})` : ""}`}
+      </span>
+    );
+  }
+  return <img src={src} alt={alt} onError={() => setBlocked(true)} />;
+}
+
 interface WikilinkImageProps {
   name: string;
   fromNote: string;
@@ -230,7 +253,7 @@ export function useMarkdownComponents(currentPath: string): Components {
         if (resolved) {
           return <AttachmentImage attachmentPath={resolved} alt={alt} />;
         }
-        return <img src={src} alt={alt} />;
+        return <RemoteImage src={src} alt={alt} />;
       },
     }),
     [lookup, vault, currentPath],

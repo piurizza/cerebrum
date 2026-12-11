@@ -812,7 +812,18 @@ reason.
       Agent accounts never count as break-glass admins. An admin can list
       and revoke any account's tokens, but mints tokens only for accounts
       that can't sign in, recording itself in `api_tokens.created_by`, so
-      no admin can mint a credential that acts as a person.
+      no admin can mint a credential that acts as a person. An agent
+      account can't mint its own tokens (`POST /api/tokens` answers 403), so
+      revoking a leaked agent token ends its access.
+- The served page carries a content security policy (frontend
+      `nginx-headers.conf`): everything from the page's own origin, inline
+      styles allowed, images from other sites blocked unless
+      `CEREBRUM_ALLOW_REMOTE_IMAGES=true`, no framing. The font is bundled
+      (`@fontsource-variable/atkinson-hyperlegible-next`). nginx gzips text,
+      caches `/assets/` for a year and revalidates the page on every load.
+      `CORS_ORIGINS` is empty in production unless set. REST search returns
+      at most 200 ranked hits for a word search; a tags-only query lists
+      every match.
 - (admin) create, remove and restore vaults in Settings (Vaults) when
       `CEREBRUM_VAULTS_DIR` is set, with no restart: a name creates
       `<base>/<name>` (an existing folder is adopted), the list shows

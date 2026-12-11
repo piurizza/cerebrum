@@ -58,6 +58,12 @@ def api_token_hash(token: str) -> str:
     return hash_token(token)
 
 
+class AgentTokenRefusedError(Exception):
+    """An agent account asked to mint itself a token. Only an admin mints
+    an agent's tokens (`POST /api/accounts/{id}/tokens`): otherwise one
+    leaked agent token could mint copies that survive revoking it."""
+
+
 def create_api_token(
     user_id: int,
     name: str,
@@ -68,6 +74,9 @@ def create_api_token(
     """Generate a new personal API token for `user_id`, persist only its
     SHA-256 hash, and return `(plaintext_token, metadata)` -- the owner's
     own token, in one locked transaction (`insert_api_token`).
+
+    An account that cannot sign in (an agent) is refused
+    (`AgentTokenRefusedError`).
 
     SHA-256, not Argon2: unlike a password, this is already a high-entropy
     random value (`secrets.token_urlsafe(32)`), so slow/memory-hard
@@ -84,6 +93,8 @@ def create_api_token(
     would be redundant.
     """
     with auth_write_lock, auth_db:
+        if not can_sign_in(auth_db, user_id):
+            raise AgentTokenRefusedError
         return insert_api_token(auth_db, user_id, name, read_only=read_only)
 
 

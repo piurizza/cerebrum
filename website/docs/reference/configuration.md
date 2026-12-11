@@ -70,7 +70,8 @@ This is the one list of every variable.
 | `CEREBRUM_HTTPS_PORT` | `7812` | yes | Host port for the web app over HTTPS, with a self-signed certificate. |
 | `CEREBRUM_BIND_ADDRESS` | `127.0.0.1` | yes | Network interface both ports listen on. The default is this machine only; `0.0.0.0` makes Cerebrum reachable by every device on your network, over plain HTTP too. |
 | `CEREBRUM_TLS_SAN` | *(unset)* | yes | Extra names for the self-signed certificate, comma-separated, for example `IP:192.0.2.10,DNS:notes.example.lan`. |
-| `CORS_ORIGINS` | `["http://localhost:5173"]` | no | Web origins allowed to call the API from a browser. Only needed for development. |
+| `CEREBRUM_ALLOW_REMOTE_IMAGES` | `false` | yes | Shows images from other sites in notes. Off, the page's security policy blocks them, so a note can't send what it contains to another server by being opened. |
+| `CORS_ORIGINS` | *(unset)* | no | Web origins allowed to call the API from a browser on another origin. Unset, none in production (`APP_ENV=production`, as in Docker) and the Vite dev server otherwise. |
 | `MCP_ENABLED` | `true` | yes | Serves the MCP endpoint for agents at `/api/mcp`. |
 
 ## Index and file watching

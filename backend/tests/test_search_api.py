@@ -17,6 +17,27 @@ def test_search_returns_matching_notes(authenticated_client: TestClient) -> None
     assert [note["path"] for note in response.json()] == ["a.md"]
 
 
+def test_search_hits_carry_the_description_and_every_match_is_returned(
+    authenticated_client: TestClient,
+) -> None:
+    for i in range(12):
+        authenticated_client.put(
+            f"/api/notes/m{i:02}.md",
+            content=f"---\ntitle: M{i}\ndescription: Supplier {i}\n---\nmeeting\n",
+        )
+    authenticated_client.put(
+        "/api/notes/plain.md", content="---\ntitle: P\n---\nmeeting\n"
+    )
+
+    hits = authenticated_client.get("/api/search", params={"q": "meeting"}).json()
+
+    assert len(hits) == 13
+    assert {h["path"]: h["description"] for h in hits}["plain.md"] is None
+    assert {h["description"] for h in hits} >= {"Supplier 0", None}
+    by_description = authenticated_client.get("/api/search", params={"q": "supplier"})
+    assert len(by_description.json()) == 12
+
+
 def test_search_missing_query_returns_empty_list(
     authenticated_client: TestClient,
 ) -> None:
@@ -112,3 +133,17 @@ def test_search_unknown_tag_returns_empty_list(
     _put(authenticated_client, "a.md", ["work"])
 
     assert _paths(authenticated_client, "#nope") == []
+
+
+def test_search_matches_any_word_over_rest(authenticated_client: TestClient) -> None:
+    authenticated_client.put(
+        "/api/notes/a.md", content="---\ntitle: Quarterly budget\n---\nReview.\n"
+    )
+
+    hits = authenticated_client.get("/api/search", params={"q": "budget review plan"})
+
+    assert [h["path"] for h in hits.json()] == ["a.md"]
+    assert (
+        authenticated_client.get("/api/search", params={"q": "a OR b"}).status_code
+        == 200
+    )

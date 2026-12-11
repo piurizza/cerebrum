@@ -82,6 +82,33 @@ def test_render_note_roundtrips_through_parse_note() -> None:
     assert reparsed.body.strip() == "Body text."
 
 
+def test_parse_note_reads_a_string_description_and_keeps_it_on_save() -> None:
+    raw = "---\ntitle: T\ndescription: Supplier contacts\n---\nBody.\n"
+    parsed = parse_note("t.md", raw)
+
+    assert parsed.description == "Supplier contacts"
+    assert "description: Supplier contacts" in render_note(parsed)
+
+
+def test_parse_note_trims_a_description_and_ignores_a_blank_one() -> None:
+    padded = parse_note("t.md", "---\ntitle: T\ndescription: '  About it  '\n---\nB\n")
+    blank = parse_note("t.md", "---\ntitle: T\ndescription: '   '\n---\nB\n")
+
+    assert padded.description == "About it"
+    assert blank.description is None
+
+
+@pytest.mark.parametrize(
+    "frontmatter", ["", "description:\n", "description: 5\n", "description: [a, b]\n"]
+)
+def test_parse_note_gives_no_description_for_a_missing_or_non_string_one(
+    frontmatter: str,
+) -> None:
+    parsed = parse_note("t.md", f"---\ntitle: T\n{frontmatter}---\nBody.\n")
+
+    assert parsed.description is None
+
+
 def test_render_note_keeps_frontmatter_keys_it_does_not_manage() -> None:
     raw = (
         "---\n"

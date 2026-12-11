@@ -377,6 +377,13 @@ def _parse_datetime(value: object) -> datetime | None:
         raise InvalidNoteContentError(f"invalid date value: {value!r}") from exc
 
 
+def _description(value: object) -> str | None:
+    """A frontmatter `description` when it is a non-blank string."""
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
 def parse_note(path: str, raw_content: str) -> ParsedNote:
     try:
         post = frontmatter.loads(raw_content)
@@ -395,6 +402,7 @@ def parse_note(path: str, raw_content: str) -> ParsedNote:
         created=_parse_datetime(metadata.get("created")),
         updated=_parse_datetime(metadata.get("updated")),
         body=post.content,
+        description=_description(metadata.get("description")),
         links=extract_links(path, post.content),
         tasks=extract_tasks(raw_content),
         wikilinks=extract_note_wikilinks(post.content),

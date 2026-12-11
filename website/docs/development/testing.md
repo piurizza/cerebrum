@@ -67,3 +67,19 @@ make docs-check-runtime    # loads every page in a browser; fails on any outside
 
 The site must never make a visitor's browser contact another host. The first
 check reads the built files; the second watches what the pages actually load.
+
+## Comparing search rules
+
+`backend/scripts/search_replay.py` scores how well search finds the right
+note, offline. Give it a vault folder and a file of queries, one JSON object
+per line with the `query` and the `expected` note path:
+
+```
+cd backend
+uv run python scripts/search_replay.py <vault folder> <queries.jsonl>
+```
+
+For each rule (`all-words`, `any-word`, `any-word-weighted`) it prints how
+often the expected note is the first hit and how often it is in the top 10.
+It only reads the vault. A small demo vault and query file are in
+`backend/tests/fixtures/search_replay/`.

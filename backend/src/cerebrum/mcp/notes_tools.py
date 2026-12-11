@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import FastAPI
 from fastmcp import FastMCP
@@ -20,7 +21,7 @@ from cerebrum.mcp.context import (
     record_mcp_activity,
     resolve_vault,
 )
-from cerebrum.notes.models import Note, NoteMeta
+from cerebrum.notes.models import Note, NoteMeta, SearchHit
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import (
     InvalidNotePathError,
@@ -36,6 +37,8 @@ from cerebrum.vaults import VaultRuntime
 
 logger = logging.getLogger(__name__)
 
+# Most hits an agent gets back: each one costs it context to read.
+SEARCH_LIMIT = 10
 _READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "idempotentHint": True}
 _CREATE_ANNOTATIONS = {
     "readOnlyHint": False,
@@ -63,10 +66,33 @@ _DELETE_ANNOTATIONS = {
     "idempotentHint": False,
 }
 _WHOLE_DOCUMENT_WARNING = (
-    "Replaces the whole document body -- this is not a patch or append. If "
-    "you don't already hold the note's full current content (including its "
-    "frontmatter, e.g. tags), call get-note first or you will lose it."
+    "Replaces the whole note, frontmatter included: not a patch. Call "
+    "get-note first unless you hold its full content, or you lose it."
 )
+
+
+# A description longer than this is cut in a search hit: it is only there to
+# help an agent pick a note, and `get-note` has the rest.
+_DESCRIPTION_LIMIT = 300
+
+
+def _shorten(text: str) -> str:
+    if len(text) <= _DESCRIPTION_LIMIT:
+        return text
+    return text[: _DESCRIPTION_LIMIT - 1].rstrip() + "…"
+
+
+def _lean_hit(hit: SearchHit) -> dict[str, Any]:
+    """A search hit for an agent: what it needs to pick a note, and nothing
+    empty. `created` is left out; every field costs the agent tokens."""
+    lean: dict[str, Any] = {"path": hit.path, "title": hit.title}
+    if hit.tags:
+        lean["tags"] = hit.tags
+    if hit.updated:
+        lean["updated"] = hit.updated.date().isoformat()
+    if hit.description:
+        lean["description"] = _shorten(hit.description)
+    return lean
 
 
 def _invalid_path_error(path: str) -> ToolError:
@@ -89,9 +115,9 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
     @mcp.tool(
         name="list-notes",
         description=(
-            "Call this to see every note currently in the vault. Returns each "
-            "note's path, title, tags, and timestamps -- not its content (use "
-            f"get-note for that). {INDEX_LAG_WARNING}"
+            "Call this to list every note: path, title, tags, timestamps, no "
+            "content (use get-note). Large on a big vault; prefer "
+            f"search-notes. {INDEX_LAG_WARNING}"
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
@@ -100,17 +126,18 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
 
     @mcp.tool(
         name="get-note",
+        output_schema=None,
         description=(
-            "Call this to read a specific note's full content by its "
-            "vault-relative path (e.g. 'projects/cerebrum.md'). Fails with a "
-            "clear error if no note exists at that path."
+            "Call this to read a note by vault-relative path (e.g. "
+            "'projects/cerebrum.md'). Returns the markdown as stored, "
+            "frontmatter included."
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def get_note(path: str, vault: VaultArg = None) -> Note:
+    def get_note(path: str, vault: VaultArg = None) -> str:
         root = resolve_vault(app, vault, "read").config.root
         try:
-            return read_note(root, path)
+            return read_note(root, path).content
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
@@ -121,79 +148,79 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
     @mcp.tool(
         name="search-notes",
         description=(
-            "Call this to find notes whose title or content matches a query, "
-            "before reading the full one with get-note. Returns matching "
-            "notes' metadata, ranked by relevance -- not their content. "
-            "'#tag' keeps only notes with that tag or a tag nested under it "
-            "('#work' also matches 'work/clientA'), '-#tag' drops them, "
-            "'#\"two words\"' quotes a tag with a space, and several tags "
-            "must all match. Tags ignore case; digits alone ('#42') stay a "
-            "word. A query of only tags lists "
-            "every note carrying them, by path. An empty query or no "
-            "matches returns an empty list, not an error. "
+            "Call this to find notes about a topic, then read one with "
+            "get-note. A note matches if it has any of the query's words (or "
+            "words starting with them); more words rank higher, title and "
+            "description above body. Returns at most 10 hits (path, title, "
+            "tags, updated, description), best first, no content. "
+            "'#tag' keeps notes with that tag or one nested under it ('#work' "
+            "matches 'work/clientA'), '-#tag' drops them, '#\"two words\"' "
+            "quotes a tag with a space; several tags must all match, case "
+            "ignored, '#42' stays a word. Only tags lists the first 10 notes "
+            "with them, by path; use list-notes for all. No match returns an "
+            "empty list. "
             f"{INDEX_LAG_WARNING}"
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def search_notes(query: str = "", vault: VaultArg = None) -> list[NoteMeta]:
-        return search_notes_in_index(
-            resolve_vault(app, vault, "read", indexed=True).conn, query
+    def search_notes(query: str = "", vault: VaultArg = None) -> list[dict[str, Any]]:
+        hits = search_notes_in_index(
+            resolve_vault(app, vault, "read", indexed=True).conn,
+            query,
+            limit=SEARCH_LIMIT,
         )
+        return [_lean_hit(hit) for hit in hits]
 
 
 def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) -> None:
     @mcp.tool(
         name="create-note",
+        output_schema=None,
         description=(
-            "Call this to create a brand-new note at a vault-relative path "
-            "(e.g. 'projects/cerebrum.md'). Fails with a clear error if a "
-            "note already exists there (including one that's currently "
-            "malformed) -- use update-note to change an existing one "
-            f"instead. {_WHOLE_DOCUMENT_WARNING} {link_guidance}"
+            "Call this to create a new note at a vault-relative path (e.g. "
+            "'projects/cerebrum.md'). Fails if one exists there: use "
+            f"update-note. Returns a short confirmation. {link_guidance}"
         ),
         annotations=_CREATE_ANNOTATIONS,
     )
-    def create_note(path: str, content: str, vault: VaultArg = None) -> Note:
+    def create_note(path: str, content: str, vault: VaultArg = None) -> str:
         runtime = resolve_vault(app, vault, "write")
         try:
-            note = _write_and_sync_index(runtime, path, content, must_not_exist=True)
+            _write_and_sync_index(runtime, path, content, must_not_exist=True)
         except NoteAlreadyExistsError as exc:
             raise ToolError(f"A note already exists at '{path}'") from exc
         record_mcp_activity(app, runtime, "create", path)
-        return note
+        return f"Saved '{path}'"
 
     @mcp.tool(
         name="update-note",
+        output_schema=None,
         description=(
-            "Call this to replace an existing note's content by its "
-            "vault-relative path. Fails with a clear error if no note "
-            "exists there -- use create-note for a new one instead. "
-            f"{_WHOLE_DOCUMENT_WARNING} {link_guidance}"
+            "Call this to replace an existing note's content. Fails if none "
+            f"exists there: use create-note. {_WHOLE_DOCUMENT_WARNING} {link_guidance}"
         ),
         annotations=_UPDATE_ANNOTATIONS,
     )
-    def update_note(path: str, content: str, vault: VaultArg = None) -> Note:
+    def update_note(path: str, content: str, vault: VaultArg = None) -> str:
         runtime = resolve_vault(app, vault, "write")
         try:
-            note = _write_and_sync_index(runtime, path, content, must_exist=True)
+            _write_and_sync_index(runtime, path, content, must_exist=True)
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         record_mcp_activity(app, runtime, "edit", path)
-        return note
+        return f"Saved '{path}'"
 
     @mcp.tool(
         name="append-to-note",
+        output_schema=None,
         description=(
-            "Call this to add text at the end of an existing note without "
-            "rewriting it -- e.g. a new section or a log entry. `content` is "
-            "markdown, added after a blank line. The rest of the note, "
-            "frontmatter included, is kept as it is, and a concurrent edit "
-            "to the same note cannot be lost. Fails if no note exists at "
-            f"`path` or `content` is empty. {link_guidance}"
+            "Call this to add markdown at the end of an existing note (a "
+            "section, a log entry), after a blank line. The rest is kept and "
+            f"no concurrent edit is lost. Fails if the note is missing. {link_guidance}"
         ),
         annotations=_APPEND_ANNOTATIONS,
     )
-    def append_to_note(path: str, content: str, vault: VaultArg = None) -> Note:
+    def append_to_note(path: str, content: str, vault: VaultArg = None) -> str:
         runtime = resolve_vault(app, vault, "write")
         addition = content.strip("\n")
         if not addition.strip():
@@ -202,26 +229,25 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         def append(raw: str) -> str:
             return f"{raw.rstrip()}\n\n{addition}\n"
 
-        note = _modify_and_sync_index(runtime, path, append)
+        _modify_and_sync_index(runtime, path, append)
         record_mcp_activity(app, runtime, "edit", path)
-        return note
+        return f"Saved '{path}'"
 
     @mcp.tool(
         name="edit-note",
+        output_schema=None,
         description=(
-            "Call this to change part of an existing note: replaces `old_text` "
-            "with `new_text`. `old_text` must appear exactly once in the note "
-            "as get-note returns it (frontmatter included), so copy it "
-            "verbatim and include enough surrounding text to make it unique. "
-            "To insert, use a nearby line as `old_text` and repeat it in "
-            "`new_text`. Fails without changing anything if `old_text` is "
-            f"empty, missing, or appears more than once. {link_guidance}"
+            "Call this to replace `old_text` with `new_text` in an existing "
+            "note. `old_text` must appear exactly once as get-note returns "
+            "it (frontmatter included): copy it verbatim with enough context "
+            "to be unique. To insert, repeat a nearby line in `new_text`. "
+            f"Changes nothing if it is empty, missing or ambiguous. {link_guidance}"
         ),
         annotations=_EDIT_ANNOTATIONS,
     )
     def edit_note(
         path: str, old_text: str, new_text: str, vault: VaultArg = None
-    ) -> Note:
+    ) -> str:
         runtime = resolve_vault(app, vault, "write")
         if not old_text:
             raise ToolError("old_text is empty: pass the exact text to replace")
@@ -240,17 +266,16 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
                 )
             return raw.replace(old_text, new_text, 1)
 
-        note = _modify_and_sync_index(runtime, path, edit)
+        _modify_and_sync_index(runtime, path, edit)
         record_mcp_activity(app, runtime, "edit", path)
-        return note
+        return f"Saved '{path}'"
 
     @mcp.tool(
         name="delete-note",
+        output_schema=None,
         description=(
-            "Call this to delete a note permanently, together with its "
-            "attachments folder. This cannot be undone. Links to it from "
-            "other notes are left as they are and show up as unresolved "
-            "links. Fails if no note exists at `path`."
+            "Call this to delete a note and its attachments folder for good. "
+            "Links to it from other notes stay and show as unresolved."
         ),
         annotations=_DELETE_ANNOTATIONS,
     )

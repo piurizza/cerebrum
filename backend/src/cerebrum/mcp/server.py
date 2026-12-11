@@ -11,6 +11,14 @@ from cerebrum.mcp.task_tools import register_task_tools
 from cerebrum.mcp.vault_tools import register_vault_tools
 from cerebrum.settings import get_settings
 
+# What the agent is told on connecting (R7): how to recall from the vault.
+SEARCH_INSTRUCTIONS = (
+    "To recall something from the vault, call search-notes with a few "
+    "distinctive keywords, not a full sentence. Read the best hit with "
+    "get-note and answer from it. Only the 10 best hits come back; if they "
+    "look off, search again with different words."
+)
+
 
 def create_mcp_server(app: FastAPI) -> FastMCP:
     """Build the FastMCP instance mounted under `/api/mcp` (KTD2).
@@ -31,7 +39,9 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
     settings = get_settings()
     configs = settings.vault_configs()
     verifier = SharedFunctionTokenVerifier(app=app)
-    mcp = FastMCP(name=settings.app_name, auth=verifier)
+    mcp = FastMCP(
+        name=settings.app_name, auth=verifier, instructions=SEARCH_INSTRUCTIONS
+    )
     register_vault_tools(mcp, app, configs)
     register_notes_tools(mcp, app, configs)
     register_graph_tools(mcp, app)

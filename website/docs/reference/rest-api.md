@@ -350,7 +350,7 @@ Search
 | `vault` | path | yes | string |
 | `q` | query | no | string |
 
-Returns: array of [`NoteMeta`](#notemeta)
+Returns: array of [`SearchHit`](#searchhit)
 
 ## Tasks
 
@@ -788,6 +788,17 @@ Returns: [`CreatedVault`](#createdvault)
 |---|---|---|
 | `name` | string | yes |
 | `removed_at` | string | yes |
+
+### SearchHit
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+| `title` | string | yes |
+| `tags` | array of string | yes |
+| `created` | string or null | yes |
+| `updated` | string or null | yes |
+| `description` | string or null | yes |
 
 ### SetTaskDoneRequest
 

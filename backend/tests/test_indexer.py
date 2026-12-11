@@ -11,7 +11,7 @@ import pytest
 from cerebrum.graph.models import GraphEdge
 from cerebrum.graph.service import get_backlinks, get_graph
 from cerebrum.index import indexer
-from cerebrum.index.db import list_notes, search_notes
+from cerebrum.index.db import connect, list_notes, search_notes
 from cerebrum.index.indexer import (
     _SCHEMA_BACKFILL_VERSION,
     PendingRenameCache,
@@ -199,6 +199,38 @@ def test_rebuild_index_force_backfills_tasks_after_schema_version_reset(
     assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
 
 
+def test_an_index_from_before_descriptions_gains_them_after_one_rescan(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    write_note(vault, "a.md", "---\ntitle: A\ndescription: Supplier contacts\n---\nx\n")
+    rebuild_index(db, vault)
+    # Put the index back the way the previous release left it: no column,
+    # the old version, and a title without the description.
+    db.execute("ALTER TABLE notes DROP COLUMN description")
+    db.execute("DELETE FROM notes_fts")
+    db.execute("INSERT INTO notes_fts (path, title, body) VALUES ('a.md', 'A', 'x')")
+    db.execute("PRAGMA user_version = 3")
+    db.commit()
+
+    reopened = _reopen(db)
+    rebuild_index(reopened, vault)
+
+    assert [h.path for h in search_notes(reopened, "supplier")] == ["a.md"]
+    row = reopened.execute("SELECT description FROM notes").fetchone()
+    assert row["description"] == "Supplier contacts"
+
+
+def test_a_note_is_found_by_its_description_alone(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    write_note(
+        vault, "a.md", "---\ntitle: Alpha\ndescription: supplier list\n---\nzzz\n"
+    )
+    upsert_note(db, vault, "a.md")
+
+    assert [h.path for h in search_notes(db, "supplier")] == ["a.md"]
+
+
 def test_rebuild_index_skips_version_bump_when_backfill_has_a_failure(
     vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -375,23 +407,14 @@ def test_search_notes_is_prefix_match(vault: Path, db: sqlite3.Connection) -> No
     assert [note.path for note in search_notes(db, "bak")] == ["a.md"]
 
 
-def test_search_notes_requires_all_terms(vault: Path, db: sqlite3.Connection) -> None:
-    write_note(vault, "a.md", "---\ntitle: A\n---\nbread and butter.\n")
-    write_note(vault, "b.md", "---\ntitle: B\n---\njust bread.\n")
-    upsert_note(db, vault, "a.md")
-    upsert_note(db, vault, "b.md")
-
-    assert [note.path for note in search_notes(db, "bread butter")] == ["a.md"]
-
-
 def test_search_notes_empty_query_returns_nothing(
     vault: Path, db: sqlite3.Connection
 ) -> None:
     write_note(vault, "a.md", "content")
     upsert_note(db, vault, "a.md")
 
-    assert search_notes(db, "") == []
-    assert search_notes(db, "   ") == []
+    assert not search_notes(db, "")
+    assert not search_notes(db, "   ")
 
 
 def test_search_notes_ignores_deleted_notes(
@@ -401,7 +424,7 @@ def test_search_notes_ignores_deleted_notes(
     upsert_note(db, vault, "a.md")
     remove_note(db, "a.md")
 
-    assert search_notes(db, "bread") == []
+    assert not search_notes(db, "bread")
 
 
 _CHURN_ITERATIONS = 30
@@ -705,7 +728,7 @@ def test_rebuild_index_reindexes_every_note_from_a_version_2_index(
 
     assert sorted(calls) == ["a.md", "b.md"]
     assert [row["line"] for row in _task_rows(db, "a.md")] == [4]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
 
 
 def _index_row_from_before_hidden_folders_were_skipped(
@@ -733,7 +756,7 @@ def test_rebuild_index_drops_a_previously_indexed_hidden_note(
     rebuild_index(db, vault)
 
     assert [note.path for note in list_notes(db)] == ["a.md"]
-    assert search_notes(db, "stale") == []
+    assert not search_notes(db, "stale")
 
 
 def test_upsert_note_on_a_hidden_path_removes_it_from_the_index(
@@ -748,7 +771,7 @@ def test_upsert_note_on_a_hidden_path_removes_it_from_the_index(
     upsert_note(db, vault, ".obsidian/x.md")
 
     assert list_notes(db) == []
-    assert search_notes(db, "stale") == []
+    assert not search_notes(db, "stale")
     assert not list_open_tasks(db, "templates")
 
 
@@ -772,8 +795,8 @@ def _symlinks_out_of_the_vault(vault: Path, tmp_path: Path) -> list[str]:
 
 
 def _assert_nothing_from_outside_is_indexed(db: sqlite3.Connection) -> None:
-    assert search_notes(db, "SECRETTOKEN") == []
-    assert search_notes(db, "SIBLINGTOKEN") == []
+    assert not search_notes(db, "SECRETTOKEN")
+    assert not search_notes(db, "SIBLINGTOKEN")
     assert {task.text for task in list_open_tasks(db, "templates")} <= {"real task"}
 
 
@@ -823,3 +846,11 @@ def test_watch_batch_never_reads_symlinks_out_of_the_vault(
         vault, {*paths, "real.md"}
     )
     assert set(hashes) == {"real.md"}
+
+
+def _reopen(conn: sqlite3.Connection) -> sqlite3.Connection:
+    """The same database through a new connection, so `_prepare` runs again
+    the way it does at startup."""
+    path = conn.execute("PRAGMA database_list").fetchone()["file"]
+    conn.close()
+    return connect(Path(path))

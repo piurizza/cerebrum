@@ -25,43 +25,33 @@ from cerebrum.vaults import (
     access_vault,
 )
 
-INDEX_LAG_WARNING = (
-    "Reads from the search index, which can lag slightly behind a just-completed write."
-)
+INDEX_LAG_WARNING = "Reads the index, which can lag a just-made write."
 
 # The `vault` argument every vault-scoped tool takes, described for a
 # server with several vaults. With one, `OneVaultArgument` swaps the
 # description: there is no list-vaults to point to.
 VaultArg = Annotated[
     str | None,
-    Field(
-        description=(
-            "The vault to use, by name as list-vaults gives it. Leave it out "
-            "for the main vault."
-        )
-    ),
+    Field(description="Vault name from list-vaults; omit for the main vault."),
 ]
 _ONE_VAULT_ARG = "Leave it out; this server has one vault."
 
 _LINK_GUIDANCE: dict[LinkFormat, str] = {
     "markdown": (
-        "Link to other notes with markdown links to their path relative to "
-        "this note, e.g. [Shown text](other-note.md); write a space in the "
-        "path as %20, e.g. [Plan](My%20Plan.md). [[wikilinks]] also work."
+        "Link notes with markdown links relative to this note, e.g. "
+        "[Text](other-note.md), a space as %20. [[wikilinks]] also work."
     ),
     "wikilink": (
-        "Link to other notes with wikilinks by file name, not title: "
-        "[[file-name]] or [[file-name|Shown text]]; add a folder only when "
-        "two notes share a name ([[folder/file-name]]). Markdown links to a "
-        ".md path also work."
+        "Link notes with wikilinks by file name, not title: [[file-name]] "
+        "or [[file-name|Text]] (add a folder only if two notes share a "
+        "name). Markdown links to a .md path also work."
     ),
 }
 _MIXED_LINK_GUIDANCE = (
-    "Link to other notes in the form the vault prefers -- list-vaults gives "
-    "each vault's link_format. 'markdown': links to the path relative to "
-    "this note, e.g. [Shown text](other-note.md), a space written as %20. "
-    "'wikilink': [[file-name]] or [[file-name|Shown text]], by file name, "
-    "not title. Either form works in every vault."
+    "Link notes in the form the vault prefers (link_format in list-vaults). "
+    "'markdown': a path relative to this note, e.g. [Text](other-note.md), "
+    "a space as %20. 'wikilink': [[file-name]] or [[file-name|Text]], by "
+    "file name, not title. Either works in every vault."
 )
 
 

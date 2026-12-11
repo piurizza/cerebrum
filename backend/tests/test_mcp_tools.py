@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -78,7 +77,7 @@ def test_get_note_on_existing_path_returns_content(
     async def run() -> None:
         async with Client(mcp) as client:
             result = await client.call_tool("get-note", {"path": "a.md"})
-            assert "hello world" in result.data.content
+            assert "hello world" in result.content[0].text
 
     try:
         asyncio.run(run())
@@ -119,7 +118,7 @@ def test_search_notes_with_matching_query_returns_hits(
             result = await client.call_tool(
                 "search-notes", {"query": "unique-search-term"}
             )
-            assert [item.path for item in result.data] == ["a.md"]
+            assert [item["path"] for item in result.data] == ["a.md"]
 
     asyncio.run(run())
 
@@ -134,7 +133,28 @@ def test_search_notes_filters_by_tag(vault: Path, db: sqlite3.Connection) -> Non
     async def run() -> None:
         async with Client(mcp) as client:
             result = await client.call_tool("search-notes", {"query": "#work"})
-            assert [item.path for item in result.data] == ["a.md"]
+            assert [item["path"] for item in result.data] == ["a.md"]
+
+    asyncio.run(run())
+
+
+def test_search_notes_returns_at_most_ten_hits_with_descriptions(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    for i in range(12):
+        _write_note(
+            vault,
+            f"m{i:02}.md",
+            f"---\ntitle: Meeting {i}\ndescription: About meeting {i}\n---\nbody",
+        )
+        upsert_note(db, vault, f"m{i:02}.md")
+    mcp = _mcp_server(db)
+
+    async def run() -> None:
+        async with Client(mcp) as client:
+            result = await client.call_tool("search-notes", {"query": "meeting"})
+            assert len(result.data) == 10
+            assert all(item["description"] for item in result.data)
 
     asyncio.run(run())
 
@@ -190,14 +210,14 @@ def test_create_note_on_fresh_path_is_immediately_visible(
             create_result = await client.call_tool(
                 "create-note", {"path": "new.md", "content": "hello"}
             )
-            assert "hello" in create_result.data.content
-            assert (vault / "new.md").exists()
+            assert create_result.content[0].text == "Saved 'new.md'"
+            assert "hello" in (vault / "new.md").read_text(encoding="utf-8")
 
             # Exercises the index-sync call, not just the filesystem write.
             list_result = await client.call_tool("list-notes", {})
             assert [item.path for item in list_result.data] == ["new.md"]
             search_result = await client.call_tool("search-notes", {"query": "hello"})
-            assert [item.path for item in search_result.data] == ["new.md"]
+            assert [item["path"] for item in search_result.data] == ["new.md"]
 
     try:
         asyncio.run(run())
@@ -269,15 +289,17 @@ def test_update_note_on_existing_path_replaces_content_and_is_visible(
             update_result = await client.call_tool(
                 "update-note", {"path": "a.md", "content": "replaced"}
             )
-            assert "replaced" in update_result.data.content
-            assert "original" not in update_result.data.content
+            assert update_result.content[0].text == "Saved 'a.md'"
+            saved = (vault / "a.md").read_text(encoding="utf-8")
+            assert "replaced" in saved
+            assert "original" not in saved
 
             list_result = await client.call_tool("list-notes", {})
             assert [item.path for item in list_result.data] == ["a.md"]
             search_result = await client.call_tool(
                 "search-notes", {"query": "replaced"}
             )
-            assert [item.path for item in search_result.data] == ["a.md"]
+            assert [item["path"] for item in search_result.data] == ["a.md"]
 
     try:
         asyncio.run(run())
@@ -322,7 +344,8 @@ def test_update_note_on_malformed_existing_note_succeeds(
             result = await client.call_tool(
                 "update-note", {"path": "a.md", "content": "---\ntitle: A\n---\nfixed"}
             )
-            assert "fixed" in result.data.content
+            assert result.content[0].text == "Saved 'a.md'"
+            assert "fixed" in (vault / "a.md").read_text(encoding="utf-8")
 
     try:
         asyncio.run(run())
@@ -344,9 +367,11 @@ def test_update_note_full_document_replace_round_trips_frontmatter(
             result = await client.call_tool(
                 "update-note", {"path": "a.md", "content": new_content}
             )
-            assert result.data.title == "Renamed"
-            assert result.data.tags == ["kept"]
-            assert "new body" in result.data.content
+            assert result.content[0].text == "Saved 'a.md'"
+            saved = (vault / "a.md").read_text(encoding="utf-8")
+            assert "title: Renamed" in saved
+            assert "- kept" in saved
+            assert "new body" in saved
 
     try:
         asyncio.run(run())
@@ -444,7 +469,7 @@ def test_create_note_succeeds_even_when_index_sync_fails(
                 "create-note", {"path": "new.md", "content": "hello"}
             )
             assert not result.is_error
-            assert "hello" in result.data.content
+            assert "hello" in (vault / "new.md").read_text(encoding="utf-8")
 
     try:
         asyncio.run(run())
@@ -600,27 +625,30 @@ def test_append_to_note_adds_text_at_the_end_and_keeps_frontmatter(
         mcp_with_vault, "append-to-note", {"path": "a.md", "content": "## Log\nsecond"}
     )
 
-    assert result.data.title == "A"
-    assert result.data.tags == ["kept"]
-    assert result.data.content.endswith("first\n\n## Log\nsecond\n")
-    assert (vault / "a.md").read_text(encoding="utf-8") == result.data.content
+    saved = (vault / "a.md").read_text(encoding="utf-8")
+    assert result.content[0].text == "Saved 'a.md'"
+    assert "title: A" in saved and "- kept" in saved
+    assert saved.endswith("first\n\n## Log\nsecond\n")
 
 
-def test_note_tools_return_the_version_of_the_file_they_leave(
+def test_note_tools_answer_briefly_and_get_note_returns_the_file_as_it_is(
     vault: Path, mcp_with_vault: FastMCP
 ) -> None:
-    def disk_version() -> str:
-        return hashlib.sha256((vault / "a.md").read_bytes()).hexdigest()
-
-    calls: list[tuple[str, dict[str, object]]] = [
+    """An agent just wrote what a write tool would echo back, so it gets a
+    one-line confirmation; `get-note` is the text of the file, without the
+    parsed fields repeated beside it."""
+    writes: list[tuple[str, dict[str, object]]] = [
         ("create-note", {"path": "a.md", "content": "first"}),
-        ("get-note", {"path": "a.md"}),
         ("update-note", {"path": "a.md", "content": "second"}),
         ("append-to-note", {"path": "a.md", "content": "third"}),
         ("edit-note", {"path": "a.md", "old_text": "third", "new_text": "fourth"}),
     ]
-    for tool, args in calls:
-        assert _call(mcp_with_vault, tool, args).data.version == disk_version(), tool
+    for tool, args in writes:
+        assert _call(mcp_with_vault, tool, args).content[0].text == "Saved 'a.md'", tool
+        read = _call(mcp_with_vault, "get-note", {"path": "a.md"})
+        assert read.content[0].text == (vault / "a.md").read_text(encoding="utf-8"), (
+            tool
+        )
 
 
 def test_append_to_note_on_missing_note_fails_without_creating_it(
@@ -666,8 +694,10 @@ def test_edit_note_replaces_a_unique_passage(
         {"path": "a.md", "old_text": "old text", "new_text": "new text"},
     )
 
-    assert "## One\nnew text\n## Two\nkeep\n" in result.data.content
-    assert "old text" not in (vault / "a.md").read_text(encoding="utf-8")
+    saved = (vault / "a.md").read_text(encoding="utf-8")
+    assert result.content[0].text == "Saved 'a.md'"
+    assert "## One\nnew text\n## Two\nkeep\n" in saved
+    assert "old text" not in saved
 
 
 def test_edit_note_can_insert_before_an_anchor(
@@ -685,7 +715,9 @@ def test_edit_note_can_insert_before_an_anchor(
         },
     )
 
-    assert "## Intro\n\n## Notes\nadded\n\n## Sources\nlink\n" in result.data.content
+    saved = (vault / "a.md").read_text(encoding="utf-8")
+    assert result.content[0].text == "Saved 'a.md'"
+    assert "## Intro\n\n## Notes\nadded\n\n## Sources\nlink\n" in saved
 
 
 @pytest.mark.parametrize(
@@ -740,7 +772,7 @@ def test_edit_and_append_results_are_searchable(
 
     for word in ("zebracorn", "quokka"):
         hits = _call(mcp_with_vault, "search-notes", {"query": word})
-        assert [item.path for item in hits.data] == ["a.md"]
+        assert [item["path"] for item in hits.data] == ["a.md"]
 
 
 def test_delete_note_removes_file_attachments_and_index_entry(
@@ -838,8 +870,8 @@ def test_concurrent_appends_to_the_same_note_are_never_lost(
 @pytest.mark.parametrize(
     ("link_format", "preferred", "also"),
     [
-        ("markdown", "[Shown text](other-note.md)", "[[wikilinks]] also work"),
-        ("wikilink", "[[file-name|Shown text]]", "Markdown links to a .md path"),
+        ("markdown", "[Text](other-note.md)", "[[wikilinks]] also work"),
+        ("wikilink", "[[file-name|Text]]", "Markdown links to a .md path"),
     ],
 )
 def test_note_writing_tools_say_which_link_form_to_write(
@@ -894,10 +926,27 @@ def test_read_only_vault_offers_only_the_read_tools(
             with pytest.raises(ToolError, match="Unknown tool"):
                 await client.call_tool("create-note", {"path": "b.md", "content": "x"})
             result = await client.call_tool("get-note", {"path": "a.md"})
-            assert "hello world" in result.data.content
+            assert "hello world" in result.content[0].text
             with pytest.raises(ToolError, match="Unknown tool"):
                 await client.call_tool("add-task", {"text": "x"})
 
     asyncio.run(run())
     assert not (vault / "b.md").exists()
     assert not (vault / "daily").exists()
+
+
+def test_the_server_tells_the_agent_how_to_search(db: sqlite3.Connection) -> None:
+    mcp = _mcp_server(db)
+
+    async def run() -> None:
+        async with Client(mcp) as client:
+            instructions = client.initialize_result.instructions
+            assert instructions is not None
+            assert "search-notes" in instructions and "get-note" in instructions
+            assert instructions.count(".") <= 3
+            tools = {t.name: t for t in await client.list_tools()}
+            description = tools["search-notes"].description or ""
+            assert "any of the query's words" in description
+            assert "at most 10" in description
+
+    asyncio.run(run())

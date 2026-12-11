@@ -365,7 +365,7 @@ recreates its missing folder.
 | POST | `/api/notes/{path:path}/move` | Relocate a note and/or rename its title (`{"new_path": "...", "title": "..."}` body, `title` optional) and rewrite every note's links that pointed at it (markdown links always, wikilinks only where they would stop resolving to it -- see [Wikilinks](#wikilinks); a move into a hidden folder such as `.trash/` leaves both kinds as written, so they work again once the note is restored); `new_path` may equal the current path for a title-only rename; 404 if source missing, 409 if destination exists |
 | GET | `/api/graph` | `{ nodes: [{path, title}], edges: [{source, target}] }` |
 | GET | `/api/notes/{path:path}/backlinks` | Notes that link to this note |
-| GET | `/api/search?q=...` | Full-text search over title + body via `notes_fts`; each word in `q` is an AND-ed prefix term, ranked by `bm25`. `#tag` keeps notes carrying that tag or one nested under it (`#work` matches `work/clientA`, not `workshop`), `-#tag` drops them, `#"two words"` quotes a tag with a space; tags ignore case and must all match. A `#` only starts a tag at the start of `q` or after a space, and a tag needs more than digits (`issue #42` stays words, as in Obsidian). With tags but no words, every note carrying them is listed by path. Empty/whitespace `q` returns `[]` |
+| GET | `/api/search?q=...` | Full-text search over title, frontmatter `description` and body via `notes_fts`; each word in `q` is a prefix term and a note matches when it has any of them. Ranked by `bm25` with title+description weighted 5:1 over the body, ties broken by `updated`, then file mtime, then path. Each hit is a note's metadata plus its `description` (null when it has none); REST returns every match. `#tag` keeps notes carrying that tag or one nested under it (`#work` matches `work/clientA`, not `workshop`), `-#tag` drops them, `#"two words"` quotes a tag with a space; tags ignore case and must all match. A `#` only starts a tag at the start of `q` or after a space, and a tag needs more than digits (`issue #42` stays words, as in Obsidian). With tags but no words, every note carrying them is listed by path. Empty/whitespace `q` returns `[]` |
 | GET | `/api/tasks` | Every open (unchecked) markdown checkbox across the vault, with its note's title and tags, ordered by note path then line. Each item: `path`, `title`, `tags`, `line` (file line), `text` (without the done marker), `done`, `done_date`. Notes under the templates folder are left out |
 | GET | `/api/tasks/done?since=YYYY-MM-DD` | Ticked tasks whose done marker is dated `since` or later, newest date first, then by path and line; same item shape. A task ticked without a marker isn't listed. Templates are left out |
 | POST | `/api/tasks` | `{ text, date, heading? }` → 201 `{ note, task }`: appends `- [ ] <text>` to the daily note for `date` (the client's today), creating it with `# <heading>` (an English long date when omitted) if missing. The rest of the file is left byte for byte. Text is put on one line; empty text is 422, and a note ending inside an open code block is 409 |
@@ -396,8 +396,8 @@ The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated wi
 | Tool | Purpose |
 |---|---|
 | `list-notes` | Every note's metadata from the index |
-| `get-note` | One note's raw markdown + parsed metadata |
-| `search-notes` | Full-text search, same semantics as `/api/search`, `#tag` / `-#tag` included |
+| `get-note` | The note's raw markdown as stored (frontmatter included), as plain text |
+| `search-notes` | Full-text search, same matching as `/api/search`, `#tag` / `-#tag` included, cut to 10 hits after the tag filter. Each hit is `path`, `title` and, when set, `tags`, `updated` (a date) and `description` |
 | `get-graph` | The whole link graph, including unresolved links |
 | `get-backlinks` | Notes that link to a note |
 | `create-note` | Create a note; fails if one exists at the path |
@@ -412,6 +412,8 @@ The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated wi
 The task tools take an optional strict `date` (`YYYY-MM-DD`). Without it they use today in `CEREBRUM_TIMEZONE` (an IANA name validated with `zoneinfo` at startup; blank means the server's zone, UTC in the Docker image), and results echo the `date_used`. The web app never relies on this: it sends the device's local date.
 
 When every vault is read-only, only the read tools (`list-notes`, `get-note`, `search-notes`, `get-graph`, `get-backlinks`, `list-tasks`, and `list-vaults` with several vaults) are registered, so `tools/list` shows exactly those. With at least one writable vault the write tools are registered and refused per call for a read-only one. A client holding a tool list from before the switch gets "Unknown tool" for the others.
+
+`create-note`, `update-note`, `append-to-note` and `edit-note` answer `Saved '<path>'`, not the note. The server also sends short `instructions` on connecting (search with a few distinctive keywords, read the best hit, retry with other words), and a test caps the size of the tool list.
 
 `append-to-note` and `edit-note` read and write under the same per-file lock (`modify_note` in `notes/service.py`), so a concurrent write to the same note can't be lost between the read and the write; a client calling `get-note` and then `update-note` has no such guarantee.
 
@@ -994,7 +996,7 @@ how consistently each was cited as high-value across that research.
       that haven't been made yet. **Deliberately deferred** (2026-08-12
       dedicated planning pass): the motivation was competitive/
       future-proofing, not a concrete failure of the existing lexical
-      search (FTS5 prefix-AND + bm25, see [API surface](#5-api-surface)),
+      search (FTS5 prefix-OR + weighted bm25, see [API surface](#5-api-surface)),
       and the dev vault is 33 notes -- a scale where keyword search over
       titles/bodies essentially never loses a note in the noise. Every
       path also carries a real, non-speculative cost: cloud embeddings

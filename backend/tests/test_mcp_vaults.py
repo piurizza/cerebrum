@@ -79,7 +79,8 @@ def test_create_note_in_a_read_only_vault_fails_and_without_vault_writes_main(
 
     assert "read-only" in _error(refused)
     assert not (vaults.dirs["archive"] / "new.md").exists()
-    assert created.data.content.endswith("hello\n")
+    assert created.content[0].text == "Saved 'new.md'"
+    assert (vaults.dirs["default"] / "new.md").read_text().endswith("hello\n")
     assert (vaults.dirs["default"] / "new.md").exists()
     assert not (vaults.dirs["work"] / "new.md").exists()
 
@@ -99,7 +100,7 @@ def test_a_member_naming_another_vault_gets_the_unknown_vault_error(
 
     assert _error(work).replace("work", "X") == _error(unknown).replace("nope", "X")
     assert "No vault named" in _error(work)
-    assert "default body" in own.data.content
+    assert "default body" in own.content[0].text
 
 
 def test_a_read_only_token_reads_every_vault_its_account_can_but_writes_none(
@@ -112,7 +113,7 @@ def test_a_read_only_token_reads_every_vault_its_account_can_but_writes_none(
 
     for name in ("default", "work", "archive"):
         note = _call(vaults.mcp, "get-note", {"path": "a.md", "vault": name})
-        assert f"{name} body" in note.data.content
+        assert f"{name} body" in note.content[0].text
         refused = _call(
             vaults.mcp,
             "create-note",
@@ -177,9 +178,9 @@ def test_read_tools_read_the_vault_they_name(vaults: _Vaults) -> None:
         found = _call(vaults.mcp, "search-notes", {"query": "body", "vault": name})
         graph = _call(vaults.mcp, "get-graph", {"vault": name})
 
-        assert note.data.title == f"{name} A"
+        assert f"title: {name} A" in note.content[0].text
         assert [item.title for item in listed.data] == [f"{name} A"]
-        assert [item.title for item in found.data] == [f"{name} A"]
+        assert [item["title"] for item in found.data] == [f"{name} A"]
         assert [node.title for node in graph.data.nodes] == [f"{name} A"]
         assert _call(vaults.mcp, "get-backlinks", {"path": "a.md", "vault": name})
 
@@ -211,7 +212,7 @@ def test_vaults_with_different_link_formats_point_to_list_vaults(
             tools = {tool.name: tool for tool in await client.list_tools()}
             for name in ("create-note", "update-note", "append-to-note", "edit-note"):
                 description = tools[name].description or ""
-                assert "list-vaults gives each vault's link_format" in description
+                assert "link_format in list-vaults" in description
 
     try:
         with multi_vault_mcp(db, auth_db) as mcp:
@@ -259,10 +260,7 @@ def test_a_multi_vault_server_with_only_read_only_vaults_offers_no_writes(
 # The `vault` argument and the unknown-vault error say what this server
 # offers: list-vaults only exists with more than one vault.
 
-_SEVERAL_VAULTS_ARG = (
-    "The vault to use, by name as list-vaults gives it. Leave it out for the "
-    "main vault."
-)
+_SEVERAL_VAULTS_ARG = "Vault name from list-vaults; omit for the main vault."
 _ONE_VAULT_ARG = "Leave it out; this server has one vault."
 
 
@@ -387,7 +385,8 @@ def test_a_write_to_the_main_vault_recreates_its_missing_folder(
 
     created = _call(vaults.mcp, "create-note", {"path": "new.md", "content": "hi"})
 
-    assert created.data.content.endswith("hi\n")
+    assert created.content[0].text == "Saved 'new.md'"
+    assert (main / "new.md").read_text().endswith("hi\n")
     assert (main / "new.md").exists()
 
 

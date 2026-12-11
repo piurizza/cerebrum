@@ -1122,6 +1122,25 @@ export interface components {
             /** Removed At */
             removed_at: string;
         };
+        /**
+         * SearchHit
+         * @description A search result: the note's metadata and its frontmatter
+         *     `description`, which tells an agent which hit to open.
+         */
+        SearchHit: {
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
+            /** Tags */
+            tags: string[];
+            /** Created */
+            created: string | null;
+            /** Updated */
+            updated: string | null;
+            /** Description */
+            description: string | null;
+        };
         /** SetTaskDoneRequest */
         SetTaskDoneRequest: {
             /** Path */
@@ -1289,7 +1308,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NoteMeta"][];
+                    "application/json": components["schemas"]["SearchHit"][];
                 };
             };
             /** @description Validation Error */

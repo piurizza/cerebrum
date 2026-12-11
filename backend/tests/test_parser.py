@@ -90,6 +90,14 @@ def test_parse_note_reads_a_string_description_and_keeps_it_on_save() -> None:
     assert "description: Supplier contacts" in render_note(parsed)
 
 
+def test_parse_note_trims_a_description_and_ignores_a_blank_one() -> None:
+    padded = parse_note("t.md", "---\ntitle: T\ndescription: '  About it  '\n---\nB\n")
+    blank = parse_note("t.md", "---\ntitle: T\ndescription: '   '\n---\nB\n")
+
+    assert padded.description == "About it"
+    assert blank.description is None
+
+
 @pytest.mark.parametrize(
     "frontmatter", ["", "description:\n", "description: 5\n", "description: [a, b]\n"]
 )

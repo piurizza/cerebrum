@@ -133,3 +133,17 @@ def test_search_unknown_tag_returns_empty_list(
     _put(authenticated_client, "a.md", ["work"])
 
     assert _paths(authenticated_client, "#nope") == []
+
+
+def test_search_matches_any_word_over_rest(authenticated_client: TestClient) -> None:
+    authenticated_client.put(
+        "/api/notes/a.md", content="---\ntitle: Quarterly budget\n---\nReview.\n"
+    )
+
+    hits = authenticated_client.get("/api/search", params={"q": "budget review plan"})
+
+    assert [h["path"] for h in hits.json()] == ["a.md"]
+    assert (
+        authenticated_client.get("/api/search", params={"q": "a OR b"}).status_code
+        == 200
+    )

@@ -15,8 +15,8 @@ from cerebrum.settings import get_settings
 SEARCH_INSTRUCTIONS = (
     "To recall something from the vault, call search-notes with a few "
     "distinctive keywords, not a full sentence. Read the best hit with "
-    "get-note and answer from it. If the best hits look off, search again "
-    "with different words."
+    "get-note and answer from it. Only the 10 best hits come back; if they "
+    "look off, search again with different words."
 )
 
 

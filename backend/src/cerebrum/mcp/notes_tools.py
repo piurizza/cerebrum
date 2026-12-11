@@ -71,6 +71,17 @@ _WHOLE_DOCUMENT_WARNING = (
 )
 
 
+# A description longer than this is cut in a search hit: it is only there to
+# help an agent pick a note, and `get-note` has the rest.
+_DESCRIPTION_LIMIT = 300
+
+
+def _shorten(text: str) -> str:
+    if len(text) <= _DESCRIPTION_LIMIT:
+        return text
+    return text[: _DESCRIPTION_LIMIT - 1].rstrip() + "…"
+
+
 def _lean_hit(hit: SearchHit) -> dict[str, Any]:
     """A search hit for an agent: what it needs to pick a note, and nothing
     empty. `created` is left out; every field costs the agent tokens."""
@@ -80,7 +91,7 @@ def _lean_hit(hit: SearchHit) -> dict[str, Any]:
     if hit.updated:
         lean["updated"] = hit.updated.date().isoformat()
     if hit.description:
-        lean["description"] = hit.description
+        lean["description"] = _shorten(hit.description)
     return lean
 
 
@@ -145,8 +156,9 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
             "'#tag' keeps notes with that tag or one nested under it ('#work' "
             "matches 'work/clientA'), '-#tag' drops them, '#\"two words\"' "
             "quotes a tag with a space; several tags must all match, case "
-            "ignored, '#42' stays a word. Only tags lists every note with "
-            "them, by path. No match returns an empty list. "
+            "ignored, '#42' stays a word. Only tags lists the first 10 notes "
+            "with them, by path; use list-notes for all. No match returns an "
+            "empty list. "
             f"{INDEX_LAG_WARNING}"
         ),
         annotations=_READ_ONLY_ANNOTATIONS,

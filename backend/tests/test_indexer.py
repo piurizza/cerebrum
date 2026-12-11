@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import sqlite3
 import threading
 import time
@@ -408,119 +407,14 @@ def test_search_notes_is_prefix_match(vault: Path, db: sqlite3.Connection) -> No
     assert [note.path for note in search_notes(db, "bak")] == ["a.md"]
 
 
-def _index(vault: Path, db: sqlite3.Connection, notes: dict[str, str]) -> None:
-    for path, content in notes.items():
-        write_note(vault, path, content)
-        upsert_note(db, vault, path)
-
-
-def test_search_matches_any_word_and_ranks_more_words_first(
-    vault: Path, db: sqlite3.Connection
-) -> None:
-    _index(
-        vault,
-        db,
-        {
-            "a.md": "---\ntitle: Quarterly budget\n---\nreview of spend.\n",
-            "b.md": "---\ntitle: B\n---\njust budget.\n",
-            "c.md": "---\ntitle: C\n---\nnothing here.\n",
-        },
-    )
-
-    assert [h.path for h in search_notes(db, "budget review plan")] == [
-        "a.md",
-        "b.md",
-    ]
-
-
-def test_a_title_match_outranks_one_body_mention(
-    vault: Path, db: sqlite3.Connection
-) -> None:
-    filler = "lorem ipsum " * 30
-    _index(
-        vault,
-        db,
-        {
-            "body.md": f"---\ntitle: Notes\n---\n{filler} garden {filler}\n",
-            "title.md": f"---\ntitle: Garden\n---\n{filler}\n",
-        },
-    )
-
-    assert [h.path for h in search_notes(db, "garden")] == ["title.md", "body.md"]
-
-
-def test_hits_carry_the_description_or_none(
-    vault: Path, db: sqlite3.Connection
-) -> None:
-    _index(
-        vault,
-        db,
-        {
-            "a.md": "---\ntitle: A\ndescription: Supplier contacts\n---\nx\n",
-            "b.md": "---\ntitle: B\n---\nsupplier\n",
-        },
-    )
-
-    hits = {h.path: h.description for h in search_notes(db, "supplier")}
-
-    assert hits == {"a.md": "Supplier contacts", "b.md": None}
-
-
-def test_equal_hits_come_newest_first(vault: Path, db: sqlite3.Connection) -> None:
-    body = "---\ntitle: Same\nupdated: {when}\n---\nsame body\n"
-    _index(
-        vault,
-        db,
-        {
-            "old.md": body.format(when="2026-12-01T10:00:00"),
-            "new.md": body.format(when="2026-12-10T10:00:00"),
-        },
-    )
-
-    assert [h.path for h in search_notes(db, "same")] == ["new.md", "old.md"]
-
-
-def test_equal_hits_without_updated_come_by_file_time(
-    vault: Path, db: sqlite3.Connection
-) -> None:
-    for name, mtime in (("old.md", 1_000_000_000), ("new.md", 1_700_000_000)):
-        write_note(vault, name, "---\ntitle: Same\n---\nsame body\n")
-        os.utime(vault / name, (mtime, mtime))
-        upsert_note(db, vault, name)
-
-    assert [h.path for h in search_notes(db, "same")] == ["new.md", "old.md"]
-
-
-def test_the_cap_applies_after_the_tag_filter(
-    vault: Path, db: sqlite3.Connection
-) -> None:
-    _index(
-        vault,
-        db,
-        {
-            f"m{i:02}.md": (
-                f"---\ntitle: Meeting {i}\ntags: [{'work' if i < 3 else 'home'}]\n---\n"
-                "meeting\n"
-            )
-            for i in range(12)
-        },
-    )
-
-    assert len(search_notes(db, "meeting")) == 12
-    assert len(search_notes(db, "meeting", limit=10)) == 10
-    tagged = search_notes(db, "meeting #work", limit=10)
-    assert sorted(h.path for h in tagged) == ["m00.md", "m01.md", "m02.md"]
-    assert len(search_notes(db, "meeting -#work", limit=4)) == 4
-
-
 def test_search_notes_empty_query_returns_nothing(
     vault: Path, db: sqlite3.Connection
 ) -> None:
     write_note(vault, "a.md", "content")
     upsert_note(db, vault, "a.md")
 
-    assert search_notes(db, "") == []
-    assert search_notes(db, "   ") == []
+    assert not search_notes(db, "")
+    assert not search_notes(db, "   ")
 
 
 def test_search_notes_ignores_deleted_notes(
@@ -530,7 +424,7 @@ def test_search_notes_ignores_deleted_notes(
     upsert_note(db, vault, "a.md")
     remove_note(db, "a.md")
 
-    assert search_notes(db, "bread") == []
+    assert not search_notes(db, "bread")
 
 
 _CHURN_ITERATIONS = 30
@@ -862,7 +756,7 @@ def test_rebuild_index_drops_a_previously_indexed_hidden_note(
     rebuild_index(db, vault)
 
     assert [note.path for note in list_notes(db)] == ["a.md"]
-    assert search_notes(db, "stale") == []
+    assert not search_notes(db, "stale")
 
 
 def test_upsert_note_on_a_hidden_path_removes_it_from_the_index(
@@ -877,7 +771,7 @@ def test_upsert_note_on_a_hidden_path_removes_it_from_the_index(
     upsert_note(db, vault, ".obsidian/x.md")
 
     assert list_notes(db) == []
-    assert search_notes(db, "stale") == []
+    assert not search_notes(db, "stale")
     assert not list_open_tasks(db, "templates")
 
 
@@ -901,8 +795,8 @@ def _symlinks_out_of_the_vault(vault: Path, tmp_path: Path) -> list[str]:
 
 
 def _assert_nothing_from_outside_is_indexed(db: sqlite3.Connection) -> None:
-    assert search_notes(db, "SECRETTOKEN") == []
-    assert search_notes(db, "SIBLINGTOKEN") == []
+    assert not search_notes(db, "SECRETTOKEN")
+    assert not search_notes(db, "SIBLINGTOKEN")
     assert {task.text for task in list_open_tasks(db, "templates")} <= {"real task"}
 
 

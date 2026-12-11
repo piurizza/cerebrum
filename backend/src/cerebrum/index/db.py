@@ -82,15 +82,17 @@ def list_notes(conn: sqlite3.Connection) -> list[NoteMeta]:
 
 
 # Title-plus-description counts five times as much as the body (KTD4); the
-# path column is unindexed. Ties go to the newest note: rounding the score
-# first lets near-equal notes tie, then `updated`, the file's mtime and the
-# path settle the order (KTD5). SQLite sorts a missing date last under DESC.
+# path column is unindexed. The score is not rounded: `bm25` values are
+# small, and rounding them to a few decimals made unlike notes tie. Notes
+# with exactly equal scores (the same words, as in two copies of a note) go
+# to the most recently updated, then the file's mtime, then the path. SQLite
+# sorts a missing date last under DESC.
 _RANKED_SEARCH = """
     SELECT n.path, n.title, n.tags, n.created, n.updated, n.description
     FROM notes_fts
     JOIN notes n ON n.path = notes_fts.path
     WHERE notes_fts MATCH ?
-    ORDER BY round(bm25(notes_fts, 0.0, 5.0, 1.0), 2),
+    ORDER BY bm25(notes_fts, 0.0, 5.0, 1.0),
              n.updated DESC, n.mtime DESC, n.path
 """
 
@@ -126,7 +128,9 @@ def search_notes(
     with write_lock:
         if terms:
             sql = _RANKED_SEARCH
-            args: list[str | int] = [" OR ".join(f"{term}*" for term in terms)]
+            # Each term is quoted so a word like OR, AND or NOT is a plain
+            # word, not an FTS5 operator. Terms are `\w+`: nothing to escape.
+            args: list[str | int] = [" OR ".join(f'"{term}"*' for term in terms)]
         else:
             sql = (
                 "SELECT path, title, tags, created, updated, description "
@@ -136,6 +140,12 @@ def search_notes(
         if sql_limit is not None:
             sql, args = f"{sql} LIMIT ?", [*args, sql_limit]
         rows = conn.execute(sql, args).fetchall()
-    hits = (_row_to_hit(row) for row in rows)
-    matching = [hit for hit in hits if parsed.matches(hit.tags)]
-    return matching if limit is None else matching[:limit]
+    # Build a hit only for a row that passes the tag filter, and stop at the
+    # limit, so a capped search over many matches builds at most `limit`.
+    matching: list[SearchHit] = []
+    for row in rows:
+        if limit is not None and len(matching) >= limit:
+            break
+        if parsed.matches(json.loads(row["tags"])):
+            matching.append(_row_to_hit(row))
+    return matching

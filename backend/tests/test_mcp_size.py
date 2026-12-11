@@ -62,3 +62,25 @@ def test_the_tool_list_stays_small(db: sqlite3.Connection) -> None:
             assert size < _TOOL_LIST_BUDGET_CHARS
 
     asyncio.run(run())
+
+
+def test_a_tag_only_search_is_capped_and_a_long_description_is_cut(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    for i in range(12):
+        _write_note(
+            vault,
+            f"n{i:02}.md",
+            f"---\ntitle: N{i}\ntags: [work]\ndescription: {'long ' * 200}\n---\nx",
+        )
+        upsert_note(db, vault, f"n{i:02}.md")
+    mcp = _mcp_server(db)
+
+    async def run() -> None:
+        async with Client(mcp) as client:
+            result = await client.call_tool("search-notes", {"query": "#work"})
+            assert len(result.data) == 10
+            assert all(len(hit["description"]) <= 300 for hit in result.data)
+            assert result.data[0]["description"].endswith("…")
+
+    asyncio.run(run())

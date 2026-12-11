@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.1](https://github.com/piurizza/cerebrum/compare/v0.7.0...v0.7.1) (2026-12-11)
+
+
+### Features
+
+* Settings tabs and six colour themes ([#101](https://github.com/piurizza/cerebrum/issues/101)) ([5676823](https://github.com/piurizza/cerebrum/commit/5676823ad27ec2ed144bfe778b0964f54d18d8d5))
+
+
+### Bug Fixes
+
+* security policy, closed CORS, agent token rule, and lighter serving ([#102](https://github.com/piurizza/cerebrum/issues/102)) ([2b24f19](https://github.com/piurizza/cerebrum/commit/2b24f190b7d591ced825ff21b2498f1c9deb94f7))
+
 ## [0.7.0](https://github.com/piurizza/cerebrum/compare/v0.6.0...v0.7.0) (2026-12-11)
 
 

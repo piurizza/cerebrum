@@ -366,13 +366,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             vaults[config.name] = _build_runtime(
                 config, settings, stack, source="runtime", reason=reason
             )
-        # `vault_configs()` lists the main vault first.
         # A vault's default access applies to people only; an agent that
         # reached a vault through one gets the same level as a rule (once).
         backfill_agent_rules(
             app.state.auth_db, [runtime.config for runtime in vaults.values()]
         )
         app.state.vaults = vaults
+        # `vault_configs()` lists the main vault first.
         app.state.default_vault = configs[0].name
         # The registry is replaced, never mutated, under this lock
         # (`runtime_vaults.py`); a removed vault's connection waits in

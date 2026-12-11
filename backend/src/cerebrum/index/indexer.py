@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cerebrum.index.db import write_lock
-from cerebrum.notes.models import ParsedLink, ParsedWikilink
+from cerebrum.notes.models import ParsedLink, ParsedNote, ParsedWikilink
 from cerebrum.notes.parser import parse_note
 from cerebrum.notes.service import (
     iter_note_paths,
@@ -33,7 +33,12 @@ logger = logging.getLogger(__name__)
 # file, frontmatter included, where earlier versions counted from the
 # body python-frontmatter returns. Version 4 adds each note's
 # frontmatter `description`, stored on `notes` and searched with the title.
-_SCHEMA_BACKFILL_VERSION = 4
+# Version 5 gives each `notes_fts` row its note's rowid (KTD8): the backfill
+# empties `notes_fts` first, then writes every note again.
+_SCHEMA_BACKFILL_VERSION = 5
+
+# How many notes a rescan writes per transaction (KTD8).
+_REBUILD_BATCH_SIZE = 200
 
 
 def index_is_current(conn: sqlite3.Connection) -> bool:
@@ -181,67 +186,110 @@ def upsert_note(
     if is_hidden_path(path):
         remove_note(conn, path)
         return
+    note = _read_note(vault_root, path, raw_content)
+    with write_lock, conn:
+        _write_note_rows(conn, note)
+
+
+@dataclass(frozen=True)
+class _ReadNote:
+    """A note read from disk and parsed, ready for `_write_note_rows`."""
+
+    path: str
+    parsed: ParsedNote
+    content_hash: str
+    mtime: float
+
+
+def _read_note(
+    vault_root: Path, path: str, raw_content: str | None = None
+) -> _ReadNote:
+    """The file work of indexing a note: read, parse, hash. Takes no lock,
+    so a rescan reads a batch while saves still go through. The mtime is
+    taken before the read: if the file changes after it, the stored mtime
+    is older than the file and the next scan reads it again."""
     file_path = resolve_note_path(vault_root, path)
+    mtime = file_path.stat().st_mtime
     if raw_content is None:
         raw_content = file_path.read_text(encoding="utf-8")
-    parsed = parse_note(path, raw_content)
-    links = _dedupe_links(parsed.links)
+    return _ReadNote(
+        path=path,
+        parsed=parse_note(path, raw_content),
+        content_hash=_hash_content(raw_content),
+        mtime=mtime,
+    )
 
-    with write_lock, conn:
-        conn.execute(
-            """
-            INSERT INTO notes (
-                path, title, tags, created, updated, description, content_hash, mtime
-            )
-            VALUES (
-                :path, :title, :tags, :created, :updated, :description,
-                :content_hash, :mtime
-            )
-            ON CONFLICT(path) DO UPDATE SET
-                title = excluded.title,
-                tags = excluded.tags,
-                created = excluded.created,
-                updated = excluded.updated,
-                description = excluded.description,
-                content_hash = excluded.content_hash,
-                mtime = excluded.mtime
-            """,
-            {
-                "path": path,
-                "title": parsed.title,
-                "tags": json.dumps(parsed.tags),
-                "created": parsed.created.isoformat() if parsed.created else None,
-                "updated": parsed.updated.isoformat() if parsed.updated else None,
-                "description": parsed.description,
-                "content_hash": _hash_content(raw_content),
-                "mtime": file_path.stat().st_mtime,
-            },
-        )
 
-        conn.execute("DELETE FROM links WHERE source_path = ?", (path,))
-        conn.execute("DELETE FROM wikilinks WHERE source_path = ?", (path,))
-        conn.execute("DELETE FROM notes_fts WHERE path = ?", (path,))
-        conn.execute("DELETE FROM tasks WHERE source_path = ?", (path,))
-        conn.executemany(
-            "INSERT INTO links (source_path, target_path, link_text) VALUES (?, ?, ?)",
-            [(path, link.target_path, link.link_text) for link in links],
+def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
+    """The SQL of indexing a note. The caller holds `write_lock` and the
+    transaction. The search row takes the note's rowid (KTD8), so it is
+    replaced by rowid: FTS5 can only find a `path` by scanning every row.
+    `RETURNING` gives the rowid on the update path too, where
+    `cursor.lastrowid` is not set."""
+    path, parsed = note.path, note.parsed
+    rowid = conn.execute(
+        """
+        INSERT INTO notes (
+            path, title, tags, created, updated, description, content_hash, mtime
         )
-        conn.executemany(
-            "INSERT INTO wikilinks (source_path, target, name_key, link_text) "
-            "VALUES (?, ?, ?, ?)",
-            [
-                (path, link.target, target_name_key(link.target), link.link_text)
-                for link in _dedupe_wikilinks(parsed.wikilinks)
-            ],
+        VALUES (
+            :path, :title, :tags, :created, :updated, :description,
+            :content_hash, :mtime
         )
-        conn.execute(
-            "INSERT INTO notes_fts (path, title, body) VALUES (?, ?, ?)",
-            (path, _searchable_title(parsed.title, parsed.description), parsed.body),
-        )
-        conn.executemany(
-            "INSERT INTO tasks (source_path, line, checked, text) VALUES (?, ?, ?, ?)",
-            [(path, task.line, task.checked, task.text) for task in parsed.tasks],
-        )
+        ON CONFLICT(path) DO UPDATE SET
+            title = excluded.title,
+            tags = excluded.tags,
+            created = excluded.created,
+            updated = excluded.updated,
+            description = excluded.description,
+            content_hash = excluded.content_hash,
+            mtime = excluded.mtime
+        RETURNING rowid
+        """,
+        {
+            "path": path,
+            "title": parsed.title,
+            "tags": json.dumps(parsed.tags),
+            "created": parsed.created.isoformat() if parsed.created else None,
+            "updated": parsed.updated.isoformat() if parsed.updated else None,
+            "description": parsed.description,
+            "content_hash": note.content_hash,
+            "mtime": note.mtime,
+        },
+    ).fetchall()[0][0]
+
+    conn.execute("DELETE FROM links WHERE source_path = ?", (path,))
+    conn.execute("DELETE FROM wikilinks WHERE source_path = ?", (path,))
+    conn.execute("DELETE FROM notes_fts WHERE rowid = ?", (rowid,))
+    conn.execute("DELETE FROM tasks WHERE source_path = ?", (path,))
+    conn.executemany(
+        "INSERT INTO links (source_path, target_path, link_text) VALUES (?, ?, ?)",
+        [
+            (path, link.target_path, link.link_text)
+            for link in _dedupe_links(parsed.links)
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO wikilinks (source_path, target, name_key, link_text) "
+        "VALUES (?, ?, ?, ?)",
+        [
+            (path, link.target, target_name_key(link.target), link.link_text)
+            for link in _dedupe_wikilinks(parsed.wikilinks)
+        ],
+    )
+    conn.execute(
+        "INSERT INTO notes_fts (rowid, path, title, body) VALUES (?, ?, ?, ?)",
+        (
+            rowid,
+            path,
+            _searchable_title(parsed.title, parsed.description),
+            parsed.body,
+        ),
+    )
+    conn.executemany(
+        "INSERT INTO tasks (source_path, line, checked, text) VALUES (?, ?, ?, ?)",
+        [(path, task.line, task.checked, task.text) for task in parsed.tasks],
+    )
 
 
 def _searchable_title(title: str, description: str | None) -> str:
@@ -251,12 +299,19 @@ def _searchable_title(title: str, description: str | None) -> str:
 
 
 def remove_note(conn: sqlite3.Connection, path: str) -> None:
+    """Drops every row of `path`: its note, links, search row (by the
+    note's rowid), tasks and vector."""
     with write_lock, conn:
-        conn.execute("DELETE FROM notes WHERE path = ?", (path,))
+        rowids = conn.execute(
+            "DELETE FROM notes WHERE path = ? RETURNING rowid", (path,)
+        ).fetchall()
+        conn.executemany(
+            "DELETE FROM notes_fts WHERE rowid = ?", [(row[0],) for row in rowids]
+        )
         conn.execute("DELETE FROM links WHERE source_path = ?", (path,))
         conn.execute("DELETE FROM wikilinks WHERE source_path = ?", (path,))
-        conn.execute("DELETE FROM notes_fts WHERE path = ?", (path,))
         conn.execute("DELETE FROM tasks WHERE source_path = ?", (path,))
+        conn.execute("DELETE FROM note_vectors WHERE path = ?", (path,))
 
 
 def sync_note_in_index(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
@@ -345,18 +400,16 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     # case) for any note whose mtime hasn't changed since it was last
     # indexed -- normally the signal that a note's derived rows are
     # already current, but not true across a schema change that adds a
-    # new kind of derived row. Force every note through upsert_note once
+    # new kind of derived row. Force every note through a write once
     # to backfill, then bump the version so this is a one-time cost.
     needs_schema_backfill = schema_version < _SCHEMA_BACKFILL_VERSION
-    # A note that raises during the backfill pass below must not be
-    # treated as backfilled -- without this, bumping the version
-    # unconditionally would permanently hide the gap: the note's mtime
-    # never changes again on its own, so it would never be retried by
-    # the ordinary mtime-skip path on any future rescan either. Left
-    # False (and the version bump skipped) whenever ANY note fails
-    # during a backfill pass, so the next rebuild_index call retries the
-    # whole backfill rather than silently orphaning that one note.
-    backfill_had_failures = False
+    if needs_schema_backfill:
+        # The backfill's first write: an older index numbered its search rows
+        # unlike its notes, and once a save replaces a search row by the
+        # note's rowid (KTD8) it could delete another note's row instead.
+        # Every note is written again below, each with its own rowid.
+        with write_lock, conn:
+            conn.execute("DELETE FROM notes_fts")
 
     for path in existing_mtimes:
         if stop is not None and stop.is_set():
@@ -369,6 +422,19 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
             except Exception:  # noqa: BLE001 -- one bad row must not abort the rescan
                 logger.exception("Failed to remove stale index entry for %s", path)
 
+    # Notes are read and parsed with no lock held, then written
+    # `_REBUILD_BATCH_SIZE` at a time in one transaction, the lock released
+    # between batches so saves and reads go through (KTD8).
+    #
+    # A note that raises during a backfill must not be treated as
+    # backfilled -- without this, bumping the version unconditionally would
+    # permanently hide the gap: the note's mtime never changes again on its
+    # own, so the ordinary mtime-skip path would never retry it either. Any
+    # failure during a backfill pass skips the version bump, so the next
+    # rebuild_index call retries the whole backfill rather than silently
+    # orphaning that one note.
+    batch: list[_ReadNote] = []
+    failed = False
     for path in current_paths:
         if stop is not None and stop.is_set():
             return
@@ -376,6 +442,7 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
             mtime = (vault_root / path).stat().st_mtime
             if not needs_schema_backfill and existing_mtimes.get(path) == mtime:
                 continue
+            raw_content = None
             if (
                 pending_renames is not None
                 and not pending_renames.is_empty()
@@ -387,22 +454,87 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
                 raw_content = resolve_note_path(vault_root, path).read_text(
                     encoding="utf-8"
                 )
-                content_hash = _hash_content(raw_content)
                 if _maybe_cross_window_pair(
-                    conn, vault_root, path, content_hash, pending_renames
+                    conn,
+                    vault_root,
+                    path,
+                    _hash_content(raw_content),
+                    pending_renames,
                 ):
                     continue
-                upsert_note(conn, vault_root, path, raw_content)
-                continue
-            upsert_note(conn, vault_root, path)
+            batch.append(_read_note(vault_root, path, raw_content))
         except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
             logger.exception("Failed to index note %s; skipping", path)
-            if needs_schema_backfill:
-                backfill_had_failures = True
+            failed = True
+        if len(batch) >= _REBUILD_BATCH_SIZE:
+            failed = _write_batch(conn, vault_root, batch) or failed
+            batch = []
+    failed = _write_batch(conn, vault_root, batch) or failed
 
-    if needs_schema_backfill and not backfill_had_failures:
+    if needs_schema_backfill and not failed:
         with write_lock:
             conn.execute(f"PRAGMA user_version = {_SCHEMA_BACKFILL_VERSION}")
+
+
+def _write_batch(
+    conn: sqlite3.Connection, vault_root: Path, batch: list[_ReadNote]
+) -> bool:
+    """Writes a rescan's batch of read notes in one transaction, and
+    returns whether any note failed.
+
+    A note whose file changed since it was read -- a save landing while
+    the scan read the batch -- is not written from the stale read: it is
+    read again and upserted on its own afterwards, so the save's content
+    stays. A batch whose transaction fails is written again one note per
+    transaction, so one bad note costs only itself."""
+    if not batch:
+        return False
+    changed: list[str] = []
+    try:
+        with write_lock, conn:
+            for note in batch:
+                if _mtime(vault_root / note.path) != note.mtime:
+                    changed.append(note.path)
+                    continue
+                _write_note_rows(conn, note)
+    except Exception:  # noqa: BLE001 -- retried note by note below
+        logger.exception("Failed to write a batch of notes; retrying one by one")
+        return _write_one_by_one(conn, vault_root, batch)
+    failed = False
+    for path in changed:
+        try:
+            if (vault_root / path).is_file():
+                upsert_note(conn, vault_root, path)
+            else:
+                remove_note(conn, path)
+        except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
+            logger.exception("Failed to index note %s; skipping", path)
+            failed = True
+    return failed
+
+
+def _write_one_by_one(
+    conn: sqlite3.Connection, vault_root: Path, batch: list[_ReadNote]
+) -> bool:
+    failed = False
+    for note in batch:
+        try:
+            if _mtime(vault_root / note.path) != note.mtime:
+                upsert_note(conn, vault_root, note.path)
+                continue
+            with write_lock, conn:
+                _write_note_rows(conn, note)
+        except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
+            logger.exception("Failed to index note %s; skipping", note.path)
+            failed = True
+    return failed
+
+
+def _mtime(file: Path) -> float | None:
+    try:
+        return file.stat().st_mtime
+    except OSError:
+        return None
 
 
 def _match_unambiguous_pairs(

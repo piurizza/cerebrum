@@ -20,6 +20,7 @@ from cerebrum.index.indexer import (
     remove_note,
     upsert_note,
 )
+from cerebrum.notes.models import ParsedNote
 from cerebrum.notes.service import InvalidNotePathError, write_note
 from cerebrum.tasks.service import list_open_tasks
 
@@ -109,6 +110,20 @@ def test_remove_note_drops_its_outgoing_links(
 
     assert get_backlinks(db, "b.md") == []
     assert {note.path for note in list_notes(db)} == {"b.md"}
+
+
+def _spy_parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Records every note a rescan reads and parses (`rebuild_index` writes
+    in batches, not through `upsert_note`)."""
+    calls: list[str] = []
+    original_parse = indexer.parse_note
+
+    def spy_parse(path: str, raw_content: str) -> ParsedNote:
+        calls.append(path)
+        return original_parse(path, raw_content)
+
+    monkeypatch.setattr(indexer, "parse_note", spy_parse)
+    return calls
 
 
 def _task_rows(db: sqlite3.Connection, path: str) -> list[sqlite3.Row]:
@@ -248,14 +263,14 @@ def test_rebuild_index_skips_version_bump_when_backfill_has_a_failure(
     db.execute("DELETE FROM tasks")
     db.commit()
 
-    original_upsert = indexer.upsert_note
+    original_parse = indexer.parse_note
 
-    def failing_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
+    def failing_parse(path: str, raw_content: str) -> ParsedNote:
         if path == "b.md":
             raise RuntimeError("simulated transient failure")
-        original_upsert(conn, vault_root, path)
+        return original_parse(path, raw_content)
 
-    monkeypatch.setattr(indexer, "upsert_note", failing_upsert)
+    monkeypatch.setattr(indexer, "parse_note", failing_parse)
 
     rebuild_index(db, vault)
 
@@ -265,7 +280,7 @@ def test_rebuild_index_skips_version_bump_when_backfill_has_a_failure(
     assert _task_rows(db, "b.md") == []
     assert db.execute("PRAGMA user_version").fetchone()[0] == 0
 
-    monkeypatch.setattr(indexer, "upsert_note", original_upsert)
+    monkeypatch.setattr(indexer, "parse_note", original_parse)
     rebuild_index(db, vault)  # retried on the next pass, now succeeds
 
     assert [row["text"] for row in _task_rows(db, "b.md")] == ["Task B"]
@@ -281,14 +296,7 @@ def test_rebuild_index_resumes_mtime_skip_after_schema_backfill(
     write_note(vault, "a.md", "content")
     rebuild_index(db, vault)  # user_version -> current
 
-    calls: list[str] = []
-    original_upsert = indexer.upsert_note
-
-    def spy_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
-        calls.append(path)
-        original_upsert(conn, vault_root, path)
-
-    monkeypatch.setattr(indexer, "upsert_note", spy_upsert)
+    calls = _spy_parses(monkeypatch)
 
     rebuild_index(db, vault)
 
@@ -355,14 +363,7 @@ def test_rebuild_index_skips_unchanged_note(
     write_note(vault, "a.md", "content")
     rebuild_index(db, vault)
 
-    calls: list[str] = []
-    original_upsert = indexer.upsert_note
-
-    def spy_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
-        calls.append(path)
-        original_upsert(conn, vault_root, path)
-
-    monkeypatch.setattr(indexer, "upsert_note", spy_upsert)
+    calls = _spy_parses(monkeypatch)
 
     rebuild_index(db, vault)
 
@@ -715,14 +716,7 @@ def test_rebuild_index_reindexes_every_note_from_a_version_2_index(
     db.execute("PRAGMA user_version = 2")
     db.commit()
 
-    calls: list[str] = []
-    original_upsert = indexer.upsert_note
-
-    def spy_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
-        calls.append(path)
-        original_upsert(conn, vault_root, path)
-
-    monkeypatch.setattr(indexer, "upsert_note", spy_upsert)
+    calls = _spy_parses(monkeypatch)
 
     rebuild_index(db, vault)
 
@@ -741,7 +735,8 @@ def _index_row_from_before_hidden_folders_were_skipped(
             (path,),
         )
         db.execute(
-            "INSERT INTO notes_fts (path, title, body) VALUES (?, 'Old', 'stale')",
+            "INSERT INTO notes_fts (rowid, path, title, body) "
+            "SELECT rowid, path, 'Old', 'stale' FROM notes WHERE path = ?",
             (path,),
         )
 

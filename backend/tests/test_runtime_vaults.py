@@ -600,14 +600,15 @@ def test_a_removal_during_indexing_stops_the_rebuild_and_answers_fast(
     for number in range(100):
         _write_note(vaults_dir / "support", f"n{number}.md")
     calls: list[str] = []
-    real_upsert = indexer.upsert_note
+    real_parse = indexer.parse_note
 
-    def slow_upsert(*args: Any, **kwargs: Any) -> None:
-        calls.append("upsert")
+    # The rescan reads and parses each note before writing it in a batch.
+    def slow_parse(*args: Any, **kwargs: Any) -> Any:
+        calls.append("parse")
         time.sleep(0.1)
-        real_upsert(*args, **kwargs)
+        return real_parse(*args, **kwargs)
 
-    monkeypatch.setattr(indexer, "upsert_note", slow_upsert)
+    monkeypatch.setattr(indexer, "parse_note", slow_parse)
 
     async def scenario(app: FastAPI) -> float:
         await create_vault(app, app.state.auth_db, _CALLER, "support")

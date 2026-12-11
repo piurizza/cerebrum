@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS wikilinks (
 CREATE INDEX IF NOT EXISTS idx_wikilinks_name ON wikilinks(name_key);
 CREATE INDEX IF NOT EXISTS idx_wikilinks_source ON wikilinks(source_path);
 
+-- Each row has its note's rowid (index version 5): a save or delete reaches
+-- its search row by rowid, where FTS5 can only find a `path` by scanning the
+-- whole table. `path` stays so the table keeps the shape older versions made.
+-- The rowids are implicit, and VACUUM may renumber them: never VACUUM this
+-- index (rebuild it from the notes instead).
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
     path UNINDEXED,
     title,
@@ -49,3 +54,15 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_source ON tasks(source_path);
+
+-- One embedding per note. `content_hash` is the note's hash the vector was
+-- made from, `model` names the model id, revision and dimension. A NULL
+-- `vector` marks a note whose embedding failed: it is skipped until the note
+-- changes. A plain table, not a sqlite-vec virtual table, so it can live here
+-- without loading an extension first.
+CREATE TABLE IF NOT EXISTS note_vectors (
+    path         TEXT PRIMARY KEY,
+    content_hash TEXT NOT NULL,
+    model        TEXT NOT NULL,
+    vector       BLOB
+);

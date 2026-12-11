@@ -91,11 +91,14 @@ def list_notes(conn: sqlite3.Connection) -> list[NoteMeta]:
 # small, and rounding them to a few decimals made unlike notes tie. Notes
 # with exactly equal scores (the same words, as in two copies of a note) go
 # to the most recently updated, then the file's mtime, then the path. SQLite
-# sorts a missing date last under DESC.
+# sorts a missing date last under DESC. A search row has its note's rowid
+# (index version 5, see schema.sql), so the join goes by rowid; the path
+# check drops a row an older index numbered otherwise until the version 5
+# rescan empties the table.
 _RANKED_SEARCH = """
     SELECT n.path, n.title, n.tags, n.created, n.updated, n.description
     FROM notes_fts
-    JOIN notes n ON n.path = notes_fts.path
+    JOIN notes n ON n.rowid = notes_fts.rowid AND n.path = notes_fts.path
     WHERE notes_fts MATCH ?
     ORDER BY bm25(notes_fts, 0.0, 5.0, 1.0),
              n.updated DESC, n.mtime DESC, n.path

@@ -29,7 +29,8 @@ if [ ! -f "$CERT_FILE" ] || [ ! -f "$KEY_FILE" ]; then
     -keyout "$KEY_FILE" -out "$CERT_FILE" \
     -days 3650 \
     -subj "/CN=cerebrum" \
-    -addext "subjectAltName=$SAN"
+    -addext "subjectAltName=$SAN" \
+    -addext "basicConstraints=critical,CA:FALSE"
   chmod 600 "$KEY_FILE"
 fi
 
@@ -44,5 +45,18 @@ case "$MAX_BYTES" in
     ;;
 esac
 echo "client_max_body_size $((MAX_BYTES + 1048576));" > /etc/nginx/cerebrum-upload.conf
+
+# Images from other sites (see nginx-headers.conf): blocked unless
+# CEREBRUM_ALLOW_REMOTE_IMAGES is true.
+case "${CEREBRUM_ALLOW_REMOTE_IMAGES:-false}" in
+  true) REMOTE_IMAGES=" https:" ;;
+  false | "") REMOTE_IMAGES="" ;;
+  *)
+    echo "CEREBRUM_ALLOW_REMOTE_IMAGES must be true or false, got '$CEREBRUM_ALLOW_REMOTE_IMAGES'" >&2
+    exit 1
+    ;;
+esac
+sed "s|__REMOTE_IMAGES__|$REMOTE_IMAGES|" /etc/nginx/cerebrum-headers.template \
+  > /etc/nginx/cerebrum-headers.conf
 
 exec /docker-entrypoint.sh "$@"

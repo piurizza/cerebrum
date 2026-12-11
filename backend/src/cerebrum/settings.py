@@ -246,7 +246,12 @@ class Settings(BaseSettings):
     # `vault_registry.py`). Blank means vaults can't be created at runtime.
     cerebrum_vaults_dir: Path | None = None
 
-    cors_origins: list[str] = ["http://localhost:5173"]
+    # Web origins allowed to call the API from a browser on another origin.
+    # Unset, it is the Vite dev server in development and nothing in
+    # production (`allowed_cors_origins`): the app itself is same-origin
+    # behind nginx, and any page on localhost:5173 could otherwise call the
+    # API with the user's session.
+    cors_origins: list[str] | None = None
 
     mcp_enabled: bool = True
 
@@ -678,6 +683,13 @@ class Settings(BaseSettings):
         if self.cerebrum_auth_db_path is not None:
             return self.cerebrum_auth_db_path
         return self.cerebrum_vault_path / ".cerebrum" / "auth.sqlite3"
+
+    def allowed_cors_origins(self) -> list[str]:
+        """`cors_origins` when set, else the Vite dev server outside
+        production and nothing in production."""
+        if self.cors_origins is not None:
+            return self.cors_origins
+        return [] if self.app_env == "production" else ["http://localhost:5173"]
 
     def vault_configs(self) -> list[VaultConfig]:
         """Every vault this server serves, the main vault first."""

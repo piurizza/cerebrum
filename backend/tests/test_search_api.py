@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
+
+from cerebrum.api import search as search_api
 
 
 def test_search_returns_matching_notes(authenticated_client: TestClient) -> None:
@@ -147,3 +150,19 @@ def test_search_matches_any_word_over_rest(authenticated_client: TestClient) -> 
         authenticated_client.get("/api/search", params={"q": "a OR b"}).status_code
         == 200
     )
+
+
+def test_a_word_search_is_capped_but_a_tag_listing_is_not(
+    authenticated_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(search_api, "SEARCH_LIMIT", 3)
+    for i in range(5):
+        authenticated_client.put(
+            f"/api/notes/m{i}.md", content="---\ntags: [work]\n---\nmeeting\n"
+        )
+
+    words = authenticated_client.get("/api/search", params={"q": "meeting"}).json()
+    tags = authenticated_client.get("/api/search", params={"q": "#work"}).json()
+
+    assert len(words) == 3
+    assert len(tags) == 5

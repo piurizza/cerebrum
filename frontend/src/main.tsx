@@ -5,6 +5,8 @@ import { router } from "./App.tsx";
 import { AuthProvider } from "./context/AuthContext";
 import { OfflineProvider } from "./context/OfflineContext";
 import { ThemeProvider } from "./context/ThemeContext";
+import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
+import "@fontsource-variable/atkinson-hyperlegible-next/wght-italic.css";
 import "./index.css";
 import { wasSessionEstablished } from "./lib/sessionEstablished";
 import { MAIN_VAULT } from "./lib/vaultRef";

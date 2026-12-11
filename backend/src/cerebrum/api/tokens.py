@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from cerebrum.accounts.service import NotFoundError
 from cerebrum.accounts.tokens import (
+    AgentTokenRefusedError,
     ApiTokenMeta,
     create_api_token,
     list_api_tokens,
@@ -42,9 +43,18 @@ def create_token(
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> CreateApiTokenResponse:
-    token, meta = create_api_token(
-        int(identity), body.name, auth_db, read_only=body.read_only
-    )
+    try:
+        token, meta = create_api_token(
+            int(identity), body.name, auth_db, read_only=body.read_only
+        )
+    except AgentTokenRefusedError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "An agent account can't create tokens; "
+                "an admin creates them in Settings"
+            ),
+        ) from exc
     record_token_created(auth_db, caller, int(identity), meta)
     return CreateApiTokenResponse(token=token, **meta.model_dump())
 

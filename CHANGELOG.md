@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.0](https://github.com/piurizza/cerebrum/compare/v0.6.0...v0.7.0) (2026-12-11)
+
+
+### Features
+
+* agent recall through search ([#100](https://github.com/piurizza/cerebrum/issues/100)) ([8663e54](https://github.com/piurizza/cerebrum/commit/8663e54325d789cc80164867b8b311bd8ce6dca3))
+* create, remove and restore vaults without restarting ([#99](https://github.com/piurizza/cerebrum/issues/99)) ([904b168](https://github.com/piurizza/cerebrum/commit/904b16819db86f47fd4965110847cb3a34dd43e5))
+* open a chosen note when a vault is opened ([#94](https://github.com/piurizza/cerebrum/issues/94)) ([02e3434](https://github.com/piurizza/cerebrum/commit/02e34345f9f81ff38cdd69ba4bdbed987bd76016))
+* opt-in activity log with retention and CSV export ([#98](https://github.com/piurizza/cerebrum/issues/98)) ([74087b1](https://github.com/piurizza/cerebrum/commit/74087b11d6a65ddabe50b2c9dcfa04e7277384be))
+* per-account vault access, agent accounts and read-only tokens ([#96](https://github.com/piurizza/cerebrum/issues/96)) ([d2ea0a7](https://github.com/piurizza/cerebrum/commit/d2ea0a700c914d40539e287bd14076d4e72cb9f6))
+
+
+### Bug Fixes
+
+* **deps:** bump serde_json to 1.0.157 for three new advisories ([#97](https://github.com/piurizza/cerebrum/issues/97)) ([f94fdca](https://github.com/piurizza/cerebrum/commit/f94fdcad02abd21ac811a029725ab5a0321f72f5))
+
 ## [0.6.0](https://github.com/piurizza/cerebrum/compare/v0.5.0...v0.6.0) (2026-12-06)
 
 

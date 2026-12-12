@@ -43,7 +43,11 @@ jobs:
       - name: Type check
         run: uv run mypy
 
+      # sqlite-vec ranks the vectors; without the extension search falls
+      # back to slow Python ranking and the tests skip. Here that must fail.
       - name: Test
+        env:
+          CEREBRUM_REQUIRE_SQLITE_VEC: "1"
         run: uv run pytest
 
   embedder:

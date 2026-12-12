@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import sqlite3
 from array import array
 from collections.abc import Callable, Iterator
@@ -16,6 +17,7 @@ from collections.abc import Callable, Iterator
 import httpx2
 import pytest
 
+from cerebrum.index import db
 from cerebrum.index.db import connect_in_memory, distance_engine
 from cerebrum.search import embeddings, vectors
 from cerebrum.search.embeddings import EmbeddingsUnavailableError
@@ -419,6 +421,20 @@ def _distance(a: array[float], b: array[float]) -> float:
     return 1.0 - sum(x * y for x, y in zip(a, b, strict=True))
 
 
+def _need_sqlite_vec(conn: sqlite3.Connection, reason: str) -> None:
+    """Stop a test that needs the sqlite-vec engine when it did not load.
+    Elsewhere that is a skip, since a Python build without extension
+    loading is legitimate; CI sets CEREBRUM_REQUIRE_SQLITE_VEC=1 so a broken
+    load fails the run instead of quietly leaving the fast path untested."""
+    if distance_engine(conn) == "sqlite-vec":
+        return
+    if os.environ.get("CEREBRUM_REQUIRE_SQLITE_VEC") == "1":
+        pytest.fail(
+            f"CEREBRUM_REQUIRE_SQLITE_VEC=1, but sqlite-vec did not load: {reason}"
+        )
+    pytest.skip(reason)
+
+
 @pytest.fixture
 def conn() -> Iterator[sqlite3.Connection]:
     connection = connect_in_memory()
@@ -433,8 +449,8 @@ def engine(
     conn: sqlite3.Connection,
 ) -> str:
     name = str(request.param)
-    if name == "sqlite-vec" and distance_engine(conn) != "sqlite-vec":
-        pytest.skip("sqlite-vec cannot load in this Python (no enable_load_extension)")
+    if name == "sqlite-vec":
+        _need_sqlite_vec(conn, "sqlite-vec cannot load in this Python")
     monkeypatch.setattr(vectors, "distance_engine", lambda _conn: name)
     return name
 
@@ -468,8 +484,7 @@ def test_the_two_engines_return_the_same_order(
     query = _unit(_pseudo_random(1234))
     monkeypatch.setattr(vectors, "distance_engine", lambda _conn: "python")
     by_python = vectors.nearest_paths(conn, query, STORED_MODEL, 25)
-    if distance_engine(conn) != "sqlite-vec":
-        pytest.skip("sqlite-vec cannot load in this Python; Python half checked only")
+    _need_sqlite_vec(conn, "sqlite-vec cannot load in this Python")
     monkeypatch.setattr(vectors, "distance_engine", lambda _conn: "sqlite-vec")
     by_sql = vectors.nearest_paths(conn, query, STORED_MODEL, 25)
     assert [p for p, _ in by_python] == [p for p, _ in by_sql]
@@ -512,3 +527,59 @@ def test_the_active_engine_is_reported(conn: sqlite3.Connection) -> None:
     assert distance_engine(conn) in ("sqlite-vec", "python")
     if not can_load:
         assert distance_engine(conn) == "python"
+    else:
+        # A Python that can load extensions must end up on the fast engine;
+        # settling for the fallback is the silent regression to catch.
+        _need_sqlite_vec(conn, "sqlite-vec did not load although this Python can")
+
+
+def test_the_require_flag_turns_a_missing_engine_into_a_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(db, "_load_sqlite_vec", lambda _conn: None)
+    bare = connect_in_memory()
+    try:
+        monkeypatch.delenv("CEREBRUM_REQUIRE_SQLITE_VEC", raising=False)
+        with pytest.raises(pytest.skip.Exception):
+            _need_sqlite_vec(bare, "no engine")
+        monkeypatch.setenv("CEREBRUM_REQUIRE_SQLITE_VEC", "1")
+        with pytest.raises(pytest.fail.Exception, match="did not load"):
+            _need_sqlite_vec(bare, "no engine")
+    finally:
+        bare.close()
+
+
+def test_the_python_fallback_ranks_like_sqlite_vec(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fallback is a real connection whose extension never loaded (not
+    a patched engine name), so it covers the path a Python without
+    extension loading takes."""
+    monkeypatch.setattr(db, "_load_sqlite_vec", lambda _conn: None)
+    fallback = connect_in_memory()
+    try:
+        assert distance_engine(fallback) == "python"
+        rows = {
+            f"n{i:02d}.md": array("f", [v * (1 + i % 3) for v in _pseudo_random(i + 1)])
+            for i in range(30)
+        }
+        for target in (fallback, conn):
+            for path, vec in rows.items():
+                _store(target, path, vec)
+        query = _unit(_pseudo_random(4321))
+
+        expected = sorted(rows, key=lambda p: _distance(query, _unit(list(rows[p]))))[
+            :12
+        ]
+        by_python = vectors.nearest_paths(fallback, query, STORED_MODEL, 12)
+        assert [path for path, _ in by_python] == expected
+
+        # Same fixture through sqlite-vec, where this Python can load it.
+        _need_sqlite_vec(conn, "sqlite-vec cannot load in this Python")
+        by_sql = vectors.nearest_paths(conn, query, STORED_MODEL, 12)
+        assert [p for p, _ in by_python] == [p for p, _ in by_sql]
+        assert [d for _, d in by_python] == pytest.approx(
+            [d for _, d in by_sql], abs=1e-5
+        )
+    finally:
+        fallback.close()

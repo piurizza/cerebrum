@@ -24,6 +24,15 @@ an admin's token, and only its own for an
 [agent account](../running/agents-and-access.md#agents) made for one vault.
 With a read-only token, every role is `read`.
 
+`role` is a level on the access ladder, lowest first: `read`, `propose`,
+`write`, `maintainer`, `owner`. An admin's token shows `owner`, and an agent
+never shows more than `write`. Compare against the ladder (at least `write`
+means `write`, `maintainer` or `owner`), not `role == "write"`; before 0.8.0
+the role was only `read` or `write`. A tool that needs `write` refuses a
+caller whose role is `propose` or `read`, and says which it is. Without
+`list-vaults` (one vault), that refusal is where an assistant learns its
+level. See [0.8.0](../upgrade/0.8.0.md).
+
 ## Reading
 
 | Tool | Arguments | What it does |

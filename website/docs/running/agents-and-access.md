@@ -14,10 +14,10 @@ before.
 
 For each account and each vault, Cerebrum asks in this order:
 
-1. **Admins** can write in every vault. Rules on an admin's account are
-   ignored.
-2. **A rule** on the account and the vault gives its role: **Write**,
-   **Read** or **No access**.
+1. **Admins** act as the owner of every vault. Rules on an admin's account
+   are ignored.
+2. **A rule** on the account and the vault gives its level: **No access**,
+   **Read**, **Propose**, **Write**, **Maintainer** or **Owner**.
 3. **Without a rule,** a person gets the vault's default: on the main vault
    what `CEREBRUM_MAIN_VAULT_ACCESS` says (`write` unless you set it), and on
    every other vault nothing, unless the vault's owner set one. **An agent
@@ -25,6 +25,13 @@ For each account and each vault, Cerebrum asks in this order:
    reaches a vault only through a rule of its own.
 4. **A [read-only vault](read-only-and-second-instance.md)** lets everyone,
    admins too, only read.
+
+The levels are a ladder, each including the ones below it. **Read** reads
+notes. **Propose** reads, and is meant to suggest changes; until that exists,
+a propose account's saves, deletes and other changes are refused, with a
+message saying so. **Write** changes notes. **Maintainer** can also set the
+vault's review period, and **Owner** manages who may use the vault (see
+[Vault owners](#vault-owners)). An agent never gets more than **Write**.
 
 A vault an account can't use looks like one that doesn't exist: the web app
 shows "Vault not found", the REST API answers 404, and an assistant gets the
@@ -188,6 +195,14 @@ one team's notes, and you can tell the agent apart from the people.
 - **Stop an agent:** **Revoke** one of its tokens, or **Deactivate** the
   account under **Accounts (admin)**, which ends all of them at once.
 
+Every agent has a **responsible person**: the admin who created it, unless
+an admin names another. When that person is deactivated, or the agent has
+none, every token of the agent is refused, with a message saying an admin must
+assign a new responsible person, until one is assigned. Settings has no screen
+for this yet; an admin sets it with
+`PUT /api/accounts/{account_id}/responsible-person` and
+`{"responsible_user_id": 3}`, naming a person, never another agent.
+
 An admin creates tokens for agent accounts only. A person's tokens are theirs:
 an admin can list and revoke them with **Tokens** next to the account under
 **Accounts (admin)**, but not create one, so no admin can make a credential
@@ -215,6 +230,17 @@ everything your account can, so for less, use an agent account with a
 `read` rule on the vaults it needs.
 
 ## Over the API
+
+`GET /api/vaults` and the `list-vaults` tool report the account's `role` in
+each vault: `read`, `propose`, `write`, `maintainer` or `owner`. Admins show
+as `owner`, a read-only token or a read-only vault shows `read`, and an agent
+never shows more than `write`. `role` is a level on the ladder, so compare
+against the ladder, not for equality: "at least write" is `write`,
+`maintainer` or `owner`, and `role == "write"` misses the other two. Before
+0.8.0 it was `read` or `write` only; see [0.8.0](../upgrade/0.8.0.md).
+`read_only` is true when the account can't even propose. `manages` is `owner`
+or `maintainer` for a person who manages the vault's access, whatever
+`role` says, and `null` for an agent, a read-only token and anyone else.
 
 Every screen above has a route in the [REST API](../reference/rest-api.md),
 for admins only, named by vault name, the main vault included:

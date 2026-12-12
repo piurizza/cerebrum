@@ -33,3 +33,6 @@ export type _PinRemovedVault = Expect<EqualKeys<RemovedVault, "name" | "removed_
 
 export type CreatedVault = components["schemas"]["CreatedVault"];
 export type _PinCreatedVault = Expect<EqualKeys<CreatedVault, "vault" | "adopted">>;
+
+/** What the caller may do in a vault: its level on the access ladder. */
+export type VaultRole = VaultInfo["role"];

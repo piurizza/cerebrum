@@ -164,8 +164,8 @@ def test_list_vaults_gives_a_member_the_main_vault_and_an_admin_every_vault(
     member_view = listed()
 
     assert admin_view == [
-        ("default", True, False, "write", "markdown", True),
-        ("work", False, False, "write", "markdown", True),
+        ("default", True, False, "owner", "markdown", True),
+        ("work", False, False, "owner", "markdown", True),
         ("archive", False, True, "read", "markdown", True),
     ]
     assert member_view == [("default", True, False, "write", "markdown", True)]

@@ -1,32 +1,62 @@
 import { useSyncExternalStore } from "react";
 import { useOffline } from "../context/OfflineContext";
 import { useVaults } from "../context/VaultContext";
+import { atLeast } from "../lib/accessLadder";
 import { currentVaultInfo } from "../lib/vaultRef";
 import { subscribeVaultSettings, vaultReadOnly } from "../lib/vaultSettings";
 
-/** Whether the server refuses this account's writes to the current vault:
- * a read-only vault (R10), or one the vault list says this account may
- * only read (`role: "read"`). Re-renders when vault settings load; the
- * cached settings until then, `false` when nothing is known. Before the
- * vault list is known only the settings decide, so the main vault works
- * as before without waiting on the list (R2). Write controls use it to
- * decide *how* to be unavailable: hidden when the vault is read-only
- * (permanent), disabled when merely offline (temporary). */
-export function useVaultReadOnly(): boolean {
+/** What the vault list says the account may do in the current vault, or
+ * `undefined` before the list is known. */
+function useVaultRole() {
   const { vault, vaults } = useVaults();
+  return currentVaultInfo(vaults, vault)?.role;
+}
+
+/** Whether the server refuses this account every write to the current
+ * vault, proposals included: a read-only vault (R10), or one the vault
+ * list says this account may only read (`role: "read"`). Re-renders when
+ * vault settings load; the cached settings until then, `false` when
+ * nothing is known. Before the vault list is known only the settings
+ * decide, so the main vault works as before without waiting on the list
+ * (R2). Controls for creating, editing and deleting notes use it to
+ * decide *how* to be unavailable: hidden when the vault is read-only
+ * (permanent), disabled when merely offline (temporary). An account that
+ * may only propose is not read-only: it keeps those controls. */
+export function useVaultReadOnly(): boolean {
+  const { vault } = useVaults();
   const readOnly = useSyncExternalStore(subscribeVaultSettings, () =>
     vaultReadOnly(vault),
   );
-  const info = currentVaultInfo(vaults, vault);
-  return readOnly || info?.role === "read";
+  const role = useVaultRole();
+  return readOnly || (role !== undefined && !atLeast(role, "propose"));
 }
 
-/** Whether a write (save, create, rename, delete, upload) can be attempted
- * right now: online and the vault is not read-only for this account. The
- * one place write gating is decided -- kept out of `OfflineContext`, which
- * mounts above the router and must stay about connectivity alone. */
-export function useCanWrite(): boolean {
+/** Whether this account may not write directly to the current vault: it
+ * may only read, or only propose. The controls that need write access --
+ * move, task changes, image uploads -- are hidden for it, since a
+ * proposal covers creating, editing and deleting a note only. */
+export function useVaultNoDirectWrite(): boolean {
+  const readOnly = useVaultReadOnly();
+  const role = useVaultRole();
+  return readOnly || (role !== undefined && !atLeast(role, "write"));
+}
+
+/** Whether a create, edit or delete can be attempted right now: online
+ * and the account may at least propose changes (a propose account's
+ * change becomes a request, not a direct write). */
+export function useCanEdit(): boolean {
   const { isOffline } = useOffline();
   const readOnly = useVaultReadOnly();
   return !isOffline && !readOnly;
+}
+
+/** Whether a direct write (move, task change, image upload) can be
+ * attempted right now: online and write access or more -- admins,
+ * maintainers and owners included. The one place write gating is
+ * decided -- kept out of `OfflineContext`, which mounts above the router
+ * and must stay about connectivity alone. */
+export function useCanWrite(): boolean {
+  const { isOffline } = useOffline();
+  const noDirectWrite = useVaultNoDirectWrite();
+  return !isOffline && !noDirectWrite;
 }

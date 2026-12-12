@@ -5,7 +5,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from cerebrum.accounts.vault_access import VaultRole
+from cerebrum.accounts.vault_access import VaultRole, at_least
 from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin
 from cerebrum.auth import Caller
@@ -33,11 +33,12 @@ class VaultInfo(BaseModel):
     name: str
     # The main vault, served on the bare `/api/...` paths too.
     is_default: bool
-    # True when the caller may only read this vault.
+    # True when the caller may only read this vault: it may not even
+    # propose changes.
     read_only: bool
-    # What the caller may do in this vault (`vault_role`): `write` or
-    # `read`, the same answer as `read_only`, spelled as the access rule
-    # gives it.
+    # What the caller may do in this vault (`vault_role`, capped for a
+    # read-only token): its level on the ladder, `read`, `propose`,
+    # `write`, `maintainer` or `owner`.
     role: VaultRole
     link_format: LinkFormat
     # False when the vault's folder is missing (or not a folder), or it
@@ -85,7 +86,7 @@ def vaults_for(
             VaultInfo(
                 name=runtime.config.name,
                 is_default=runtime.config.is_default,
-                read_only=role != "write",
+                read_only=not at_least(role, "propose"),
                 role=role,
                 link_format=runtime.config.link_format,
                 ok=runtime.ok,

@@ -90,6 +90,18 @@ describe("VaultAccessSection", () => {
     expect(within(sales).queryByLabelText("Role for admin on sales")).toBeNull();
   });
 
+  it("shows a rule set to a level the selector does not offer, instead of a blank", async () => {
+    mockListVaultRules.mockResolvedValue([
+      { user_id: 2, vault: "sales", role: "propose" },
+    ]);
+    render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+    const select = await screen.findByLabelText("Role for ana on sales");
+
+    expect(select).toHaveValue("propose");
+    expect(within(select).getByRole("option", { name: "Propose" })).toBeInTheDocument();
+  });
+
   it("saves a changed role at once", async () => {
     mockListVaultRules.mockResolvedValue([
       { user_id: 2, vault: "sales", role: "write" },

@@ -1253,7 +1253,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "write" | "read";
+            role: "read" | "propose" | "write" | "maintainer" | "owner";
             /**
              * Link Format
              * @enum {string}

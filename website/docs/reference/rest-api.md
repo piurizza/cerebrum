@@ -881,7 +881,7 @@ Returns: [`CreatedVault`](#createdvault)
 | `name` | string | yes |
 | `is_default` | boolean | yes |
 | `read_only` | boolean | yes |
-| `role` | `write` or `read` | yes |
+| `role` | `read` or `propose` or `write` or `maintainer` or `owner` | yes |
 | `link_format` | `markdown` or `wikilink` | yes |
 | `ok` | boolean | yes |
 | `status` | `ready` or `indexing` or `unavailable` | yes |

@@ -105,6 +105,22 @@ describe("MarkdownEditor", () => {
     expect(capturedProps.readOnly).toBe(true);
   });
 
+  it("leaves out the image paste upload when uploads are off, keeping the editor writable", () => {
+    render(
+      <MarkdownEditor
+        vault={MAIN_VAULT}
+        value=""
+        onChange={vi.fn()}
+        currentPath="notes/a.md"
+        uploads={false}
+      />,
+    );
+
+    expect(capturedProps.readOnly).toBe(false);
+    expect(capturedProps.extensions).toHaveLength(2);
+    expect(mockImagePasteExtension).not.toHaveBeenCalled();
+  });
+
   it("wires the extensions array from the current notes list and note path", () => {
     render(
       <MarkdownEditor

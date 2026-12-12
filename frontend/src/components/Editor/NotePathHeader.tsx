@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 import { deleteNote, errorMessage, moveNote } from "../../api/client";
 import { useNotes } from "../../context/NotesContext";
-import { useVaultReadOnly } from "../../hooks/useCanWrite";
+import { useVaultNoDirectWrite, useVaultReadOnly } from "../../hooks/useCanWrite";
 import { formatTimestamp } from "../../lib/formatDate";
 import type { VaultRef } from "../../lib/vaultRef";
 import type { Note } from "../../types/note";
@@ -16,7 +16,7 @@ interface NotePathHeaderProps {
   updated: string | null;
   onRenamed: (updated: Note) => void;
   onDeleted: () => void;
-  /** No write can be attempted right now (`!useCanWrite()`): offline (R3),
+  /** No write can be attempted right now (`!useCanEdit()`): offline (R3),
    * or a read-only vault. Disables Rename/Delete -- both are write paths a
    * cache can't safely satisfy. On a read-only vault they are hidden
    * outright instead, since that unavailability is permanent. Only the
@@ -47,6 +47,7 @@ export function NotePathHeader({
 }: NotePathHeaderProps) {
   const { notes, refreshNotes } = useNotes();
   const vaultReadOnly = useVaultReadOnly();
+  const noDirectWrite = useVaultNoDirectWrite();
   const [copied, setCopied] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
@@ -225,25 +226,27 @@ export function NotePathHeader({
           <button type="button" className="btn btn-sm" onClick={handleCopy}>
             {copied ? "Copied!" : "Copy path"}
           </button>
+          {/* A rename is a move, which needs write access; a delete is one
+              of the changes an account that may only propose can make. */}
+          {!noDirectWrite && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={startRename}
+              disabled={readOnly}
+            >
+              Rename
+            </button>
+          )}
           {!vaultReadOnly && (
-            <>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={startRename}
-                disabled={readOnly}
-              >
-                Rename
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger-outline"
-                onClick={() => setIsConfirmingDelete(true)}
-                disabled={readOnly}
-              >
-                Delete
-              </button>
-            </>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger-outline"
+              onClick={() => setIsConfirmingDelete(true)}
+              disabled={readOnly}
+            >
+              Delete
+            </button>
           )}
         </div>
         {actions && (

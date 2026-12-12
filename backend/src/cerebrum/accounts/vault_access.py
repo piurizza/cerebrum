@@ -3,10 +3,16 @@ from __future__ import annotations
 import sqlite3
 from typing import Literal
 
+from cerebrum.accounts.service import NO_PASSWORD_HASH
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import VaultConfig
+from cerebrum.settings import AGENT_ROLE_CAP, ROLE_LADDER, AccessRole, VaultConfig
 
-VaultRole = Literal["write", "read"]
+# What an account may do in a vault, when it may do anything: the ladder
+# without its `none` rung (R5). Each level includes the ones below it.
+VaultRole = Literal["read", "propose", "write", "maintainer", "owner"]
+
+# The highest rung a vault's default for accounts without a rule can give.
+_DEFAULT_CAP: AccessRole = "write"
 
 # The `vault_rules.vault_name` of a rule on the main vault. No vault name
 # can be it (names start with a letter or digit), and it stays the same
@@ -19,46 +25,81 @@ def rule_key(vault: VaultConfig) -> str:
     return MAIN_VAULT_KEY if vault.is_default else vault.name
 
 
+def at_least(level: AccessRole | None, required: AccessRole) -> bool:
+    """Whether `level` is `required` or higher on the ladder. No level at
+    all (`None`, an account that may not use the vault) is never enough."""
+    if level is None:
+        return False
+    return ROLE_LADDER.index(level) >= ROLE_LADDER.index(required)
+
+
+def lower_of(level: AccessRole, cap: AccessRole) -> AccessRole:
+    """The lower of two ladder levels: how a cap is applied."""
+    return level if ROLE_LADDER.index(level) <= ROLE_LADDER.index(cap) else cap
+
+
 def vault_role(
     auth_db: sqlite3.Connection, user_id: str, vault: VaultConfig
 ) -> VaultRole | None:
-    """What the account `user_id` may do in `vault`: `write`, `read`, or
+    """What the account `user_id` may do in `vault`: a ladder level, or
     nothing (`None`). The one place that decides an account's vault
     access -- REST and MCP both ask it. A read-only token's cap is applied
     on top, by `vaults.caller_role`.
 
     In this order:
-    1. An admin gets `write`, and rules on admin accounts are ignored.
-    2. The account's rule on the vault gives its role; `none` gives nothing.
-    3. Otherwise the vault's `access_without_rule` applies:
-       `CEREBRUM_MAIN_VAULT_ACCESS` on the main vault, nothing elsewhere.
-    4. A read-only vault caps the answer at `read`.
+    1. An admin acts as the vault's `owner`, and rules on admin accounts
+       are ignored.
+    2. The account's rule on the vault gives its level; `none` gives nothing.
+    3. Otherwise the vault's default applies: the `access_without_rule` in
+       its `vault_settings` row when it has one, else
+       `CEREBRUM_MAIN_VAULT_ACCESS` on the main vault and nothing elsewhere.
+       A default is never above `write`.
+    4. An agent account (no password, no provider identity) is capped at
+       `write` (R28), whatever the rule or an admin flag says.
+    5. A read-only vault caps the answer at `read`.
 
-    `is_admin` and the rule are read fresh on every call, in one locked
-    read, never from a token claim -- for the same reason as `api/deps.py`'s
-    `require_admin`: a demoted admin, or an account whose rule changed,
-    gets the new answer on their next request. A missing account gets
-    nothing."""
+    `is_admin`, the rule and the default are read fresh on every call, in
+    one locked read, never from a token claim -- for the same reason as
+    `api/deps.py`'s `require_admin`: a demoted admin, or an account whose
+    rule changed, gets the new answer on their next request. A missing
+    account gets nothing."""
+    key = rule_key(vault)
     # Locked even though it's a single read -- see `auth_db.py`'s
     # `auth_write_lock` docstring.
     with auth_write_lock:
         row = auth_db.execute(
-            "SELECT users.is_admin, vault_rules.role FROM users"
+            "SELECT users.is_admin, vault_rules.role,"
+            " vault_settings.access_without_rule AS vault_default,"
+            " (users.password_hash = ? AND NOT EXISTS ("
+            "   SELECT 1 FROM oidc_identities"
+            "   WHERE oidc_identities.user_id = users.id)) AS is_agent"
+            " FROM users"
             " LEFT JOIN vault_rules ON vault_rules.user_id = users.id"
             " AND vault_rules.vault_name = ?"
+            " LEFT JOIN vault_settings ON vault_settings.vault_name = ?"
             " WHERE users.id = ?",
-            (rule_key(vault), user_id),
+            (NO_PASSWORD_HASH, key, key, user_id),
         ).fetchone()
     if row is None:
         return None
+    role: AccessRole
     if row["is_admin"]:
-        role = "write"
+        role = "owner"
     elif row["role"] is not None:
         role = row["role"]
     else:
-        role = vault.access_without_rule
+        role = lower_of(row["vault_default"] or vault.access_without_rule, _DEFAULT_CAP)
     if role == "none":
         return None
-    # `propose` is stored but not given out yet: it is no more than `read`
-    # until proposals exist, so a stored one never lets a write through.
-    return "read" if vault.read_only or role in ("read", "propose") else "write"
+    if row["is_agent"]:
+        role = lower_of(role, AGENT_ROLE_CAP)
+    if vault.read_only:
+        role = lower_of(role, "read")
+    return _as_vault_role(role)
+
+
+def _as_vault_role(role: AccessRole) -> VaultRole:
+    """`role` narrowed to a level that gives access."""
+    if role == "none":
+        raise ValueError("no access is not a vault role")
+    return role

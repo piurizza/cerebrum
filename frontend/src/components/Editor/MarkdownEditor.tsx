@@ -21,6 +21,10 @@ interface MarkdownEditorProps {
    * stays visible and copyable instead of being discarded or navigated
    * away from. Defaults to `false`. */
   readOnly?: boolean;
+  /** Whether pasting an image uploads it. An image upload is a direct
+   * write, which an account that may only propose changes can't make, so
+   * it passes `false` and a paste does nothing special. Defaults to `true`. */
+  uploads?: boolean;
 }
 
 export function MarkdownEditor({
@@ -29,6 +33,7 @@ export function MarkdownEditor({
   onChange,
   currentPath,
   readOnly = false,
+  uploads = true,
 }: MarkdownEditorProps) {
   const { theme } = useTheme();
   const { notes } = useNotes();
@@ -48,9 +53,11 @@ export function MarkdownEditor({
       // `uploadAttachment()` POST and mutated the "preserved" draft via
       // placeholder insert/remove -- exactly what R3 says must not happen
       // while offline (review finding #2, 2026-08-31 code review).
-      ...(readOnly ? [] : [imagePasteExtension(vault, currentPath, setPasteError)]),
+      ...(readOnly || !uploads
+        ? []
+        : [imagePasteExtension(vault, currentPath, setPasteError)]),
     ],
-    [vault, notes, currentPath, readOnly],
+    [vault, notes, currentPath, readOnly, uploads],
   );
 
   return (

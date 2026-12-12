@@ -11,7 +11,7 @@ import { useNotes } from "../../context/NotesContext";
 import { useOffline } from "../../context/OfflineContext";
 import { useTagSelection } from "../../context/TagSelectionContext";
 import { useVault } from "../../context/VaultContext";
-import { useCanWrite, useVaultReadOnly } from "../../hooks/useCanWrite";
+import { useCanEdit, useVaultReadOnly } from "../../hooks/useCanWrite";
 import { getDailyNoteDefaultBody, getTodayNotePath } from "../../lib/dailyNote";
 import { findDuplicateTitles } from "../../lib/duplicateTitles";
 import { stripTemplateIdentityFields } from "../../lib/noteContent";
@@ -40,11 +40,11 @@ export function NoteBrowser() {
   const vault = useVault();
   const { notes, error, loading, refreshNotes } = useNotes();
   const { isOffline } = useOffline();
-  const canWrite = useCanWrite();
+  const canEdit = useCanEdit();
   // A read-only vault hides the create controls (permanent); offline only
   // disables them (temporary).
   const vaultReadOnly = useVaultReadOnly();
-  // writeNoteAndNavigate/handleToday's canWrite guards below run after an
+  // writeNoteAndNavigate/handleToday's canEdit guards below run after an
   // `await` (getNote(templatePath) in handleTemplateConfirm, or nothing in
   // handleToday's own case), so reading the plain `isOffline` binding
   // closes over whatever render started that async chain -- a connectivity
@@ -52,8 +52,8 @@ export function NoteBrowser() {
   // (review finding #2, 2026-09-07 code review). Mirrors OfflineContext's
   // own fix for the identical problem. Covers the vault turning out to be
   // read-only (vault settings landing) mid-await just the same.
-  const canWriteRef = useRef(canWrite);
-  canWriteRef.current = canWrite;
+  const canEditRef = useRef(canEdit);
+  canEditRef.current = canEdit;
   // The vault on screen now, for the same post-`await` code: a create or
   // Today that lands after the user switched vaults must not pull them
   // back into the vault the click was in. Switching remounts this sidebar
@@ -201,7 +201,7 @@ export function NoteBrowser() {
     // the ref, not the closed-over value, so a drop during
     // handleTemplateConfirm's own `await getNote(...)` above still trips
     // this guard.
-    if (!canWriteRef.current) return;
+    if (!canEditRef.current) return;
     await putNote(vault, path, content);
     await refreshNotes();
     onSuccess();
@@ -290,7 +290,7 @@ export function NoteBrowser() {
     // ref, not the closed-over binding) -- but placed AFTER the cached-note
     // branch above, so an offline user can still open today's note if it
     // is already in the vault; only the create (putNote) is gated.
-    if (!canWriteRef.current) return;
+    if (!canEditRef.current) return;
 
     setTodayError(null);
     setIsOpeningToday(true);

@@ -307,7 +307,8 @@ def test_creating_over_a_folder_with_notes_adopts_it_and_indexes_in_the_backgrou
     )
     assert created["vault"]["ok"] is True
     assert created["vault"]["source"] == "runtime"
-    assert created["vault"]["role"] == "write"
+    # The admin who creates it acts as its owner.
+    assert created["vault"]["role"] == "owner"
     assert _status(admin, "support") == "indexing"
     assert _search(admin, "support", "supportword") == []
 

@@ -13,7 +13,9 @@ import { ApiError, CachedNoteError } from "../api/client";
 import { TagSelectionProvider, useTagSelection } from "../context/TagSelectionContext";
 import { getDailyNoteHeading } from "../lib/dailyNote";
 import { TASK_CHANGED_MESSAGE } from "../lib/tasks";
+import { MAIN_VAULT } from "../lib/vaultRef";
 import { setCachedVaultReadOnly } from "../test/factories";
+import { makeVaultInfo } from "../test/renderWithVault";
 import type {
   AddTaskRequest,
   Note,
@@ -21,6 +23,7 @@ import type {
   TaskItem,
   TaskWriteResult,
 } from "../types/note";
+import type { VaultRole } from "../types/vault";
 
 const mockGetTasks = vi.fn<() => Promise<TaskItem[]>>();
 const mockGetDoneTasks = vi.fn<(since: string) => Promise<TaskItem[]>>();
@@ -62,6 +65,25 @@ vi.mock("../context/NotesContext", async () => {
     useRefreshNotesIfLoaded: () => mockRefreshNotes,
   };
 });
+
+// The vault list this account sees: empty (not loaded) unless a test sets
+// the role it holds in the main vault.
+let vaultRole: VaultRole | null = null;
+vi.mock("../context/VaultContext", async () => ({
+  ...(await vi.importActual<typeof import("../context/VaultContext")>(
+    "../context/VaultContext",
+  )),
+  useVaults: () => ({
+    vault: MAIN_VAULT,
+    vaults: vaultRole
+      ? [makeVaultInfo("default", { is_default: true, role: vaultRole })]
+      : [],
+    shownName: null,
+    unavailable: false,
+    mainMayBeHidden: false,
+    refreshVaults: () => {},
+  }),
+}));
 
 import { TasksPage } from "./TasksPage";
 
@@ -142,6 +164,7 @@ beforeEach(() => {
   mockUseOffline.mockReturnValue({ isOffline: false, lastSyncedAt: null });
   // Never fetched: counts as writable.
   setCachedVaultReadOnly(null);
+  vaultRole = null;
 });
 
 afterEach(() => {
@@ -844,4 +867,32 @@ describe("TasksPage write gating", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("textbox", { name: "New task" })).toBeNull();
   });
+});
+
+describe("TasksPage by access level", () => {
+  it("hides adding and ticking from an account that may only propose", async () => {
+    vaultRole = "propose";
+    mockGetTasks.mockResolvedValue([task("a.md", 1, "Water the herbs")]);
+
+    renderPage();
+
+    expect(await screen.findByText("Water the herbs")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "New task" })).toBeNull();
+  });
+
+  it.each<VaultRole>(["write", "maintainer", "owner"])(
+    "gives a %s account the checkboxes and the add box",
+    async (role) => {
+      vaultRole = role;
+      mockGetTasks.mockResolvedValue([task("a.md", 1, "Water the herbs")]);
+
+      renderPage();
+
+      expect(
+        await screen.findByRole("checkbox", { name: "Water the herbs" }),
+      ).toBeEnabled();
+      expect(screen.getByRole("textbox", { name: "New task" })).toBeEnabled();
+    },
+  );
 });

@@ -297,6 +297,13 @@ function VaultRules({
   );
 }
 
+/** The roles a rule's selector offers: the ones an admin can give, plus the
+ * rule's own when it is another (a level set elsewhere), so the selector
+ * shows it instead of a blank. */
+function rolesFor(current: AccessRole): AccessRole[] {
+  return ROLES.includes(current) ? ROLES : [...ROLES, current];
+}
+
 function nameOf(byId: Map<number, AccountSummary>, userId: number): string {
   return byId.get(userId)?.username ?? `account ${userId}`;
 }
@@ -349,7 +356,7 @@ function RuleRow({
               void run(() => onChange(rule, role));
             }}
           >
-            {ROLES.map((role) => (
+            {rolesFor(rule.role).map((role) => (
               <option key={role} value={role}>
                 {ROLE_LABELS[role]}
               </option>

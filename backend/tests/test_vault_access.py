@@ -1,5 +1,5 @@
-"""`vault_role`, the one rule for an account's vault access: admins, then
-the account's rule (`vault_rules`), then the vault's default
+"""`vault_role`, the one rule for an account's vault access: admins (who
+act as owners), then the account's rule (`vault_rules`), then the vault's default
 (`CEREBRUM_MAIN_VAULT_ACCESS` on the main vault), capped by a read-only
 vault -- directly, over REST and over MCP (AE1, AE2)."""
 
@@ -96,8 +96,8 @@ def test_unknown_main_vault_access_fails_startup_naming_it(
 @pytest.mark.parametrize(
     ("user_id", "is_default", "read_only", "role"),
     [
-        (_ADMIN, True, False, "write"),
-        (_ADMIN, False, False, "write"),
+        (_ADMIN, True, False, "owner"),
+        (_ADMIN, False, False, "owner"),
         (_ADMIN, False, True, "read"),
         (_ADMIN, True, True, "read"),
         (_MEMBER, True, False, "write"),
@@ -152,8 +152,8 @@ def test_rules_on_an_admin_are_ignored(accounts: sqlite3.Connection) -> None:
     _rule(accounts, _ADMIN, _MAIN, "none")
     _rule(accounts, _ADMIN, work, "read")
 
-    assert vault_role(accounts, _ADMIN, _MAIN) == "write"
-    assert vault_role(accounts, _ADMIN, work) == "write"
+    assert vault_role(accounts, _ADMIN, _MAIN) == "owner"
+    assert vault_role(accounts, _ADMIN, work) == "owner"
 
 
 @pytest.mark.parametrize(
@@ -197,7 +197,7 @@ def test_another_accounts_rule_does_not_apply(accounts: sqlite3.Connection) -> N
     _rule(accounts, _MEMBER, _MAIN, "none")
 
     assert vault_role(accounts, _MEMBER, work) == "write"
-    assert vault_role(accounts, _ADMIN, _MAIN) == "write"
+    assert vault_role(accounts, _ADMIN, _MAIN) == "owner"
 
 
 def test_a_missing_account_gets_nothing(accounts: sqlite3.Connection) -> None:

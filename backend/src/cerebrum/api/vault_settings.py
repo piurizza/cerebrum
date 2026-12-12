@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from cerebrum.accounts.vault_access import at_least
 from cerebrum.api.deps import get_vault_access
 from cerebrum.vaults import VaultAccess
 
@@ -19,7 +20,9 @@ class VaultSettings(BaseModel):
     # vault has none and the tag browser is the front page.
     home_note: str
     # True when the server refuses every note and attachment write to this
-    # vault (a read-only vault); the web app hides its write controls.
+    # caller in this vault (a read-only vault, or access below propose);
+    # the web app hides its write controls. An account that may propose
+    # changes is not read-only.
     read_only: bool
 
 
@@ -37,5 +40,5 @@ def get_vault_settings(
         templates_folder=config.templates_folder,
         link_format=config.link_format,
         home_note=config.home_note,
-        read_only=access.role != "write",
+        read_only=not at_least(access.role, "propose"),
     )

@@ -8,12 +8,24 @@ from typing import Literal
 
 from starlette.datastructures import State
 
-from cerebrum.accounts.vault_access import VaultRole, vault_role
+from cerebrum.accounts.vault_access import (
+    VaultRole,
+    at_least,
+    vault_role,
+)
 from cerebrum.auth import Caller
 from cerebrum.index.indexer import PendingRenameCache
-from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
+from cerebrum.read_only import (
+    VaultFolderMissingError,
+    VaultReadOnlyError,
+    WriteAccessRequiredError,
+)
 from cerebrum.settings import VaultConfig
 
+# The lowest level a route or tool needs: `read` for a read, `propose` for
+# a create, edit or delete (which a propose account is routed on, R6),
+# `write` for what only a direct write can do.
+AccessNeeded = Literal["read", "propose", "write"]
 VaultStatus = Literal["ready", "indexing", "unavailable"]
 VaultSource = Literal["env", "runtime"]
 
@@ -141,7 +153,7 @@ def access_vault(
     auth_db: sqlite3.Connection,
     caller: Caller,
     name: str | None,
-    need: Literal["read", "write"],
+    need: AccessNeeded,
 ) -> VaultAccess:
     """The vault `name` (the main vault when it is left out) in the
     registry on `state` (`app.state`), after checking `caller` may use it
@@ -164,21 +176,27 @@ def access_vault(
     if runtime is None or role is None:
         raise VaultNotFoundError(resolved)
     access = VaultAccess(runtime=runtime, role=role)
-    if need == "write":
-        check_writable(access)
+    if need != "read":
+        check_writable(access, need)
     return access
 
 
-def check_writable(access: VaultAccess) -> None:
-    """Refuse a write the caller may not make there (`VaultReadOnlyError`),
-    or to an extra vault that is not `ok`: its folder is missing
+def check_writable(access: VaultAccess, need: AccessNeeded = "write") -> None:
+    """Refuse a write the caller may not make there: `VaultReadOnlyError`
+    for an account that may only read, `WriteAccessRequiredError` for one
+    that may only propose when `need` is `write` (a move, a task change, an
+    upload). `need` is `propose` for a create, edit or delete, which a
+    propose account is routed on instead of refused. Also refuses a write
+    to an extra vault that is not `ok`: its folder is missing
     (`VaultFolderMissingError`) or its index failed to start
     (`VaultFailedToStartError`). The main vault's missing folder is no
     refusal: its write recreates it, as a single-vault install always
     has. An extra vault's never is -- see `main.py`'s
     `_prepare_vault_folder`."""
-    if access.role != "write":
+    if not at_least(access.role, "propose"):
         raise VaultReadOnlyError("This vault is read-only")
+    if not at_least(access.role, need):
+        raise WriteAccessRequiredError
     runtime = access.runtime
     if runtime.config.is_default:
         return

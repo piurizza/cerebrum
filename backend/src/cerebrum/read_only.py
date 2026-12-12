@@ -12,6 +12,24 @@ class VaultReadOnlyError(Exception):
     """A write was attempted on a vault configured read-only."""
 
 
+# What a REST client is told when a write that needs write access meets an
+# account that may only propose changes (R6, KTD6).
+WRITE_ACCESS_REQUIRED = (
+    "This needs write access to the vault; your access lets you propose "
+    "changes to notes only, so nothing was written"
+)
+
+
+class WriteAccessRequiredError(VaultReadOnlyError):
+    """A write that needs write access (a move, a task change, an upload)
+    was attempted by an account that may only propose note changes. A
+    `VaultReadOnlyError`, so a caller that only knows the refusal still
+    refuses it; one that knows the difference gives the better message."""
+
+    def __init__(self, message: str = WRITE_ACCESS_REQUIRED) -> None:
+        super().__init__(message)
+
+
 class VaultFolderMissingError(Exception):
     """A write was attempted on a vault whose folder doesn't exist. Writing
     would create it -- inside the container, when a bind mount is missing

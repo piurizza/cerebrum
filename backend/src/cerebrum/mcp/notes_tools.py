@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
+from cerebrum.accounts.vault_access import at_least
 from cerebrum.index.db import list_notes as list_notes_in_index
 from cerebrum.index.db import search_notes as search_notes_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
@@ -19,7 +20,9 @@ from cerebrum.mcp.context import (
     link_guidance,
     offers_writes,
     record_mcp_activity,
+    refuse_proposal,
     resolve_vault,
+    resolve_vault_access,
 )
 from cerebrum.notes.models import Note, NoteMeta, SearchHit
 from cerebrum.notes.parser import InvalidNoteContentError
@@ -172,6 +175,16 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         return [_lean_hit(hit) for hit in hits]
 
 
+def _resolve_for_change(app: FastAPI, vault: str | None) -> VaultRuntime:
+    """The vault a create, edit or delete tool addresses. A caller with
+    write access or more goes on to change the note; one that may only
+    propose reaches the seam merge requests replace (`proposals.py`)."""
+    access = resolve_vault_access(app, vault, "propose")
+    if not at_least(access.role, "write"):
+        refuse_proposal(access.runtime.config.name)
+    return access.runtime
+
+
 def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) -> None:
     @mcp.tool(
         name="create-note",
@@ -184,7 +197,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         annotations=_CREATE_ANNOTATIONS,
     )
     def create_note(path: str, content: str, vault: VaultArg = None) -> str:
-        runtime = resolve_vault(app, vault, "write")
+        runtime = _resolve_for_change(app, vault)
         try:
             _write_and_sync_index(runtime, path, content, must_not_exist=True)
         except NoteAlreadyExistsError as exc:
@@ -202,7 +215,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         annotations=_UPDATE_ANNOTATIONS,
     )
     def update_note(path: str, content: str, vault: VaultArg = None) -> str:
-        runtime = resolve_vault(app, vault, "write")
+        runtime = _resolve_for_change(app, vault)
         try:
             _write_and_sync_index(runtime, path, content, must_exist=True)
         except NoteNotFoundError as exc:
@@ -221,7 +234,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         annotations=_APPEND_ANNOTATIONS,
     )
     def append_to_note(path: str, content: str, vault: VaultArg = None) -> str:
-        runtime = resolve_vault(app, vault, "write")
+        runtime = _resolve_for_change(app, vault)
         addition = content.strip("\n")
         if not addition.strip():
             raise ToolError("Nothing to append: content is empty")
@@ -248,7 +261,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
     def edit_note(
         path: str, old_text: str, new_text: str, vault: VaultArg = None
     ) -> str:
-        runtime = resolve_vault(app, vault, "write")
+        runtime = _resolve_for_change(app, vault)
         if not old_text:
             raise ToolError("old_text is empty: pass the exact text to replace")
 
@@ -280,7 +293,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         annotations=_DELETE_ANNOTATIONS,
     )
     def delete_note_tool(path: str, vault: VaultArg = None) -> str:
-        runtime = resolve_vault(app, vault, "write")
+        runtime = _resolve_for_change(app, vault)
         try:
             with folder_refusals_as_tool_errors(runtime):
                 delete_note(runtime.config.root, path)

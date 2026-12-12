@@ -3,7 +3,7 @@ name = "cerebrum-embedder"
 version = "0.1.0"
 description = "Optional embeddings service for Cerebrum: an OpenAI-compatible /v1/embeddings endpoint running a small multilingual model on the CPU."
 license = "MIT"
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 # Three packages, on purpose (the server is the standard library). numpy is
 # onnxruntime's own requirement and is what the pooling uses.
 dependencies = [
@@ -34,7 +34,7 @@ addopts = [
 ]
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py311"
 line-length = 88
 src = ["src", "tests"]
 
@@ -50,7 +50,7 @@ quote-style = "double"
 indent-style = "space"
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.11"
 mypy_path = "src"
 packages = ["cerebrum_embedder"]
 strict = true
@@ -64,7 +64,7 @@ module = ["sentencepiece", "onnxruntime"]
 ignore_missing_imports = true
 
 [tool.pylint.main]
-py-version = "3.12"
+py-version = "3.11"
 source-roots = ["src"]
 recursive = true
 jobs = 0

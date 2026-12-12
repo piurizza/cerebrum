@@ -7,6 +7,7 @@ read-only token at read, a read-only vault at read."""
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -15,7 +16,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from fastmcp import FastMCP
+from fastmcp import Client, FastMCP
 
 from cerebrum.accounts.service import NO_PASSWORD_HASH
 from cerebrum.accounts.vault_access import (
@@ -25,6 +26,7 @@ from cerebrum.accounts.vault_access import (
     vault_role,
 )
 from cerebrum.accounts.vault_policy import VaultPolicy, set_vault_policy
+from cerebrum.proposals import PROPOSALS_NOT_AVAILABLE
 from cerebrum.settings import ROLE_LADDER, VaultConfig, get_settings
 from tests.mcp_test_support import (
     add_accounts,
@@ -355,7 +357,7 @@ def _classify(response: httpx.Response) -> str:
     if response.status_code == 403:
         if detail in _REFUSAL_BY_DETAIL:
             return _REFUSAL_BY_DETAIL[detail]
-        if "not available yet" in detail:
+        if PROPOSALS_NOT_AVAILABLE in detail:
             return _PROPOSALS
         if "needs write access" in detail:
             return _NEEDS_WRITE
@@ -564,7 +566,7 @@ def _mcp_classify(result_text: str, is_error: bool) -> str:
         return _HIDDEN
     if "read-only" in result_text:
         return _READ_ONLY
-    if "not available yet" in result_text:
+    if PROPOSALS_NOT_AVAILABLE in result_text:
         return _PROPOSALS
     if "needs write access" in result_text:
         return _NEEDS_WRITE
@@ -632,6 +634,104 @@ def test_a_vault_default_of_propose_routes_a_tool_call_without_a_rule(
     _default(auth_db, _WORK, "propose")
 
     assert _run_mcp_tools(mcp) == _MCP_EXPECTED["propose"]
+
+
+def _tool_error(mcp: FastMCP, tool: str, args: dict[str, object]) -> str:
+    result = _call(mcp, tool, {**args, "vault": "work"}, raise_on_error=False)
+    assert result.is_error
+    return str(result.content[0].text)  # type: ignore[union-attr]
+
+
+def test_a_propose_caller_is_told_the_action_needs_write_and_proposing_waits(
+    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+) -> None:
+    mcp, auth_db, _ = ladder_mcp
+    _rule(auth_db, _MEMBER, _WORK, "propose")
+
+    text = _tool_error(mcp, "add-task", {"text": "New", "date": "2026-10-26"})
+
+    assert text == (
+        "The vault 'work' needs write access for this. Your access there is "
+        "propose, and proposing changes is not available yet, so nothing was written"
+    )
+
+
+def test_a_read_caller_is_told_its_level_on_a_write(
+    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+) -> None:
+    """On a server with one vault there is no list-vaults to ask, so the
+    refusal itself says the level."""
+    mcp, auth_db, _ = ladder_mcp
+    _rule(auth_db, _MEMBER, _WORK, "read")
+
+    for tool, args in (
+        ("create-note", {"path": "n.md", "content": "x"}),
+        ("add-task", {"text": "New"}),
+    ):
+        assert _tool_error(mcp, tool, args) == (
+            "The vault 'work' is read-only for you: your access there is read, "
+            "so nothing was written"
+        )
+
+
+def test_a_vault_served_read_only_says_so_not_the_callers_level(
+    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+) -> None:
+    mcp, auth_db, _ = ladder_mcp
+    _rule(auth_db, _MEMBER, vault_config("archive", read_only=True), "owner")
+
+    result = _call(
+        mcp,
+        "create-note",
+        {"path": "n.md", "content": "x", "vault": "archive"},
+        raise_on_error=False,
+    )
+
+    assert result.content[0].text == (  # type: ignore[union-attr]
+        "The vault 'archive' is read-only; nothing was written"
+    )
+
+
+def test_a_propose_caller_is_refused_a_move_with_the_same_wording_over_rest(
+    admin: TestClient,
+) -> None:
+    member = sign_up_member(admin)
+    _rest_rule(admin, "member", MAIN_VAULT_KEY, "propose")
+
+    moved = admin.post(
+        "/api/notes/c.md/move", json={"new_path": "moved.md"}, headers=member
+    )
+
+    assert moved.status_code == 403
+    assert moved.json()["detail"] == (
+        "This needs write access to the vault. Your access there is propose, "
+        "and proposing changes is not available yet, so nothing was written"
+    )
+
+
+def test_the_write_tools_say_a_propose_caller_is_refused_for_now(
+    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+) -> None:
+    mcp, _, _ = ladder_mcp
+    writers = {
+        "create-note",
+        "update-note",
+        "append-to-note",
+        "edit-note",
+        "delete-note",
+        "add-task",
+        "set-task-done",
+    }
+
+    async def descriptions() -> dict[str, str]:
+        async with Client(mcp) as client:
+            return {t.name: t.description or "" for t in await client.list_tools()}
+
+    described = asyncio.run(descriptions())
+
+    for name in writers:
+        assert "Refused while your access is propose" in described[name], name
+    assert "propose" not in described["get-note"]
 
 
 def test_list_vaults_reports_the_full_level(

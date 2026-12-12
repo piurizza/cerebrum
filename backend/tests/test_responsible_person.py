@@ -121,7 +121,11 @@ def test_deactivating_the_responsible_admin_stops_the_agent_until_reassigned(
         headers={**MCP_HEADERS, **bearer},
     )
     assert over_mcp.status_code == 401
-    assert "responsible person" in over_mcp.json()["error_description"]
+    description = over_mcp.json()["error_description"]
+    assert "responsible person" in description
+    # An agent can't generate a personal token, so it isn't told to.
+    assert "personal API token" not in description
+    assert ".." not in description
 
     handed = _hand_over(
         admin, agent_id, {"responsible_user_id": second_admin_id}, second

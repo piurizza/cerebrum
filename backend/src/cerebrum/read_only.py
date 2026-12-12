@@ -12,11 +12,12 @@ class VaultReadOnlyError(Exception):
     """A write was attempted on a vault configured read-only."""
 
 
-# What a REST client is told when a write that needs write access meets an
-# account that may only propose changes (R6, KTD6).
+# What a client is told when a write that needs write access meets an
+# account whose level is propose (R6, KTD6): the action needs write, and
+# proposing changes is not available yet.
 WRITE_ACCESS_REQUIRED = (
-    "This needs write access to the vault; your access lets you propose "
-    "changes to notes only, so nothing was written"
+    "This needs write access to the vault. Your access there is propose, and "
+    "proposing changes is not available yet, so nothing was written"
 )
 
 

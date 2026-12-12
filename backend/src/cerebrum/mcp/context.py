@@ -181,17 +181,16 @@ def resolve_vault_access(
         raise ToolError(f"No vault named '{exc.name}'; {hint}") from exc
     except WriteAccessRequiredError as exc:
         raise ToolError(
-            f"The vault '{resolved}' needs write access for this; your access "
-            "lets you propose changes to notes only, so nothing was written"
+            f"The vault '{resolved}' needs write access for this. Your access "
+            "there is propose, and proposing changes is not available yet, so "
+            "nothing was written"
         ) from exc
     except VaultReadOnlyError as exc:
         if caller.read_only:
             raise ToolError(
                 "This token is read-only: it can only read notes; nothing was written"
             ) from exc
-        raise ToolError(
-            f"The vault '{resolved}' is read-only; nothing was written"
-        ) from exc
+        raise _read_only_refusal(app, resolved) from exc
     except VaultFolderMissingError as exc:
         raise _folder_missing(resolved) from exc
     except VaultFailedToStartError as exc:
@@ -211,6 +210,20 @@ def refuse_proposal(vault_name: str) -> NoReturn:
     """A propose account's create, edit or delete, until merge requests
     exist (R6)."""
     raise ToolError(f"{PROPOSALS_NOT_AVAILABLE} (vault '{vault_name}')")
+
+
+def _read_only_refusal(app: FastAPI, name: str) -> ToolError:
+    """A write refused for want of write access to a vault `name` that is
+    served. A vault served read-only says so; otherwise the caller's rule
+    gives only `read`, and the message says that, because a server with one
+    vault offers no `list-vaults` to learn the level from."""
+    runtime: VaultRuntime | None = app.state.vaults.get(name)
+    if runtime is not None and runtime.config.read_only:
+        return ToolError(f"The vault '{name}' is read-only; nothing was written")
+    return ToolError(
+        f"The vault '{name}' is read-only for you: your access there is read, "
+        "so nothing was written"
+    )
 
 
 def _folder_missing(name: str) -> ToolError:

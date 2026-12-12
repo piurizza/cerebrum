@@ -185,6 +185,11 @@ def _resolve_for_change(app: FastAPI, vault: str | None) -> VaultRuntime:
     return access.runtime
 
 
+# Said in every tool that changes a note: until merge requests exist, a
+# caller with propose access is refused (see `refuse_proposal`).
+_PROPOSE_REFUSED = "Refused while your access is propose."
+
+
 def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) -> None:
     @mcp.tool(
         name="create-note",
@@ -192,7 +197,8 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         description=(
             "Call this to create a new note at a vault-relative path (e.g. "
             "'projects/cerebrum.md'). Fails if one exists there: use "
-            f"update-note. Returns a short confirmation. {link_guidance}"
+            f"update-note. Returns a short confirmation. {_PROPOSE_REFUSED} "
+            f"{link_guidance}"
         ),
         annotations=_CREATE_ANNOTATIONS,
     )
@@ -210,7 +216,8 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         output_schema=None,
         description=(
             "Call this to replace an existing note's content. Fails if none "
-            f"exists there: use create-note. {_WHOLE_DOCUMENT_WARNING} {link_guidance}"
+            f"exists there: use create-note. {_WHOLE_DOCUMENT_WARNING} "
+            f"{_PROPOSE_REFUSED} {link_guidance}"
         ),
         annotations=_UPDATE_ANNOTATIONS,
     )
@@ -229,7 +236,8 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         description=(
             "Call this to add markdown at the end of an existing note (a "
             "section, a log entry), after a blank line. The rest is kept and "
-            f"no concurrent edit is lost. Fails if the note is missing. {link_guidance}"
+            "no concurrent edit is lost. Fails if the note is missing. "
+            f"{_PROPOSE_REFUSED} {link_guidance}"
         ),
         annotations=_APPEND_ANNOTATIONS,
     )
@@ -254,7 +262,8 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
             "note. `old_text` must appear exactly once as get-note returns "
             "it (frontmatter included): copy it verbatim with enough context "
             "to be unique. To insert, repeat a nearby line in `new_text`. "
-            f"Changes nothing if it is empty, missing or ambiguous. {link_guidance}"
+            "Changes nothing if it is empty, missing or ambiguous. "
+            f"{_PROPOSE_REFUSED} {link_guidance}"
         ),
         annotations=_EDIT_ANNOTATIONS,
     )
@@ -288,7 +297,8 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         output_schema=None,
         description=(
             "Call this to delete a note and its attachments folder for good. "
-            "Links to it from other notes stay and show as unresolved."
+            "Links to it from other notes stay and show as unresolved. "
+            f"{_PROPOSE_REFUSED}"
         ),
         annotations=_DELETE_ANNOTATIONS,
     )

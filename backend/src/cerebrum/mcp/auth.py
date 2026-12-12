@@ -167,7 +167,8 @@ def _rewrite_invalid_token_response(
     `start`/`body_message` unchanged (e.g. the empty-body missing-auth
     case, or a shape from a future FastMCP version this wasn't written
     against). A refusal that has a reason to give (`reasons`) names it
-    before the hint."""
+    instead of the hint, which tells a person to generate a token and is no
+    use to an agent whose responsible person is gone."""
     body = body_message.get("body", b"")
     try:
         payload = json.loads(body) if body else None
@@ -177,10 +178,15 @@ def _rewrite_invalid_token_response(
     if not isinstance(payload, dict) or payload.get("error") != "invalid_token":
         return start, body_message
 
-    reason = f" {reasons[0]}." if reasons else ""
-    payload["error_description"] = (
-        str(payload.get("error_description", "")) + reason + _DISCOVERABILITY_HINT
-    )
+    description = str(payload.get("error_description", ""))
+    if reasons:
+        # An agent's token was refused for a reason only an admin can fix;
+        # the hint to generate a personal token is not for an agent.
+        reason = reasons[0].rstrip()
+        stop = "" if reason.endswith((".", "!", "?")) else "."
+        payload["error_description"] = f"{description} {reason}{stop}"
+    else:
+        payload["error_description"] = description + _DISCOVERABILITY_HINT
     new_body = json.dumps(payload).encode()
     headers = [
         (name, value)

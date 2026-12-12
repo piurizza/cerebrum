@@ -5,6 +5,7 @@ import logging
 import re
 import sqlite3
 import threading
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -37,6 +38,26 @@ _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # rebuild_index's own read (index/indexer.py) all take this lock around
 # their `conn.execute(...)` calls too.
 write_lock = threading.Lock()
+
+# Called after a note's rows are written, with `write_lock` held, so the
+# embedding worker (`search/worker.py`) knows a vector may be missing. A hook
+# must only set a flag: it runs inside a save.
+_note_written_hooks: list[Callable[[], None]] = []
+
+
+def add_note_written_hook(hook: Callable[[], None]) -> None:
+    if hook not in _note_written_hooks:
+        _note_written_hooks.append(hook)
+
+
+def remove_note_written_hook(hook: Callable[[], None]) -> None:
+    if hook in _note_written_hooks:
+        _note_written_hooks.remove(hook)
+
+
+def note_written() -> None:
+    for hook in tuple(_note_written_hooks):
+        hook()
 
 
 def connect(db_path: Path) -> sqlite3.Connection:

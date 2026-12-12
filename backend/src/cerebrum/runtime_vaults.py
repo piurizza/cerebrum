@@ -217,6 +217,11 @@ def _start_tasks_unless_stopped(app: FastAPI, runtime: VaultRuntime) -> None:
     anything) can't slip between."""
     if runtime.removed or runtime.rebuild_stop.is_set():
         return
+    # Before the watcher: the vault's notes get their vectors in the
+    # background from here on (KTD4). None while search by meaning is off.
+    worker = getattr(app.state, "embedding_worker", None)
+    if worker is not None:
+        worker.register(runtime)
     app.state.start_vault_tasks(runtime)
 
 
@@ -422,6 +427,9 @@ async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:
     holds the registry lock, so a restore of the same name can't start
     before the index file is gone."""
     runtime.removed = True
+    worker = getattr(app.state, "embedding_worker", None)
+    if worker is not None:
+        worker.unregister(runtime)
     app.state.vaults = {
         name: other
         for name, other in app.state.vaults.items()
@@ -467,6 +475,15 @@ async def stop_all_vault_tasks(app: FastAPI) -> None:
     await _cancel_tasks(
         task for r in runtimes for task in (r.watcher_task, r.backstop_task)
     )
+
+
+async def stop_embedding_worker(app: FastAPI) -> None:
+    """Wait for the embedding worker's current batch and stop its thread.
+    After the scans have stopped (they register vaults with it) and before
+    the index connections close."""
+    worker = getattr(app.state, "embedding_worker", None)
+    if worker is not None:
+        await asyncio.to_thread(worker.stop)
 
 
 def close_vault_connections(app: FastAPI) -> None:

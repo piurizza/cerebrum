@@ -38,11 +38,22 @@ BATCH_SIZE = 8
 # and the server cuts by tokens too; this only keeps a huge note from
 # crossing the wire. Title and description come first, so they survive.
 MAX_PASSAGE_CHARS = 4_000
+# HTTP answers that blame the text, not the service: bad request, too large,
+# unprocessable. Any other error (401 and 429 included, which are about the
+# key or the load) is an outage.
+_REJECTED_STATUSES = frozenset({400, 413, 422})
 
 
 class EmbeddingsUnavailableError(RuntimeError):
     """No embeddings could be had right now: no endpoint is configured, or
     it did not answer properly. Callers fall back to keyword search."""
+
+
+class EmbeddingsRejectedError(EmbeddingsUnavailableError):
+    """The endpoint answered, and refused this text: HTTP 400, 413 or 422.
+    Unlike an outage it is about the input, so retrying the same text can
+    only fail the same way; the worker records it and moves on. It does not
+    count as the endpoint being down."""
 
 
 class _State:
@@ -132,6 +143,8 @@ def _embed(texts: list[str], settings: Settings) -> list[Vector]:
         raise EmbeddingsUnavailableError("no embeddings endpoint is configured")
     try:
         vectors = _request(url, texts, settings)
+    except EmbeddingsRejectedError:
+        raise
     except EmbeddingsUnavailableError as error:
         _report_outage(url, error)
         raise
@@ -159,6 +172,8 @@ def _request(url: str, texts: list[str], settings: Settings) -> list[Vector]:
             response = client.post(f"{url}/v1/embeddings", json=body, headers=headers)
     except httpx2.HTTPError as error:
         raise EmbeddingsUnavailableError(f"request failed: {error!r}") from error
+    if response.status_code in _REJECTED_STATUSES:
+        raise EmbeddingsRejectedError(f"answered HTTP {response.status_code}")
     if not response.is_success:
         raise EmbeddingsUnavailableError(f"answered HTTP {response.status_code}")
     try:

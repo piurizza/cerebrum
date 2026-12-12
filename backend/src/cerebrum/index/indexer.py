@@ -10,7 +10,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from cerebrum.index.db import write_lock
+from cerebrum.index.db import note_written, write_lock
 from cerebrum.notes.models import ParsedLink, ParsedNote, ParsedWikilink
 from cerebrum.notes.parser import parse_note
 from cerebrum.notes.service import (
@@ -296,6 +296,9 @@ def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
         "INSERT INTO tasks (source_path, line, checked, text) VALUES (?, ?, ?, ?)",
         [(path, task.line, task.checked, task.text) for task in parsed.tasks],
     )
+    # The note's vector, if any, is now stale (its hash may differ): tell
+    # the embedding worker, which makes the new one outside this lock.
+    note_written()
 
 
 def _searchable_title(title: str, description: str | None) -> str:

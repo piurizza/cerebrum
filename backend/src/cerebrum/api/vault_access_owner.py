@@ -10,7 +10,6 @@ read-only token."""
 
 from __future__ import annotations
 
-import dataclasses
 import sqlite3
 from typing import Annotated, Literal
 
@@ -19,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from cerebrum.accounts.directory import AccountDirectoryEntry, list_account_directory
 from cerebrum.accounts.service import ForbiddenError, NotFoundError, can_sign_in
-from cerebrum.accounts.vault_access import at_least, rule_key, vault_role
+from cerebrum.accounts.vault_access import at_least, rule_key
 from cerebrum.accounts.vault_policy import (
     VaultPolicy,
     get_vault_policy,
@@ -37,7 +36,7 @@ from cerebrum.api.deps import READ_ONLY_TOKEN_REFUSED, get_auth_db, get_caller
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings import AccessRole
-from cerebrum.vaults import VaultRuntime
+from cerebrum.vaults import VaultRuntime, management_role
 
 router = APIRouter()
 
@@ -74,8 +73,7 @@ def _role_in(
     """The caller's level in the vault, as a person who manages it. A vault
     served read-only limits what is done to its notes, not who may manage
     its access, so that cap is left out."""
-    config = dataclasses.replace(runtime.config, read_only=False)
-    return vault_role(auth_db, caller.user_id, config)
+    return management_role(auth_db, caller.user_id, runtime)
 
 
 def _managed_vault(

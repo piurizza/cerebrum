@@ -37,7 +37,6 @@ import { useAuth } from "../context/AuthContext";
 import { useOffline } from "../context/OfflineContext";
 import { useVaults } from "../context/VaultContext";
 import { useAuthMethods, useOneShotSearchParams } from "../hooks/useAuthMethods";
-import { atLeast } from "../lib/accessLadder";
 import { oidcErrorMessage } from "../lib/oidcErrors";
 import {
   canInstall,
@@ -624,8 +623,10 @@ const ADMIN_TABS = [
   { id: "server", label: "Server" },
 ];
 
+// `manages`, not `role`: a vault served read-only caps `role` at read, yet
+// its owner still manages who may use it.
 function ownsVault(vault: VaultInfo): boolean {
-  return atLeast(vault.role, "owner");
+  return vault.manages === "owner";
 }
 
 export function SettingsPage() {

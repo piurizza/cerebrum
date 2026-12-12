@@ -695,6 +695,47 @@ def test_an_owner_of_a_read_only_vault_still_manages_its_access(
     assert _roles(admin, colleague)["archive"] == "read"
 
 
+def _manages(admin: TestClient, headers: dict[str, str]) -> dict[str, str | None]:
+    response = admin.get("/api/vaults", headers=headers)
+    assert response.status_code == 200, response.text
+    return {v["name"]: v["manages"] for v in response.json()}
+
+
+def test_vault_info_says_which_vaults_the_caller_manages(admin: TestClient) -> None:
+    """`manages` is the access-management level, apart from `role`: it stays
+    when a read-only vault caps `role` at read."""
+    owner = _owner(admin, "olga", "archive")
+    _rule(admin, owner.id, "hr", "maintainer")
+    _rule(admin, owner.id, "sales", "write")
+
+    assert _roles(admin, owner)["archive"] == "read"
+    assert _manages(admin, owner.session) == {
+        _MAIN: None,
+        "hr": "maintainer",
+        "sales": None,
+        "archive": "owner",
+    }
+    assert set(_manages(admin, {}).values()) == {"owner"}
+
+
+def test_an_agent_and_a_read_only_token_manage_nothing(admin: TestClient) -> None:
+    owner = _owner(admin, "olga")
+    _, read_only = _api_token(admin, owner, read_only=True)
+    _, full = _api_token(admin, owner)
+    agent_id, agent = _agent(admin, "bot", "hr")
+    # Past the agent cap on purpose: the rule is inserted directly.
+    with _db(admin):
+        _db(admin).execute(
+            "UPDATE vault_rules SET role = 'owner'"
+            " WHERE user_id = ? AND vault_name = 'hr'",
+            (agent_id,),
+        )
+
+    assert _manages(admin, full)["hr"] == "owner"
+    assert _manages(admin, read_only)["hr"] is None
+    assert _manages(admin, agent) == {"hr": None}
+
+
 def test_unauthenticated_requests_are_refused(admin: TestClient) -> None:
     for method, path, body in _access_requests("hr", 1):
         response = admin.request(

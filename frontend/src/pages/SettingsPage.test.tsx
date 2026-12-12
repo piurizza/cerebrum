@@ -780,6 +780,29 @@ describe("SettingsPage tokens and admin sections", () => {
       });
     });
 
+    it("shows the owner of a read-only vault its Access tab", async () => {
+      mockVaultList.mockReturnValue([
+        makeVaultInfo("notes", { is_default: true, role: "write" }),
+        // `role` is capped at read on a read-only vault; `manages` is not.
+        makeVaultInfo("archive", { read_only: true, manages: "owner" }),
+      ]);
+      mockListAccountDirectory
+        .mockReset()
+        .mockResolvedValue([{ id: 2, username: "ana" }]);
+      mockListRulesOfVault.mockReset().mockResolvedValue([]);
+      mockGetVaultPolicy
+        .mockReset()
+        .mockResolvedValue({ access_without_rule: null, review_period_days: null });
+      renderSettings("/settings#access");
+
+      const tabs = await screen.findAllByRole("tab");
+      expect(tabs.map((tab) => tab.textContent)).toEqual(["Account", "Access"]);
+      expect(
+        await screen.findByRole("region", { name: /^archive/ }),
+      ).toBeInTheDocument();
+      expect(mockListRulesOfVault).toHaveBeenCalledWith("archive");
+    });
+
     it("gives a member who owns no vault no tabs", async () => {
       mockVaultList.mockReturnValue([
         makeVaultInfo("notes", { is_default: true, role: "maintainer" }),

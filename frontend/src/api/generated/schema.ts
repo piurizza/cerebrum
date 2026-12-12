@@ -1403,6 +1403,8 @@ export interface components {
              * @enum {string}
              */
             role: "read" | "propose" | "write" | "maintainer" | "owner";
+            /** Manages */
+            manages?: ("maintainer" | "owner") | null;
             /**
              * Link Format
              * @enum {string}

@@ -18,6 +18,12 @@ export function makeVaultInfo(
     is_default: false,
     read_only: false,
     role: overrides.read_only ? "read" : "write",
+    // The management level follows the role unless a test says otherwise
+    // (a read-only vault caps `role` and leaves this alone).
+    manages:
+      overrides.role === "owner" || overrides.role === "maintainer"
+        ? overrides.role
+        : null,
     link_format: "markdown",
     ok: true,
     status: overrides.ok === false ? "unavailable" : "ready",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import sqlite3
 import threading
 from dataclasses import dataclass, field
@@ -20,7 +21,7 @@ from cerebrum.read_only import (
     VaultReadOnlyError,
     WriteAccessRequiredError,
 )
-from cerebrum.settings import VaultConfig
+from cerebrum.settings import AccessRole, VaultConfig
 
 # The lowest level a route or tool needs: `read` for a read, `propose` for
 # a create, edit or delete (which a propose account is routed on, R6),
@@ -146,6 +147,17 @@ def caller_role(
     if role is not None and caller.read_only:
         return "read"
     return role
+
+
+def management_role(
+    auth_db: sqlite3.Connection, user_id: str, runtime: VaultRuntime
+) -> AccessRole | None:
+    """`user_id`'s level in `runtime`'s vault as a person who manages its
+    access. A vault served read-only limits what is done to its notes, not
+    who may manage its access, so that cap is left out (and a read-only
+    token's, which is the caller's to apply)."""
+    config = dataclasses.replace(runtime.config, read_only=False)
+    return vault_role(auth_db, user_id, config)
 
 
 def access_vault(

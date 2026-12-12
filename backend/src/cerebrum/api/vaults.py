@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from cerebrum.accounts.service import can_sign_in
 from cerebrum.accounts.vault_access import VaultRole, at_least
 from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin
@@ -24,6 +26,7 @@ from cerebrum.vaults import (
     VaultSource,
     VaultStatus,
     caller_role,
+    management_role,
 )
 
 router = APIRouter()
@@ -40,6 +43,12 @@ class VaultInfo(BaseModel):
     # read-only token): its level on the ladder, `read`, `propose`,
     # `write`, `maintainer` or `owner`.
     role: VaultRole
+    # What the caller may do about this vault's access, whatever `role`
+    # says: `owner` or `maintainer` for a person who manages it (an admin is
+    # an owner everywhere), `null` for anyone else, an agent and a read-only
+    # token included. `role` is capped at `read` on a read-only vault; this
+    # is not, because that cap limits notes, not who manages access.
+    manages: Literal["maintainer", "owner"] | None = None
     link_format: LinkFormat
     # False when the vault's folder is missing (or not a folder), or it
     # failed to start: it shows nothing and refuses writes (the health
@@ -78,16 +87,20 @@ def vaults_for(
     everywhere."""
     listed = []
     admin = _is_admin(auth_db, caller)
+    # An agent, or a read-only token, never manages access (KTD20).
+    person = not caller.read_only and _can_sign_in(auth_db, int(caller.user_id))
     for runtime in vaults.values():
         role = None if runtime.removed else caller_role(auth_db, caller, runtime)
         if role is None:
             continue
+        managed = management_role(auth_db, caller.user_id, runtime) if person else None
         listed.append(
             VaultInfo(
                 name=runtime.config.name,
                 is_default=runtime.config.is_default,
                 read_only=not at_least(role, "propose"),
                 role=role,
+                manages=managed if managed in ("maintainer", "owner") else None,
                 link_format=runtime.config.link_format,
                 ok=runtime.ok,
                 status=runtime.status,
@@ -96,6 +109,12 @@ def vaults_for(
             )
         )
     return listed
+
+
+def _can_sign_in(auth_db: sqlite3.Connection, user_id: int) -> bool:
+    # `can_sign_in` asks its caller to hold the lock; see `auth_db.py`.
+    with auth_write_lock:
+        return can_sign_in(auth_db, user_id)
 
 
 def _is_admin(auth_db: sqlite3.Connection, caller: Caller) -> bool:

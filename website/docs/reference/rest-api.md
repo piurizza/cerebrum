@@ -981,6 +981,7 @@ Delete rule
 | `is_default` | boolean | yes |
 | `read_only` | boolean | yes |
 | `role` | `read` or `propose` or `write` or `maintainer` or `owner` | yes |
+| `manages` | `maintainer` or `owner` or null | no |
 | `link_format` | `markdown` or `wikilink` | yes |
 | `ok` | boolean | yes |
 | `status` | `ready` or `indexing` or `unavailable` | yes |

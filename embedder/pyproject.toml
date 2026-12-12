@@ -1,0 +1,82 @@
+[project]
+name = "cerebrum-embedder"
+version = "0.1.0"
+description = "Optional embeddings service for Cerebrum: an OpenAI-compatible /v1/embeddings endpoint running a small multilingual model on the CPU."
+license = "MIT"
+requires-python = ">=3.12"
+# Three packages, on purpose (the server is the standard library). numpy is
+# onnxruntime's own requirement and is what the pooling uses.
+dependencies = [
+    "numpy>=1.26.0",
+    "onnxruntime>=1.20.0",
+    "sentencepiece>=0.2.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.10.0",
+    "pylint>=3.2.0",
+    "pytest>=8.2.0",
+    "ruff>=0.4.8",
+]
+
+# An application, not a library: the image runs `python -m cerebrum_embedder`
+# with `src` on the path, so nothing is built or installed from here.
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = [
+    "--strict-config",
+    "--strict-markers",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["A", "B", "C4", "E", "F", "I", "N", "SIM", "UP", "W"]
+
+[tool.ruff.lint.isort]
+# The tests' own `conftest.py` helpers sit with the other imports pytest finds.
+known-third-party = ["conftest"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+packages = ["cerebrum_embedder"]
+strict = true
+warn_unused_configs = true
+warn_unreachable = true
+pretty = true
+
+# No type stubs shipped.
+[[tool.mypy.overrides]]
+module = ["sentencepiece", "onnxruntime"]
+ignore_missing_imports = true
+
+[tool.pylint.main]
+py-version = "3.12"
+source-roots = ["src"]
+recursive = true
+jobs = 0
+
+[tool.pylint.messages_control]
+disable = [
+    "missing-class-docstring",
+    "missing-function-docstring",
+    "missing-module-docstring",
+    "too-few-public-methods",
+    "redefined-outer-name",
+]
+
+[tool.pylint.format]
+max-line-length = 88

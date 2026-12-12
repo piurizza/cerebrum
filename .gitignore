@@ -63,3 +63,6 @@ desktop/.env
 # Copied from website/node_modules by `make docs-assets`.
 /website/docs/assets/javascripts/vendor/
 /website/.venv/
+
+# Embedding model fetched by embedder/scripts/download_model.py
+embedder/models/

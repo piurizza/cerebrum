@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import jwt
 import pytest
 from fastapi.testclient import TestClient
@@ -99,17 +99,17 @@ def _start(
     intent: str = "login",
     headers: dict[str, str] | None = None,
     **fields: str,
-) -> httpx.Response:
+) -> httpx2.Response:
     return client.post(_START, json={"intent": intent, **fields}, headers=headers)
 
 
-def _callback(client: TestClient, **params: str) -> httpx.Response:
+def _callback(client: TestClient, **params: str) -> httpx2.Response:
     return client.get(_CALLBACK, params=params, follow_redirects=False)
 
 
 def _run_flow(
     client: TestClient, provider: FakeProvider, intent: str = "login", **fields: str
-) -> httpx.Response:
+) -> httpx2.Response:
     """Start a flow, sign in at the fake provider, and return the callback's
     response (not followed)."""
     started = _start(client, intent, **fields)
@@ -118,7 +118,7 @@ def _run_flow(
     return _callback(client, code=code, state=state)
 
 
-def _set_cookies(response: httpx.Response) -> dict[str, str]:
+def _set_cookies(response: httpx2.Response) -> dict[str, str]:
     """Every `Set-Cookie` header on `response`, by cookie name, lowercased
     (`response.cookies` doesn't expose the flags)."""
     cookies = {}
@@ -128,14 +128,14 @@ def _set_cookies(response: httpx.Response) -> dict[str, str]:
     return cookies
 
 
-def _assert_flow_cookie_cleared(response: httpx.Response) -> None:
+def _assert_flow_cookie_cleared(response: httpx2.Response) -> None:
     flow_cookie = _set_cookies(response).get("oidc_flow")
     assert flow_cookie is not None, "the callback did not clear oidc_flow"
     assert "max-age=0" in flow_cookie
     assert "path=/api/auth/oidc/callback" in flow_cookie
 
 
-def _assert_failure(response: httpx.Response, location: str) -> None:
+def _assert_failure(response: httpx2.Response, location: str) -> None:
     assert response.status_code == 303, response.text
     assert response.headers["location"] == location
     assert "refresh_token" not in _set_cookies(response)
@@ -449,7 +449,7 @@ def _invited_password_user(
 
 def _start_link(
     client: TestClient, token: str, password: str | None = _PASSWORD
-) -> httpx.Response:
+) -> httpx2.Response:
     fields = {} if password is None else {"current_password": password}
     return _start(client, "link", headers=_bearer(token), **fields)
 
@@ -459,7 +459,7 @@ def _run_link_flow(
     provider: FakeProvider,
     token: str,
     password: str | None = _PASSWORD,
-) -> httpx.Response:
+) -> httpx2.Response:
     started = _start_link(client, token, password)
     assert started.status_code == 200, started.text
     code, state = provider.authorize(started.json()["authorization_url"])

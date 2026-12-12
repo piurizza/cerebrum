@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -34,7 +34,7 @@ def _register_and_login(client: TestClient, username: str = "mira") -> str:
 
 def _change_password(
     client: TestClient, access_token: str, current: str, new: str
-) -> httpx.Response:
+) -> httpx2.Response:
     return client.post(
         "/api/account/password",
         json={"current_password": current, "new_password": new},
@@ -223,7 +223,7 @@ def _identity(client: TestClient, token: str) -> dict[str, object]:
     return dict(response.json())
 
 
-def _unlink(client: TestClient, token: str) -> httpx.Response:
+def _unlink(client: TestClient, token: str) -> httpx2.Response:
     return client.delete("/api/account/identity", headers=_bearer(token))
 
 

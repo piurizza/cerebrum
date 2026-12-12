@@ -11,9 +11,9 @@ from pathlib import Path
 from cerebrum.index.search_query import parse_query
 from cerebrum.notes.models import NoteMeta, SearchHit
 
-_SCHEMA_PATH = Path(__file__).parent / "schema.sql"
-
 logger = logging.getLogger(__name__)
+
+_SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 # The app holds a single sqlite3.Connection for its lifetime, shared across
 # every request handler (some run in Starlette's threadpool, one runs on
@@ -63,6 +63,7 @@ def _prepare(conn: sqlite3.Connection) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous = NORMAL")
     _drop_index_without_note_ids(conn)
     conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    _load_sqlite_vec(conn)
     return conn
 
 
@@ -98,6 +99,37 @@ def _drop_index_without_note_ids(conn: sqlite3.Connection) -> None:
         conn.rollback()
         raise
     conn.commit()
+
+
+def _load_sqlite_vec(conn: sqlite3.Connection) -> None:
+    """Load sqlite-vec's distance functions where this Python's sqlite3 can
+    load extensions at all (some builds leave the method out). Never fails:
+    without it `distance_engine` says "python" and vectors are ranked in
+    Python instead."""
+    if not hasattr(conn, "enable_load_extension"):
+        return
+    try:
+        # pylint: disable-next=import-outside-toplevel
+        import sqlite_vec
+
+        conn.enable_load_extension(True)
+        try:
+            sqlite_vec.load(conn)
+        finally:
+            conn.enable_load_extension(False)
+    except Exception:
+        logger.info("sqlite-vec is not available; ranking vectors in Python")
+
+
+def distance_engine(conn: sqlite3.Connection) -> str:
+    """Which engine ranks vectors on this connection: "sqlite-vec" when its
+    functions loaded, else "python"."""
+    try:
+        with write_lock:
+            conn.execute("SELECT vec_version()").fetchone()
+    except sqlite3.Error:
+        return "python"
+    return "sqlite-vec"
 
 
 def row_to_note_meta(row: sqlite3.Row) -> NoteMeta:

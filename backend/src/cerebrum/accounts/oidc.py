@@ -1,7 +1,7 @@
 """Sign-in through one OpenID Connect provider: the protocol half.
 
 Starts an authorization code flow (PKCE `S256`, `state`, `nonce`) and turns
-the provider's callback into a `VerifiedIdentity`. Hand-rolled on `httpx`
+the provider's callback into a `VerifiedIdentity`. Hand-rolled on `httpx2`
 and `pyjwt` rather than Authlib, which would bring a second session concept
 (KTD3). Knows nothing about accounts or HTTP routes: the routes compute the
 redirect URI, set and clear the flow cookie, and decide what an identity
@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import quote, urlencode
 
-import httpx
+import httpx2
 import jwt
 
 from cerebrum.settings import get_settings
@@ -176,9 +176,9 @@ class _SigningKeys:
 class _Runtime:
     """Process-wide state: the cached discovery document and JWKS, and the
     transport requests go through (the network, unless a test swaps in
-    `httpx.MockTransport`)."""
+    `httpx2.MockTransport`)."""
 
-    transport: httpx.AsyncBaseTransport | None = None
+    transport: httpx2.AsyncBaseTransport | None = None
     metadata: _ProviderMetadata | None = None
     signing_keys: _SigningKeys | None = None
 
@@ -186,9 +186,9 @@ class _Runtime:
 _RUNTIME = _Runtime()
 
 
-def use_transport(transport: httpx.AsyncBaseTransport | None) -> None:
+def use_transport(transport: httpx2.AsyncBaseTransport | None) -> None:
     """Send every provider request through `transport` (tests pass an
-    `httpx.MockTransport`); None goes back to the network. Also forgets
+    `httpx2.MockTransport`); None goes back to the network. Also forgets
     the cached metadata, which belonged to the previous transport."""
     _RUNTIME.transport = transport
     clear_cache()
@@ -199,18 +199,20 @@ def clear_cache() -> None:
     _RUNTIME.signing_keys = None
 
 
-def _http_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS, transport=_RUNTIME.transport)
+def _http_client() -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(
+        timeout=HTTP_TIMEOUT_SECONDS, transport=_RUNTIME.transport
+    )
 
 
 def _truncate(text: str, limit: int = 300) -> str:
     return text if len(text) <= limit else text[:limit] + "..."
 
 
-async def _get_json(client: httpx.AsyncClient, url: str, what: str) -> dict[str, Any]:
+async def _get_json(client: httpx2.AsyncClient, url: str, what: str) -> dict[str, Any]:
     try:
         response = await client.get(url, headers={"Accept": "application/json"})
-    except httpx.HTTPError as error:
+    except httpx2.HTTPError as error:
         logger.warning("OIDC %s request to %s failed: %r", what, url, error)
         raise OidcError("provider_error") from error
     if response.status_code != 200:
@@ -278,7 +280,7 @@ def _parse_metadata(document: dict[str, Any], issuer: str) -> _ProviderMetadata:
     )
 
 
-async def _metadata(client: httpx.AsyncClient) -> _ProviderMetadata:
+async def _metadata(client: httpx2.AsyncClient) -> _ProviderMetadata:
     """The provider's discovery document, fetched on first use and cached
     for an hour. Never fetched at startup, so a provider that is down
     never stops Cerebrum from starting."""
@@ -298,7 +300,9 @@ async def _metadata(client: httpx.AsyncClient) -> _ProviderMetadata:
     return metadata
 
 
-async def _fetch_signing_keys(client: httpx.AsyncClient, jwks_uri: str) -> _SigningKeys:
+async def _fetch_signing_keys(
+    client: httpx2.AsyncClient, jwks_uri: str
+) -> _SigningKeys:
     # `PyJWKSet`, never `PyJWKClient`: the latter fetches with blocking
     # `urllib`, which would stall the event loop and bypass the transport.
     document = await _get_json(client, jwks_uri, "JWKS")
@@ -484,7 +488,7 @@ def _client_auth(
 
 
 async def _exchange_code(
-    client: httpx.AsyncClient, metadata: _ProviderMetadata, flow: FlowState, code: str
+    client: httpx2.AsyncClient, metadata: _ProviderMetadata, flow: FlowState, code: str
 ) -> str:
     """Trade the authorization code for the ID token."""
     settings = get_settings()
@@ -504,7 +508,7 @@ async def _exchange_code(
             },
             headers={"Accept": "application/json", **headers},
         )
-    except httpx.HTTPError as error:
+    except httpx2.HTTPError as error:
         logger.warning("OIDC token request failed: %r", error)
         raise OidcError("provider_error") from error
     if response.status_code != 200:
@@ -546,7 +550,7 @@ def _key_for(signing_keys: _SigningKeys, kid: str | None, alg: str) -> jwt.PyJWK
 
 
 async def _signing_key(
-    client: httpx.AsyncClient, metadata: _ProviderMetadata, kid: str | None, alg: str
+    client: httpx2.AsyncClient, metadata: _ProviderMetadata, kid: str | None, alg: str
 ) -> jwt.PyJWK:
     """The key to check the ID token with. JWKS is cached for an hour and
     refetched once when the token names a key the cache doesn't hold, so a
@@ -594,7 +598,7 @@ def _check_claims(claims: dict[str, Any], client_id: str, nonce: str) -> None:
 
 
 async def _validate_id_token(
-    client: httpx.AsyncClient, metadata: _ProviderMetadata, id_token: str, nonce: str
+    client: httpx2.AsyncClient, metadata: _ProviderMetadata, id_token: str, nonce: str
 ) -> dict[str, Any]:
     """Verify the ID token (KTD3) and return its claims: signature against
     JWKS, an allowlisted asymmetric algorithm, `iss`, `aud`, `azp`, `exp`

@@ -89,6 +89,18 @@ services:
       AUTH_REFRESH_TOKEN_TTL_DAYS: ${AUTH_REFRESH_TOKEN_TTL_DAYS:-30}
       # The MCP server at /api/mcp, for AI assistants.
       MCP_ENABLED: ${MCP_ENABLED:-true}
+      # Search by meaning, next to keyword search: the address of an
+      # OpenAI-compatible embeddings service. Empty means off. The installer's
+      # CEREBRUM_SEMANTIC_SEARCH=1 sets it to the `embedder` service below
+      # (http://embedder:8000) and starts that service.
+      CEREBRUM_EMBEDDINGS_URL: ${CEREBRUM_EMBEDDINGS_URL:-}
+      # The model's name, and the texts' prefixes (the defaults are the
+      # bundled embedder's; a model without prefixes sets both to empty).
+      CEREBRUM_EMBEDDINGS_MODEL: ${CEREBRUM_EMBEDDINGS_MODEL:-}
+      CEREBRUM_EMBEDDINGS_API_KEY: ${CEREBRUM_EMBEDDINGS_API_KEY:-}
+      CEREBRUM_EMBEDDINGS_QUERY_PREFIX: "${CEREBRUM_EMBEDDINGS_QUERY_PREFIX-query: }"
+      CEREBRUM_EMBEDDINGS_PASSAGE_PREFIX: "${CEREBRUM_EMBEDDINGS_PASSAGE_PREFIX-passage: }"
+      CEREBRUM_EMBEDDINGS_TIMEOUT_SECONDS: ${CEREBRUM_EMBEDDINGS_TIMEOUT_SECONDS:-20.0}
       # Largest pasted image, in bytes.
       MAX_ATTACHMENT_SIZE_BYTES: ${MAX_ATTACHMENT_SIZE_BYTES:-10000000}
       # How the server notices notes changed outside it (an editor, a sync
@@ -150,6 +162,20 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+
+  # Optional: the model that finds notes by meaning. Not started unless the
+  # `semantic` profile is on (COMPOSE_PROFILES=semantic in .env, which the
+  # installer writes for CEREBRUM_SEMANTIC_SEARCH=1) and the backend is
+  # pointed at it with CEREBRUM_EMBEDDINGS_URL=http://embedder:8000.
+  embedder:
+    # Same as the backend's `image:` above.
+    image: ghcr.io/piurizza/cerebrum-embedder:${CEREBRUM_VERSION:-latest}
+    profiles: ["semantic"]
+    restart: unless-stopped
+    environment:
+      # Threads for one embedding. Empty means half the cores.
+      EMBEDDER_THREADS: ${CEREBRUM_EMBEDDER_THREADS:-}
+    # No `ports`: only the backend, over the compose network, talks to it.
 
 volumes:
   cerebrum_tls_certs:

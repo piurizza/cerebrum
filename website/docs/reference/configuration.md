@@ -84,6 +84,24 @@ This is the one list of every variable.
 | `WATCHER_RENAME_PAIRING_WINDOW_SECONDS` | `30` | yes | How long, in seconds, a deleted note is remembered so a later re-creation counts as a rename. |
 | `WATCHFILES_FORCE_POLLING` | *(unset)* | yes | Polls the vault instead of using file system events. Turn on for Docker Desktop on macOS or Windows, and for network file systems. |
 
+## Search by meaning
+
+Search by meaning finds notes whose words differ from the query's. It needs an
+embeddings service, and is off until you point Cerebrum at one: with no address
+set, search is keyword-only and nothing is sent anywhere. If the service stops
+answering, search falls back to keywords until it returns.
+
+| Variable | Default | Docker `.env` | What it does |
+|---|---|---|---|
+| `CEREBRUM_SEMANTIC_SEARCH` | *(unset)* | no | Install script only: `1` on a first install starts Cerebrum's own embedder container (the `semantic` Compose profile) and sets `CEREBRUM_EMBEDDINGS_URL` to it. It runs a small multilingual model on the CPU and needs about 1 GB of free memory. |
+| `CEREBRUM_EMBEDDINGS_URL` | *(unset)* | yes | Address of an OpenAI-compatible embeddings service, such as `http://embedder:8000` for the bundled one, or Ollama or vLLM. Cerebrum posts to `<address>/v1/embeddings`. Unset means search by meaning is off. |
+| `CEREBRUM_EMBEDDINGS_MODEL` | `intfloat/multilingual-e5-small` | yes | Model name sent with each request. Changing it re-embeds every note. |
+| `CEREBRUM_EMBEDDINGS_API_KEY` | *(unset)* | yes | Sent as `Authorization: Bearer <key>` when the service wants one. |
+| `CEREBRUM_EMBEDDINGS_QUERY_PREFIX` | `query: ` | yes | Text put before a search query. E5 models need these two prefixes; for a model without them, set both to empty. |
+| `CEREBRUM_EMBEDDINGS_PASSAGE_PREFIX` | `passage: ` | yes | Text put before a note's text. |
+| `CEREBRUM_EMBEDDINGS_TIMEOUT_SECONDS` | `20.0` | yes | How long one request to the service may take before search carries on without it. |
+| `CEREBRUM_EMBEDDER_THREADS` | half the cores | yes | Threads the bundled embedder uses for one embedding. Lower it to leave more of the machine to everything else. |
+
 ## Install and containers
 
 | Variable | Default | Docker `.env` | What it does |

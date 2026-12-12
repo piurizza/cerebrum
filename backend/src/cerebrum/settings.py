@@ -77,6 +77,13 @@ _OIDC_DEFAULTS = {
     "oidc_scopes": "openid profile email",
     "oidc_groups_claim": "groups",
 }
+# What the embeddings settings fall back to: the model Cerebrum's own
+# embedder serves, with the prefixes its training needs.
+_EMBEDDINGS_DEFAULTS = {
+    "model": "intfloat/multilingual-e5-small",
+    "query_prefix": "query: ",
+    "passage_prefix": "passage: ",
+}
 
 # Hosts an `http://` issuer may use without `oidc_allow_insecure_issuer`:
 # a provider on the same machine, where nothing crosses a network.
@@ -277,6 +284,25 @@ class Settings(BaseSettings):
     cors_origins: list[str] | None = None
 
     mcp_enabled: bool = True
+
+    # Search by meaning next to the keyword search (`search/`). It asks an
+    # OpenAI-compatible embeddings endpoint (Cerebrum's own optional embedder
+    # image, or any service such as Ollama or vLLM) for vectors. Unset, search
+    # is keyword-only and no request is ever made. A blank value counts as
+    # unset, so a compose `${VAR:-}` passthrough leaves it off.
+    cerebrum_embeddings_url: str | None = None
+    # The model name sent with each request; also recorded with every stored
+    # vector, so changing it re-embeds the notes.
+    cerebrum_embeddings_model: str = _EMBEDDINGS_DEFAULTS["model"]
+    # Sent as `Authorization: Bearer ...` when set.
+    cerebrum_embeddings_api_key: SecretStr | None = None
+    # Put before the text of a search query and of a note. E5 models need
+    # these two; a model without prefixes sets both blank (blank is kept).
+    cerebrum_embeddings_query_prefix: str = _EMBEDDINGS_DEFAULTS["query_prefix"]
+    cerebrum_embeddings_passage_prefix: str = _EMBEDDINGS_DEFAULTS["passage_prefix"]
+    # Seconds one embeddings request may take before search carries on
+    # without it.
+    cerebrum_embeddings_timeout_seconds: float = 20.0
 
     # No defaults, deliberately: unlike the rest of this class, these two
     # gate real authentication (JWT signing, the initial-admin setup flow)
@@ -479,7 +505,12 @@ class Settings(BaseSettings):
         return name
 
     @field_validator(
-        "oidc_issuer", "oidc_client_id", "oidc_client_secret", mode="before"
+        "oidc_issuer",
+        "oidc_client_id",
+        "oidc_client_secret",
+        "cerebrum_embeddings_url",
+        "cerebrum_embeddings_api_key",
+        mode="before",
     )
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
@@ -496,6 +527,32 @@ class Settings(BaseSettings):
         """Trim surrounding spaces; nothing left means the default."""
         assert info.field_name is not None
         return value.strip() or _OIDC_DEFAULTS.get(info.field_name, "")
+
+    @field_validator("cerebrum_embeddings_model")
+    @classmethod
+    def _blank_embeddings_model_means_default(cls, value: str) -> str:
+        """Trim surrounding spaces; nothing left means the default."""
+        return value.strip() or _EMBEDDINGS_DEFAULTS["model"]
+
+    @field_validator("cerebrum_embeddings_url")
+    @classmethod
+    def _require_http_embeddings_url(cls, value: str | None) -> str | None:
+        """An http(s) address, without a trailing slash."""
+        if value is None:
+            return None
+        if urlsplit(value).scheme not in ("http", "https"):
+            raise ValueError(
+                "CEREBRUM_EMBEDDINGS_URL must be an http:// or https:// address, "
+                f"got {value!r}"
+            )
+        return value.rstrip("/")
+
+    @field_validator("cerebrum_embeddings_timeout_seconds")
+    @classmethod
+    def _positive_embeddings_timeout(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("CEREBRUM_EMBEDDINGS_TIMEOUT_SECONDS must be above 0")
+        return value
 
     @model_validator(mode="after")
     def _keep_index_and_accounts_apart(self) -> Settings:

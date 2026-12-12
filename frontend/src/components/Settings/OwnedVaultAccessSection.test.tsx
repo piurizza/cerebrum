@@ -77,6 +77,18 @@ describe("OwnedVaultAccessSection", () => {
     expect(mockRules).toHaveBeenCalledTimes(2);
   });
 
+  it("tells the owner the default is for people and an agent needs a rule", async () => {
+    render(<OwnedVaultAccessSection vaults={[HR]} />);
+
+    const hr = await block("hr");
+    expect(
+      within(hr).getByText(/Applies to people only: an agent needs a rule/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/an agent nothing until you give it a rule/),
+    ).toBeInTheDocument();
+  });
+
   it("does not claim to know the instance default on the main vault", async () => {
     render(<OwnedVaultAccessSection vaults={[NOTES]} />);
 

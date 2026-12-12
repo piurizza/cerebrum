@@ -277,6 +277,18 @@ describe("VaultAccessSection", () => {
     expect(await within(hr).findByLabelText("Role for ben on hr")).toHaveValue("write");
   });
 
+  it("says the default is for people and an agent needs a rule", async () => {
+    mockListVaultRules.mockResolvedValue([]);
+    render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+    const sales = await vaultBlock("sales");
+    expect(within(sales).getByText("People without a rule")).toBeInTheDocument();
+    expect(
+      within(sales).getByText(/Applies to people only: an agent needs a rule/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/an agent needs a rule of its own/)).toBeInTheDocument();
+  });
+
   it("says a vault with no rules follows admins and the main-vault default", async () => {
     mockListVaultRules.mockResolvedValue([
       { user_id: 2, vault: "sales", role: "write" },
@@ -285,7 +297,9 @@ describe("VaultAccessSection", () => {
 
     const hr = await vaultBlock("hr");
     expect(
-      within(hr).getByText("No rules: admins and the main-vault default apply."),
+      within(hr).getByText(
+        "No rules: only admins, and people the default covers, can use this vault. An agent needs a rule.",
+      ),
     ).toBeInTheDocument();
     const sales = await vaultBlock("sales");
     expect(within(sales).queryByText(/No rules/)).toBeNull();

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Literal
+from typing import Literal, cast
 
 from cerebrum.accounts.service import NO_PASSWORD_HASH
 from cerebrum.auth_db import auth_write_lock
@@ -38,6 +38,16 @@ def lower_of(level: AccessRole, cap: AccessRole) -> AccessRole:
     return level if ROLE_LADDER.index(level) <= ROLE_LADDER.index(cap) else cap
 
 
+def default_level(vault: VaultConfig, stored: str | None) -> AccessRole:
+    """What `vault` gives a person without a rule: the default stored in its
+    `vault_settings` row (`stored`) when it has one, else the vault's
+    configured default, never above `write`."""
+    return lower_of(
+        cast(AccessRole, stored) if stored else vault.access_without_rule,
+        _DEFAULT_CAP,
+    )
+
+
 def vault_role(
     auth_db: sqlite3.Connection, user_id: str, vault: VaultConfig
 ) -> VaultRole | None:
@@ -50,12 +60,14 @@ def vault_role(
     1. An admin acts as the vault's `owner`, and rules on admin accounts
        are ignored.
     2. The account's rule on the vault gives its level; `none` gives nothing.
-    3. Otherwise the vault's default applies: the `access_without_rule` in
-       its `vault_settings` row when it has one, else
-       `CEREBRUM_MAIN_VAULT_ACCESS` on the main vault and nothing elsewhere.
-       A default is never above `write`.
-    4. An agent account (no password, no provider identity) is capped at
-       `write` (R28), whatever the rule or an admin flag says.
+    3. Otherwise, for a person, the vault's default applies: the
+       `access_without_rule` in its `vault_settings` row when it has one,
+       else `CEREBRUM_MAIN_VAULT_ACCESS` on the main vault and nothing
+       elsewhere. A default is never above `write`. An agent account (no
+       password, no provider identity) has no default: without a rule it
+       gets nothing.
+    4. An agent account is capped at `write` (R28), whatever the rule or
+       an admin flag says.
     5. A read-only vault caps the answer at `read`.
 
     `is_admin`, the rule and the default are read fresh on every call, in
@@ -87,8 +99,13 @@ def vault_role(
         role = "owner"
     elif row["role"] is not None:
         role = row["role"]
+    elif row["is_agent"]:
+        # A vault's default is for people. An agent reaches a vault through
+        # an explicit rule only, so a default somebody sets never widens
+        # what an agent made for another vault can reach.
+        role = "none"
     else:
-        role = lower_of(row["vault_default"] or vault.access_without_rule, _DEFAULT_CAP)
+        role = default_level(vault, row["vault_default"])
     if role == "none":
         return None
     if row["is_agent"]:

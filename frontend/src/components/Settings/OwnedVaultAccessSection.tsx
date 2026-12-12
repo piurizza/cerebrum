@@ -184,7 +184,8 @@ export function OwnedVaultAccessSection({ vaults }: { vaults: VaultInfo[] }) {
       <p className="empty-hint">
         You own {vaults.length === 1 ? "this vault" : "these vaults"}, so you decide who
         may use {vaults.length === 1 ? "it" : "them"}: an account with a rule gets what
-        the rule says, anyone else what the first line shows.
+        the rule says, a person without one what the first line shows, and an agent
+        nothing until you give it a rule.
       </p>
       {body}
     </section>

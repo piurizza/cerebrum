@@ -1,13 +1,29 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
+from collections.abc import Iterable
+from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
-from cerebrum.accounts.service import ForbiddenError, NotFoundError, can_sign_in
-from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
+from cerebrum.accounts.service import (
+    NO_PASSWORD_HASH,
+    ForbiddenError,
+    NotFoundError,
+    can_sign_in,
+)
+from cerebrum.accounts.vault_access import (
+    MAIN_VAULT_KEY,
+    at_least,
+    default_level,
+    lower_of,
+    rule_key,
+)
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import AGENT_ROLE_CAP, ROLE_LADDER, AccessRole
+from cerebrum.settings import AGENT_ROLE_CAP, ROLE_LADDER, AccessRole, VaultConfig
+
+logger = logging.getLogger(__name__)
 
 # What an admin is told when giving an agent account more than write (R28).
 AGENT_ROLE_REFUSED = (
@@ -195,3 +211,67 @@ def delete_vault_rule_by(
             "DELETE FROM vault_rules WHERE user_id = ? AND vault_name = ?",
             (user_id, key),
         )
+
+
+# The `startup_backfills` row that says `backfill_agent_rules` has run.
+AGENT_RULES_BACKFILL = "agent-vault-rules"
+
+
+def backfill_agent_rules(
+    auth_db: sqlite3.Connection, vaults: Iterable[VaultConfig]
+) -> int:
+    """Once, when this version first starts on an accounts database: give
+    every agent account an explicit rule on each of `vaults` it reaches
+    through a default today, equal to what that default gives it (capped at
+    `AGENT_ROLE_CAP`). A vault's default applies to people only from this
+    version on, so without these rules an agent that worked the day before
+    would lose the vault. An agent that already has a rule on a vault keeps
+    it; an admin account is skipped, as it ignores rules.
+
+    `vaults` is every vault the server serves now, the main vault and the
+    runtime vaults included -- the reason this runs at startup rather than
+    as a migration step. A `startup_backfills` row marks it done, written in
+    the same transaction as the rules, so it never runs twice. Returns how
+    many rules it wrote."""
+    with auth_write_lock, auth_db:
+        done = auth_db.execute(
+            "SELECT 1 FROM startup_backfills WHERE name = ?", (AGENT_RULES_BACKFILL,)
+        ).fetchone()
+        if done is not None:
+            return 0
+        written = 0
+        for vault in vaults:
+            written += _backfill_vault(auth_db, vault)
+        auth_db.execute(
+            "INSERT INTO startup_backfills (name, done_at) VALUES (?, ?)",
+            (AGENT_RULES_BACKFILL, datetime.now(UTC).isoformat()),
+        )
+    if written:
+        logger.info("gave agent accounts %d explicit vault rules", written)
+    return written
+
+
+def _backfill_vault(auth_db: sqlite3.Connection, vault: VaultConfig) -> int:
+    """`backfill_agent_rules` for one vault; the caller holds the lock and
+    the transaction."""
+    key = rule_key(vault)
+    stored = auth_db.execute(
+        "SELECT access_without_rule FROM vault_settings WHERE vault_name = ?", (key,)
+    ).fetchone()
+    level = default_level(vault, stored["access_without_rule"] if stored else None)
+    if not at_least(level, "read"):
+        return 0
+    level = lower_of(level, AGENT_ROLE_CAP)
+    agents = auth_db.execute(
+        "SELECT users.id FROM users"
+        " WHERE NOT users.is_admin AND users.password_hash = ?"
+        " AND NOT EXISTS ("
+        "   SELECT 1 FROM oidc_identities WHERE oidc_identities.user_id = users.id)"
+        " AND NOT EXISTS ("
+        "   SELECT 1 FROM vault_rules"
+        "   WHERE vault_rules.user_id = users.id AND vault_rules.vault_name = ?)",
+        (NO_PASSWORD_HASH, key),
+    ).fetchall()
+    for agent in agents:
+        set_vault_rule_locked(auth_db, agent["id"], key, level)
+    return len(agents)

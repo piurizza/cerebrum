@@ -6,7 +6,7 @@ gives each agent an account of its own, and hands out tokens that can only
 read.
 
 None of this is needed for one person. Without rules, and with
-`CEREBRUM_MAIN_VAULT_ACCESS` unset, every account can read and write the main
+`CEREBRUM_MAIN_VAULT_ACCESS` unset, every person can read and write the main
 vault and only admins can use the [extra vaults](several-vaults.md), as
 before.
 
@@ -18,8 +18,11 @@ For each account and each vault, Cerebrum asks in this order:
    ignored.
 2. **A rule** on the account and the vault gives its role: **Write**,
    **Read** or **No access**.
-3. **Without a rule,** the main vault gives what `CEREBRUM_MAIN_VAULT_ACCESS`
-   says (`write` unless you set it), and every other vault gives nothing.
+3. **Without a rule,** a person gets the vault's default: on the main vault
+   what `CEREBRUM_MAIN_VAULT_ACCESS` says (`write` unless you set it), and on
+   every other vault nothing, unless the vault's owner set one. **An agent
+   gets nothing without a rule:** a vault's default is for people, so an agent
+   reaches a vault only through a rule of its own.
 4. **A [read-only vault](read-only-and-second-instance.md)** lets everyone,
    admins too, only read.
 
@@ -84,20 +87,23 @@ The end result:
     **Create agent**. The token is shown once: copy it now. Connect the agent
     with it as in [Connect an assistant](../agents/mcp-setup.md).
 
-The agent also gets **No access** on the main vault, so it reaches `alpha`
-and nothing else, whatever `CEREBRUM_MAIN_VAULT_ACCESS` says. When you add a
-vault later, the new vault starts with no access for everyone but admins.
+The agent reaches `alpha` and nothing else, whatever
+`CEREBRUM_MAIN_VAULT_ACCESS` or a vault's default says, because it has a rule
+there only. When you add a vault later, the new vault starts with no access for
+everyone but admins.
 
 ## Vault access in Settings
 
 **Vault access (admin)** has one block per vault, the main vault first:
 
-- **Everyone else** shows what an account without a rule gets there: the
-  `CEREBRUM_MAIN_VAULT_ACCESS` value on the main vault, **No access** on the
-  others.
+- **People without a rule** shows what a person without a rule gets there:
+  the `CEREBRUM_MAIN_VAULT_ACCESS` value on the main vault, **No access** on
+  the others, unless the vault has a default of its own. It doesn't apply to
+  agents: an agent needs a rule.
 - **Admins** lists the admin accounts, with **Write everywhere**.
 - Each rule has a row. Changing its **Role** saves at once. **Remove** drops
-  the rule, so the vault's default applies again.
+  the rule, so a person gets the vault's default again and an agent loses
+  the vault.
 - **Add access** gives an account a rule. Admins and deactivated accounts
   aren't offered.
 
@@ -123,9 +129,9 @@ level on a vault can, for that vault only:
 
 - give any account a rule, up to **Owner** for a person and **Write** for an
   agent, change it and remove it;
-- set what accounts without a rule get there (**No access**, **Read**,
+- set what people without a rule get there (**No access**, **Read**,
   **Propose** or **Write**, never more), which replaces the instance default
-  for that vault;
+  for that vault. It never applies to agents, which need a rule;
 - set the vault's review period.
 
 A **Maintainer** can set the review period and nothing else. Neither can touch
@@ -147,10 +153,11 @@ only.
 
 ## The main vault default
 
-`CEREBRUM_MAIN_VAULT_ACCESS` decides what an account without a rule gets on
-the main vault:
+`CEREBRUM_MAIN_VAULT_ACCESS` decides what a person without a rule gets on
+the main vault. Agents are not covered: an agent reaches the main vault only
+through a rule.
 
-| Value | Every account without a rule |
+| Value | Every person without a rule |
 |---|---|
 | `write` (default) | Reads and writes the main vault, as before. |
 | `read` | Reads it. |
@@ -232,7 +239,7 @@ maintainers the review period:
 | `PUT /api/vaults/{vault}/rules/{user_id}` | Owner | Sets a rule, with `{"role": "propose"}` (any level of the ladder). |
 | `DELETE /api/vaults/{vault}/rules/{user_id}` | Owner | Removes a rule. |
 | `GET /api/vaults/{vault}/policy` | Maintainer | The vault's default access and review period. |
-| `PUT /api/vaults/{vault}/access-default` | Owner | Sets what accounts without a rule get, with `{"access_without_rule": "read"}` or `null` for the instance default. |
+| `PUT /api/vaults/{vault}/access-default` | Owner | Sets what people without a rule get (agents need a rule), with `{"access_without_rule": "read"}` or `null` for the instance default. |
 | `PUT /api/vaults/{vault}/review-period` | Maintainer | Sets the review period, with `{"review_period_days": 30}` or `null`. |
 | `GET /api/account-directory` | Owner of any vault | Usernames and ids to give access to. |
 

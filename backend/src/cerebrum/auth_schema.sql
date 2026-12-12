@@ -111,6 +111,14 @@ CREATE TABLE IF NOT EXISTS vault_settings (
     review_period_days  INTEGER CHECK (review_period_days >= 1)
 );
 
+-- Data changes that run once at startup, because they need what only the
+-- running server knows (which vaults it serves, with what defaults), which
+-- a migration step in auth_db.py cannot. A row means the change has run.
+CREATE TABLE IF NOT EXISTS startup_backfills (
+    name    TEXT PRIMARY KEY,
+    done_at TEXT NOT NULL
+);
+
 -- One row: this accounts database's own identity, generated the first time
 -- it is opened. Access tokens carry it as their audience, so a token another
 -- Cerebrum issued -- even one sharing AUTH_JWT_SECRET -- is not accepted

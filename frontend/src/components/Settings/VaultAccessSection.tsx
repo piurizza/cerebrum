@@ -249,8 +249,9 @@ export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] })
     <section className="settings-section" aria-labelledby={headingId}>
       <h2 id={headingId}>Vault access (admin)</h2>
       <p className="empty-hint">
-        Admins can use every vault. Anyone else gets what a rule here gives them, and
-        without a rule, the default the first line of each vault shows.
+        Admins can use every vault. Anyone else gets what a rule here gives them. A
+        person without a rule gets the default the first line of each vault shows; an
+        agent needs a rule of its own.
       </p>
       {body}
     </section>
@@ -351,7 +352,10 @@ export function VaultRules({
         ))}
       </ul>
       {rules.length === 0 && (
-        <p className="empty-hint">No rules: admins and the main-vault default apply.</p>
+        <p className="empty-hint">
+          No rules: only admins, and people the default covers, can use this vault. An
+          agent needs a rule.
+        </p>
       )}
       {vault.served && candidates.length > 0 && (
         <AddAccessForm vault={vault.name} candidates={candidates} onAdd={onAdd} />
@@ -368,7 +372,7 @@ function rolesFor(current: AccessRole, account: AccountSummary | undefined) {
   return roles.includes(current) ? roles : [...roles, current];
 }
 
-/** What accounts without a rule get here: the vault's own setting, or the
+/** What people without a rule get here: the vault's own setting, or the
  * instance's when it has none. A change saves as soon as it is made. */
 function DefaultAccessRow({
   vault,
@@ -400,7 +404,7 @@ function DefaultAccessRow({
   return (
     <li className="settings-list-item">
       <div className="settings-list-item-main">
-        <span className="settings-list-item-name">Everyone else</span>
+        <span className="settings-list-item-name">People without a rule</span>
       </div>
       {vault.served && policy ? (
         <label className="settings-row-field">
@@ -424,11 +428,15 @@ function DefaultAccessRow({
       ) : (
         <span className="settings-row-value">{inherited ?? "Instance default"}</span>
       )}
-      {vault.isMain && own === null && (
-        <div className="settings-list-item-meta">
-          Set by <code>CEREBRUM_MAIN_VAULT_ACCESS</code>
-        </div>
-      )}
+      <div className="settings-list-item-meta">
+        Applies to people only: an agent needs a rule to use this vault.
+        {vault.isMain && own === null && (
+          <>
+            {" "}
+            Set by <code>CEREBRUM_MAIN_VAULT_ACCESS</code>.
+          </>
+        )}
+      </div>
       {error && (
         <p className="error-text settings-row-error" role="alert">
           {error}

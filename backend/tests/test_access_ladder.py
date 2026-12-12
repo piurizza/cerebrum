@@ -183,10 +183,13 @@ def test_an_agent_never_resolves_above_write_even_with_a_stored_rule(
 def test_an_agent_that_is_also_an_admin_is_still_capped_at_write(
     accounts: sqlite3.Connection,
 ) -> None:
+    """An admin flag is not a rule: it acts as owner, and the agent cap
+    brings that down to write on every vault."""
     with accounts:
         accounts.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (_AGENT,))
 
     assert vault_role(accounts, _AGENT, _WORK) == "write"
+    assert vault_role(accounts, _AGENT, _MAIN) == "write"
 
 
 def test_a_provider_account_without_a_password_is_a_person_not_an_agent(
@@ -203,12 +206,30 @@ def test_a_provider_account_without_a_password_is_a_person_not_an_agent(
     assert vault_role(accounts, _AGENT, _WORK) == "owner"
 
 
-def test_an_agent_with_a_vault_default_of_write_gets_write(
+def test_an_agent_without_a_rule_gets_nothing_whatever_the_vault_default(
     accounts: sqlite3.Connection,
 ) -> None:
+    """Decision 3: a vault's default is for people. An agent reaches a vault
+    through an explicit rule only."""
     _default(accounts, _WORK, "write")
+    _default(accounts, _MAIN, "write")
 
-    assert vault_role(accounts, _AGENT, _WORK) == "write"
+    assert vault_role(accounts, _AGENT, _WORK) is None
+    assert vault_role(accounts, _AGENT, _MAIN) is None
+    open_main = vault_config(is_default=True, access_without_rule="write")
+    assert vault_role(accounts, _AGENT, open_main) is None
+    assert vault_role(accounts, _MEMBER, _WORK) == "write"
+
+
+def test_an_agent_with_an_explicit_rule_is_unaffected_by_the_vault_default(
+    accounts: sqlite3.Connection,
+) -> None:
+    _default(accounts, _WORK, "read")
+    _rule(accounts, _AGENT, _WORK, "propose")
+    _rule(accounts, _AGENT, _MAIN, "none")
+
+    assert vault_role(accounts, _AGENT, _WORK) == "propose"
+    assert vault_role(accounts, _AGENT, _MAIN) is None
 
 
 # The vault's default (KTD18, AE7).
@@ -231,7 +252,7 @@ def test_a_vault_default_of_propose_applies_to_an_account_without_a_rule(
     _default(accounts, vault, "propose")
 
     assert vault_role(accounts, _MEMBER, vault) == "propose"
-    assert vault_role(accounts, _AGENT, vault) == "propose"
+    assert vault_role(accounts, _AGENT, vault) is None
 
 
 def test_an_explicit_rule_beats_the_vault_default(

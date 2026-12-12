@@ -91,9 +91,14 @@ embeddings service, and is off until you point Cerebrum at one: with no address
 set, search is keyword-only and nothing is sent anywhere. If the service stops
 answering, search falls back to keywords until it returns.
 
+To add the bundled embedder to an install that already exists, put
+`COMPOSE_PROFILES=semantic` and `CEREBRUM_EMBEDDINGS_URL=http://embedder:8000`
+in `.env` and run `docker compose up -d`.
+
 | Variable | Default | Docker `.env` | What it does |
 |---|---|---|---|
 | `CEREBRUM_SEMANTIC_SEARCH` | *(unset)* | no | Install script only: `1` on a first install starts Cerebrum's own embedder container (the `semantic` Compose profile) and sets `CEREBRUM_EMBEDDINGS_URL` to it. It runs a small multilingual model on the CPU and needs about 1 GB of free memory. |
+| `COMPOSE_PROFILES` | *(unset)* | no | Read by Docker Compose itself from `.env`, not passed to Cerebrum: `semantic` starts the bundled embedder container on every `docker compose up`. The install script writes it for `CEREBRUM_SEMANTIC_SEARCH=1`; set it in `.env`, not with a one-off `--profile` flag, or the next plain `up -d` stops the embedder. |
 | `CEREBRUM_EMBEDDINGS_URL` | *(unset)* | yes | Address of an OpenAI-compatible embeddings service, such as `http://embedder:8000` for the bundled one, or Ollama or vLLM. Cerebrum posts to `<address>/v1/embeddings`. Unset means search by meaning is off. |
 | `CEREBRUM_EMBEDDINGS_MODEL` | `intfloat/multilingual-e5-small` | yes | Model name sent with each request. Changing it re-embeds every note. |
 | `CEREBRUM_EMBEDDINGS_API_KEY` | *(unset)* | yes | Sent as `Authorization: Bearer <key>` when the service wants one. |

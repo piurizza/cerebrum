@@ -51,7 +51,13 @@ jobs:
         run: uv run pytest
 
   embedder:
-    name: Embedder
+    # 3.11 is the interpreter inside the image (distroless Debian 12), so the
+    # tests run on it; 3.12 is what the backend and the other tooling use.
+    name: Embedder (Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -64,6 +70,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
+          python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: "embedder/uv.lock"
 
@@ -248,7 +255,13 @@ jobs:
     # this commit, on both architectures the release publishes. The two
     # CEREBRUM_* testing hooks swap the download and the pull for local
     # files; everything else (secrets, permissions, startup, health wait,
-    # rerun) is the real path.
+    # rerun) is the real path. Both architectures run on a native runner,
+    # never under QEMU, so an arm64 crash in the embedder's ONNX runtime
+    # shows up here and not in the release.
+    #
+    # It also builds the embedder image, starts it on its own and embeds one
+    # sentence, then installs with CEREBRUM_SEMANTIC_SEARCH=1 to check the
+    # compose profile and the backend's route to it.
     name: Installer (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -259,7 +272,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     # An explicit bash adds pipefail, so `install.sh | tee` fails with the installer.
     defaults:
       run:
@@ -286,6 +299,53 @@ jobs:
           docker build -t ghcr.io/piurizza/cerebrum-backend:ci ./backend
           docker build -t ghcr.io/piurizza/cerebrum-frontend:ci ./frontend
 
+      # After the plain `docker build`s above, which need the default
+      # builder. The layers go to GitHub's cache, one per architecture: the
+      # ~120 MB model download (pinned by embedder/model_pin.json) and the
+      # dependency install are layers, so they are fetched again only when
+      # the pin, the lockfile or the Dockerfile changes. A pull request from
+      # a fork cannot write the cache; `ignore-error` keeps that from failing.
+      - name: Set up BuildKit
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the embedder image from this commit
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./embedder
+          load: true
+          push: false
+          provenance: false
+          tags: ghcr.io/piurizza/cerebrum-embedder:ci
+          cache-from: type=gha,scope=embedder-${{ matrix.arch }}
+          cache-to: type=gha,scope=embedder-${{ matrix.arch }},mode=max,ignore-error=true
+
+      # The image on its own, with no network: the model is baked in, so
+      # nothing may be fetched at run time. Healthy means the HEALTHCHECK's
+      # /health answered (the model loads before the port opens); then one
+      # sentence is embedded from inside the container, which holds Python
+      # and nothing else.
+      - name: Embedder image starts and embeds a sentence
+        run: |
+          docker run -d --name embedder-smoke --network none \
+            ghcr.io/piurizza/cerebrum-embedder:ci
+          for _ in $(seq 1 60); do
+            status=$(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' embedder-smoke)
+            [ "$status" = "running healthy" ] && break
+            case "$status" in exited*|dead*) break ;; esac
+            sleep 3
+          done
+          echo "container: $status"
+          test "$status" = "running healthy"
+          docker exec -i embedder-smoke /usr/bin/python3 - < embedder/scripts/smoke_test.py
+
+      - name: Embedder logs on failure
+        if: failure()
+        run: docker logs embedder-smoke 2>&1 | tail -50 || true
+
+      - name: Stop the embedder container
+        if: always()
+        run: docker rm -f embedder-smoke || true
+
       - name: Refuses to run as root
         run: |
           if sudo -E sh deploy/install.sh > root.log 2>&1; then
@@ -300,6 +360,11 @@ jobs:
       - name: Check the fresh install
         run: |
           curl -fsS http://127.0.0.1:7811/api/health
+          # Search by meaning is opt-in: no profile, no embedder.
+          if grep -q -e COMPOSE_PROFILES -e CEREBRUM_EMBEDDINGS_URL "$CEREBRUM_INSTALL_DIR/.env"; then
+            echo "a plain install enabled semantic search"; exit 1
+          fi
+          test -z "$(docker compose --project-directory "$CEREBRUM_INSTALL_DIR" ps -q embedder)"
           test "$(stat -c %a "$CEREBRUM_INSTALL_DIR/.env")" = 600
           test "$(stat -c %U "$CEREBRUM_INSTALL_DIR/vault")" = "$(id -un)"
           grep -q "paste this as the Invite token" fresh.log
@@ -318,6 +383,47 @@ jobs:
           fi
           curl -fsS http://127.0.0.1:7811/api/health
 
+      # A second install in its own folder (so its own Compose project) and
+      # on other ports, with the opt-in set.
+      - name: Install with semantic search
+        env:
+          CEREBRUM_INSTALL_DIR: ${{ github.workspace }}/../cerebrum-semantic
+          CEREBRUM_PORT: "7821"
+          CEREBRUM_HTTPS_PORT: "7822"
+          CEREBRUM_SEMANTIC_SEARCH: "1"
+        run: sh deploy/install.sh | tee semantic.log
+
+      - name: Check the semantic install
+        env:
+          CEREBRUM_INSTALL_DIR: ${{ github.workspace }}/../cerebrum-semantic
+        run: |
+          cd "$CEREBRUM_INSTALL_DIR"
+          grep -qx 'COMPOSE_PROFILES=semantic' .env
+          grep -qx 'CEREBRUM_EMBEDDINGS_URL=http://embedder:8000' .env
+          for _ in $(seq 1 60); do
+            health=$(docker compose ps embedder --format '{{.Health}}')
+            [ "$health" = healthy ] && break
+            sleep 3
+          done
+          echo "embedder: $health"
+          test "$health" = healthy
+          # The backend reaches it at the address its own environment holds.
+          url=$(docker compose exec -T backend printenv CEREBRUM_EMBEDDINGS_URL)
+          docker compose exec -T backend python - "$url" < "$GITHUB_WORKSPACE/embedder/scripts/smoke_test.py"
+
+      # The profile lives in .env, so a rerun (which does not read
+      # CEREBRUM_SEMANTIC_SEARCH again) keeps the embedder.
+      - name: Rerun keeps the embedder
+        env:
+          CEREBRUM_INSTALL_DIR: ${{ github.workspace }}/../cerebrum-semantic
+        run: |
+          sh deploy/install.sh
+          cd "$CEREBRUM_INSTALL_DIR"
+          test "$(docker compose ps embedder --format '{{.State}}')" = running
+
       - name: Backend logs on failure
         if: failure()
-        run: docker compose --project-directory "$CEREBRUM_INSTALL_DIR" logs --no-color --tail 50 || true
+        run: |
+          for dir in cerebrum-server cerebrum-semantic; do
+            docker compose --project-directory "$GITHUB_WORKSPACE/../$dir" logs --no-color --tail 50 || true
+          done

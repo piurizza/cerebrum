@@ -5,14 +5,16 @@ from typing import get_args
 
 from pydantic import BaseModel
 
+from cerebrum.accounts.vault_identity import require_vault_id, vault_id_for_key
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings import AccessRole, DefaultAccessRole
 
 
 class VaultPolicy(BaseModel):
-    """The settings of one vault, stored in `vault_settings` under the
-    vault's `rule_key` (KTD18) and set by its owner, its maintainer or an
-    admin. A field left `None` falls back to the instance default.
+    """The policy of one vault, stored in `vault_policy` under the vault's
+    id (looked up by its `rule_key`, KTD18) and set by its owner, its
+    maintainer or an admin. A field left `None` falls back to the instance
+    default.
 
     `access_without_rule` is what an account without a rule may do in the
     vault. It stops at `write` (R5): a vault never hands out maintainer or
@@ -27,10 +29,11 @@ _DEFAULT_ACCESS_CHOICES: tuple[str, ...] = get_args(DefaultAccessRole)
 
 def _read_locked(auth_db: sqlite3.Connection, key: str) -> VaultPolicy:
     """The stored settings; the caller holds `auth_write_lock`."""
+    vault_id = vault_id_for_key(auth_db, key)
     row = auth_db.execute(
-        "SELECT access_without_rule, review_period_days FROM vault_settings"
-        " WHERE vault_name = ?",
-        (key,),
+        "SELECT access_without_rule, review_period_days FROM vault_policy"
+        " WHERE vault_id = ?",
+        (vault_id,),
     ).fetchone()
     if row is None:
         return VaultPolicy()
@@ -46,13 +49,17 @@ def _store_locked(auth_db: sqlite3.Connection, key: str, policy: VaultPolicy) ->
     _check_default_access(policy.access_without_rule)
     _check_review_period(policy.review_period_days)
     auth_db.execute(
-        "INSERT INTO vault_settings"
-        " (vault_name, access_without_rule, review_period_days)"
+        "INSERT INTO vault_policy"
+        " (vault_id, access_without_rule, review_period_days)"
         " VALUES (?, ?, ?)"
-        " ON CONFLICT (vault_name) DO UPDATE SET"
+        " ON CONFLICT (vault_id) DO UPDATE SET"
         " access_without_rule = excluded.access_without_rule,"
         " review_period_days = excluded.review_period_days",
-        (key, policy.access_without_rule, policy.review_period_days),
+        (
+            require_vault_id(auth_db, key),
+            policy.access_without_rule,
+            policy.review_period_days,
+        ),
     )
 
 
@@ -70,8 +77,8 @@ def _check_review_period(days: int | None) -> None:
 
 
 def get_vault_policy(auth_db: sqlite3.Connection, key: str) -> VaultPolicy:
-    """The settings stored for the vault under `key`; all unset when there
-    is no row."""
+    """The settings stored for the vault `key` names; all unset when there
+    is no row, or no such vault."""
     # Locked even though it's a single read -- see `auth_db.py`'s
     # `auth_write_lock` docstring.
     with auth_write_lock:
@@ -84,7 +91,8 @@ def set_vault_policy(
     """Store `policy` as the settings for the vault under `key`, replacing
     what was there. Raises `ValueError` for a default access above `write`
     or a review period under a day -- the database refuses them too, but
-    this names the problem before it gets that far."""
+    this names the problem before it gets that far -- and `NotFoundError`
+    for a key no vault has."""
     with auth_write_lock, auth_db:
         _store_locked(auth_db, key, policy)
 

@@ -1,4 +1,4 @@
-"""The base folder for vaults created in the app, the `runtime_vaults`
+"""The base folder for vaults created in the app, the `vaults`
 table, and the name and folder rules (U9, KTD11, KTD16)."""
 
 from __future__ import annotations
@@ -47,8 +47,8 @@ def _config(name: str, root: Path, *, is_default: bool = False) -> VaultConfig:
 
 def _add_runtime(conn: sqlite3.Connection, name: str, *, removed: bool) -> None:
     conn.execute(
-        "INSERT INTO runtime_vaults(name, created_at, created_by, removed_at) "
-        "VALUES (?, '2026-01-01T00:00:00Z', 'admin', ?)",
+        "INSERT INTO vaults (key, source, created_at, removed_at) "
+        "VALUES (?, 'runtime', '2026-01-01T00:00:00Z', ?)",
         (name, "2026-02-01T00:00:00Z" if removed else None),
     )
     conn.commit()

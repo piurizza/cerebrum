@@ -59,20 +59,13 @@ def has_password(password_hash: str) -> bool:
 
 
 def can_sign_in(auth_db: sqlite3.Connection, user_id: int) -> bool:
-    """Whether the account has any way to sign in: a password, or an
-    identity linked at a sign-in provider (KTD6). One with neither is an
-    agent account, reached through its tokens only. The hash alone does
-    not tell: a provider account has `NO_PASSWORD_HASH` too. The caller
-    holds `auth_write_lock`."""
+    """Whether the account has a way to sign in: a password, or an identity
+    linked at a sign-in provider (KTD6). That is what `users.kind` says: a
+    `person` does, an `agent` is reached through its tokens only. The hash
+    alone does not tell: a provider person has `NO_PASSWORD_HASH` too. The
+    caller holds `auth_write_lock`."""
     row = auth_db.execute(
-        """
-        SELECT 1 FROM users
-        WHERE id = ? AND (
-            password_hash != ?
-            OR EXISTS (SELECT 1 FROM oidc_identities WHERE user_id = users.id)
-        )
-        """,
-        (user_id, NO_PASSWORD_HASH),
+        "SELECT 1 FROM users WHERE id = ? AND kind = 'person'", (user_id,)
     ).fetchone()
     return row is not None
 
@@ -197,8 +190,9 @@ def _bootstrap_first_admin(
     with auth_write_lock, auth_db:
         cursor = auth_db.execute(
             """
-            INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
-            SELECT ?, ?, 1, 1, ?
+            INSERT INTO users
+                (username, password_hash, is_admin, is_active, created_at, kind)
+            SELECT ?, ?, 1, 1, ?, 'person'
             WHERE NOT EXISTS (SELECT 1 FROM users)
             """,
             (username, password_hash, created_at),
@@ -226,8 +220,9 @@ def _register_with_invite(
     with auth_write_lock, auth_db:
         insert_cursor = auth_db.execute(
             """
-            INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
-            VALUES (?, ?, 0, 1, ?)
+            INSERT INTO users
+                (username, password_hash, is_admin, is_active, created_at, kind)
+            VALUES (?, ?, 0, 1, ?, 'person')
             """,
             (username, password_hash, created_at),
         )

@@ -283,10 +283,11 @@ def _agent_session(client: TestClient, *, linked: bool = False) -> str:
     with auth_db:
         cursor = auth_db.execute(
             """
-            INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
-            VALUES ('agent', ?, 0, 1, ?)
+            INSERT INTO users
+                (username, password_hash, is_admin, is_active, created_at, kind)
+            VALUES ('agent', ?, 0, 1, ?, ?)
             """,
-            (NO_PASSWORD_HASH, created_at),
+            (NO_PASSWORD_HASH, created_at, "person" if linked else "agent"),
         )
         user_id = int(cursor.lastrowid or 0)
         if linked:

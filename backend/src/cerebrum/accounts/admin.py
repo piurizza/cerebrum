@@ -77,12 +77,9 @@ def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
         rows = auth_db.execute(
             """
             SELECT id, username, is_admin, is_active, responsible_user_id,
-                password_hash != ? OR EXISTS (
-                    SELECT 1 FROM oidc_identities WHERE user_id = users.id
-                ) AS can_sign_in
+                kind = 'person' AS can_sign_in
             FROM users ORDER BY id
-            """,
-            (NO_PASSWORD_HASH,),
+            """
         ).fetchall()
 
     return [
@@ -232,8 +229,8 @@ def create_agent_account(
                 """
                 INSERT INTO users
                     (username, password_hash, is_admin, is_active, created_at,
-                     responsible_user_id)
-                VALUES (?, ?, 0, 1, ?, ?)
+                     kind, responsible_user_id)
+                VALUES (?, ?, 0, 1, ?, 'agent', ?)
                 """,
                 (agent.username, NO_PASSWORD_HASH, created_at, admin_user_id),
             )

@@ -269,12 +269,13 @@ def test_invite_sign_up_creates_a_linked_passwordless_account(
     row = (
         _auth_db(client)
         .execute(
-            "SELECT id, password_hash, is_admin, is_active FROM users "
+            "SELECT id, password_hash, kind, is_admin, is_active FROM users "
             "WHERE username = 'carol'"
         )
         .fetchone()
     )
     assert row["password_hash"] == NO_PASSWORD_HASH
+    assert row["kind"] == "person"  # no password, but it signs in elsewhere
     assert row["is_admin"] == 0
     assert row["is_active"] == 1
     identity = (

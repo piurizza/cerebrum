@@ -3,7 +3,6 @@ from __future__ import annotations
 import sqlite3
 from typing import Literal, cast
 
-from cerebrum.accounts.service import NO_PASSWORD_HASH
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings import (
     AGENT_ROLE_CAP,
@@ -17,14 +16,15 @@ from cerebrum.settings import (
 # without its `none` rung (R5). Each level includes the ones below it.
 VaultRole = Literal["read", "propose", "write", "maintainer", "owner"]
 
-# The `vault_rules.vault_name` of a rule on the main vault. No vault name
-# can be it (names start with a letter or digit), and it stays the same
-# when `CEREBRUM_VAULT_NAME` renames the main vault, so the rule follows.
+# The `vaults.key` of the main vault. No vault name can be it (names start
+# with a letter or digit), and it stays the same when `CEREBRUM_VAULT_NAME`
+# renames the main vault, so its rules follow.
 MAIN_VAULT_KEY = "@main"
 
 
 def rule_key(vault: VaultConfig) -> str:
-    """The `vault_rules.vault_name` that rules on `vault` are stored under."""
+    """The `vaults.key` of `vault`: what its rules and policy are looked up
+    by (`vault_identity` resolves it to the vault's id)."""
     return MAIN_VAULT_KEY if vault.is_default else vault.name
 
 
@@ -43,7 +43,7 @@ def lower_of(level: AccessRole, cap: AccessRole) -> AccessRole:
 
 def default_level(vault: VaultConfig, stored: str | None) -> AccessRole:
     """What `vault` gives a person without a rule: the default stored in its
-    `vault_settings` row (`stored`) when it has one, else the vault's
+    `vault_policy` row (`stored`) when it has one, else the vault's
     configured default, never above `write`."""
     return lower_of(
         cast(AccessRole, stored) if stored else vault.access_without_rule,
@@ -64,11 +64,10 @@ def vault_role(
        are ignored.
     2. The account's rule on the vault gives its level; `none` gives nothing.
     3. Otherwise, for a person, the vault's default applies: the
-       `access_without_rule` in its `vault_settings` row when it has one,
+       `access_without_rule` in its `vault_policy` row when it has one,
        else `CEREBRUM_MAIN_VAULT_ACCESS` on the main vault and nothing
-       elsewhere. A default is never above `write`. An agent account (no
-       password, no provider identity) has no default: without a rule it
-       gets nothing.
+       elsewhere. A default is never above `write`. An agent account (kind
+       `agent`) has no default: without a rule it gets nothing.
     4. An agent account is capped at `write` (R28), whatever the rule or
        an admin flag says.
     5. A read-only vault caps the answer at `read`.
@@ -84,16 +83,15 @@ def vault_role(
     with auth_write_lock:
         row = auth_db.execute(
             "SELECT users.is_admin, vault_rules.role,"
-            " vault_settings.access_without_rule AS vault_default,"
-            " (users.password_hash = ? AND NOT EXISTS ("
-            "   SELECT 1 FROM oidc_identities"
-            "   WHERE oidc_identities.user_id = users.id)) AS is_agent"
+            " vault_policy.access_without_rule AS vault_default,"
+            " users.kind = 'agent' AS is_agent"
             " FROM users"
+            " LEFT JOIN vaults ON vaults.key = ? AND vaults.removed_at IS NULL"
             " LEFT JOIN vault_rules ON vault_rules.user_id = users.id"
-            " AND vault_rules.vault_name = ?"
-            " LEFT JOIN vault_settings ON vault_settings.vault_name = ?"
+            " AND vault_rules.vault_id = vaults.id"
+            " LEFT JOIN vault_policy ON vault_policy.vault_id = vaults.id"
             " WHERE users.id = ?",
-            (NO_PASSWORD_HASH, key, key, user_id),
+            (key, user_id),
         ).fetchone()
     if row is None:
         return None

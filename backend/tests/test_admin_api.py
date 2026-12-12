@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.accounts.admin import AGENT_TOKENS_ONLY
@@ -258,13 +260,47 @@ def test_an_agent_account_cannot_sign_in_with_a_password(client: TestClient) -> 
     assert _accounts_by_name(client, headers)["agent"]["can_sign_in"] is False
 
 
+def _kinds(client: TestClient) -> dict[str, str]:
+    db: sqlite3.Connection = client.app.state.auth_db
+    return {row[0]: row[1] for row in db.execute("SELECT username, kind FROM users")}
+
+
+def test_each_way_to_make_an_account_sets_its_kind(client: TestClient) -> None:
+    headers = _admin_headers(client)
+    _create_agent(client, headers)
+    invite = client.post("/api/invites", headers=headers).json()["token"]
+    registered = client.post(
+        "/api/auth/register",
+        json={"username": "member", "password": _PASSWORD, "token": invite},
+    )
+    assert registered.status_code == 201, registered.text
+
+    # The first account (setup token), an invited one, and the agent.
+    assert _kinds(client) == {
+        "mcp-test-user": "person",
+        "member": "person",
+        "agent": "agent",
+    }
+
+
+def test_an_account_without_a_kind_is_refused_by_the_database(
+    client: TestClient,
+) -> None:
+    db: sqlite3.Connection = client.app.state.auth_db
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(
+            "INSERT INTO users (username, password_hash, created_at, kind)"
+            " VALUES ('x', 'h', 'now', NULL)"
+        )
+
+
 def test_a_provider_account_without_a_password_can_sign_in(client: TestClient) -> None:
     headers = _admin_headers(client)
     auth_db = client.app.state.auth_db
     with auth_db:
         cursor = auth_db.execute(
-            "INSERT INTO users (username, password_hash, created_at)"
-            " VALUES ('provider-user', ?, 'now')",
+            "INSERT INTO users (username, password_hash, created_at, kind)"
+            " VALUES ('provider-user', ?, 'now', 'person')",
             (NO_PASSWORD_HASH,),
         )
         auth_db.execute(

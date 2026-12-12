@@ -8,6 +8,7 @@ import pytest
 from cerebrum import auth_db
 from cerebrum.auth_db import connect
 from tests.mcp_test_support import issue_test_access_token, mcp_test_client
+from tests.vault_rows import vault_id
 
 
 def _auth_db_path(vault: Path) -> Path:
@@ -30,8 +31,11 @@ def test_connect_creates_db_file_and_all_tables(vault: Path) -> None:
             "api_tokens",
             "invites",
             "oidc_identities",
+            "vaults",
             "vault_rules",
+            "vault_policy",
         } <= tables
+        assert not {"runtime_vaults", "vault_settings"} & tables
     finally:
         conn.close()
 
@@ -343,8 +347,8 @@ def _insert_rule(
     conn: sqlite3.Connection, user_id: int, vault_name: str, role: str
 ) -> None:
     conn.execute(
-        "INSERT INTO vault_rules (user_id, vault_name, role) VALUES (?, ?, ?)",
-        (user_id, vault_name, role),
+        "INSERT INTO vault_rules (vault_id, user_id, role) VALUES (?, ?, ?)",
+        (vault_id(conn, vault_name), user_id, role),
     )
 
 
@@ -356,7 +360,8 @@ def test_vault_rules_accept_read_write_and_none(vault: Path) -> None:
         _insert_rule(conn, user_id, "team", "read")
         _insert_rule(conn, user_id, "agents", "write")
         rows = conn.execute(
-            "SELECT vault_name, role FROM vault_rules ORDER BY vault_name"
+            "SELECT vaults.key, vault_rules.role FROM vault_rules"
+            " JOIN vaults ON vaults.id = vault_rules.vault_id ORDER BY vaults.key"
         ).fetchall()
         assert [tuple(row) for row in rows] == [
             ("@main", "none"),

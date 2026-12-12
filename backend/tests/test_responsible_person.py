@@ -23,6 +23,7 @@ from tests.mcp_test_support import (
     issue_test_access_token,
 )
 from tests.test_vault_routes import sign_up_member
+from tests.vault_rows import vault_id
 
 
 @pytest.fixture
@@ -305,8 +306,8 @@ def test_a_non_admin_cannot_hand_an_agent_over(admin: TestClient) -> None:
 def _new_agent_row(auth_db: sqlite3.Connection) -> int:
     with auth_db:
         cursor = auth_db.execute(
-            "INSERT INTO users (username, password_hash, created_at)"
-            " VALUES ('agent', '!no-password', '2026-01-01T00:00:00')"
+            "INSERT INTO users (username, password_hash, created_at, kind)"
+            " VALUES ('agent', '!no-password', '2026-01-01T00:00:00', 'agent')"
         )
     return int(cursor.lastrowid or 0)
 
@@ -314,6 +315,7 @@ def _new_agent_row(auth_db: sqlite3.Connection) -> int:
 def _set_rule(auth_db: sqlite3.Connection, user_id: int, role: str) -> None:
     """A rule on `hr` for `user_id`, as the account itself asks for it: the
     account is no admin and holds no other rule, so only R28 can refuse."""
+    vault_id(auth_db, "hr")
     set_vault_rule_by(auth_db, user_id, user_id, "hr", role)  # type: ignore[arg-type]
 
 
@@ -366,6 +368,7 @@ def test_an_account_that_signs_in_through_a_provider_is_a_person_not_an_agent(
             " VALUES ('https://idp.example', 's', ?, '2026-01-01T00:00:00')",
             (person_id,),
         )
+        auth_db.execute("UPDATE users SET kind = 'person' WHERE id = ?", (person_id,))
 
     _set_rule(auth_db, person_id, "maintainer")
 

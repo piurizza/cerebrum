@@ -242,8 +242,15 @@ def test_the_main_vault_is_addressed_by_its_name(admin: TestClient) -> None:
     listed = admin.get(f"/api/vaults/{_MAIN}/rules", headers=owner.session).json()
 
     assert {"user_id": colleague.id, "vault": _MAIN, "role": "none"} in listed
-    rows = _db(admin).execute("SELECT vault_name FROM vault_rules").fetchall()
-    assert {row["vault_name"] for row in rows} == {"@main"}
+    rows = (
+        _db(admin)
+        .execute(
+            "SELECT vaults.key FROM vault_rules"
+            " JOIN vaults ON vaults.id = vault_rules.vault_id"
+        )
+        .fetchall()
+    )
+    assert {row["key"] for row in rows} == {"@main"}
     assert _roles(admin, colleague) == {}
 
 
@@ -381,7 +388,10 @@ def test_an_agents_token_is_refused_on_every_access_route(
     assert not _activity(admin, "access-rule-set")
     rows = (
         _db(admin)
-        .execute("SELECT user_id, role FROM vault_rules WHERE vault_name = 'hr'")
+        .execute(
+            "SELECT user_id, role FROM vault_rules"
+            " WHERE vault_id = (SELECT id FROM vaults WHERE key = 'hr')"
+        )
         .fetchall()
     )
     assert [(row["user_id"], row["role"]) for row in rows] == [(agent_id, "write")]
@@ -726,8 +736,8 @@ def test_an_agent_and_a_read_only_token_manage_nothing(admin: TestClient) -> Non
     # Past the agent cap on purpose: the rule is inserted directly.
     with _db(admin):
         _db(admin).execute(
-            "UPDATE vault_rules SET role = 'owner'"
-            " WHERE user_id = ? AND vault_name = 'hr'",
+            "UPDATE vault_rules SET role = 'owner' WHERE user_id = ?"
+            " AND vault_id = (SELECT id FROM vaults WHERE key = 'hr')",
             (agent_id,),
         )
 

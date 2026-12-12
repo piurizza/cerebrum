@@ -37,6 +37,7 @@ from tests.mcp_test_support import (
 from tests.test_mcp_tools import _call, _write_note
 from tests.test_read_only_api import _PNG_BYTES
 from tests.test_vault_routes import sign_up_member, vault_config
+from tests.vault_rows import add_rule, set_default, vault_id
 
 _ADMIN = "1"
 _MEMBER = "2"
@@ -73,12 +74,13 @@ def accounts(auth_db: sqlite3.Connection) -> sqlite3.Connection:
     created = datetime.now(UTC).isoformat()
     with auth_db:
         auth_db.executemany(
-            "INSERT INTO users (id, username, password_hash, is_admin, created_at)"
-            " VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO users"
+            " (id, username, password_hash, is_admin, created_at, kind)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
             [
-                (1, "admin", "x", 1, created),
-                (2, "member", "x", 0, created),
-                (3, "bot", NO_PASSWORD_HASH, 0, created),
+                (1, "admin", "x", 1, created, "person"),
+                (2, "member", "x", 0, created, "person"),
+                (3, "bot", NO_PASSWORD_HASH, 0, created, "agent"),
             ],
         )
     return auth_db
@@ -87,23 +89,11 @@ def accounts(auth_db: sqlite3.Connection) -> sqlite3.Connection:
 def _rule(
     auth_db: sqlite3.Connection, user_id: str, vault: VaultConfig, role: str
 ) -> None:
-    with auth_db:
-        auth_db.execute(
-            "INSERT INTO vault_rules (user_id, vault_name, role) VALUES (?, ?, ?)"
-            " ON CONFLICT (user_id, vault_name) DO UPDATE SET role = excluded.role",
-            (int(user_id), rule_key(vault), role),
-        )
+    add_rule(auth_db, int(user_id), rule_key(vault), role)
 
 
 def _default(auth_db: sqlite3.Connection, vault: VaultConfig, level: str) -> None:
-    with auth_db:
-        auth_db.execute(
-            "INSERT INTO vault_settings (vault_name, access_without_rule)"
-            " VALUES (?, ?)"
-            " ON CONFLICT (vault_name) DO UPDATE SET"
-            " access_without_rule = excluded.access_without_rule",
-            (rule_key(vault), level),
-        )
+    set_default(auth_db, rule_key(vault), level)
 
 
 # The ladder itself.
@@ -203,6 +193,7 @@ def test_a_provider_account_without_a_password_is_a_person_not_an_agent(
             " VALUES ('https://idp.example', 'sub-1', ?, ?)",
             (_AGENT, datetime.now(UTC).isoformat()),
         )
+        accounts.execute("UPDATE users SET kind = 'person' WHERE id = ?", (_AGENT,))
     _rule(accounts, _AGENT, _WORK, "owner")
 
     assert vault_role(accounts, _AGENT, _WORK) == "owner"
@@ -283,6 +274,7 @@ def test_a_stored_default_overrides_the_main_vault_setting_both_ways(
 def test_a_settings_row_without_a_default_falls_back_to_the_setting(
     accounts: sqlite3.Connection,
 ) -> None:
+    vault_id(accounts, MAIN_VAULT_KEY)
     set_vault_policy(
         accounts,
         MAIN_VAULT_KEY,
@@ -321,13 +313,8 @@ def _auth_db(client: TestClient) -> sqlite3.Connection:
 
 def _rest_rule(client: TestClient, username: str, key: str, role: str) -> None:
     db = _auth_db(client)
-    with db:
-        db.execute(
-            "INSERT INTO vault_rules (user_id, vault_name, role)"
-            " SELECT id, ?, ? FROM users WHERE username = ?"
-            " ON CONFLICT (user_id, vault_name) DO UPDATE SET role = excluded.role",
-            (key, role, username),
-        )
+    user_id = db.execute("SELECT id FROM users WHERE username = ?", (username,))
+    add_rule(db, int(user_id.fetchone()["id"]), key, role)
 
 
 @pytest.fixture
@@ -406,7 +393,8 @@ def test_each_level_gets_the_expected_answer_on_each_kind_of_route(
 def test_an_admin_gets_every_kind_of_route_whatever_its_rule_says(
     admin: TestClient,
 ) -> None:
-    _rest_rule(admin, "admin", MAIN_VAULT_KEY, "read")
+    # The first account, the admin the `admin` fixture signed in as.
+    _rest_rule(admin, "mcp-test-user", MAIN_VAULT_KEY, "read")
 
     assert _run_rest_routes(admin, {}) == _REST_EXPECTED["admin"]
 

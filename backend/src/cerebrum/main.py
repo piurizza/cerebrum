@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastmcp.server.http import StarletteWithLifespan
 
+from cerebrum.accounts.vault_identity import reconcile_vaults
 from cerebrum.accounts.vault_rules import backfill_agent_rules
 from cerebrum.activity import run_activity_prune
 from cerebrum.api import health
@@ -353,6 +354,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stack.callback(app.state.auth_db.close)
         configs = settings.vault_configs()
         refuse_names_of_runtime_vaults(app.state.auth_db, configs)
+        # Each configured vault's identity, before anything reads a rule or
+        # a runtime vault is loaded.
+        reconcile_vaults(app.state.auth_db, configs)
 
         # One runtime per served vault (KTD3), each with its own index:
         # the settings' vaults, then the runtime vaults.

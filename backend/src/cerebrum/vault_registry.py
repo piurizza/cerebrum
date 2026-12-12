@@ -3,7 +3,7 @@ free (KTD11, KTD16).
 
 Runtime vaults are folders named after the vault inside one base folder,
 `CEREBRUM_VAULTS_DIR`, and are recorded in the accounts database's
-`runtime_vaults` table. This module holds the rules that keep every vault
+`vaults` table. This module holds the rules that keep every vault
 on a folder of its own: the same `check_vault_folder` runs when a vault is
 created, when it is restored and at startup, and `check_base_folder` keeps
 the base folder away from every other vault, index and accounts database.
@@ -55,7 +55,9 @@ def validate_vault_name(name: str) -> str:
 def runtime_vault_names(auth_db: sqlite3.Connection) -> dict[str, bool]:
     """Every runtime vault name, mapped to whether it is removed."""
     with auth_write_lock:
-        rows = auth_db.execute("SELECT name, removed_at FROM runtime_vaults").fetchall()
+        rows = auth_db.execute(
+            "SELECT key, removed_at FROM vaults WHERE source = 'runtime'"
+        ).fetchall()
     return {row[0]: row[1] is not None for row in rows}
 
 

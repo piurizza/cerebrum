@@ -211,8 +211,8 @@ def create_invited_account(
             insert_cursor = auth_db.execute(
                 """
                 INSERT INTO users
-                    (username, password_hash, is_admin, is_active, created_at)
-                VALUES (?, ?, 0, 1, ?)
+                    (username, password_hash, is_admin, is_active, created_at, kind)
+                VALUES (?, ?, 0, 1, ?, 'person')
                 """,
                 (username, NO_PASSWORD_HASH, created_at),
             )

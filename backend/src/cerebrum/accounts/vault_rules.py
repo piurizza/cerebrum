@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 from pydantic import BaseModel
 
 from cerebrum.accounts.service import (
-    NO_PASSWORD_HASH,
     ForbiddenError,
     NotFoundError,
     can_sign_in,
@@ -19,6 +18,11 @@ from cerebrum.accounts.vault_access import (
     default_level,
     lower_of,
     rule_key,
+)
+from cerebrum.accounts.vault_identity import (
+    VAULT_ID_OF_KEY,
+    require_vault_id,
+    vault_id_for_key,
 )
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings import AGENT_ROLE_CAP, AccessRole, VaultConfig
@@ -47,22 +51,23 @@ def list_vault_rules(auth_db: sqlite3.Connection, main_vault: str) -> list[Vault
     """Every rule, by account and then vault, with the main vault's rules
     under its current name `main_vault`.
 
-    A row stored under `main_vault` itself is left out: it was written for
-    an extra vault of that name before the main vault was renamed to it,
-    and no vault can use it now (`vault_role` reads main-vault rules from
-    `@main` only), so listing it would show two rules for one vault."""
+    A vault only a rule still names is listed too -- one taken out of
+    `CEREBRUM_VAULTS`, or a removed runtime vault -- so its rules can be
+    removed. A vault whose name now belongs to another one was retired
+    (`vault_identity.reconcile_vaults`), and its rules are left out."""
     # Locked even though it's a single read -- see `auth_db.py`'s
     # `auth_write_lock` docstring.
     with auth_write_lock:
         rows = auth_db.execute(
-            "SELECT user_id, vault_name, role FROM vault_rules"
-            " WHERE vault_name != ? ORDER BY user_id, vault_name",
-            (main_vault,),
+            "SELECT vault_rules.user_id, vaults.key, vault_rules.role"
+            " FROM vault_rules JOIN vaults ON vaults.id = vault_rules.vault_id"
+            " WHERE vaults.removed_at IS NULL OR vaults.source = 'runtime'"
+            " ORDER BY vault_rules.user_id, vaults.key",
         ).fetchall()
     return [
         VaultRule(
             user_id=row["user_id"],
-            vault=_vault_name(row["vault_name"], main_vault),
+            vault=_vault_name(row["key"], main_vault),
             role=row["role"],
         )
         for row in rows
@@ -77,21 +82,21 @@ def _vault_name(key: str, main_vault: str) -> str:
 def set_vault_rule_locked(
     auth_db: sqlite3.Connection, user_id: int, key: str, role: AccessRole
 ) -> None:
-    """Give `user_id` the rule `role` on the vault stored under `key`
-    (`rule_key`), replacing any rule it had there, inside the caller's
-    transaction: the caller holds `auth_write_lock`. `vault_role` reads
-    rules fresh, so the account's next request follows the new rule.
+    """Give `user_id` the rule `role` on the vault `key` (`rule_key`) names,
+    replacing any rule it had there, inside the caller's transaction: the
+    caller holds `auth_write_lock`. `vault_role` reads rules fresh, so the
+    account's next request follows the new rule.
 
     An agent account -- one that cannot sign in -- is never given a rung
     above `AGENT_ROLE_CAP`, whoever asks (R28): this is the one place a
     rule is stored, so no route or caller can skip the check. Raises
-    `ForbiddenError` for one."""
+    `ForbiddenError` for one, and `NotFoundError` for a key no vault has."""
     if not at_least(AGENT_ROLE_CAP, role) and not can_sign_in(auth_db, user_id):
         raise ForbiddenError(AGENT_ROLE_REFUSED)
     auth_db.execute(
-        "INSERT INTO vault_rules (user_id, vault_name, role) VALUES (?, ?, ?)"
-        " ON CONFLICT (user_id, vault_name) DO UPDATE SET role = excluded.role",
-        (user_id, key, role),
+        "INSERT INTO vault_rules (vault_id, user_id, role) VALUES (?, ?, ?)"
+        " ON CONFLICT (vault_id, user_id) DO UPDATE SET role = excluded.role",
+        (require_vault_id(auth_db, key), user_id, role),
     )
 
 
@@ -107,16 +112,16 @@ LAST_OWNER_REFUSED = (
 def list_vault_rules_on(
     auth_db: sqlite3.Connection, key: str, vault: str
 ) -> list[VaultRule]:
-    """The rules on the one vault stored under `key`, named `vault`, by
-    account. A rule on an admin account is left out: admins use every vault
-    whatever a rule says, so it changes nothing."""
+    """The rules on the one vault `key` names, called `vault`, by account.
+    A rule on an admin account is left out: admins use every vault whatever a
+    rule says, so it changes nothing."""
     # Locked even though it's a single read -- see `auth_db.py`'s
     # `auth_write_lock` docstring.
     with auth_write_lock:
         rows = auth_db.execute(
             "SELECT vault_rules.user_id, vault_rules.role FROM vault_rules"
             " JOIN users ON users.id = vault_rules.user_id"
-            " WHERE vault_rules.vault_name = ? AND NOT users.is_admin"
+            f" WHERE vault_rules.vault_id = {VAULT_ID_OF_KEY} AND NOT users.is_admin"
             " ORDER BY vault_rules.user_id",
             (key,),
         ).fetchall()
@@ -141,17 +146,18 @@ def _refuse_last_owner_loss(
     ).fetchone()
     if admin is not None and admin["is_admin"]:
         return
+    vault_id = vault_id_for_key(auth_db, key)
     current = auth_db.execute(
-        "SELECT role FROM vault_rules WHERE user_id = ? AND vault_name = ?",
-        (user_id, key),
+        "SELECT role FROM vault_rules WHERE vault_id = ? AND user_id = ?",
+        (vault_id, user_id),
     ).fetchone()
     if current is None or current["role"] != "owner" or new_role == "owner":
         return
     other = auth_db.execute(
         "SELECT 1 FROM vault_rules JOIN users ON users.id = vault_rules.user_id"
-        " WHERE vault_rules.vault_name = ? AND vault_rules.role = 'owner'"
+        " WHERE vault_rules.vault_id = ? AND vault_rules.role = 'owner'"
         " AND vault_rules.user_id != ? AND users.is_active AND NOT users.is_admin",
-        (key, user_id),
+        (vault_id, user_id),
     ).fetchone()
     if other is None:
         raise ForbiddenError(LAST_OWNER_REFUSED)
@@ -164,8 +170,8 @@ def set_vault_rule_by(
     key: str,
     role: AccessRole,
 ) -> None:
-    """Give `user_id` the rule `role` on the vault stored under `key`,
-    replacing any rule it had there; made by the vault owner or admin
+    """Give `user_id` the rule `role` on the vault `key` names, replacing
+    any rule it had there; made by the vault owner or admin
     `acting_user_id`. Raises `NotFoundError` for an unknown account and
     `ForbiddenError` for a rule above `write` on an agent account (R28),
     and a non-admin may not lower the vault's last owner
@@ -182,7 +188,7 @@ def set_vault_rule_by(
 def delete_vault_rule_by(
     auth_db: sqlite3.Connection, acting_user_id: int, user_id: int, key: str
 ) -> None:
-    """Remove `user_id`'s rule on the vault stored under `key`, made by
+    """Remove `user_id`'s rule on the vault `key` names, made by
     `acting_user_id`, so a person gets the vault's default again and an
     agent nothing. Removing a rule that isn't there is no error. A
     non-admin may not remove the vault's last owner's rule
@@ -190,7 +196,8 @@ def delete_vault_rule_by(
     with auth_write_lock, auth_db:
         _refuse_last_owner_loss(auth_db, acting_user_id, user_id, key, None)
         auth_db.execute(
-            "DELETE FROM vault_rules WHERE user_id = ? AND vault_name = ?",
+            "DELETE FROM vault_rules WHERE user_id = ?"
+            f" AND vault_id = {VAULT_ID_OF_KEY}",
             (user_id, key),
         )
 
@@ -237,8 +244,11 @@ def _backfill_vault(auth_db: sqlite3.Connection, vault: VaultConfig) -> int:
     """`backfill_agent_rules` for one vault; the caller holds the lock and
     the transaction."""
     key = rule_key(vault)
+    vault_id = vault_id_for_key(auth_db, key)
+    if vault_id is None:
+        return 0
     stored = auth_db.execute(
-        "SELECT access_without_rule FROM vault_settings WHERE vault_name = ?", (key,)
+        "SELECT access_without_rule FROM vault_policy WHERE vault_id = ?", (vault_id,)
     ).fetchone()
     level = default_level(vault, stored["access_without_rule"] if stored else None)
     if not at_least(level, "read"):
@@ -246,13 +256,11 @@ def _backfill_vault(auth_db: sqlite3.Connection, vault: VaultConfig) -> int:
     level = lower_of(level, AGENT_ROLE_CAP)
     agents = auth_db.execute(
         "SELECT users.id FROM users"
-        " WHERE NOT users.is_admin AND users.password_hash = ?"
-        " AND NOT EXISTS ("
-        "   SELECT 1 FROM oidc_identities WHERE oidc_identities.user_id = users.id)"
+        " WHERE NOT users.is_admin AND users.kind = 'agent'"
         " AND NOT EXISTS ("
         "   SELECT 1 FROM vault_rules"
-        "   WHERE vault_rules.user_id = users.id AND vault_rules.vault_name = ?)",
-        (NO_PASSWORD_HASH, key),
+        "   WHERE vault_rules.user_id = users.id AND vault_rules.vault_id = ?)",
+        (vault_id,),
     ).fetchall()
     for agent in agents:
         set_vault_rule_locked(auth_db, agent["id"], key, level)

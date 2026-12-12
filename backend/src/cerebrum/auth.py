@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 
-from cerebrum.accounts.service import NO_PASSWORD_HASH
 from cerebrum.accounts.tokens import api_token_hash
 from cerebrum.auth_db import auth_write_lock, token_audience
 from cerebrum.settings import get_settings
@@ -204,7 +203,7 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
     The hash form follows the token's prefix (`api_token_hash()`, KTD17);
     whether the token is read-only comes from its row.
 
-    An agent account (no password, no provider identity) is refused with a
+    An agent account (kind `agent`) is refused with a
     `ResponsiblePersonError` when its responsible person is deactivated or
     missing (R27, KTD8). This is the one place that checks, so REST, MCP
     and any later credential path inherit it.
@@ -219,17 +218,14 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
                    users.is_active AS is_active,
                    users.responsible_user_id AS responsible_user_id,
                    responsible.is_active AS responsible_is_active,
-                   (users.password_hash = ? AND NOT EXISTS (
-                       SELECT 1 FROM oidc_identities
-                       WHERE oidc_identities.user_id = users.id
-                   )) AS is_agent
+                   users.kind = 'agent' AS is_agent
             FROM api_tokens
             JOIN users ON users.id = api_tokens.user_id
             LEFT JOIN users AS responsible
                 ON responsible.id = users.responsible_user_id
             WHERE api_tokens.token_hash = ? AND api_tokens.revoked_at IS NULL
             """,
-            (NO_PASSWORD_HASH, token_hash),
+            (token_hash,),
         ).fetchone()
 
     if row is None or not row["is_active"]:

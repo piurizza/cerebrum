@@ -28,6 +28,7 @@ from tests.mcp_test_support import (
 from tests.test_mcp_tools import _call, _write_note
 from tests.test_settings import _vault_settings
 from tests.test_vault_routes import sign_up_member, vault_config
+from tests.vault_rows import add_rule
 
 _ADMIN = "1"
 _MEMBER = "2"
@@ -52,11 +53,7 @@ def accounts(auth_db: sqlite3.Connection) -> sqlite3.Connection:
 def _rule(
     auth_db: sqlite3.Connection, user_id: str, vault: VaultConfig, role: str
 ) -> None:
-    with auth_db:
-        auth_db.execute(
-            "INSERT INTO vault_rules (user_id, vault_name, role) VALUES (?, ?, ?)",
-            (int(user_id), rule_key(vault), role),
-        )
+    add_rule(auth_db, int(user_id), rule_key(vault), role)
 
 
 # The setting.
@@ -210,15 +207,17 @@ def test_a_missing_account_gets_nothing(accounts: sqlite3.Connection) -> None:
 
 
 def _rest_rule(vault: Path, username: str, vault_name: str, role: str) -> None:
-    """Give `username` the rule `role` under the `vault_rules` key
-    `vault_name` (`@main` for the main vault)."""
+    """Give `username` the rule `role` on the vault with the key
+    `vault_name` (`@main` for the main vault), a vault the app knows."""
     auth_db = sqlite3.connect(vault / ".cerebrum" / "auth.sqlite3")
     try:
         with auth_db:
             auth_db.execute(
-                "INSERT INTO vault_rules (user_id, vault_name, role)"
-                " SELECT id, ?, ? FROM users WHERE username = ?",
-                (vault_name, role, username),
+                "INSERT INTO vault_rules (vault_id, user_id, role)"
+                " SELECT vaults.id, users.id, ? FROM users, vaults"
+                " WHERE users.username = ? AND vaults.key = ?"
+                " AND vaults.removed_at IS NULL",
+                (role, username, vault_name),
             )
     finally:
         auth_db.close()

@@ -1427,9 +1427,10 @@ export interface components {
         };
         /**
          * VaultPolicy
-         * @description The settings of one vault, stored in `vault_settings` under the
-         *     vault's `rule_key` (KTD18) and set by its owner, its maintainer or an
-         *     admin. A field left `None` falls back to the instance default.
+         * @description The policy of one vault, stored in `vault_policy` under the vault's
+         *     id (looked up by its `rule_key`, KTD18) and set by its owner, its
+         *     maintainer or an admin. A field left `None` falls back to the instance
+         *     default.
          *
          *     `access_without_rule` is what an account without a rule may do in the
          *     vault. It stops at `write` (R5): a vault never hands out maintainer or

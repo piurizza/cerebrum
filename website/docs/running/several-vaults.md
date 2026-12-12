@@ -101,6 +101,12 @@ Adding or removing a vault in `CEREBRUM_VAULTS` needs a restart: change
 `.env` and run `docker compose up -d` again. To add vaults without a restart,
 see [Create vaults in the app](#create-vaults-in-the-app).
 
+A vault's access rules and default follow the vault, which Cerebrum recognises
+by its name together with the folder it last served. A vault taken out and
+listed again with the same `path` gets its rules back. A name given to a
+different folder after it was out of the list starts with no rules; see
+[Vault access and agents](agents-and-access.md#vault-access-in-settings).
+
 ## Create vaults in the app
 
 An admin can create a vault by name in **Settings**, under **Vaults (admin)**,

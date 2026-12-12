@@ -123,11 +123,23 @@ starts with no rules, so only admins can use it. Add the account's or agent's
 rule as for any other vault. Removing such a vault keeps its rules, and
 restoring it brings them back.
 
-Rules on the main vault follow it when you rename it with
-`CEREBRUM_VAULT_NAME`. Rules on an extra vault are kept by its name: when you
-remove an extra vault from `CEREBRUM_VAULTS`, its block stays, marked as not
-served, and its rules give nothing until a vault of that name is back. Only
-**Remove** works there.
+Rules and a vault's default belong to the vault, not to its name. Cerebrum
+tells vaults apart by an identity it keeps in the accounts database:
+
+- Rules on the main vault follow it when you rename it with
+  `CEREBRUM_VAULT_NAME`, or move its folder.
+- An extra vault you take out of `CEREBRUM_VAULTS` keeps its rules, and its
+  block stays, marked as not served: they give nothing until it is back. Only
+  **Remove** works there. List it again with the same `path` and its rules and
+  default are back.
+- A name that comes back for a **different folder** is a different vault. If
+  an extra vault was out of `CEREBRUM_VAULTS` at a restart and returns under
+  the same name with another `path`, it starts with no rules and no default,
+  and the old ones stay with the old identity, out of the list. The same goes
+  for a vault an admin creates in the app under the name of an extra vault
+  that left. Changing the `path` of a vault that stays listed at every restart
+  keeps its rules, as moving a folder should. A name that is also the main
+  vault's new name belongs to the main vault from then on.
 
 ## Vault owners
 

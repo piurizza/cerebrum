@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "../context/ThemeContext";
 import { makeAccount, makeApiToken } from "../test/factories";
+import { makeVaultInfo } from "../test/renderWithVault";
 import type {
   AccountSummary,
   ApiTokenMeta,
@@ -13,8 +14,10 @@ import type {
   LinkedIdentity,
   OidcStartRequest,
   OidcStartResult,
+  VaultPolicy,
   VaultRule,
 } from "../types/auth";
+import type { VaultInfo } from "../types/vault";
 
 const mockChangePassword =
   vi.fn<(currentPassword: string, newPassword: string) => Promise<void>>();
@@ -28,6 +31,10 @@ const mockCreateApiToken =
   vi.fn<(name: string, readOnly: boolean) => Promise<CreateApiTokenResult>>();
 const mockListAccountTokens = vi.fn<(id: number) => Promise<ApiTokenMeta[]>>();
 const mockListVaultRules = vi.fn<() => Promise<VaultRule[]>>();
+const mockListAccountDirectory =
+  vi.fn<() => Promise<{ id: number; username: string }[]>>();
+const mockListRulesOfVault = vi.fn<(vault: string) => Promise<VaultRule[]>>();
+const mockGetVaultPolicy = vi.fn<(vault: string) => Promise<VaultPolicy>>();
 const mockGetInstanceSettings = vi.fn<() => Promise<InstanceSettings>>();
 vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
@@ -45,9 +52,33 @@ vi.mock("../api/client", async () => {
       mockCreateApiToken(name, readOnly),
     listAccountTokens: (id: number) => mockListAccountTokens(id),
     listVaultRules: () => mockListVaultRules(),
+    listAccountDirectory: () => mockListAccountDirectory(),
+    listRulesOfVault: (vault: string) => mockListRulesOfVault(vault),
+    getVaultPolicy: (vault: string) => mockGetVaultPolicy(vault),
     listVaults: async () => [],
     getInstanceSettings: () => mockGetInstanceSettings(),
   };
+});
+
+// The vaults the signed-in account may use, as the vault provider lists
+// them; the page reads which ones it owns from the roles.
+const mockVaultList = vi.fn<() => VaultInfo[]>();
+vi.mock("../context/VaultContext", async () => {
+  const actual = await vi.importActual<typeof import("../context/VaultContext")>(
+    "../context/VaultContext",
+  );
+  return {
+    ...actual,
+    useVaults: () => ({
+      ...actual.useVaults(),
+      vaults: mockVaultList(),
+    }),
+  };
+});
+
+beforeEach(() => {
+  mockVaultList.mockReset().mockReturnValue([]);
+  mockListAccountDirectory.mockReset();
 });
 
 const mockUseOffline =
@@ -701,6 +732,81 @@ describe("SettingsPage tokens and admin sections", () => {
         screen.getByRole("heading", { name: "Personal API tokens" }),
       ).toBeVisible();
       expect(screen.queryByRole("heading", { name: "Accounts (admin)" })).toBeNull();
+    });
+
+    describe("for a member who owns a vault", () => {
+      beforeEach(() => {
+        mockVaultList.mockReturnValue([
+          makeVaultInfo("notes", { is_default: true, role: "write" }),
+          makeVaultInfo("hr", { role: "owner" }),
+        ]);
+        mockListAccountDirectory.mockReset().mockResolvedValue([
+          { id: 2, username: "ana" },
+          { id: 3, username: "ben" },
+        ]);
+        mockListRulesOfVault
+          .mockReset()
+          .mockResolvedValue([{ user_id: 2, vault: "hr", role: "write" }]);
+        mockGetVaultPolicy
+          .mockReset()
+          .mockResolvedValue({ access_without_rule: null, review_period_days: null });
+      });
+
+      it("gives Account and an Access tab with the owned vaults only", async () => {
+        renderSettings("/settings#access");
+
+        const tabs = await screen.findAllByRole("tab");
+        expect(tabs.map((tab) => tab.textContent)).toEqual(["Account", "Access"]);
+        expect(await screen.findByRole("region", { name: /^hr/ })).toBeInTheDocument();
+        expect(screen.queryByRole("region", { name: /^notes/ })).toBeNull();
+        expect(await screen.findByLabelText("Role for ana on hr")).toHaveValue("write");
+        expect(mockListRulesOfVault).toHaveBeenCalledTimes(1);
+        expect(mockListRulesOfVault).toHaveBeenCalledWith("hr");
+        expect(
+          screen.queryByRole("heading", { name: /Accounts \(admin\)/ }),
+        ).toBeNull();
+      });
+
+      it("offers the other accounts from the directory", async () => {
+        renderSettings("/settings#access");
+
+        const hr = await screen.findByRole("region", { name: /^hr/ });
+        const account = await within(hr).findByLabelText("Account to add to hr");
+        expect(
+          within(account)
+            .getAllByRole("option")
+            .map((o) => o.textContent),
+        ).toEqual(["Choose an account", "ben"]);
+      });
+    });
+
+    it("gives a member who owns no vault no tabs", async () => {
+      mockVaultList.mockReturnValue([
+        makeVaultInfo("notes", { is_default: true, role: "maintainer" }),
+      ]);
+      renderSettings();
+
+      await waitFor(() => expect(mockListAccounts).toHaveBeenCalled());
+      expect(
+        await screen.findByRole("heading", { name: "Personal API tokens" }),
+      ).toBeVisible();
+      expect(screen.queryAllByRole("tab")).toEqual([]);
+      expect(mockListAccountDirectory).not.toHaveBeenCalled();
+    });
+
+    it("shows an admin the admin tabs even though they own every vault", async () => {
+      asAdmin();
+      mockVaultList.mockReturnValue([makeVaultInfo("notes", { role: "owner" })]);
+      renderSettings();
+
+      const tabs = await screen.findAllByRole("tab");
+      expect(tabs.map((tab) => tab.textContent)).toEqual([
+        "Account",
+        "Access",
+        "Vaults",
+        "Server",
+      ]);
+      expect(mockListAccountDirectory).not.toHaveBeenCalled();
     });
 
     it("shows one tab's sections at a time and keeps it in the URL", async () => {

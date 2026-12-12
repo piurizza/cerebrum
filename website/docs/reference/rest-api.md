@@ -45,6 +45,14 @@ Request body: `application/json` ([`ChangePasswordRequest`](#changepasswordreque
 
 Returns: [`LoginResponse`](#loginresponse)
 
+## Account directory
+
+### `GET /api/account-directory`
+
+Account directory
+
+Returns: array of [`AccountDirectoryEntry`](#accountdirectoryentry)
+
 ## Accounts
 
 Every account on the server. Admins only.
@@ -527,7 +535,80 @@ Restore vault
 
 Returns: [`CreatedVault`](#createdvault)
 
+### `PUT /api/vaults/{vault}/access-default`
+
+Set default access
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`SetDefaultAccessRequest`](#setdefaultaccessrequest))
+
+Returns: [`VaultPolicy`](#vaultpolicy)
+
+### `GET /api/vaults/{vault}/policy`
+
+Get policy
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Returns: [`VaultPolicy`](#vaultpolicy)
+
+### `PUT /api/vaults/{vault}/review-period`
+
+Set review period
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`SetReviewPeriodRequest`](#setreviewperiodrequest))
+
+Returns: [`VaultPolicy`](#vaultpolicy)
+
+### `GET /api/vaults/{vault}/rules`
+
+List rules
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Returns: array of [`VaultRule`](#vaultrule)
+
+### `PUT /api/vaults/{vault}/rules/{user_id}`
+
+Set rule
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `user_id` | path | yes | integer |
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`SetRuleRequest`](#setrulerequest))
+
+Returns: [`VaultRule`](#vaultrule)
+
+### `DELETE /api/vaults/{vault}/rules/{user_id}`
+
+Delete rule
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `user_id` | path | yes | integer |
+| `vault` | path | yes | string |
+
 ## Schemas
+
+### AccountDirectoryEntry
+
+| Field | Type | Required |
+|---|---|---|
+| `id` | integer | yes |
+| `username` | string | yes |
 
 ### AccountIdentityResponse
 
@@ -813,11 +894,29 @@ Returns: [`CreatedVault`](#createdvault)
 | `updated` | string or null | yes |
 | `description` | string or null | yes |
 
+### SetDefaultAccessRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `access_without_rule` | `none` or `read` or `propose` or `write` or null | yes |
+
 ### SetResponsiblePersonRequest
 
 | Field | Type | Required |
 |---|---|---|
 | `responsible_user_id` | integer | yes |
+
+### SetReviewPeriodRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `review_period_days` | integer or null | yes |
+
+### SetRuleRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `role` | `none` or `read` or `propose` or `write` or `maintainer` or `owner` | yes |
 
 ### SetTaskDoneRequest
 
@@ -833,7 +932,7 @@ Returns: [`CreatedVault`](#createdvault)
 
 | Field | Type | Required |
 |---|---|---|
-| `role` | `write` or `read` or `none` | yes |
+| `role` | `none` or `read` or `propose` or `write` or `maintainer` or `owner` | yes |
 
 ### TaskItem
 
@@ -887,6 +986,13 @@ Returns: [`CreatedVault`](#createdvault)
 | `status` | `ready` or `indexing` or `unavailable` | yes |
 | `source` | `env` or `runtime` | yes |
 | `unavailable_reason` | string or null | no |
+
+### VaultPolicy
+
+| Field | Type | Required |
+|---|---|---|
+| `access_without_rule` | `none` or `read` or `propose` or `write` or `maintainer` or `owner` or null | no |
+| `review_period_days` | integer or null | no |
 
 ### VaultRule
 

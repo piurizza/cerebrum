@@ -118,15 +118,16 @@ def member_headers(admin: TestClient) -> dict[str, str]:
     return sign_up_member(admin)
 
 
-def sign_up_member(admin: TestClient) -> dict[str, str]:
-    """A bearer header for a second, non-admin account named `member`,
-    invited by `admin`, a client signed in as an admin."""
+def sign_up_member(admin: TestClient, username: str = "member") -> dict[str, str]:
+    """A bearer header for a second, non-admin account named `username`
+    (`member` unless a test needs more than one), invited by `admin`, a
+    client signed in as an admin."""
     invite = admin.post("/api/invites")
     assert invite.status_code == 201, invite.text
     registered = admin.post(
         "/api/auth/register",
         json={
-            "username": "member",
+            "username": username,
             "password": _PASSWORD,
             "token": invite.json()["token"],
         },
@@ -134,7 +135,7 @@ def sign_up_member(admin: TestClient) -> dict[str, str]:
     assert registered.status_code == 201, registered.text
     assert registered.json()["is_admin"] is False
     login = admin.post(
-        "/api/auth/login", json={"username": "member", "password": _PASSWORD}
+        "/api/auth/login", json={"username": username, "password": _PASSWORD}
     )
     assert login.status_code == 200, login.text
     return {"Authorization": f"Bearer {login.json()['access_token']}"}

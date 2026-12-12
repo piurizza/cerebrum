@@ -10,11 +10,19 @@ import {
   deleteVaultRule,
   errorMessage,
   getInstanceSettings,
+  getVaultPolicy,
   listVaultRules,
   listVaults,
+  setVaultDefaultAccess,
   setVaultRule,
 } from "../../api/client";
-import type { AccessRole, AccountSummary, VaultRule } from "../../types/auth";
+import type {
+  AccessRole,
+  AccountSummary,
+  DefaultAccess,
+  VaultPolicy,
+  VaultRule,
+} from "../../types/auth";
 import { type AdminLoad, adminLoadFailure } from "./adminLoad";
 
 const ROLE_LABELS: Record<AccessRole, string> = {
@@ -31,9 +39,26 @@ export function vaultAccessAnchor(name: string): string {
   return `vault-access-${name}`;
 }
 
-const ROLES: AccessRole[] = ["read", "write", "none"];
+// What a person can be given, lowest first, and what an agent can: never
+// above write (R28). `none` keeps the account out whatever the default is.
+const PERSON_ROLES: AccessRole[] = [
+  "read",
+  "propose",
+  "write",
+  "maintainer",
+  "owner",
+  "none",
+];
+const AGENT_ROLES: AccessRole[] = ["read", "propose", "write", "none"];
 
-interface VaultBlock {
+// What a vault can give accounts without a rule: never above write (R5).
+const DEFAULT_CHOICES: DefaultAccess[] = ["none", "read", "propose", "write"];
+
+function rolesOf(account: AccountSummary | undefined): AccessRole[] {
+  return account && !account.can_sign_in ? AGENT_ROLES : PERSON_ROLES;
+}
+
+export interface VaultBlock {
   name: string;
   isMain: boolean;
   /** False for a vault only a rule still names: removed from the server,
@@ -44,7 +69,18 @@ interface VaultBlock {
 interface AccessData {
   vaults: VaultBlock[];
   rules: VaultRule[];
+  /** Each served vault's own settings, by vault name. */
+  policies: Record<string, VaultPolicy>;
   mainVaultAccess: AccessRole;
+}
+
+/** Each served vault's own settings, by vault name. */
+async function loadPolicies(
+  vaults: VaultBlock[],
+): Promise<Record<string, VaultPolicy>> {
+  const served = vaults.filter((v) => v.served);
+  const policies = await Promise.all(served.map((v) => getVaultPolicy(v.name)));
+  return Object.fromEntries(served.map((v, i) => [v.name, policies[i]]));
 }
 
 /** Every vault the server serves, main first as `GET /api/vaults` lists
@@ -90,16 +126,18 @@ export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] })
       current.status === "ready" ? current : { status: "loading" },
     );
     Promise.all([listVaultRules(), listVaults(), getInstanceSettings()])
-      .then(([rules, vaults, settings]) =>
+      .then(async ([rules, vaults, settings]) => {
+        const blocks = vaultBlocks(vaults, rules);
         setData({
           status: "ready",
           value: {
             rules,
-            vaults: vaultBlocks(vaults, rules),
+            vaults: blocks,
+            policies: await loadPolicies(blocks),
             mainVaultAccess: settings.main_vault_access,
           },
-        }),
-      )
+        });
+      })
       .catch((err: unknown) =>
         setData((current) =>
           current.status === "ready" ? current : adminLoadFailure(err),
@@ -153,6 +191,21 @@ export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] })
     putRule(rule);
   }
 
+  async function changeDefault(vault: string, level: DefaultAccess | null) {
+    const policy = await setVaultDefaultAccess(vault, level);
+    setData((current) =>
+      current.status === "ready"
+        ? {
+            ...current,
+            value: {
+              ...current.value,
+              policies: { ...current.value.policies, [vault]: policy },
+            },
+          }
+        : current,
+    );
+  }
+
   if (data.status === "hidden") return null;
 
   let body: ReactNode;
@@ -170,7 +223,7 @@ export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] })
       </div>
     );
   } else {
-    const { vaults, rules, mainVaultAccess } = data.value;
+    const { vaults, rules, policies, mainVaultAccess } = data.value;
     body = vaults.map((vault) => (
       <VaultRules
         key={vault.name}
@@ -183,6 +236,8 @@ export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] })
             !accounts.some((a) => a.id === r.user_id && a.is_admin),
         )}
         mainVaultAccess={mainVaultAccess}
+        policy={policies[vault.name] ?? null}
+        onDefaultChange={(level) => changeDefault(vault.name, level)}
         onChange={changeRole}
         onRemove={removeRule}
         onAdd={addRule}
@@ -202,16 +257,26 @@ export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] })
   );
 }
 
-function defaultAccess(vault: VaultBlock, mainVaultAccess: AccessRole): string {
-  if (!vault.isMain || mainVaultAccess === "none") return "No access";
-  return ROLE_LABELS[mainVaultAccess];
+/** What accounts without a rule get from the instance when the vault sets
+ * nothing of its own. */
+function defaultAccess(
+  vault: VaultBlock,
+  mainVaultAccess: AccessRole | null,
+): string | null {
+  if (!vault.isMain) return ROLE_LABELS.none;
+  return mainVaultAccess === null ? null : ROLE_LABELS[mainVaultAccess];
 }
 
-function VaultRules({
+/** One vault's block: what accounts without a rule get, then each rule,
+ * and a form to add one. The admin section and the owner's share it; what
+ * differs is the accounts they know and where a change goes. */
+export function VaultRules({
   vault,
   accounts,
   rules,
   mainVaultAccess,
+  policy,
+  onDefaultChange,
   onChange,
   onRemove,
   onAdd,
@@ -219,7 +284,12 @@ function VaultRules({
   vault: VaultBlock;
   accounts: AccountSummary[];
   rules: VaultRule[];
-  mainVaultAccess: AccessRole;
+  /** What the instance gives accounts without a rule on the main vault;
+   * `null` when the viewer is not told (only admins read instance settings). */
+  mainVaultAccess: AccessRole | null;
+  /** The vault's own settings, `null` while the vault is not served. */
+  policy: VaultPolicy | null;
+  onDefaultChange: (level: DefaultAccess | null) => Promise<void>;
   onChange: (rule: VaultRule, role: AccessRole) => Promise<void>;
   onRemove: (rule: VaultRule) => Promise<void>;
   onAdd: (rule: VaultRule) => Promise<void>;
@@ -252,19 +322,12 @@ function VaultRules({
         </p>
       )}
       <ul className="settings-list">
-        <li className="settings-list-item">
-          <div className="settings-list-item-main">
-            <span className="settings-list-item-name">Everyone else</span>
-          </div>
-          <span className="settings-row-value">
-            {defaultAccess(vault, mainVaultAccess)}
-          </span>
-          {vault.isMain && (
-            <div className="settings-list-item-meta">
-              Set by <code>CEREBRUM_MAIN_VAULT_ACCESS</code>
-            </div>
-          )}
-        </li>
+        <DefaultAccessRow
+          vault={vault}
+          inherited={defaultAccess(vault, mainVaultAccess)}
+          policy={policy}
+          onChange={onDefaultChange}
+        />
         {admins.length > 0 && (
           <li className="settings-list-item">
             <div className="settings-list-item-main">
@@ -297,11 +360,82 @@ function VaultRules({
   );
 }
 
-/** The roles a rule's selector offers: the ones an admin can give, plus the
- * rule's own when it is another (a level set elsewhere), so the selector
- * shows it instead of a blank. */
-function rolesFor(current: AccessRole): AccessRole[] {
-  return ROLES.includes(current) ? ROLES : [...ROLES, current];
+/** The roles a rule's selector offers: the ones its account can be given,
+ * plus the rule's own when it is another (set before the account was an
+ * agent, say), so the selector shows it instead of a blank. */
+function rolesFor(current: AccessRole, account: AccountSummary | undefined) {
+  const roles = rolesOf(account);
+  return roles.includes(current) ? roles : [...roles, current];
+}
+
+/** What accounts without a rule get here: the vault's own setting, or the
+ * instance's when it has none. A change saves as soon as it is made. */
+function DefaultAccessRow({
+  vault,
+  inherited,
+  policy,
+  onChange,
+}: {
+  vault: VaultBlock;
+  inherited: string | null;
+  policy: VaultPolicy | null;
+  onChange: (level: DefaultAccess | null) => Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const own = policy?.access_without_rule ?? null;
+
+  async function save(value: string) {
+    setSaving(true);
+    setError(null);
+    try {
+      await onChange(value === "" ? null : (value as DefaultAccess));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <li className="settings-list-item">
+      <div className="settings-list-item-main">
+        <span className="settings-list-item-name">Everyone else</span>
+      </div>
+      {vault.served && policy ? (
+        <label className="settings-row-field">
+          Access
+          <select
+            aria-label={`Access without a rule on ${vault.name}`}
+            value={own ?? ""}
+            disabled={saving}
+            onChange={(event) => void save(event.target.value)}
+          >
+            <option value="">
+              Instance default{inherited === null ? "" : ` (${inherited})`}
+            </option>
+            {DEFAULT_CHOICES.map((level) => (
+              <option key={level} value={level}>
+                {ROLE_LABELS[level]}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <span className="settings-row-value">{inherited ?? "Instance default"}</span>
+      )}
+      {vault.isMain && own === null && (
+        <div className="settings-list-item-meta">
+          Set by <code>CEREBRUM_MAIN_VAULT_ACCESS</code>
+        </div>
+      )}
+      {error && (
+        <p className="error-text settings-row-error" role="alert">
+          {error}
+        </p>
+      )}
+    </li>
+  );
 }
 
 function nameOf(byId: Map<number, AccountSummary>, userId: number): string {
@@ -356,7 +490,7 @@ function RuleRow({
               void run(() => onChange(rule, role));
             }}
           >
-            {rolesFor(rule.role).map((role) => (
+            {rolesFor(rule.role, account).map((role) => (
               <option key={role} value={role}>
                 {ROLE_LABELS[role]}
               </option>
@@ -395,6 +529,7 @@ function AddAccessForm({
 }) {
   const [userId, setUserId] = useState("");
   const [role, setRole] = useState<AccessRole>("read");
+  const chosen = candidates.find((a) => String(a.id) === userId);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -422,7 +557,12 @@ function AddAccessForm({
           aria-label={`Account to add to ${vault}`}
           value={userId}
           disabled={saving}
-          onChange={(event) => setUserId(event.target.value)}
+          onChange={(event) => {
+            setUserId(event.target.value);
+            // An agent is never given more than write.
+            const next = candidates.find((a) => String(a.id) === event.target.value);
+            if (!rolesOf(next).includes(role)) setRole("write");
+          }}
         >
           <option value="">Choose an account</option>
           {candidates.map((a) => (
@@ -440,7 +580,7 @@ function AddAccessForm({
           disabled={saving}
           onChange={(event) => setRole(event.target.value as AccessRole)}
         >
-          {ROLES.map((r) => (
+          {rolesOf(chosen).map((r) => (
             <option key={r} value={r}>
               {ROLE_LABELS[r]}
             </option>

@@ -521,6 +521,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vaults/{vault}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Rules Route */
+        get: operations["list_rules_route_api_vaults__vault__rules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults/{vault}/rules/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Rule Route
+         * @description Give an account a rule on this vault: up to `owner` for a person,
+         *     `write` for an agent (R28, enforced where the rule is stored).
+         */
+        put: operations["set_rule_route_api_vaults__vault__rules__user_id__put"];
+        post?: never;
+        /**
+         * Delete Rule Route
+         * @description Remove an account's rule, so the vault's default applies to it
+         *     again.
+         */
+        delete: operations["delete_rule_route_api_vaults__vault__rules__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults/{vault}/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Policy Route
+         * @description The vault's own settings; a field left `null` follows the instance
+         *     default.
+         */
+        get: operations["get_policy_route_api_vaults__vault__policy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults/{vault}/access-default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Default Access Route */
+        put: operations["set_default_access_route_api_vaults__vault__access_default_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults/{vault}/review-period": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Review Period Route */
+        put: operations["set_review_period_route_api_vaults__vault__review_period_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Account Directory Route
+         * @description The usernames a vault owner picks from when giving access (KTD17):
+         *     for an owner of any vault, and for admins -- nobody else.
+         */
+        get: operations["account_directory_route_api_account_directory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instance-settings": {
         parameters: {
             query?: never;
@@ -770,6 +889,18 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AccountDirectoryEntry
+         * @description An account a vault owner may pick: its id and username, and nothing
+         *     else about it (KTD17). There is no display name to share: an account has
+         *     a username only.
+         */
+        AccountDirectoryEntry: {
+            /** Id */
+            id: number;
+            /** Username */
+            username: string;
+        };
         /** AccountIdentityResponse */
         AccountIdentityResponse: {
             /** Linked */
@@ -1164,10 +1295,28 @@ export interface components {
             /** Description */
             description: string | null;
         };
+        /** SetDefaultAccessRequest */
+        SetDefaultAccessRequest: {
+            /** Access Without Rule */
+            access_without_rule: ("none" | "read" | "propose" | "write") | null;
+        };
         /** SetResponsiblePersonRequest */
         SetResponsiblePersonRequest: {
             /** Responsible User Id */
             responsible_user_id: number;
+        };
+        /** SetReviewPeriodRequest */
+        SetReviewPeriodRequest: {
+            /** Review Period Days */
+            review_period_days: number | null;
+        };
+        /** SetRuleRequest */
+        SetRuleRequest: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "none" | "read" | "propose" | "write" | "maintainer" | "owner";
         };
         /** SetTaskDoneRequest */
         SetTaskDoneRequest: {
@@ -1188,7 +1337,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "write" | "read" | "none";
+            role: "none" | "read" | "propose" | "write" | "maintainer" | "owner";
         };
         /** TaskItem */
         TaskItem: {
@@ -1273,6 +1422,22 @@ export interface components {
             source: "env" | "runtime";
             /** Unavailable Reason */
             unavailable_reason?: string | null;
+        };
+        /**
+         * VaultPolicy
+         * @description The settings of one vault, stored in `vault_settings` under the
+         *     vault's `rule_key` (KTD18) and set by its owner, its maintainer or an
+         *     admin. A field left `None` falls back to the instance default.
+         *
+         *     `access_without_rule` is what an account without a rule may do in the
+         *     vault. It stops at `write` (R5): a vault never hands out maintainer or
+         *     owner by default.
+         */
+        VaultPolicy: {
+            /** Access Without Rule */
+            access_without_rule?: ("none" | "read" | "propose" | "write" | "maintainer" | "owner") | null;
+            /** Review Period Days */
+            review_period_days?: number | null;
         };
         /**
          * VaultRule
@@ -2374,6 +2539,224 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_rules_route_api_vaults__vault__rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultRule"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_rule_route_api_vaults__vault__rules__user_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultRule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_rule_route_api_vaults__vault__rules__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_policy_route_api_vaults__vault__policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultPolicy"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_default_access_route_api_vaults__vault__access_default_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDefaultAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultPolicy"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_review_period_route_api_vaults__vault__review_period_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetReviewPeriodRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultPolicy"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    account_directory_route_api_account_directory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDirectoryEntry"][];
                 };
             };
         };

@@ -390,15 +390,15 @@ def test_creating_an_agent_as_a_maintainer_is_refused_and_creates_nothing(
     assert counts == [1, 0, 0]
 
 
-def test_the_rules_route_still_takes_only_the_roles_it_took_before(
+def test_the_rules_route_gives_an_agent_no_more_than_write(
     admin: TestClient,
 ) -> None:
-    """The ladder's new rungs are stored by the database but not yet given
-    out by the admin API, which would grant powers nothing implements."""
+    """The ladder's rungs are all given out by the admin API, but an agent
+    stops at write (R28)."""
     agent_id, _token = _create_agent(admin)
 
-    for role in ("propose", "maintainer", "owner"):
+    for role, status in (("propose", 200), ("maintainer", 403), ("owner", 403)):
         response = admin.put(
             f"/api/vault-rules/{agent_id}/default", json={"role": role}
         )
-        assert response.status_code == 422, (role, response.text)
+        assert response.status_code == status, (role, response.text)

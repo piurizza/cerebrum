@@ -101,3 +101,97 @@ def delete_vault_rule(auth_db: sqlite3.Connection, user_id: int, key: str) -> No
             "DELETE FROM vault_rules WHERE user_id = ? AND vault_name = ?",
             (user_id, key),
         )
+
+
+# What a vault owner is told when a change would leave their vault with no
+# owner of its own. Admins always count as owners, so a vault with none is
+# managed by admins only: removing the last owner rule is an admin's to do.
+LAST_OWNER_REFUSED = (
+    "A vault keeps an owner: make someone else its owner first, "
+    "or ask an admin to change it"
+)
+
+
+def list_vault_rules_on(
+    auth_db: sqlite3.Connection, key: str, vault: str
+) -> list[VaultRule]:
+    """The rules on the one vault stored under `key`, named `vault`, by
+    account. A rule on an admin account is left out: admins use every vault
+    whatever a rule says, so it changes nothing."""
+    # Locked even though it's a single read -- see `auth_db.py`'s
+    # `auth_write_lock` docstring.
+    with auth_write_lock:
+        rows = auth_db.execute(
+            "SELECT vault_rules.user_id, vault_rules.role FROM vault_rules"
+            " JOIN users ON users.id = vault_rules.user_id"
+            " WHERE vault_rules.vault_name = ? AND NOT users.is_admin"
+            " ORDER BY vault_rules.user_id",
+            (key,),
+        ).fetchall()
+    return [
+        VaultRule(user_id=row["user_id"], vault=vault, role=row["role"]) for row in rows
+    ]
+
+
+def _refuse_last_owner_loss(
+    auth_db: sqlite3.Connection,
+    acting_user_id: int,
+    user_id: int,
+    key: str,
+    new_role: AccessRole | None,
+) -> None:
+    """Refuse (`ForbiddenError`) a change by a non-admin that takes the
+    owner rule from the vault's last standing owner: an active, non-admin
+    account with an `owner` rule. `new_role` is `None` for a removal. The
+    caller holds `auth_write_lock` and the transaction."""
+    admin = auth_db.execute(
+        "SELECT is_admin FROM users WHERE id = ?", (acting_user_id,)
+    ).fetchone()
+    if admin is not None and admin["is_admin"]:
+        return
+    current = auth_db.execute(
+        "SELECT role FROM vault_rules WHERE user_id = ? AND vault_name = ?",
+        (user_id, key),
+    ).fetchone()
+    if current is None or current["role"] != "owner" or new_role == "owner":
+        return
+    other = auth_db.execute(
+        "SELECT 1 FROM vault_rules JOIN users ON users.id = vault_rules.user_id"
+        " WHERE vault_rules.vault_name = ? AND vault_rules.role = 'owner'"
+        " AND vault_rules.user_id != ? AND users.is_active AND NOT users.is_admin",
+        (key, user_id),
+    ).fetchone()
+    if other is None:
+        raise ForbiddenError(LAST_OWNER_REFUSED)
+
+
+def set_vault_rule_by(
+    auth_db: sqlite3.Connection,
+    acting_user_id: int,
+    user_id: int,
+    key: str,
+    role: AccessRole,
+) -> None:
+    """`set_vault_rule`, made by the vault owner or admin `acting_user_id`:
+    the same refusals, and a non-admin may not lower the vault's last owner
+    (`LAST_OWNER_REFUSED`). Checked and written in one transaction, so two
+    owners stepping down at once cannot both succeed."""
+    with auth_write_lock, auth_db:
+        account = auth_db.execute("SELECT 1 FROM users WHERE id = ?", (user_id,))
+        if account.fetchone() is None:
+            raise NotFoundError(f"no account {user_id}")
+        _refuse_last_owner_loss(auth_db, acting_user_id, user_id, key, role)
+        set_vault_rule_locked(auth_db, user_id, key, role)
+
+
+def delete_vault_rule_by(
+    auth_db: sqlite3.Connection, acting_user_id: int, user_id: int, key: str
+) -> None:
+    """`delete_vault_rule`, made by `acting_user_id`: a non-admin may not
+    remove the vault's last owner's rule (`LAST_OWNER_REFUSED`)."""
+    with auth_write_lock, auth_db:
+        _refuse_last_owner_loss(auth_db, acting_user_id, user_id, key, None)
+        auth_db.execute(
+            "DELETE FROM vault_rules WHERE user_id = ? AND vault_name = ?",
+            (user_id, key),
+        )

@@ -116,6 +116,35 @@ remove an extra vault from `CEREBRUM_VAULTS`, its block stays, marked as not
 served, and its rules give nothing until a vault of that name is back. Only
 **Remove** works there.
 
+## Vault owners
+
+A vault's access isn't only for admins to set. An account with the **Owner**
+level on a vault can, for that vault only:
+
+- give any account a rule, up to **Owner** for a person and **Write** for an
+  agent, change it and remove it;
+- set what accounts without a rule get there (**No access**, **Read**,
+  **Propose** or **Write**, never more), which replaces the instance default
+  for that vault;
+- set the vault's review period.
+
+A **Maintainer** can set the review period and nothing else. Neither can touch
+another vault's access, and neither needs to be an admin. A member who owns a
+vault sees an **Access** tab in **Settings**, with a block for each vault they
+own and a list of usernames to pick from. An account that owns nothing sees no
+such tab and can't list accounts.
+
+An agent never gets more than **Write**, so it can't be a maintainer or owner,
+and an agent's token can never change access. Access changes work from a
+signed-in session or from an API token owned by a person; the
+[activity log](activity-log.md) records that person and names the token. A
+read-only token can't make them.
+
+A vault keeps an owner: an owner who isn't an admin can't remove or lower the
+last owner rule on their vault, not even their own, until another account is
+made owner. An admin can, and a vault with no owner rule is managed by admins
+only.
+
 ## The main vault default
 
 `CEREBRUM_MAIN_VAULT_ACCESS` decides what an account without a rule gets on
@@ -186,13 +215,26 @@ for admins only, named by vault name, the main vault included:
 | Route | What it does |
 |---|---|
 | `GET /api/vault-rules` | Every rule. |
-| `PUT /api/vault-rules/{user_id}/{vault}` | Sets a rule, with `{"role": "write"}`, `read` or `none`. |
+| `PUT /api/vault-rules/{user_id}/{vault}` | Sets a rule, with `{"role": "write"}`, `read`, `propose`, `maintainer`, `owner` or `none`. |
 | `DELETE /api/vault-rules/{user_id}/{vault}` | Removes a rule. |
 | `POST /api/accounts/agents` | Creates an agent, its rule and its first token. |
 | `GET /api/accounts/{account_id}/tokens` | Lists any account's tokens. |
 | `POST /api/accounts/{account_id}/tokens` | Creates a token for an agent account; 403 for a person's. |
 | `DELETE /api/accounts/{account_id}/tokens/{token_id}` | Revokes any account's token. |
 | `GET /api/instance-settings` | `CEREBRUM_MAIN_VAULT_ACCESS`, as Settings shows it. |
+
+A vault's owners (and admins) have the same for one vault, and its
+maintainers the review period:
+
+| Route | Who | What it does |
+|---|---|---|
+| `GET /api/vaults/{vault}/rules` | Owner | The vault's rules. |
+| `PUT /api/vaults/{vault}/rules/{user_id}` | Owner | Sets a rule, with `{"role": "propose"}` (any level of the ladder). |
+| `DELETE /api/vaults/{vault}/rules/{user_id}` | Owner | Removes a rule. |
+| `GET /api/vaults/{vault}/policy` | Maintainer | The vault's default access and review period. |
+| `PUT /api/vaults/{vault}/access-default` | Owner | Sets what accounts without a rule get, with `{"access_without_rule": "read"}` or `null` for the instance default. |
+| `PUT /api/vaults/{vault}/review-period` | Maintainer | Sets the review period, with `{"review_period_days": 30}` or `null`. |
+| `GET /api/account-directory` | Owner of any vault | Usernames and ids to give access to. |
 
 For example, creating `agent-alpha` with an admin's token:
 

@@ -138,7 +138,7 @@ describe("noteLinkCompletionSource", () => {
   });
 
   describe("in wikilink mode", () => {
-    function useLinkFormat(linkFormat: string) {
+    function setLinkFormat(linkFormat: string) {
       window.localStorage.setItem(
         VAULT_SETTINGS_KEY,
         JSON.stringify({ link_format: linkFormat }),
@@ -166,21 +166,21 @@ describe("noteLinkCompletionSource", () => {
     }
 
     it("inserts [[name]] when the title is the file name", () => {
-      useLinkFormat("wikilink");
+      setLinkFormat("wikilink");
       expect(pick([makeNoteMeta("notes/My Note.md", "My Note")], "My Note")).toBe(
         "[[My Note]]",
       );
     });
 
     it("adds the title as an alias when it differs from the file name", () => {
-      useLinkFormat("wikilink");
+      setLinkFormat("wikilink");
       expect(pick([makeNoteMeta("notes/my-note.md", "My Note")], "My Note")).toBe(
         "[[my-note|My Note]]",
       );
     });
 
     it("adds the folder when another note shares the file name", () => {
-      useLinkFormat("wikilink");
+      setLinkFormat("wikilink");
       const notes = [
         makeNoteMeta("a/Note.md", "Note A"),
         makeNoteMeta("b/Note.md", "Note B"),
@@ -189,40 +189,40 @@ describe("noteLinkCompletionSource", () => {
     });
 
     it("consumes a trailing ]]", () => {
-      useLinkFormat("wikilink");
+      setLinkFormat("wikilink");
       expect(pick([makeNoteMeta("B.md", "B")], "B", "[[]]")).toBe("[[B]]");
     });
 
     it("leaves out a title that can't be an alias", () => {
-      useLinkFormat("wikilink");
+      setLinkFormat("wikilink");
       expect(pick([makeNoteMeta("draft.md", "Plan [v2]")], "Plan [v2]")).toBe(
         "[[draft]]",
       );
     });
 
     it("falls back to a markdown link for a file name a wikilink can't hold", () => {
-      useLinkFormat("wikilink");
+      setLinkFormat("wikilink");
       expect(pick([makeNoteMeta("notes/a|b.md", "A or B")], "A or B")).toBe(
         "[A or B](a|b.md)",
       );
     });
 
     it("falls back to a markdown link for a note in a hidden folder", () => {
-      useLinkFormat("wikilink");
+      setLinkFormat("wikilink");
       expect(pick([makeNoteMeta(".trash/old.md", "Old")], "Old")).toBe(
         "[Old](../.trash/old.md)",
       );
     });
 
     it("writes a markdown link to a name with spaces so it still works", () => {
-      useLinkFormat("markdown");
+      setLinkFormat("markdown");
       expect(pick([makeNoteMeta("notes/My Plan (v2).md", "My Plan")], "My Plan")).toBe(
         "[My Plan](My%20Plan%20%28v2%29.md)",
       );
     });
 
     it("treats an unknown stored format as markdown", () => {
-      useLinkFormat("obsidian");
+      setLinkFormat("obsidian");
       expect(pick([makeNoteMeta("notes/b.md", "B")], "B")).toBe("[B](b.md)");
     });
   });

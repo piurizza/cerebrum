@@ -28,6 +28,14 @@ vi.mock("../api/client", () => ({
 import { MAIN_VAULT, type VaultRef } from "../lib/vaultRef";
 import { OfflineProvider, useOffline } from "./OfflineContext";
 
+type LastSyncedAtReader = (vault: VaultRef) => string | null;
+
+// Records the `lastSyncedAt` reader on every render, to check it keeps its identity.
+function Recorder({ seen }: { seen: LastSyncedAtReader[] }) {
+  seen.push(useOffline().lastSyncedAt);
+  return null;
+}
+
 function Consumer() {
   const { isOffline, lastSyncedAt } = useOffline();
   return (
@@ -122,14 +130,10 @@ describe("OfflineProvider", () => {
 
   it("keeps the same lastSyncedAt across a connectivity flip that changes no time", () => {
     window.localStorage.setItem(LAST_SYNCED_AT_KEY, "2026-08-10T12:00:00.000Z");
-    const seen: Array<(vault: VaultRef) => string | null> = [];
-    function Recorder() {
-      seen.push(useOffline().lastSyncedAt);
-      return null;
-    }
+    const seen: LastSyncedAtReader[] = [];
     render(
       <OfflineProvider>
-        <Recorder />
+        <Recorder seen={seen} />
       </OfflineProvider>,
     );
 

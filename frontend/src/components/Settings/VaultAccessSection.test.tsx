@@ -277,6 +277,35 @@ describe("VaultAccessSection", () => {
     expect(await within(hr).findByLabelText("Role for ben on hr")).toHaveValue("write");
   });
 
+  it("shows every vault's rules when one failed to start, its default read-only", async () => {
+    mockListVaultRules.mockResolvedValue([{ user_id: 2, vault: "hr", role: "write" }]);
+    mockGetVaultPolicy.mockImplementation(async (vault) => {
+      if (vault === "hr") throw new ApiError("Vault not found", 404);
+      return { access_without_rule: "read", review_period_days: null };
+    });
+
+    render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+    const sales = await vaultBlock("sales");
+    expect(within(sales).getByLabelText("Access without a rule on sales")).toHaveValue(
+      "read",
+    );
+    const hr = await vaultBlock("hr");
+    expect(within(hr).getByLabelText("Role for ana on hr")).toHaveValue("write");
+    expect(within(hr).queryByLabelText("Access without a rule on hr")).toBeNull();
+    expect(within(hr).getByText("People without a rule")).toBeInTheDocument();
+    expect(screen.queryByText(/Could not load vault access/)).toBeNull();
+  });
+
+  it("still fails the panel on another policy error", async () => {
+    mockListVaultRules.mockResolvedValue([]);
+    mockGetVaultPolicy.mockRejectedValue(new ApiError("Server error", 500));
+
+    render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Server error");
+  });
+
   it("says the default is for people and an agent needs a rule", async () => {
     mockListVaultRules.mockResolvedValue([]);
     render(<VaultAccessSection accounts={ACCOUNTS} />);

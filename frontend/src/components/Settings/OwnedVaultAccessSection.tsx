@@ -15,7 +15,7 @@ import type {
   VaultRule,
 } from "../../types/auth";
 import type { VaultInfo } from "../../types/vault";
-import { type AdminLoad, adminLoadFailure } from "./adminLoad";
+import { type AdminLoad, adminLoadFailure, orNullWhenMissing } from "./adminLoad";
 import { type VaultBlock, VaultRules } from "./VaultAccessSection";
 
 interface OwnedData {
@@ -24,6 +24,9 @@ interface OwnedData {
   accounts: AccountSummary[];
   rules: Record<string, VaultRule[]>;
   policies: Record<string, VaultPolicy>;
+  /** The vaults the server answers 404 on (one that failed to start): shown
+   * as not served, with nothing to change. */
+  missing: Set<string>;
 }
 
 function asAccount(entry: { id: number; username: string }): AccountSummary {
@@ -47,27 +50,35 @@ export function OwnedVaultAccessSection({ vaults }: { vaults: VaultInfo[] }) {
   const [data, setData] = useState<AdminLoad<OwnedData>>({ status: "loading" });
   const names = vaults.map((v) => v.name).join("\n");
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `names` is the vault list's identity
   const load = useCallback(() => {
     const owned = names.split("\n");
     setData((current) =>
       current.status === "ready" ? current : { status: "loading" },
     );
+    // Per vault, so one that failed to start (404) does not take the
+    // others' rules down with it.
     Promise.all([
       listAccountDirectory(),
-      Promise.all(owned.map((name) => listRulesOfVault(name))),
-      Promise.all(owned.map((name) => getVaultPolicy(name))),
+      Promise.all(owned.map((name) => orNullWhenMissing(listRulesOfVault(name)))),
+      Promise.all(owned.map((name) => orNullWhenMissing(getVaultPolicy(name)))),
     ])
-      .then(([directory, rules, policies]) =>
+      .then(([directory, rules, policies]) => {
+        const loaded = { rules: {}, policies: {} } as Pick<
+          OwnedData,
+          "rules" | "policies"
+        >;
+        const missing = new Set<string>();
+        owned.forEach((name, i) => {
+          const [vaultRules, policy] = [rules[i], policies[i]];
+          if (vaultRules === null || policy === null) missing.add(name);
+          loaded.rules[name] = vaultRules ?? [];
+          if (policy !== null) loaded.policies[name] = policy;
+        });
         setData({
           status: "ready",
-          value: {
-            accounts: directory.map(asAccount),
-            rules: Object.fromEntries(owned.map((name, i) => [name, rules[i]])),
-            policies: Object.fromEntries(owned.map((name, i) => [name, policies[i]])),
-          },
-        }),
-      )
+          value: { accounts: directory.map(asAccount), ...loaded, missing },
+        });
+      })
       .catch((err: unknown) =>
         setData((current) =>
           current.status === "ready" ? current : adminLoadFailure(err),
@@ -154,12 +165,12 @@ export function OwnedVaultAccessSection({ vaults }: { vaults: VaultInfo[] }) {
       </div>
     );
   } else {
-    const { accounts, rules, policies } = data.value;
+    const { accounts, rules, policies, missing } = data.value;
     body = vaults.map((vault) => {
       const block: VaultBlock = {
         name: vault.name,
         isMain: vault.is_default,
-        served: true,
+        served: !missing.has(vault.name),
       };
       return (
         <VaultRules

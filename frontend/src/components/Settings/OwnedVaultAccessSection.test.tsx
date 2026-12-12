@@ -180,6 +180,30 @@ describe("OwnedVaultAccessSection", () => {
     ]);
   });
 
+  it("still shows the other vaults when one failed to start", async () => {
+    const gone = new ApiError("Vault not found", 404);
+    mockRules.mockImplementation(async (vault) => {
+      if (vault === "hr") throw gone;
+      return [{ user_id: 2, vault: "notes", role: "read" }];
+    });
+    mockPolicy.mockImplementation(async (vault) => {
+      if (vault === "hr") throw gone;
+      return { access_without_rule: "read", review_period_days: null };
+    });
+    render(<OwnedVaultAccessSection vaults={[NOTES, HR]} />);
+
+    const notes = await block("notes");
+    expect(within(notes).getByLabelText("Role for ana on notes")).toHaveValue("read");
+    expect(within(notes).getByLabelText("Access without a rule on notes")).toHaveValue(
+      "read",
+    );
+    const hr = await block("hr");
+    expect(within(hr).getByText(/isn't served right now/)).toBeInTheDocument();
+    expect(within(hr).queryByLabelText("Access without a rule on hr")).toBeNull();
+    expect(within(hr).queryByLabelText("Account to add to hr")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("offers a retry when loading fails", async () => {
     mockDirectory.mockRejectedValueOnce(new ApiError("Server error", 500));
     render(<OwnedVaultAccessSection vaults={[HR]} />);

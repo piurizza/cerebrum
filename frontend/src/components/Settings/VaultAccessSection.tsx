@@ -23,7 +23,7 @@ import type {
   VaultPolicy,
   VaultRule,
 } from "../../types/auth";
-import { type AdminLoad, adminLoadFailure } from "./adminLoad";
+import { type AdminLoad, adminLoadFailure, orNullWhenMissing } from "./adminLoad";
 
 const ROLE_LABELS: Record<AccessRole, string> = {
   read: "Read",
@@ -69,18 +69,28 @@ export interface VaultBlock {
 interface AccessData {
   vaults: VaultBlock[];
   rules: VaultRule[];
-  /** Each served vault's own settings, by vault name. */
+  /** Each served vault's own settings, by vault name; a vault that failed
+   * to start has none, and its default is shown, not changed. */
   policies: Record<string, VaultPolicy>;
   mainVaultAccess: AccessRole;
 }
 
-/** Each served vault's own settings, by vault name. */
+/** Each served vault's own settings, by vault name. A vault that failed to
+ * start is listed for an admin yet answers 404 here: it is left out, so
+ * the others still load. */
 async function loadPolicies(
   vaults: VaultBlock[],
 ): Promise<Record<string, VaultPolicy>> {
   const served = vaults.filter((v) => v.served);
-  const policies = await Promise.all(served.map((v) => getVaultPolicy(v.name)));
-  return Object.fromEntries(served.map((v, i) => [v.name, policies[i]]));
+  const policies = await Promise.all(
+    served.map((v) => orNullWhenMissing(getVaultPolicy(v.name))),
+  );
+  const found: Record<string, VaultPolicy> = {};
+  served.forEach((v, i) => {
+    const policy = policies[i];
+    if (policy !== null) found[v.name] = policy;
+  });
+  return found;
 }
 
 /** Every vault the server serves, main first as `GET /api/vaults` lists

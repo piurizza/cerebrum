@@ -62,6 +62,13 @@ ROLE_LADDER: tuple[AccessRole, ...] = (
 )
 # The highest rung an agent account is ever given (R28).
 AGENT_ROLE_CAP: AccessRole = "write"
+# What a vault gives accounts without a rule: the ladder up to
+# `DEFAULT_ACCESS_CAP`, never maintainer or owner (R5). The one definition:
+# the policy checks, the request model and `vault_role` derive from it.
+# `auth_schema.sql`'s CHECK on `vault_settings.access_without_rule` repeats
+# it in SQL, and a test keeps the two equal.
+DefaultAccessRole = Literal["none", "read", "propose", "write"]
+DEFAULT_ACCESS_CAP: AccessRole = "write"
 
 # Defaults for the OpenID Connect settings below, also what a blank value
 # falls back to.

@@ -21,7 +21,7 @@ from cerebrum.accounts.vault_access import (
     rule_key,
 )
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import AGENT_ROLE_CAP, ROLE_LADDER, AccessRole, VaultConfig
+from cerebrum.settings import AGENT_ROLE_CAP, AccessRole, VaultConfig
 
 logger = logging.getLogger(__name__)
 
@@ -74,49 +74,25 @@ def _vault_name(key: str, main_vault: str) -> str:
     return main_vault if key == MAIN_VAULT_KEY else key
 
 
-def set_vault_rule(
-    auth_db: sqlite3.Connection, user_id: int, key: str, role: AccessRole
-) -> None:
-    """Give `user_id` the rule `role` on the vault stored under `key`
-    (`rule_key`), replacing any rule it had there. Raises `NotFoundError`
-    for an unknown account and `ForbiddenError` for a rule above `write` on an
-    agent account (R28). `vault_role` reads rules fresh, so the account's
-    next request follows the new rule."""
-    with auth_write_lock, auth_db:
-        account = auth_db.execute("SELECT 1 FROM users WHERE id = ?", (user_id,))
-        if account.fetchone() is None:
-            raise NotFoundError(f"no account {user_id}")
-        set_vault_rule_locked(auth_db, user_id, key, role)
-
-
 def set_vault_rule_locked(
     auth_db: sqlite3.Connection, user_id: int, key: str, role: AccessRole
 ) -> None:
-    """`set_vault_rule`'s write, inside the caller's transaction: the
-    caller holds `auth_write_lock`. An agent account -- one that cannot sign
-    in -- is never given a rung above `AGENT_ROLE_CAP`, whoever asks (R28):
-    this is the one place a rule is stored, so no route or caller can skip
-    the check."""
-    if ROLE_LADDER.index(role) > ROLE_LADDER.index(AGENT_ROLE_CAP) and not (
-        can_sign_in(auth_db, user_id)
-    ):
+    """Give `user_id` the rule `role` on the vault stored under `key`
+    (`rule_key`), replacing any rule it had there, inside the caller's
+    transaction: the caller holds `auth_write_lock`. `vault_role` reads
+    rules fresh, so the account's next request follows the new rule.
+
+    An agent account -- one that cannot sign in -- is never given a rung
+    above `AGENT_ROLE_CAP`, whoever asks (R28): this is the one place a
+    rule is stored, so no route or caller can skip the check. Raises
+    `ForbiddenError` for one."""
+    if not at_least(AGENT_ROLE_CAP, role) and not can_sign_in(auth_db, user_id):
         raise ForbiddenError(AGENT_ROLE_REFUSED)
     auth_db.execute(
         "INSERT INTO vault_rules (user_id, vault_name, role) VALUES (?, ?, ?)"
         " ON CONFLICT (user_id, vault_name) DO UPDATE SET role = excluded.role",
         (user_id, key, role),
     )
-
-
-def delete_vault_rule(auth_db: sqlite3.Connection, user_id: int, key: str) -> None:
-    """Remove `user_id`'s rule on the vault stored under `key`, so the
-    vault's default applies again. Removing a rule that isn't there is no
-    error: the account ends up without one either way."""
-    with auth_write_lock, auth_db:
-        auth_db.execute(
-            "DELETE FROM vault_rules WHERE user_id = ? AND vault_name = ?",
-            (user_id, key),
-        )
 
 
 # What a vault owner is told when a change would leave their vault with no
@@ -188,8 +164,11 @@ def set_vault_rule_by(
     key: str,
     role: AccessRole,
 ) -> None:
-    """`set_vault_rule`, made by the vault owner or admin `acting_user_id`:
-    the same refusals, and a non-admin may not lower the vault's last owner
+    """Give `user_id` the rule `role` on the vault stored under `key`,
+    replacing any rule it had there; made by the vault owner or admin
+    `acting_user_id`. Raises `NotFoundError` for an unknown account and
+    `ForbiddenError` for a rule above `write` on an agent account (R28),
+    and a non-admin may not lower the vault's last owner
     (`LAST_OWNER_REFUSED`). Checked and written in one transaction, so two
     owners stepping down at once cannot both succeed."""
     with auth_write_lock, auth_db:
@@ -203,8 +182,11 @@ def set_vault_rule_by(
 def delete_vault_rule_by(
     auth_db: sqlite3.Connection, acting_user_id: int, user_id: int, key: str
 ) -> None:
-    """`delete_vault_rule`, made by `acting_user_id`: a non-admin may not
-    remove the vault's last owner's rule (`LAST_OWNER_REFUSED`)."""
+    """Remove `user_id`'s rule on the vault stored under `key`, made by
+    `acting_user_id`, so a person gets the vault's default again and an
+    agent nothing. Removing a rule that isn't there is no error. A
+    non-admin may not remove the vault's last owner's rule
+    (`LAST_OWNER_REFUSED`)."""
     with auth_write_lock, auth_db:
         _refuse_last_owner_loss(auth_db, acting_user_id, user_id, key, None)
         auth_db.execute(

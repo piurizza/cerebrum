@@ -1437,7 +1437,7 @@ export interface components {
          */
         VaultPolicy: {
             /** Access Without Rule */
-            access_without_rule?: ("none" | "read" | "propose" | "write" | "maintainer" | "owner") | null;
+            access_without_rule?: ("none" | "read" | "propose" | "write") | null;
             /** Review Period Days */
             review_period_days?: number | null;
         };

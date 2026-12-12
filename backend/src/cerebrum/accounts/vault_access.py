@@ -5,14 +5,17 @@ from typing import Literal, cast
 
 from cerebrum.accounts.service import NO_PASSWORD_HASH
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import AGENT_ROLE_CAP, ROLE_LADDER, AccessRole, VaultConfig
+from cerebrum.settings import (
+    AGENT_ROLE_CAP,
+    DEFAULT_ACCESS_CAP,
+    ROLE_LADDER,
+    AccessRole,
+    VaultConfig,
+)
 
 # What an account may do in a vault, when it may do anything: the ladder
 # without its `none` rung (R5). Each level includes the ones below it.
 VaultRole = Literal["read", "propose", "write", "maintainer", "owner"]
-
-# The highest rung a vault's default for accounts without a rule can give.
-_DEFAULT_CAP: AccessRole = "write"
 
 # The `vault_rules.vault_name` of a rule on the main vault. No vault name
 # can be it (names start with a letter or digit), and it stays the same
@@ -44,7 +47,7 @@ def default_level(vault: VaultConfig, stored: str | None) -> AccessRole:
     configured default, never above `write`."""
     return lower_of(
         cast(AccessRole, stored) if stored else vault.access_without_rule,
-        _DEFAULT_CAP,
+        DEFAULT_ACCESS_CAP,
     )
 
 

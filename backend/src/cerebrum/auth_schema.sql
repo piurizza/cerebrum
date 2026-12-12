@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS vault_rules (
 -- instance default. `access_without_rule` is what an account without a rule
 -- may do there; it stops at `write`, so no vault hands out the maintainer or
 -- owner rung by default. `review_period_days` is how long a proposal waits.
+-- The CHECK below repeats `settings.DefaultAccessRole`, the one definition
+-- of what a default may be: change both together (a test compares them).
 CREATE TABLE IF NOT EXISTS vault_settings (
     vault_name          TEXT PRIMARY KEY,
     access_without_rule TEXT CHECK (

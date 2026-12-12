@@ -4,8 +4,10 @@ default access that stops at write (R5)."""
 from __future__ import annotations
 
 import sqlite3
+from typing import get_args
 
 import pytest
+from pydantic import ValidationError
 
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
 from cerebrum.accounts.vault_policy import (
@@ -13,6 +15,7 @@ from cerebrum.accounts.vault_policy import (
     get_vault_policy,
     set_vault_policy,
 )
+from cerebrum.settings import DEFAULT_ACCESS_CAP, ROLE_LADDER, DefaultAccessRole
 
 
 def test_a_vault_with_no_row_has_nothing_set(auth_db: sqlite3.Connection) -> None:
@@ -43,14 +46,39 @@ def test_settings_round_trip_and_replace_what_was_there(
 def test_a_default_access_above_write_is_refused(
     auth_db: sqlite3.Connection, access: str
 ) -> None:
+    # The model refuses it too; `model_construct` skips that, to reach the
+    # store's own check.
+    with pytest.raises(ValidationError):
+        VaultPolicy(access_without_rule=access)  # type: ignore[arg-type]
+    unchecked = VaultPolicy.model_construct(access_without_rule=access)
     with pytest.raises(ValueError, match="at most"):
-        set_vault_policy(
-            auth_db,
-            "hr",
-            VaultPolicy(access_without_rule=access),  # type: ignore[arg-type]
-        )
+        set_vault_policy(auth_db, "hr", unchecked)
 
     assert get_vault_policy(auth_db, "hr") == VaultPolicy()
+
+
+def test_the_sql_check_allows_exactly_the_defaults_python_defines(
+    auth_db: sqlite3.Connection,
+) -> None:
+    """`DefaultAccessRole` is the one definition; `auth_schema.sql` repeats
+    it in a CHECK, and the two must not drift apart."""
+    accepted = []
+    for level in ROLE_LADDER:
+        try:
+            with auth_db:
+                auth_db.execute(
+                    "INSERT INTO vault_settings (vault_name, access_without_rule)"
+                    " VALUES ('probe', ?)",
+                    (level,),
+                )
+                auth_db.execute("DELETE FROM vault_settings")
+        except sqlite3.IntegrityError:
+            continue
+        accepted.append(level)
+
+    assert accepted == list(get_args(DefaultAccessRole))
+    # The cap is the top rung of what a default may be.
+    assert accepted[-1] == DEFAULT_ACCESS_CAP
 
 
 @pytest.mark.parametrize("days", [0, -3])

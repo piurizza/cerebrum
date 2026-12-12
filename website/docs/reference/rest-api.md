@@ -992,7 +992,7 @@ Delete rule
 
 | Field | Type | Required |
 |---|---|---|
-| `access_without_rule` | `none` or `read` or `propose` or `write` or `maintainer` or `owner` or null | no |
+| `access_without_rule` | `none` or `read` or `propose` or `write` or null | no |
 | `review_period_days` | integer or null | no |
 
 ### VaultRule

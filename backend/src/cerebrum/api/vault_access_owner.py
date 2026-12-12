@@ -35,7 +35,7 @@ from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import READ_ONLY_TOKEN_REFUSED, get_auth_db, get_caller
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import AccessRole
+from cerebrum.settings import AccessRole, DefaultAccessRole
 from cerebrum.vaults import VaultRuntime, management_role
 
 router = APIRouter()
@@ -211,14 +211,10 @@ def get_policy_route(
     return get_vault_policy(auth_db, rule_key(runtime.config))
 
 
-# What a vault gives accounts without a rule never goes above write (R5).
-DefaultAccess = Literal["none", "read", "propose", "write"]
-
-
 class SetDefaultAccessRequest(BaseModel):
     # Required, so a body that names nothing is refused; `null` goes back
     # to the instance default.
-    access_without_rule: DefaultAccess | None
+    access_without_rule: DefaultAccessRole | None
 
 
 @router.put("/vaults/{vault}/access-default", response_model=VaultPolicy)

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import get_args
 
 from pydantic import BaseModel
 
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import AccessRole
+from cerebrum.settings import AccessRole, DefaultAccessRole
 
 
 class VaultPolicy(BaseModel):
@@ -17,11 +18,11 @@ class VaultPolicy(BaseModel):
     vault. It stops at `write` (R5): a vault never hands out maintainer or
     owner by default."""
 
-    access_without_rule: AccessRole | None = None
+    access_without_rule: DefaultAccessRole | None = None
     review_period_days: int | None = None
 
 
-_DEFAULT_ACCESS_CHOICES = ("none", "read", "propose", "write")
+_DEFAULT_ACCESS_CHOICES: tuple[str, ...] = get_args(DefaultAccessRole)
 
 
 def _read_locked(auth_db: sqlite3.Connection, key: str) -> VaultPolicy:

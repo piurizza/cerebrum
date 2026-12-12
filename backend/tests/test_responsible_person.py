@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from cerebrum.accounts.admin import NewAgent, create_agent_account
 from cerebrum.accounts.service import ForbiddenError
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
-from cerebrum.accounts.vault_rules import set_vault_rule
+from cerebrum.accounts.vault_rules import set_vault_rule_by
 from tests.mcp_test_support import (
     INITIALIZE_PAYLOAD,
     MCP_HEADERS,
@@ -307,6 +307,12 @@ def _new_agent_row(auth_db: sqlite3.Connection) -> int:
     return int(cursor.lastrowid or 0)
 
 
+def _set_rule(auth_db: sqlite3.Connection, user_id: int, role: str) -> None:
+    """A rule on `hr` for `user_id`, as the account itself asks for it: the
+    account is no admin and holds no other rule, so only R28 can refuse."""
+    set_vault_rule_by(auth_db, user_id, user_id, "hr", role)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize("role", ["maintainer", "owner"])
 def test_an_agent_is_refused_a_maintainer_or_owner_rule(
     auth_db: sqlite3.Connection, role: str
@@ -314,7 +320,7 @@ def test_an_agent_is_refused_a_maintainer_or_owner_rule(
     agent_id = _new_agent_row(auth_db)
 
     with pytest.raises(ForbiddenError, match="agent"):
-        set_vault_rule(auth_db, agent_id, "hr", role)  # type: ignore[arg-type]
+        _set_rule(auth_db, agent_id, role)
 
     assert auth_db.execute("SELECT COUNT(*) FROM vault_rules").fetchone()[0] == 0
 
@@ -325,7 +331,7 @@ def test_an_agent_may_hold_any_rule_up_to_write(
 ) -> None:
     agent_id = _new_agent_row(auth_db)
 
-    set_vault_rule(auth_db, agent_id, "hr", role)  # type: ignore[arg-type]
+    _set_rule(auth_db, agent_id, role)
 
     stored = auth_db.execute("SELECT role FROM vault_rules").fetchone()
     assert stored["role"] == role
@@ -341,7 +347,7 @@ def test_a_person_may_hold_every_rung_of_the_ladder(
             " VALUES ('alice', 'hash', '2026-01-01T00:00:00')"
         )
 
-    set_vault_rule(auth_db, 1, "hr", role)  # type: ignore[arg-type]
+    _set_rule(auth_db, 1, role)
 
     assert auth_db.execute("SELECT role FROM vault_rules").fetchone()["role"] == role
 
@@ -357,7 +363,7 @@ def test_an_account_that_signs_in_through_a_provider_is_a_person_not_an_agent(
             (person_id,),
         )
 
-    set_vault_rule(auth_db, person_id, "hr", "maintainer")
+    _set_rule(auth_db, person_id, "maintainer")
 
     assert auth_db.execute("SELECT role FROM vault_rules").fetchone()["role"] == (
         "maintainer"

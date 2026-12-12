@@ -920,7 +920,7 @@ def test_read_only_vault_offers_only_the_read_tools(
                 "search-notes",
             ]
             assert all(
-                tool.annotations is not None and tool.annotations.readOnlyHint
+                tool.annotations is not None and tool.annotations.read_only_hint
                 for tool in tools
             )
             with pytest.raises(ToolError, match="Unknown tool"):
@@ -940,7 +940,7 @@ def test_the_server_tells_the_agent_how_to_search(db: sqlite3.Connection) -> Non
 
     async def run() -> None:
         async with Client(mcp) as client:
-            instructions = client.initialize_result.instructions
+            instructions = client.instructions
             assert instructions is not None
             assert "search-notes" in instructions and "get-note" in instructions
             assert instructions.count(".") <= 3

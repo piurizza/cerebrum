@@ -268,9 +268,11 @@ def _vault_argument_descriptions(mcp: FastMCP) -> set[str]:
     async def run() -> set[str]:
         async with Client(mcp) as client:
             tools = await client.list_tools()
-        with_vault = [t for t in tools if "vault" in t.inputSchema["properties"]]
+        with_vault = [t for t in tools if "vault" in t.input_schema["properties"]]
         assert len(with_vault) > 5
-        return {t.inputSchema["properties"]["vault"]["description"] for t in with_vault}
+        return {
+            t.input_schema["properties"]["vault"]["description"] for t in with_vault
+        }
 
     return asyncio.run(run())
 

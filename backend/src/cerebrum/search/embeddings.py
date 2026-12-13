@@ -23,6 +23,7 @@ from array import array
 from collections import OrderedDict
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx2
 
@@ -69,6 +70,12 @@ class EmbeddingsRejectedError(EmbeddingsUnavailableError):
     Unlike an outage it is about the input, so retrying the same text can
     only fail the same way; the worker records it and moves on. It does not
     count as the endpoint being down."""
+
+
+class EmbeddingsServerError(EmbeddingsUnavailableError):
+    """The endpoint answered HTTP 500: it failed on this request. That may
+    be the service, or one text it cannot handle; only asking again one
+    text at a time tells which (the worker does). Otherwise an outage."""
 
 
 class _State:
@@ -228,6 +235,8 @@ def _request(
         raise EmbeddingsUnavailableError(f"request failed: {error!r}") from error
     if response.status_code in _REJECTED_STATUSES:
         raise EmbeddingsRejectedError(f"answered HTTP {response.status_code}")
+    if response.status_code == 500:
+        raise EmbeddingsServerError("answered HTTP 500")
     if not response.is_success:
         raise EmbeddingsUnavailableError(f"answered HTTP {response.status_code}")
     try:
@@ -279,7 +288,7 @@ def _report_outage(url: str, error: EmbeddingsUnavailableError) -> None:
         logger.warning(
             "Embeddings endpoint %s is not usable (%s); search by meaning is "
             "off until it answers again",
-            url,
+            _shown(url),
             error,
         )
 
@@ -290,4 +299,12 @@ def _report_recovery(url: str) -> None:
         _STATE.outage_logged = False
         _STATE.query_failed_at = None
     if was_down:
-        logger.info("Embeddings endpoint %s is available again", url)
+        logger.info("Embeddings endpoint %s is available again", _shown(url))
+
+
+def _shown(url: str) -> str:
+    """`url` fit for a log line: without a `user:password@` in it."""
+    parts = urlsplit(url)
+    if "@" not in parts.netloc:
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))

@@ -104,7 +104,9 @@ carries it, so an agent can pick the right note without opening several.
 When it connects, the server tells the agent to search with a few distinctive
 keywords, read the best hit with `get-note`, and search again with other
 words if the hits look off. With [search by meaning](../features/tags-and-search.md#search-by-meaning)
-on, it is told that a short phrase in any language works too.
+on, it is told that a short phrase in any language works too. A search by
+meaning always returns the closest notes, even when none is about the query,
+so the tool tells the agent to check the titles before relying on a hit.
 
 More in [Tags and search](../features/tags-and-search.md).
 

@@ -371,6 +371,18 @@ def test_the_api_key_never_reaches_the_log(
     assert "sk-very-secret" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("http://embedder:8000", "http://embedder:8000"),
+        ("https://user:pass@api.example.com/x", "https://api.example.com/x"),
+        ("https://token@api.example.com", "https://api.example.com"),
+    ],
+)
+def test_credentials_in_the_url_never_reach_the_log(url: str, shown: str) -> None:
+    assert embeddings._shown(url) == shown  # pylint: disable=protected-access
+
+
 def test_one_failed_batch_fails_the_whole_call(endpoint: FakeEndpoint) -> None:
     calls = 0
 

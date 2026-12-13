@@ -18,7 +18,12 @@ than a plain refusal of the text) nothing is recorded about any note and the
 worker backs off, doubling its wait up to five minutes. A text the endpoint
 refuses (`EmbeddingsRejectedError`) is recorded with a NULL vector under the
 note's current hash, so it is not asked again until the note or the model
-changes. Neither ever fails a save: the note stays keyword-searchable.
+changes. When every note of a batch is refused, though, it is the endpoint
+refusing the request, so it counts as an outage and nothing is recorded.
+An HTTP 500 on a batch is asked again one note at a time, the same way: a
+note the endpoint fails on while it answers for the others is recorded
+like a refused one, so it cannot hold back the rest of the queue.
+Neither ever fails a save: the note stays keyword-searchable.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ from cerebrum.index.db import (
 from cerebrum.search import embeddings, vectors
 from cerebrum.search.embeddings import (
     EmbeddingsRejectedError,
+    EmbeddingsServerError,
     EmbeddingsUnavailableError,
     Vector,
 )
@@ -279,6 +285,11 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
                     runtime.config.name,
                     exc_info=True,
                 )
+        # A pass due for its retry that met no outage ends the backoff, even
+        # when it had nothing to send (the note deleted, the vault removed
+        # meanwhile): a backoff left standing past its retry would have the
+        # thread wake at once, again and again, with nothing to do.
+        self._answered()
         return more
 
     def _begin_or_extend_backoff(self) -> None:
@@ -346,6 +357,13 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
                 self._answered()
                 return self._store(runtime, conn, [(batch[0], None)], refused=batch)
             return self._embed_one_by_one(runtime, conn, batch)
+        except EmbeddingsServerError:
+            # The service failing, or failing on one text: one at a time
+            # tells which, or the same batch would fail on every retry and
+            # hold back every older note.
+            if len(batch) == 1:
+                raise
+            return self._embed_one_by_one(runtime, conn, batch)
         self._answered()
         return self._store(runtime, conn, list(zip(batch, made, strict=True)))
 
@@ -354,6 +372,8 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
     ) -> bool:
         results: list[tuple[_Pending, Vector | None]] = []
         refused: list[_Pending] = []
+        refused_all = False
+        dropped = False
         try:
             for note in batch:
                 with self._cond:
@@ -361,15 +381,29 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
                         break
                 try:
                     vector = embeddings.embed_passages([note.passage])[0]
-                except EmbeddingsRejectedError:
+                except (EmbeddingsRejectedError, EmbeddingsServerError):
                     results.append((note, None))
                     refused.append(note)
                 else:
                     results.append((note, vector))
-                self._answered()
+                    self._answered()
+            # Every note of the batch refused, one by one, is the endpoint
+            # refusing the request (a proxy, a setting), not the texts:
+            # marking them would leave the vault keyword-only until each
+            # note is edited. Back off as for an outage instead.
+            refused_all = len(refused) == len(batch)
         finally:
             # What was learned before an outage or a stop is kept.
-            dropped = self._store(runtime, conn, results, refused=refused)
+            if not refused_all:
+                dropped = self._store(runtime, conn, results, refused=refused)
+        if refused_all:
+            logger.warning(
+                "vault %r: the embeddings endpoint refused every note of a "
+                "batch of %d; check its settings. Trying again later",
+                runtime.config.name,
+                len(batch),
+            )
+            raise EmbeddingsUnavailableError("every note of a batch was refused")
         return dropped
 
     def _store(
@@ -402,8 +436,8 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
                 conn.execute(_STORE, (note.path, note.content_hash, model, blob))
         for note in refused or []:
             logger.warning(
-                "vault %r: the embeddings endpoint refused %s; it stays "
-                "keyword-only until the note or the model changes",
+                "vault %r: the embeddings endpoint refused or failed on %s; "
+                "it stays keyword-only until the note or the model changes",
                 runtime.config.name,
                 note.path,
             )

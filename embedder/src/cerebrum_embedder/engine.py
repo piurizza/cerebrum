@@ -4,8 +4,9 @@ One onnxruntime session for the whole process, with its memory arena off and
 its thread pool capped, so the service holds a steady, small amount of
 memory next to the other containers. Texts are run one at a time: the int8
 model scales its activations per call, so a vector would otherwise depend on
-the texts it was batched with. Calls are serialised (`embed` holds a lock),
-because two at once would only fight over the same cores.
+the texts it was batched with. Texts go through the model one after another
+(a lock), because two at once would only fight over the same cores; the
+lock is taken per text, so a query does not wait out a whole batch.
 """
 
 from __future__ import annotations
@@ -77,8 +78,7 @@ class Engine:
         self.dimensions = int(self._session.get_outputs()[0].shape[-1])
 
     def embed(self, texts: Sequence[str]) -> list[Embedding]:
-        with self._lock:
-            return [self._embed_one(text) for text in texts]
+        return [self._embed_one(text) for text in texts]
 
     def _embed_one(self, text: str) -> Embedding:
         ids = self.tokenizer.encode(text)
@@ -89,7 +89,11 @@ class Engine:
         }
         if "token_type_ids" in self._input_names:
             feed["token_type_ids"] = np.zeros_like(input_ids)
-        hidden = self._session.run(None, feed)[0]
+        # One text at a time through the model, not one request: a search's
+        # query waits for at most one passage of a background batch, not
+        # the whole batch, before its turn.
+        with self._lock:
+            hidden = self._session.run(None, feed)[0]
         return Embedding(_pool(hidden).tolist(), len(ids))
 
 

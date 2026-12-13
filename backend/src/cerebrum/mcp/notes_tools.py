@@ -162,8 +162,10 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
             "matches 'work/clientA'), '-#tag' drops them, '#\"two words\"' "
             "quotes a tag with a space; several tags must all match, case "
             "ignored, '#42' stays a word. Only tags lists the first 10 notes "
-            "with them, by path; use list-notes for all. No match returns an "
-            "empty list. "
+            "with them, by path; use list-notes for all. No keyword match "
+            "returns an empty list; with search by meaning on, the closest "
+            "notes come back even when none is about the query, so check "
+            "titles before relying on a hit. "
             f"{INDEX_LAG_WARNING}"
         ),
         annotations=_READ_ONLY_ANNOTATIONS,

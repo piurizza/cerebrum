@@ -188,6 +188,20 @@ def test_no_vectors_at_all_returns_the_keyword_order(
     assert _paths(db, "budget") == [hit.path for hit in search_notes(db, "budget", 10)]
 
 
+def test_notes_far_from_the_nearest_are_left_out(
+    indexed: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The vector search always has nearest notes; only those within
+    `MEANING_BAND` of the nearest are kept, so a query about releases does
+    not bring the garden, the budget and the sleep notes along."""
+    # "release" is in no note: every hit is by meaning.
+    assert not search_notes(indexed, "release")
+    assert _paths(indexed, "release") == ["rilascio.md"]
+
+    monkeypatch.setattr(hybrid, "MEANING_BAND", 2.0)
+    assert set(_paths(indexed, "release")) == set(_NOTES)
+
+
 # --- tags and caps -----------------------------------------------------------
 
 

@@ -83,6 +83,11 @@ def search(
         if parsed.matches(hit.tags)
     )
     by_meaning = [path for path in nearest if path in hits][:CANDIDATES]
+    # When no note has every word, the partial matches still wait until
+    # after the fused list, even if that pushes them past an agent's ten
+    # hits: fusing them in their place, on the replay fixture, took the
+    # first hit from 29 queries of 36 to 21 (from 5 cross-language queries
+    # of 10 to none), as a filler word outranked the note meant.
     fused = fuse([hit.path for hit in every_word], by_meaning, hits)
     ranked = {hit.path for hit in fused}
     rest = [hit for hit in any_word if hit.path not in ranked]
@@ -102,6 +107,11 @@ def _nearest(conn: sqlite3.Connection, text: str, has_tags: bool) -> list[str]:
     scored = vectors.nearest_paths(conn, query_vector, embeddings.model_id(), reach)
     if not scored:
         return []
+    # The band is measured from the nearest note of the whole vault, before
+    # any tag filter: "close" means about as close as the best match, and a
+    # filter only narrows that set. Measured inside the filter instead, the
+    # nearest tagged note would always come back, however unrelated
+    # ("deploy fails #casa" finding the garden note).
     band = scored[0][1] + MEANING_BAND
     return [path for path, distance in scored if distance <= band]
 

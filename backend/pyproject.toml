@@ -69,6 +69,9 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S101"]
+# Takes the worker tests' fixtures by import; a test naming one as its
+# parameter is not a redefinition.
+"tests/test_embedding_worker_failures.py" = ["S101", "F811"]
 "src/cerebrum/api/**/*.py" = ["B008"]  # FastAPI's `Depends(...)` default-arg pattern
 
 [tool.ruff.format]

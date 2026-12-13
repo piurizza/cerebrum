@@ -519,11 +519,13 @@ def _write_one_by_one(
     unmarked = False
     changed: list[str] = []
     for note in batch:
-        if _changed_since_read(vault_root, note):
-            changed.append(note.path)
-            continue
         try:
+            # Checked under the lock, as `_write_batch` does: a save landing
+            # between the check and the write would be overwritten.
             with write_lock, conn:
+                if _changed_since_read(vault_root, note):
+                    changed.append(note.path)
+                    continue
                 _write_note_rows(conn, note)
         except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
             logger.exception("Failed to index note %s; skipping", note.path)

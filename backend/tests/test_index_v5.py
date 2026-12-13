@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from cerebrum.index import db as db_module
 from cerebrum.index import indexer
 from cerebrum.index.db import connect, list_notes, search_notes
 from cerebrum.index.indexer import (
@@ -132,6 +133,28 @@ def test_an_old_index_loses_its_redundant_indexes_and_its_search_path_column(
         assert "idx_notes_mtime" in names
     finally:
         db.close()
+
+
+def test_an_old_index_is_dropped_whole_or_not_at_all(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure midway through dropping an old index (here a table name
+    that is not valid SQL, after `notes` went) leaves it as it was: never
+    `notes` gone with the other tables and the old version still there."""
+    index_path = vault / ".cerebrum" / "index.sqlite3"
+    make_legacy_index(index_path, version=5, notes=_OLD_BODIES)
+    monkeypatch.setattr(db_module, "_NOTE_TABLES", ("notes", "not a table"))
+
+    with pytest.raises(sqlite3.OperationalError):
+        connect(index_path)
+
+    raw = sqlite3.connect(index_path)
+    try:
+        names = {row[0] for row in raw.execute("SELECT name FROM sqlite_master")}
+        assert {"notes", "notes_fts", "links"} <= names
+        assert raw.execute("PRAGMA user_version").fetchone()[0] == 5
+    finally:
+        raw.close()
 
 
 def test_a_note_in_an_old_index_deleted_meanwhile_is_not_kept(vault: Path) -> None:

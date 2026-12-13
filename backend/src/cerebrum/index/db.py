@@ -86,9 +86,18 @@ def _drop_index_without_note_ids(conn: sqlite3.Connection) -> None:
     if not columns or "id" in columns:
         return
     logger.info("Index has no note ids; dropping it to be rebuilt from the notes")
-    for table in _NOTE_TABLES:
-        conn.execute(f"DROP TABLE IF EXISTS {table}")
-    conn.execute("PRAGMA user_version = 0")
+    # One transaction (sqlite3 opens none for DDL by itself): a crash midway
+    # must not leave `notes` gone and the other note tables, or a version
+    # that calls the index current, behind.
+    conn.execute("BEGIN")
+    try:
+        for table in _NOTE_TABLES:
+            conn.execute(f"DROP TABLE IF EXISTS {table}")
+        conn.execute("PRAGMA user_version = 0")
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
 
 
 def row_to_note_meta(row: sqlite3.Row) -> NoteMeta:

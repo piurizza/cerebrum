@@ -65,17 +65,22 @@ MAX_BACKOFF_SECONDS = 300.0
 # answer of a process (`embeddings.model_id`); until then a stored
 # `name/width` counts as current, so a restart does not embed every note
 # again. A failure marker may hold the bare name, which also counts.
+#
+# The query is driven from `notes`, walking `idx_notes_mtime` newest first,
+# and the search table is joined last (CROSS JOIN fixes the order): left to
+# itself the planner scans the whole search table, bodies included, and sorts.
 _PENDING = """
     SELECT n.path, n.title, n.description, n.content_hash,
            substr(f.body, 1, :chars) AS body
     FROM notes n
-    JOIN notes_fts f ON f.rowid = n.rowid AND f.path = n.path
     LEFT JOIN note_vectors v ON v.path = n.path
-    WHERE v.path IS NULL
-       OR v.content_hash != n.content_hash
-       OR (v.model != :current AND v.model != :name
-           AND NOT (:width_unknown
-                    AND substr(v.model, 1, length(:name) + 1) = :name || '/'))
+    CROSS JOIN notes_fts f
+    WHERE f.rowid = n.id
+      AND (v.path IS NULL
+           OR v.content_hash != n.content_hash
+           OR (v.model != :current AND v.model != :name
+               AND NOT (:width_unknown
+                        AND substr(v.model, 1, length(:name) + 1) = :name || '/')))
     ORDER BY n.mtime DESC, n.path
     LIMIT :limit
 """

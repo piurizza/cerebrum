@@ -5,7 +5,7 @@ export type SettingsTab = { id: string; label: string };
 const panelId = (id: string) => `settings-panel-${id}`;
 const tabId = (id: string) => `settings-tab-${id}`;
 
-/** The tab row at the top of Settings: Account, Access, Vaults, Server.
+/** The tab row at the top of Settings: Account, Access, Preferences, Vaults, Server.
  * One tab stops in the Tab order (the selected one); the arrow keys, Home
  * and End move between them. The caller owns which one is selected. */
 export function SettingsTabList({

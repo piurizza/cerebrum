@@ -890,6 +890,53 @@ describe("vault-scoped URLs (KTD8)", () => {
   });
 });
 
+describe("settings calls", () => {
+  it("sends a partial instance settings change as a PUT, and null as is", async () => {
+    const client = await freshClient();
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await client.updateInstanceSettings({ activity_retention_days: 0, timezone: null });
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/instance-settings");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body as string)).toEqual({
+      activity_retention_days: 0,
+      timezone: null,
+    });
+  });
+
+  it("reads and changes a vault's preferences under its name", async () => {
+    const client = await freshClient();
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await client.getVaultPreferences("my vault");
+    await client.updateVaultPreferences("my vault", { home_note: "" });
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/vaults/my%20vault/preferences");
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/vaults/my%20vault/preferences");
+    const init = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body as string)).toEqual({ home_note: "" });
+  });
+
+  it("raises the server's reason on a refused change", async () => {
+    const client = await freshClient();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(jsonResponse({ detail: "locked by X" }, { status: 409 })),
+    );
+
+    await expect(
+      client.updateVaultPreferences("hr", { home_note: "a" }),
+    ).rejects.toMatchObject({ message: "locked by X", status: 409 });
+  });
+});
+
 describe("downloadActivityCsv", () => {
   it("requests the CSV with the session's bearer token and the filters", async () => {
     const client = await freshClient();

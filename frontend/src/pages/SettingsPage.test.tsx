@@ -18,6 +18,7 @@ import type {
   VaultPolicy,
   VaultRule,
 } from "../types/auth";
+import type { VaultPreferences } from "../types/settings";
 import type { VaultInfo } from "../types/vault";
 
 const mockChangePassword =
@@ -37,6 +38,7 @@ const mockListAccountDirectory =
 const mockListRulesOfVault = vi.fn<(vault: string) => Promise<VaultRule[]>>();
 const mockGetVaultPolicy = vi.fn<(vault: string) => Promise<VaultPolicy>>();
 const mockGetInstanceSettings = vi.fn<() => Promise<InstanceSettings>>();
+const mockGetVaultPreferences = vi.fn<(vault: string) => Promise<VaultPreferences>>();
 vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
   return {
@@ -58,6 +60,7 @@ vi.mock("../api/client", async () => {
     getVaultPolicy: (vault: string) => mockGetVaultPolicy(vault),
     listVaults: async () => [],
     getInstanceSettings: () => mockGetInstanceSettings(),
+    getVaultPreferences: (vault: string) => mockGetVaultPreferences(vault),
   };
 });
 
@@ -80,6 +83,7 @@ vi.mock("../context/VaultContext", async () => {
 beforeEach(() => {
   mockVaultList.mockReset().mockReturnValue([]);
   mockListAccountDirectory.mockReset();
+  mockGetVaultPreferences.mockReset().mockResolvedValue(makeVaultPreferences());
 });
 
 const mockUseOffline =
@@ -100,6 +104,7 @@ vi.mock("../lib/redirect", () => ({
 import { ApiError } from "../api/client";
 import { oidcErrorMessage } from "../lib/oidcErrors";
 import { makeVaultPolicy } from "../test/vaultPolicy";
+import { makeVaultPreferences } from "../test/vaultPreferences";
 import { ChangePasswordSection, InstallSection, SettingsPage } from "./SettingsPage";
 
 const realMatchMedia = window.matchMedia;
@@ -707,7 +712,7 @@ describe("SettingsPage tokens and admin sections", () => {
       );
     }
 
-    it("gives an admin Account, Access, Vaults and Server, opening on Account", async () => {
+    it("gives an admin Account, Access, Preferences, Vaults and Server, opening on Account", async () => {
       asAdmin();
       renderSettings();
 
@@ -715,6 +720,7 @@ describe("SettingsPage tokens and admin sections", () => {
       expect(tabs.map((tab) => tab.textContent)).toEqual([
         "Account",
         "Access",
+        "Preferences",
         "Vaults",
         "Server",
       ]);
@@ -748,7 +754,11 @@ describe("SettingsPage tokens and admin sections", () => {
         renderSettings("/settings#access");
 
         const tabs = await screen.findAllByRole("tab");
-        expect(tabs.map((tab) => tab.textContent)).toEqual(["Account", "Access"]);
+        expect(tabs.map((tab) => tab.textContent)).toEqual([
+          "Account",
+          "Access",
+          "Preferences",
+        ]);
         expect(await screen.findByRole("region", { name: /^hr/ })).toBeInTheDocument();
         expect(screen.queryByRole("region", { name: /^notes/ })).toBeNull();
         expect(await screen.findByLabelText("Role for ana on hr")).toHaveValue("write");
@@ -786,25 +796,61 @@ describe("SettingsPage tokens and admin sections", () => {
       renderSettings("/settings#access");
 
       const tabs = await screen.findAllByRole("tab");
-      expect(tabs.map((tab) => tab.textContent)).toEqual(["Account", "Access"]);
+      expect(tabs.map((tab) => tab.textContent)).toEqual([
+        "Account",
+        "Access",
+        "Preferences",
+      ]);
       expect(
         await screen.findByRole("region", { name: /^archive/ }),
       ).toBeInTheDocument();
       expect(mockListRulesOfVault).toHaveBeenCalledWith("archive");
     });
 
-    it("gives a member who owns no vault no tabs", async () => {
+    it("gives a member who maintains a vault the Preferences tab, not Access", async () => {
       mockVaultList.mockReturnValue([
         makeVaultInfo("notes", { is_default: true, role: "maintainer" }),
+        makeVaultInfo("hr"),
       ]);
-      renderSettings();
+      renderSettings("/settings#preferences");
+
+      const tabs = await screen.findAllByRole("tab");
+      expect(tabs.map((tab) => tab.textContent)).toEqual(["Account", "Preferences"]);
+      expect(await screen.findByRole("region", { name: /^notes/ })).toBeInTheDocument();
+      // Only the vault they maintain; nothing is asked of the others.
+      expect(screen.queryByRole("region", { name: /^hr/ })).toBeNull();
+      expect(mockGetVaultPreferences).toHaveBeenCalledTimes(1);
+      expect(mockGetVaultPreferences).toHaveBeenCalledWith("notes");
+      expect(mockListAccountDirectory).not.toHaveBeenCalled();
+    });
+
+    it("gives a member who only writes to a vault no tabs", async () => {
+      mockVaultList.mockReturnValue([
+        makeVaultInfo("notes", { is_default: true, role: "write" }),
+      ]);
+      renderSettings("/settings#preferences");
 
       await waitFor(() => expect(mockListAccounts).toHaveBeenCalled());
       expect(
         await screen.findByRole("heading", { name: "Personal API tokens" }),
       ).toBeVisible();
       expect(screen.queryAllByRole("tab")).toEqual([]);
-      expect(mockListAccountDirectory).not.toHaveBeenCalled();
+      expect(mockGetVaultPreferences).not.toHaveBeenCalled();
+    });
+
+    it("shows an admin the preferences of every vault, main first", async () => {
+      asAdmin();
+      mockVaultList.mockReturnValue([
+        makeVaultInfo("notes", { is_default: true, role: "owner" }),
+        makeVaultInfo("hr", { role: "owner" }),
+      ]);
+      renderSettings("/settings#preferences");
+
+      const regions = await screen.findAllByRole("region", { name: /^(notes|hr)/ });
+      expect(regions.map((r) => r.querySelector("h3")?.textContent)).toEqual([
+        "notesMain vault",
+        "hr",
+      ]);
     });
 
     it("shows an admin the admin tabs even though they own every vault", async () => {
@@ -816,6 +862,7 @@ describe("SettingsPage tokens and admin sections", () => {
       expect(tabs.map((tab) => tab.textContent)).toEqual([
         "Account",
         "Access",
+        "Preferences",
         "Vaults",
         "Server",
       ]);

@@ -32,6 +32,7 @@ import { OwnedVaultAccessSection } from "../components/Settings/OwnedVaultAccess
 import { SettingsTabList, SettingsTabPanel } from "../components/Settings/SettingsTabs";
 import { AccountTokens, TokenList } from "../components/Settings/TokenList";
 import { VaultAccessSection } from "../components/Settings/VaultAccessSection";
+import { VaultPreferencesSection } from "../components/Settings/VaultPreferencesSection";
 import { VaultsSection } from "../components/Settings/VaultsSection";
 import { useAuth } from "../context/AuthContext";
 import { useOffline } from "../context/OfflineContext";
@@ -613,12 +614,15 @@ export function InstallSection() {
 
 const SETTINGS_QUERY_PARAMS = ["oidc_error"] as const;
 
-const MEMBER_TABS = [{ id: "account", label: "Account" }];
+const ACCOUNT_TAB = { id: "account", label: "Account" };
 // A member who owns a vault manages who may use it (R26).
-const OWNER_TABS = [...MEMBER_TABS, { id: "access", label: "Access" }];
+const ACCESS_TAB = { id: "access", label: "Access" };
+// A member who maintains or owns a vault sets how its notes work (R2).
+const PREFERENCES_TAB = { id: "preferences", label: "Preferences" };
 const ADMIN_TABS = [
-  ...MEMBER_TABS,
-  { id: "access", label: "Access" },
+  ACCOUNT_TAB,
+  ACCESS_TAB,
+  PREFERENCES_TAB,
   { id: "vaults", label: "Vaults" },
   { id: "server", label: "Server" },
 ];
@@ -627,6 +631,12 @@ const ADMIN_TABS = [
 // its owner still manages who may use it.
 function ownsVault(vault: VaultInfo): boolean {
   return vault.manages === "owner";
+}
+
+// A maintainer sets a vault's preferences too, though only an owner decides
+// who may use it. An admin counts as an owner of every vault.
+function managesVault(vault: VaultInfo): boolean {
+  return vault.manages === "owner" || vault.manages === "maintainer";
 }
 
 export function SettingsPage() {
@@ -665,13 +675,22 @@ export function SettingsPage() {
   // an admin, so a member never sees them flash up.
   const isAdmin = accounts.status === "ready" || accounts.status === "error";
   // A member (the accounts list said so with its 403) who owns a vault gets
-  // the one tab for those vaults. An admin owns every vault and has the
-  // whole Access tab instead.
+  // the Access tab for those vaults, and one who maintains or owns a vault
+  // the Preferences tab. An admin owns every vault and has the whole Access
+  // tab, and Preferences for all, instead.
   const { vaults } = useVaults();
   const ownedVaults = accounts.status === "hidden" ? vaults.filter(ownsVault) : [];
-  let tabs = MEMBER_TABS;
+  const managedVaults = vaults.filter(managesVault);
+  const memberManages = accounts.status === "hidden" && managedVaults.length > 0;
+  let tabs = [ACCOUNT_TAB];
   if (isAdmin) tabs = ADMIN_TABS;
-  else if (ownedVaults.length > 0) tabs = OWNER_TABS;
+  else if (memberManages) {
+    tabs = [
+      ACCOUNT_TAB,
+      ...(ownedVaults.length > 0 ? [ACCESS_TAB] : []),
+      PREFERENCES_TAB,
+    ];
+  }
   // The selected tab lives in the URL hash (`/settings#vaults`), so a link
   // opens it; an unknown one, or an admin tab for a member, shows Account.
   const location = useLocation();
@@ -712,6 +731,18 @@ export function SettingsPage() {
       {ownedVaults.length > 0 && (
         <SettingsTabPanel id="access" active={active === "access"}>
           <OwnedVaultAccessSection vaults={ownedVaults} />
+        </SettingsTabPanel>
+      )}
+      {(memberManages || isAdmin) && (
+        <SettingsTabPanel id="preferences" active={active === "preferences"}>
+          {managedVaults.length > 0 ? (
+            <VaultPreferencesSection vaults={managedVaults} />
+          ) : (
+            <section className="settings-section">
+              <h2>Vault preferences</h2>
+              <p className="empty-hint">No vaults to show.</p>
+            </section>
+          )}
         </SettingsTabPanel>
       )}
       {isAdmin && (

@@ -98,6 +98,42 @@ describe("OwnedVaultAccessSection", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the main vault's locked default read-only, with the saved value under it", async () => {
+    mockPolicy.mockResolvedValue(
+      makeVaultPolicy({
+        access_without_rule: "none",
+        locked: true,
+        env_var: "CEREBRUM_MAIN_VAULT_ACCESS",
+        shadowed: "write",
+      }),
+    );
+    mockSetDefault.mockResolvedValue(
+      makeVaultPolicy({
+        access_without_rule: "none",
+        locked: true,
+        env_var: "CEREBRUM_MAIN_VAULT_ACCESS",
+      }),
+    );
+    render(<OwnedVaultAccessSection vaults={[NOTES]} />);
+
+    const notes = await block("notes");
+    expect(within(notes).queryByLabelText("Access without a rule on notes")).toBeNull();
+    const row = within(notes).getByText("People without a rule").closest("li");
+    expect(row).toHaveTextContent("No access");
+    expect(row).toHaveTextContent("Set on the server by CEREBRUM_MAIN_VAULT_ACCESS");
+    expect(row).toHaveTextContent("Your saved default (Write) applies if");
+
+    await userEvent.click(
+      within(notes).getByRole("button", {
+        name: "Clear: saved default access on notes",
+      }),
+    );
+    expect(mockSetDefault).toHaveBeenCalledWith("notes", null);
+    await waitFor(() =>
+      expect(within(notes).queryByText(/Your saved default/)).toBeNull(),
+    );
+  });
+
   it("gives a rule through the owner's route, up to owner", async () => {
     mockSetRule.mockResolvedValue({ user_id: 3, vault: "hr", role: "owner" });
     render(<OwnedVaultAccessSection vaults={[HR]} />);

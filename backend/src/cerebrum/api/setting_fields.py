@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
-from typing import Literal
+from typing import Any
 
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -14,10 +14,7 @@ from pydantic import BaseModel
 from cerebrum.activity import add_activity_entry, rest_channel
 from cerebrum.auth import Caller
 from cerebrum.settings import LinkFormat
-from cerebrum.settings_store import EffectiveField
-
-FieldSource = Literal["env", "stored", "inherited", "default"]
-FallbackSource = Literal["env", "inherited", "default"]
+from cerebrum.settings_store import EffectiveField, FallbackSource, FieldSource
 
 
 class SettingFieldBase(BaseModel):
@@ -64,52 +61,33 @@ class LinkFormatSetting(SettingFieldBase):
     shadowed: LinkFormat | None
 
 
+def _report(field: EffectiveField[Any]) -> dict[str, Any]:
+    """What every field report holds, from the resolved field."""
+    return {
+        "value": field.value,
+        "source": field.source,
+        "env_var": field.env_var,
+        "locked": field.locked,
+        "fallback_value": field.fallback,
+        "fallback_source": field.fallback_source,
+        "shadowed": field.shadowed,
+    }
+
+
 def bool_setting(field: EffectiveField[bool]) -> BoolSetting:
-    return BoolSetting(
-        value=field.value,
-        source=field.source,
-        env_var=field.env_var,
-        locked=field.locked,
-        fallback_value=field.fallback,
-        fallback_source=field.fallback_source,
-        shadowed=field.shadowed,
-    )
+    return BoolSetting(**_report(field))
 
 
 def int_setting(field: EffectiveField[int]) -> IntSetting:
-    return IntSetting(
-        value=field.value,
-        source=field.source,
-        env_var=field.env_var,
-        locked=field.locked,
-        fallback_value=field.fallback,
-        fallback_source=field.fallback_source,
-        shadowed=field.shadowed,
-    )
+    return IntSetting(**_report(field))
 
 
 def string_setting(field: EffectiveField[str]) -> StringSetting:
-    return StringSetting(
-        value=field.value,
-        source=field.source,
-        env_var=field.env_var,
-        locked=field.locked,
-        fallback_value=field.fallback,
-        fallback_source=field.fallback_source,
-        shadowed=field.shadowed,
-    )
+    return StringSetting(**_report(field))
 
 
 def link_format_setting(field: EffectiveField[LinkFormat]) -> LinkFormatSetting:
-    return LinkFormatSetting(
-        value=field.value,
-        source=field.source,
-        env_var=field.env_var,
-        locked=field.locked,
-        fallback_value=field.fallback,
-        fallback_source=field.fallback_source,
-        shadowed=field.shadowed,
-    )
+    return LinkFormatSetting(**_report(field))
 
 
 def locked_message(name: str, env_var: str | None) -> str:

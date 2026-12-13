@@ -15,6 +15,7 @@ const MAIN_VAULT_ACCESS_LABELS: Record<InstanceSettings["main_vault_access"], st
   {
     write: "Write",
     read: "Read",
+    propose: "Propose",
     none: "No access",
   };
 

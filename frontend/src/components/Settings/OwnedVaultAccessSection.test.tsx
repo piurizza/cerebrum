@@ -34,6 +34,7 @@ vi.mock("../../api/client", async () => {
 });
 
 import { ApiError } from "../../api/client";
+import { makeVaultPolicy } from "../../test/vaultPolicy";
 import { OwnedVaultAccessSection } from "./OwnedVaultAccessSection";
 
 const HR = makeVaultInfo("hr", { role: "owner" });
@@ -49,9 +50,7 @@ beforeEach(() => {
     { id: 3, username: "ben" },
   ]);
   mockRules.mockReset().mockResolvedValue([]);
-  mockPolicy
-    .mockReset()
-    .mockResolvedValue({ access_without_rule: null, review_period_days: null });
+  mockPolicy.mockReset().mockResolvedValue(makeVaultPolicy());
   mockSetRule.mockReset();
   mockDeleteRule.mockReset().mockResolvedValue(undefined);
   mockSetDefault.mockReset();
@@ -149,10 +148,9 @@ describe("OwnedVaultAccessSection", () => {
   });
 
   it("saves the vault's default at once", async () => {
-    mockSetDefault.mockResolvedValue({
-      access_without_rule: "propose",
-      review_period_days: null,
-    });
+    mockSetDefault.mockResolvedValue(
+      makeVaultPolicy({ access_without_rule: "propose" }),
+    );
     render(<OwnedVaultAccessSection vaults={[HR]} />);
 
     const select = await screen.findByLabelText("Access without a rule on hr");
@@ -188,7 +186,7 @@ describe("OwnedVaultAccessSection", () => {
     });
     mockPolicy.mockImplementation(async (vault) => {
       if (vault === "hr") throw gone;
-      return { access_without_rule: "read", review_period_days: null };
+      return makeVaultPolicy({ access_without_rule: "read" });
     });
     render(<OwnedVaultAccessSection vaults={[NOTES, HR]} />);
 

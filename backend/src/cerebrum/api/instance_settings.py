@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime
+from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StrictBool
 
-from cerebrum.activity import add_activity_entry, rest_channel
+from cerebrum.accounts.vault_access import default_level, rule_key
+from cerebrum.accounts.vault_policy import get_vault_policy
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin, require_person
 from cerebrum.api.setting_fields import (
     BoolSetting,
@@ -14,15 +16,17 @@ from cerebrum.api.setting_fields import (
     StringSetting,
     bool_setting,
     int_setting,
+    record_changes,
+    refuse_locked,
+    stored_changes,
     string_setting,
 )
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import AccessLevel, get_settings
+from cerebrum.settings import DefaultAccessRole, get_settings
 from cerebrum.settings_store import (
     EffectiveSettings,
     InstancePreferences,
-    StoredInstance,
     current_settings,
     is_known_timezone,
     read_stored_settings,
@@ -47,9 +51,11 @@ class InstanceSettings(BaseModel):
     app; the flat values beside it are what applies now, kept for existing
     readers."""
 
-    # `CEREBRUM_MAIN_VAULT_ACCESS`: what an account without a rule on the
-    # main vault may do there.
-    main_vault_access: AccessLevel
+    # What an account without a rule on the main vault may do there now:
+    # `CEREBRUM_MAIN_VAULT_ACCESS` when it is set, else the default an owner
+    # stored in the app, else `write`. Read-only here: the vault's Access
+    # panel changes it (and shows when the variable locks it).
+    main_vault_access: DefaultAccessRole
     # Whether changes and admin actions are recorded, and how many days
     # an entry is kept (`None`: forever). Same values as in `fields`.
     activity_log: bool
@@ -82,10 +88,19 @@ def _fields(prefs: InstancePreferences) -> InstanceFields:
     )
 
 
-def _response(request: Request, snapshot: EffectiveSettings) -> InstanceSettings:
+def _main_vault_access(auth_db: sqlite3.Connection) -> DefaultAccessRole:
+    """The main vault's default access in force (KTD6)."""
+    main = get_settings().vault_configs()[0]
+    stored = get_vault_policy(auth_db, rule_key(main)).access_without_rule
+    return cast(DefaultAccessRole, default_level(main, stored))
+
+
+def _response(
+    request: Request, snapshot: EffectiveSettings, auth_db: sqlite3.Connection
+) -> InstanceSettings:
     settings = get_settings()
     return InstanceSettings(
-        main_vault_access=settings.cerebrum_main_vault_access,
+        main_vault_access=_main_vault_access(auth_db),
         activity_log=snapshot.instance.activity_log.value,
         activity_retention_days=snapshot.activity_retention_days,
         fields=_fields(snapshot.instance),
@@ -98,14 +113,16 @@ def _response(request: Request, snapshot: EffectiveSettings) -> InstanceSettings
 
 @router.get("/instance-settings", response_model=InstanceSettings)
 def get_instance_settings(
-    request: Request, _identity: str = Depends(require_admin)
+    request: Request,
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> InstanceSettings:
-    return _response(request, current_settings())
+    return _response(request, current_settings(), auth_db)
 
 
 def _requested(body: InstanceSettingsUpdate) -> dict[str, object]:
     """The fields the request names, with `null` for a clear."""
-    return {name: getattr(body, name) for name in body.model_fields_set}
+    return body.model_dump(exclude_unset=True)
 
 
 def _check(snapshot: EffectiveSettings, requested: dict[str, object]) -> None:
@@ -118,25 +135,7 @@ def _check(snapshot: EffectiveSettings, requested: dict[str, object]) -> None:
             detail=f"{zone!r} is not a time zone this server knows: use a name "
             "such as Europe/Rome, or 'server' for the server's own zone",
         )
-    for name, value in requested.items():
-        field = getattr(snapshot.instance, name)
-        if value is not None and field.locked:
-            raise HTTPException(
-                status_code=409,
-                detail=f"{name} is set on the server by {field.env_var}: "
-                f"remove that variable to change it here",
-            )
-
-
-def _changes(
-    old: StoredInstance, requested: dict[str, object]
-) -> dict[str, tuple[object, object]]:
-    """Per field the request changes in what is stored: (old, new)."""
-    return {
-        name: (getattr(old, name), new)
-        for name, new in requested.items()
-        if getattr(old, name) != new
-    }
+    refuse_locked(snapshot.instance, requested)
 
 
 def _stored_value(value: object) -> object:
@@ -163,7 +162,7 @@ def put_instance_settings(
     requested = _requested(body)
     _check(current_settings(), requested)
     with auth_write_lock, auth_db:
-        changes = _changes(read_stored_settings(auth_db).instance, requested)
+        changes = stored_changes(read_stored_settings(auth_db).instance, requested)
         if changes:
             # Column names come from the request model, never from input.
             assignments = "".join(f", {name} = ?" for name in changes)
@@ -179,14 +178,6 @@ def put_instance_settings(
                     *(_stored_value(new) for _, new in changes.values()),
                 ),
             )
-            for name, (old, new) in changes.items():
-                add_activity_entry(
-                    auth_db,
-                    caller,
-                    rest_channel(caller),
-                    None,
-                    "settings.changed",
-                    detail={"field": name, "old": old, "new": new},
-                )
+            record_changes(auth_db, caller, None, "settings.changed", changes)
         snapshot = rebuild_effective_settings(request.app, auth_db)
-    return _response(request, snapshot)
+    return _response(request, snapshot, auth_db)

@@ -41,6 +41,7 @@ vi.mock("../../api/client", async () => {
 });
 
 import { ApiError } from "../../api/client";
+import { makeVaultPolicy } from "../../test/vaultPolicy";
 import { VaultAccessSection } from "./VaultAccessSection";
 
 const ADMIN = makeAccount(1, "admin", { is_admin: true });
@@ -67,9 +68,7 @@ beforeEach(() => {
     .mockResolvedValue(makeInstanceSettings({ main_vault_access: "read" }));
   mockSetVaultRule.mockReset();
   mockDeleteVaultRule.mockReset().mockResolvedValue(undefined);
-  mockGetVaultPolicy
-    .mockReset()
-    .mockResolvedValue({ access_without_rule: null, review_period_days: null });
+  mockGetVaultPolicy.mockReset().mockResolvedValue(makeVaultPolicy());
   mockSetDefault.mockReset();
 });
 
@@ -137,14 +136,12 @@ describe("VaultAccessSection", () => {
 
   it("shows a vault's own default and saves a changed one at once", async () => {
     mockListVaultRules.mockResolvedValue([]);
-    mockGetVaultPolicy.mockImplementation(async (vault) => ({
-      access_without_rule: vault === "hr" ? "read" : null,
-      review_period_days: null,
-    }));
-    mockSetDefault.mockResolvedValue({
-      access_without_rule: "propose",
-      review_period_days: null,
-    });
+    mockGetVaultPolicy.mockImplementation(async (vault) =>
+      makeVaultPolicy({ access_without_rule: vault === "hr" ? "read" : null }),
+    );
+    mockSetDefault.mockResolvedValue(
+      makeVaultPolicy({ access_without_rule: "propose" }),
+    );
     render(<VaultAccessSection accounts={ACCOUNTS} />);
 
     const hr = await vaultBlock("hr");
@@ -156,10 +153,7 @@ describe("VaultAccessSection", () => {
     await waitFor(() => expect(select).toHaveValue("propose"));
     expect(within(hr).queryByRole("alert")).toBeNull();
     // Back to the instance default.
-    mockSetDefault.mockResolvedValue({
-      access_without_rule: null,
-      review_period_days: null,
-    });
+    mockSetDefault.mockResolvedValue(makeVaultPolicy());
     await userEvent.selectOptions(select, "");
     expect(mockSetDefault).toHaveBeenLastCalledWith("hr", null);
   });
@@ -278,7 +272,7 @@ describe("VaultAccessSection", () => {
     mockListVaultRules.mockResolvedValue([{ user_id: 2, vault: "hr", role: "write" }]);
     mockGetVaultPolicy.mockImplementation(async (vault) => {
       if (vault === "hr") throw new ApiError("Vault not found", 404);
-      return { access_without_rule: "read", review_period_days: null };
+      return makeVaultPolicy({ access_without_rule: "read" });
     });
 
     render(<VaultAccessSection accounts={ACCOUNTS} />);

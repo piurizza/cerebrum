@@ -104,6 +104,7 @@ _APP_EDITABLE_FIELDS = (
     "cerebrum_activity_log",
     "cerebrum_activity_retention_days",
     "cerebrum_timezone",
+    "cerebrum_main_vault_access",
 )
 # The names the two folders had when they were baked into the frontend
 # build; still read when the `CEREBRUM_*` variable is blank.

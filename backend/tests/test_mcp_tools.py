@@ -867,20 +867,15 @@ def test_concurrent_appends_to_the_same_note_are_never_lost(
         assert not missing, f"attempt {attempt}: lost appends {missing}"
 
 
-@pytest.mark.parametrize(
-    ("link_format", "preferred", "also"),
-    [
-        ("markdown", "[Text](other-note.md)", "[[wikilinks]] also work"),
-        ("wikilink", "[[file-name|Text]]", "Markdown links to a .md path"),
-    ],
-)
-def test_note_writing_tools_say_which_link_form_to_write(
+@pytest.mark.parametrize("link_format", ["markdown", "wikilink"])
+def test_note_writing_tools_name_both_link_forms_and_never_the_configured_one(
     db: sqlite3.Connection,
     monkeypatch: pytest.MonkeyPatch,
     link_format: str,
-    preferred: str,
-    also: str,
 ) -> None:
+    """The link format can change in the app while the server runs, so a
+    description fixed at startup never names it (KTD11). A server with one
+    vault has no list-vaults to point to, so it names both forms."""
     monkeypatch.setenv("CEREBRUM_LINK_FORMAT", link_format)
     get_settings.cache_clear()
     mcp = _mcp_server(db)
@@ -888,10 +883,19 @@ def test_note_writing_tools_say_which_link_form_to_write(
     async def run() -> None:
         async with Client(mcp) as client:
             tools = {tool.name: tool for tool in await client.list_tools()}
-            for name in ("create-note", "update-note", "append-to-note", "edit-note"):
-                description = tools[name].description or ""
-                assert preferred in description
-                assert also in description
+            descriptions = {
+                name: tools[name].description or ""
+                for name in (
+                    "create-note",
+                    "update-note",
+                    "append-to-note",
+                    "edit-note",
+                )
+            }
+            for description in descriptions.values():
+                assert "[Text](other-note.md)" in description
+                assert "[[file-name|Text]]" in description
+                assert "list-vaults" not in description
 
     asyncio.run(run())
 

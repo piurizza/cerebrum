@@ -16,6 +16,7 @@ from cerebrum import activity
 from cerebrum.activity import prune_to_current_retention
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings_store import current_settings, rebuild_effective_settings
+from tests.settings_api_support import agent_headers
 from tests.test_activity_log import _wait_until
 from tests.test_vault_routes import sign_up_member
 
@@ -54,23 +55,6 @@ def _field(client: TestClient, name: str) -> dict[str, object]:
 
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
-
-
-def _agent(admin: TestClient, *, admin_flag: bool) -> dict[str, str]:
-    """An agent account with write on the main vault: its token's header,
-    with an admin flag on the account when `admin_flag`."""
-    response = admin.post(
-        "/api/accounts/agents",
-        json={"username": "bot", "token_name": "bot", "vault": "default"},
-    )
-    assert response.status_code == 201, response.text
-    if admin_flag:
-        with _db(admin):
-            _db(admin).execute(
-                "UPDATE users SET is_admin = 1 WHERE id = ?",
-                (response.json()["account"]["id"],),
-            )
-    return _bearer(response.json()["token"])
 
 
 def _count(client: TestClient, where: str = "1") -> int:
@@ -286,7 +270,7 @@ def test_an_agents_token_is_refused_even_with_an_admin_flag(
     authenticated_client: TestClient, admin_flag: bool
 ) -> None:
     """AE6."""
-    headers = _agent(authenticated_client, admin_flag=admin_flag)
+    headers = agent_headers(authenticated_client, admin_flag=admin_flag)
 
     response = authenticated_client.put(
         URL, json={"activity_log": True}, headers=headers

@@ -99,6 +99,7 @@ vi.mock("../lib/redirect", () => ({
 
 import { ApiError } from "../api/client";
 import { oidcErrorMessage } from "../lib/oidcErrors";
+import { makeVaultPolicy } from "../test/vaultPolicy";
 import { ChangePasswordSection, InstallSection, SettingsPage } from "./SettingsPage";
 
 const realMatchMedia = window.matchMedia;
@@ -740,9 +741,7 @@ describe("SettingsPage tokens and admin sections", () => {
         mockListRulesOfVault
           .mockReset()
           .mockResolvedValue([{ user_id: 2, vault: "hr", role: "write" }]);
-        mockGetVaultPolicy
-          .mockReset()
-          .mockResolvedValue({ access_without_rule: null, review_period_days: null });
+        mockGetVaultPolicy.mockReset().mockResolvedValue(makeVaultPolicy());
       });
 
       it("gives Account and an Access tab with the owned vaults only", async () => {
@@ -783,9 +782,7 @@ describe("SettingsPage tokens and admin sections", () => {
         .mockReset()
         .mockResolvedValue([{ id: 2, username: "ana" }]);
       mockListRulesOfVault.mockReset().mockResolvedValue([]);
-      mockGetVaultPolicy
-        .mockReset()
-        .mockResolvedValue({ access_without_rule: null, review_period_days: null });
+      mockGetVaultPolicy.mockReset().mockResolvedValue(makeVaultPolicy());
       renderSettings("/settings#access");
 
       const tabs = await screen.findAllByRole("tab");

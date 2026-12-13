@@ -553,7 +553,7 @@ Set default access
 
 Request body: `application/json` ([`SetDefaultAccessRequest`](#setdefaultaccessrequest))
 
-Returns: [`VaultPolicy`](#vaultpolicy)
+Returns: [`EffectiveVaultPolicy`](#effectivevaultpolicy)
 
 ### `GET /api/vaults/{vault}/policy`
 
@@ -563,7 +563,29 @@ Get policy
 |---|---|---|---|
 | `vault` | path | yes | string |
 
-Returns: [`VaultPolicy`](#vaultpolicy)
+Returns: [`EffectiveVaultPolicy`](#effectivevaultpolicy)
+
+### `GET /api/vaults/{vault}/preferences`
+
+Get vault preferences
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Returns: [`VaultPreferencesView`](#vaultpreferencesview)
+
+### `PUT /api/vaults/{vault}/preferences`
+
+Put vault preferences
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`VaultPreferencesUpdate`](#vaultpreferencesupdate))
+
+Returns: [`VaultPreferencesView`](#vaultpreferencesview)
 
 ### `PUT /api/vaults/{vault}/review-period`
 
@@ -575,7 +597,7 @@ Set review period
 
 Request body: `application/json` ([`SetReviewPeriodRequest`](#setreviewperiodrequest))
 
-Returns: [`VaultPolicy`](#vaultpolicy)
+Returns: [`EffectiveVaultPolicy`](#effectivevaultpolicy)
 
 ### `GET /api/vaults/{vault}/rules`
 
@@ -785,6 +807,16 @@ Delete rule
 | `vault` | [`VaultInfo`](#vaultinfo) | yes |
 | `adopted` | boolean | yes |
 
+### EffectiveVaultPolicy
+
+| Field | Type | Required |
+|---|---|---|
+| `access_without_rule` | `none` or `read` or `propose` or `write` or null | no |
+| `review_period_days` | integer or null | no |
+| `locked` | boolean | yes |
+| `env_var` | string or null | yes |
+| `shadowed` | `none` or `read` or `propose` or `write` or null | yes |
+
 ### GraphEdge
 
 | Field | Type | Required |
@@ -825,7 +857,7 @@ Delete rule
 
 | Field | Type | Required |
 |---|---|---|
-| `main_vault_access` | `write` or `read` or `none` | yes |
+| `main_vault_access` | `none` or `read` or `propose` or `write` | yes |
 | `activity_log` | boolean | yes |
 | `activity_retention_days` | integer or null | yes |
 | `fields` | [`InstanceFields`](#instancefields) | yes |
@@ -849,6 +881,16 @@ Delete rule
 | `locked` | boolean | yes |
 | `value` | integer | yes |
 | `shadowed` | integer or null | yes |
+
+### LinkFormatSetting
+
+| Field | Type | Required |
+|---|---|---|
+| `source` | `env` or `stored` or `inherited` or `default` | yes |
+| `env_var` | string or null | yes |
+| `locked` | boolean | yes |
+| `value` | `markdown` or `wikilink` | yes |
+| `shadowed` | `markdown` or `wikilink` or null | yes |
 
 ### LoginRequest
 
@@ -1043,12 +1085,23 @@ Delete rule
 | `source` | `env` or `runtime` | yes |
 | `unavailable_reason` | string or null | no |
 
-### VaultPolicy
+### VaultPreferencesUpdate
 
 | Field | Type | Required |
 |---|---|---|
-| `access_without_rule` | `none` or `read` or `propose` or `write` or null | no |
-| `review_period_days` | integer or null | no |
+| `daily_note_folder` | string or null | no |
+| `templates_folder` | string or null | no |
+| `link_format` | `markdown` or `wikilink` or null | no |
+| `home_note` | string or null | no |
+
+### VaultPreferencesView
+
+| Field | Type | Required |
+|---|---|---|
+| `daily_note_folder` | [`StringSetting`](#stringsetting) | yes |
+| `templates_folder` | [`StringSetting`](#stringsetting) | yes |
+| `link_format` | [`LinkFormatSetting`](#linkformatsetting) | yes |
+| `home_note` | [`StringSetting`](#stringsetting) | yes |
 
 ### VaultRule
 

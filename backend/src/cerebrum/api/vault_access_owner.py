@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from cerebrum.accounts.directory import AccountDirectoryEntry, list_account_directory
 from cerebrum.accounts.service import ForbiddenError, NotFoundError
-from cerebrum.accounts.vault_access import at_least, rule_key
+from cerebrum.accounts.vault_access import at_least, main_access_lock, rule_key
 from cerebrum.accounts.vault_policy import (
     VaultPolicy,
     get_vault_policy,
@@ -37,8 +37,9 @@ from cerebrum.api.deps import (
     get_caller,
     refuse_non_person,
 )
+from cerebrum.api.setting_fields import locked_message
 from cerebrum.auth import Caller
-from cerebrum.settings import AccessRole, DefaultAccessRole
+from cerebrum.settings import AccessRole, DefaultAccessRole, get_settings
 from cerebrum.vaults import VaultRuntime, management_role
 
 router = APIRouter()
@@ -59,17 +60,19 @@ def _role_in(
     return management_role(auth_db, caller.user_id, runtime)
 
 
-def _managed_vault(
+def managed_vault(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     request: Request,
     auth_db: sqlite3.Connection,
     caller: Caller,
     vault: str,
     need: Literal["maintainer", "owner"],
+    refusal: str | None = None,
 ) -> VaultRuntime:
     """The served vault `vault`, once `caller` is a person with at least
     `need` there. A vault that is not served, or one the caller may not use
     at all, is a 404 -- an account learns no names of vaults it can't use;
-    one it may use but not manage is a 403."""
+    one it may use but not manage is a 403, worded `refusal` (by default the
+    access routes' own text)."""
     refuse_non_person(auth_db, caller)
     runtime: VaultRuntime | None = request.app.state.vaults.get(vault)
     if runtime is not None and (runtime.removed or runtime.reason is not None):
@@ -78,7 +81,7 @@ def _managed_vault(
     if runtime is None or role is None:
         raise HTTPException(status_code=404, detail=_VAULT_NOT_FOUND)
     if not at_least(role, need):
-        detail = OWNER_REQUIRED if need == "owner" else MAINTAINER_REQUIRED
+        detail = refusal or (OWNER_REQUIRED if need == "owner" else MAINTAINER_REQUIRED)
         raise HTTPException(status_code=403, detail=detail)
     return runtime
 
@@ -90,7 +93,7 @@ def owned_vault(
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> VaultRuntime:
     """The vault in the path, for an owner of it (or an admin)."""
-    return _managed_vault(request, auth_db, caller, vault, "owner")
+    return managed_vault(request, auth_db, caller, vault, "owner")
 
 
 def maintained_vault(
@@ -100,7 +103,7 @@ def maintained_vault(
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> VaultRuntime:
     """The vault in the path, for a maintainer or owner of it (or an admin)."""
-    return _managed_vault(request, auth_db, caller, vault, "maintainer")
+    return managed_vault(request, auth_db, caller, vault, "maintainer")
 
 
 @router.get("/vaults/{vault}/rules", response_model=list[VaultRule])
@@ -184,14 +187,52 @@ def delete_rule_route(
     return drop_rule(auth_db, caller, vault, user_id)
 
 
-@router.get("/vaults/{vault}/policy", response_model=VaultPolicy)
+class EffectiveVaultPolicy(VaultPolicy):
+    """A vault's policy as the app shows it. For the main vault, a non-blank
+    `CEREBRUM_MAIN_VAULT_ACCESS` locks the default access (KTD6): then
+    `access_without_rule` is the variable's value, `locked` is true,
+    `env_var` names it and `shadowed` is what an owner stored in the app,
+    which applies if the variable is removed (`null` when nothing is
+    stored). Otherwise `locked` is false and the other two are `null`."""
+
+    locked: bool
+    env_var: str | None
+    shadowed: DefaultAccessRole | None
+
+
+def _locking_variable(runtime: VaultRuntime) -> str | None:
+    """The variable that locks this vault's default access, if any: only the
+    main vault has one."""
+    return main_access_lock() if runtime.config.is_default else None
+
+
+def effective_policy(
+    auth_db: sqlite3.Connection, runtime: VaultRuntime
+) -> EffectiveVaultPolicy:
+    """The vault's stored policy with the main-vault lock laid over it."""
+    stored = get_vault_policy(auth_db, rule_key(runtime.config))
+    variable = _locking_variable(runtime)
+    if variable is None:
+        return EffectiveVaultPolicy(
+            **stored.model_dump(), locked=False, env_var=None, shadowed=None
+        )
+    return EffectiveVaultPolicy(
+        access_without_rule=get_settings().cerebrum_main_vault_access,
+        review_period_days=stored.review_period_days,
+        locked=True,
+        env_var=variable,
+        shadowed=stored.access_without_rule,
+    )
+
+
+@router.get("/vaults/{vault}/policy", response_model=EffectiveVaultPolicy)
 def get_policy_route(
     runtime: VaultRuntime = Depends(maintained_vault),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
-) -> VaultPolicy:
+) -> EffectiveVaultPolicy:
     """The vault's own settings; a field left `null` follows the instance
     default."""
-    return get_vault_policy(auth_db, rule_key(runtime.config))
+    return effective_policy(auth_db, runtime)
 
 
 class SetDefaultAccessRequest(BaseModel):
@@ -200,16 +241,23 @@ class SetDefaultAccessRequest(BaseModel):
     access_without_rule: DefaultAccessRole | None
 
 
-@router.put("/vaults/{vault}/access-default", response_model=VaultPolicy)
+@router.put("/vaults/{vault}/access-default", response_model=EffectiveVaultPolicy)
 def set_default_access_route(
     body: SetDefaultAccessRequest,
     runtime: VaultRuntime = Depends(owned_vault),
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
-) -> VaultPolicy:
-    policy = set_access_without_rule(
-        auth_db, rule_key(runtime.config), body.access_without_rule
-    )
+) -> EffectiveVaultPolicy:
+    """Set the default access. An admin counts as an owner, so this is the
+    one route both Access panels use. A variable that sets the main vault's
+    default refuses a value (409); `null` still clears the value stored
+    under it."""
+    variable = _locking_variable(runtime)
+    if variable is not None and body.access_without_rule is not None:
+        raise HTTPException(
+            status_code=409, detail=locked_message("the default access", variable)
+        )
+    set_access_without_rule(auth_db, rule_key(runtime.config), body.access_without_rule)
     record_admin_activity(
         auth_db,
         caller,
@@ -217,7 +265,7 @@ def set_default_access_route(
         runtime.config.name,
         {"access_without_rule": body.access_without_rule},
     )
-    return policy
+    return effective_policy(auth_db, runtime)
 
 
 class SetReviewPeriodRequest(BaseModel):
@@ -225,16 +273,14 @@ class SetReviewPeriodRequest(BaseModel):
     review_period_days: Annotated[int, Field(ge=1)] | None
 
 
-@router.put("/vaults/{vault}/review-period", response_model=VaultPolicy)
+@router.put("/vaults/{vault}/review-period", response_model=EffectiveVaultPolicy)
 def set_review_period_route(
     body: SetReviewPeriodRequest,
     runtime: VaultRuntime = Depends(maintained_vault),
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
-) -> VaultPolicy:
-    policy = set_review_period(
-        auth_db, rule_key(runtime.config), body.review_period_days
-    )
+) -> EffectiveVaultPolicy:
+    set_review_period(auth_db, rule_key(runtime.config), body.review_period_days)
     record_admin_activity(
         auth_db,
         caller,
@@ -242,7 +288,7 @@ def set_review_period_route(
         runtime.config.name,
         {"review_period_days": body.review_period_days},
     )
-    return policy
+    return effective_policy(auth_db, runtime)
 
 
 @router.get("/account-directory", response_model=list[AccountDirectoryEntry])

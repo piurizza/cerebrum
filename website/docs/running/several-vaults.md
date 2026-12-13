@@ -87,10 +87,14 @@ Each entry in `CEREBRUM_VAULTS` takes these keys:
 | `path` | yes | The vault's folder, inside the container. |
 | `read_only` | no | `true` serves the vault without ever writing to it. See [Read-only vault](read-only-and-second-instance.md). |
 | `index_path` | no | Where the vault's search index lives. Default: `<path>/.cerebrum/index.sqlite3`. A read-only vault must set it, to a file outside its folder. It can't be inside another vault's folder. |
-| `daily_note_folder` | no | Default: the main vault's `CEREBRUM_DAILY_NOTE_FOLDER`. |
-| `templates_folder` | no | Default: the main vault's `CEREBRUM_TEMPLATES_FOLDER`. |
-| `link_format` | no | `markdown` or `wikilink`. Default: the main vault's `CEREBRUM_LINK_FORMAT`. |
-| `home_note` | no | A note in this vault the web app opens instead of the tag browser, such as `index.md`. Not inherited: default is none. |
+| `daily_note_folder` | no | Default: the main vault's `CEREBRUM_DAILY_NOTE_FOLDER`. Set here, it can't be changed in the app. |
+| `templates_folder` | no | Default: the main vault's `CEREBRUM_TEMPLATES_FOLDER`. Set here, it can't be changed in the app. |
+| `link_format` | no | `markdown` or `wikilink`. Default: the main vault's `CEREBRUM_LINK_FORMAT`. Set here, it can't be changed in the app. |
+| `home_note` | no | A note in this vault the web app opens instead of the tag browser, such as `index.md`. Not inherited: default is none. Set here, it can't be changed in the app. |
+
+A key you leave out can be changed in the app: a vault's maintainers and owners
+set it on the **Preferences** tab, and it overrides the main vault's variable
+for that vault. See [Change settings in the app](settings-in-the-app.md).
 
 The main vault keeps its own settings: `CEREBRUM_VAULT_PATH`,
 `CEREBRUM_INDEX_PATH`, `CEREBRUM_VAULT_READ_ONLY` and the others in the
@@ -115,8 +119,10 @@ where the vaults live.
 
 Vaults made this way are **app vaults**. Vaults listed in `CEREBRUM_VAULTS`
 (and the main vault) are **env vaults**: they work as described above and
-are changed only in `.env`. An app vault is always writable and uses the main
-vault's link style, daily note folder and templates folder. **Settings** marks
+are added, changed and removed only in `.env`. An app vault is always
+writable and uses the main vault's link style, daily note folder and templates
+folder until a maintainer or owner changes them on the **Preferences** tab.
+**Settings** marks
 each vault as set in the environment or created in the app, and offers
 **Remove** only for the second kind.
 
@@ -242,8 +248,8 @@ Restoring only needs the folder that removal keeps.
     An account that can't use a vault gets "Vault not found" at its address,
     the same as for a vault that doesn't exist.
 
-- **Each vault's own settings.** **Today**, templates and the `[[` picker
-  follow the vault you are in. In `archive`, the "This vault is read-only"
+- **Each vault's own settings.** **Today**, templates, the home note and the
+  `[[` picker follow the vault you are in. In `archive`, the "This vault is read-only"
   banner shows and the write controls are hidden.
 
 Switching vaults while a note has unsaved changes asks first, as leaving the

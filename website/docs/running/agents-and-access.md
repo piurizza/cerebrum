@@ -104,9 +104,13 @@ everyone but admins.
 **Vault access (admin)** has one block per vault, the main vault first:
 
 - **People without a rule** shows what a person without a rule gets there:
-  the `CEREBRUM_MAIN_VAULT_ACCESS` value on the main vault, **No access** on
-  the others, unless the vault has a default of its own. It doesn't apply to
-  agents: an agent needs a rule.
+  the main vault's default on the main vault (`CEREBRUM_MAIN_VAULT_ACCESS`
+  when it is set, else the default saved in the app, else **Write**),
+  **No access** on the others, unless the vault has a default of its own. It
+  doesn't apply to agents: an agent needs a rule. While the variable is set,
+  the main vault's default is read-only here and says "Set on the server by
+  `CEREBRUM_MAIN_VAULT_ACCESS`."; see
+  [The main vault default](#the-main-vault-default).
 - **Admins** lists the admin accounts, with **Write everywhere**.
 - Each rule has a row. Changing its **Role** saves at once. **Remove** drops
   the rule, so a person gets the vault's default again and an agent loses
@@ -172,9 +176,10 @@ only.
 
 ## The main vault default
 
-`CEREBRUM_MAIN_VAULT_ACCESS` decides what a person without a rule gets on
-the main vault. Agents are not covered: an agent reaches the main vault only
-through a rule.
+What a person without a rule gets on the main vault comes from
+`CEREBRUM_MAIN_VAULT_ACCESS`, or, when that is blank, from the default an
+admin or the vault's owner saved in the app, or `write`. Agents are not
+covered: an agent reaches the main vault only through a rule.
 
 | Value | Every person without a rule |
 |---|---|
@@ -183,8 +188,18 @@ through a rule.
 | `none` | Doesn't see it. |
 
 **Instance settings (admin)** in **Settings** shows the value in use, as
-**Main vault access without a rule**. To change it, set the variable in
-`.env` and run `docker compose up -d`.
+**Main vault access without a rule**, read-only. Change it in the main
+vault's **Access** panel, under **People without a rule**, unless the variable
+is set.
+
+A variable that is set wins. It locks the default in both **Access** panels
+(the admin's and an owner's): they show it read-only, with "Set on the server
+by `CEREBRUM_MAIN_VAULT_ACCESS`.", and a request to change it is refused with
+409. A default saved in the app before is kept and shown as "Your saved
+default (...) applies if `CEREBRUM_MAIN_VAULT_ACCESS` is removed." with a
+**Clear** button. Remove the line from `.env` and run `docker compose up -d`
+to use it. A blank variable counts as unset. Other vaults have no variable, so
+their default is always set in the app.
 
 An account that can't use the main vault opens its first vault instead, or
 a "No vaults available" page when it has none. Its offline copy of the main
@@ -266,7 +281,8 @@ for admins only, named by vault name, the main vault included:
 | `GET /api/accounts/{account_id}/tokens` | Lists any account's tokens. |
 | `POST /api/accounts/{account_id}/tokens` | Creates a token for an agent account; 403 for a person's. |
 | `DELETE /api/accounts/{account_id}/tokens/{token_id}` | Revokes any account's token. |
-| `GET /api/instance-settings` | `CEREBRUM_MAIN_VAULT_ACCESS`, as Settings shows it. |
+| `GET /api/instance-settings` | The instance settings, including the main vault's default access, as Settings shows them. |
+| `PUT /api/instance-settings` | Changes the activity log, its retention and the time zone. See [Change settings in the app](settings-in-the-app.md). |
 
 A vault's owners (and admins) have the same for one vault, and its
 maintainers the review period:
@@ -276,8 +292,8 @@ maintainers the review period:
 | `GET /api/vaults/{vault}/rules` | Owner | The vault's rules. |
 | `PUT /api/vaults/{vault}/rules/{user_id}` | Owner | Sets a rule, with `{"role": "propose"}` (any level of the ladder). |
 | `DELETE /api/vaults/{vault}/rules/{user_id}` | Owner | Removes a rule. |
-| `GET /api/vaults/{vault}/policy` | Maintainer | The vault's default access and review period. |
-| `PUT /api/vaults/{vault}/access-default` | Owner | Sets what people without a rule get (agents need a rule), with `{"access_without_rule": "read"}` or `null` for the instance default. |
+| `GET /api/vaults/{vault}/policy` | Maintainer | The vault's default access and review period, with `locked`, `env_var` and `shadowed` for a default a variable sets. |
+| `PUT /api/vaults/{vault}/access-default` | Owner | Sets what people without a rule get (agents need a rule), with `{"access_without_rule": "read"}` or `null` for the instance default. A value on the main vault is refused with 409 while `CEREBRUM_MAIN_VAULT_ACCESS` is set; `null` still clears a saved one. |
 | `PUT /api/vaults/{vault}/review-period` | Maintainer | Sets the review period, with `{"review_period_days": 30}` or `null`. |
 | `GET /api/account-directory` | Owner of any vault | Usernames and ids to give access to. |
 

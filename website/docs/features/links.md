@@ -44,8 +44,10 @@ two notes share a name, the one in the linking note's folder wins, then the one
 with the shortest path.
 
 To have the `[[` picker and AI assistants write wikilinks instead of markdown
-links, set `CEREBRUM_LINK_FORMAT=wikilink` and restart. Existing links are
-never converted.
+links, choose **Wikilinks** as the vault's **Link format** in **Settings**, on
+the **Preferences** tab, or set `CEREBRUM_LINK_FORMAT=wikilink`, which locks
+the choice in the app. Existing links are never converted. See
+[Change settings in the app](../running/settings-in-the-app.md).
 
 ## Backlinks
 

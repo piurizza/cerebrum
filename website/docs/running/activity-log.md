@@ -10,19 +10,24 @@ entry.
 
 ## Turn it on
 
-Set it in `.env` and apply it with `docker compose up -d`:
+An admin switches it on in **Settings**, on the **Server** tab, under
+**Instance settings (admin)**: turn on **Activity log**, and optionally set
+**Activity log retention** (see [Retention](#retention)). There is no restart.
+See [Change settings in the app](settings-in-the-app.md).
+
+Or set it in `.env` and apply it with `docker compose up -d`:
 
 ```sh
 CEREBRUM_ACTIVITY_LOG=true
 CEREBRUM_ACTIVITY_RETENTION_DAYS=90
 ```
 
-The second line is optional, see [Retention](#retention). **Instance settings
-(admin)** in **Settings** shows both values in use.
+The second line is optional. A variable that is set locks its field in
+**Settings**, which then shows it read-only.
 
-Nothing is recorded before you turn it on. Turning it off again stops new
-entries and keeps the old ones, which you can still read and download until
-[retention](#retention) deletes them.
+Nothing is recorded before you turn it on, apart from changes to settings.
+Turning it off again stops new entries and keeps the old ones, which you can
+still read and download until [retention](#retention) deletes them.
 
 ## What it records
 
@@ -74,6 +79,12 @@ from an API token, the token.
 | `vault-created` | A vault was created in the app, with `adopted` set when the folder already existed. |
 | `vault-removed` | A vault created in the app was removed. |
 | `vault-restored` | A removed vault was restored, with `adopted` set when its folder was still there. |
+| `settings.changed` | An instance setting was changed in **Settings**: one entry per field, with the field, its old value and its new one. |
+| `vault.preferences_changed` | A vault's preference was changed in **Settings**: one entry per field, with the field, its old value and its new one. |
+
+The two settings entries are recorded even while the log is off, so a change to
+the log's own switch or retention always leaves a trace. The switch governs
+note changes and the other actions.
 
 An entry holds names and ids, never a token or an invite, nor a hash of one.
 
@@ -81,8 +92,8 @@ An entry holds names and ids, never a token or an invite, nor a hash of one.
 
 **Activity log (admin)** in **Settings** lists the entries, newest first.
 Narrow it with the **Vault**, **Account**, **From** and **To** fields. Both
-days are included. Times show in your browser's time zone. **Load older
-entries** shows more.
+days are included. Times show in your browser's time zone, not the server's
+**Time zone** setting. **Load older entries** shows more.
 
 When the log is off, a notice says so above the list. Entries recorded earlier
 stay readable and downloadable.
@@ -108,11 +119,17 @@ name:
 
 ## Retention
 
-By default every entry is kept. Set `CEREBRUM_ACTIVITY_RETENTION_DAYS` to
-delete the older ones: Cerebrum removes entries older than that many days at
-startup and then once a day, in small batches that don't slow sign-ins. Blank
-keeps everything. Download the log first if you need an older record: a
-deleted entry can't be brought back.
+By default every entry is kept. Set **Activity log retention** in **Settings**
+(or `CEREBRUM_ACTIVITY_RETENTION_DAYS`) to delete the older ones: Cerebrum
+removes entries older than that many days at startup and then once a day, in
+small batches that don't slow sign-ins. **Keep forever** keeps everything; so
+does a blank variable. In **Settings**, `0` also means keep forever, but the
+variable refuses `0`.
+
+Retention applies whether the log is on or off, and a change takes effect at the
+next daily pass. A short retention can delete the entry that recorded the
+change. Download the log first if you need an older record: a deleted entry
+can't be brought back.
 
 The log lives in the accounts database, so
 [backing it up](backups.md) covers it.

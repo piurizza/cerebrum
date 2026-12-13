@@ -214,3 +214,4 @@ def test_the_main_vault_access_variable_is_reported_only_when_it_locks(
         "CEREBRUM_MAIN_VAULT_ACCESS" if reported else None
     )
     assert body["main_vault_access"] == (reported or "write")
+    assert body["main_vault_access_fallback"] == (reported or "write")

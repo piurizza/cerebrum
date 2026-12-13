@@ -861,6 +861,7 @@ Delete rule
 |---|---|---|
 | `main_vault_access` | `none` or `read` or `propose` or `write` | yes |
 | `main_vault_access_env_var` | string or null | yes |
+| `main_vault_access_fallback` | `none` or `read` or `propose` or `write` | yes |
 | `activity_log` | boolean | yes |
 | `activity_retention_days` | integer or null | yes |
 | `fields` | [`InstanceFields`](#instancefields) | yes |

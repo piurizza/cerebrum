@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from fastmcp.server.http import StarletteWithLifespan
 
 from cerebrum.accounts.vault_identity import reconcile_vaults
+from cerebrum.accounts.vault_policy import warn_if_variable_shadows_main_default
 from cerebrum.accounts.vault_rules import backfill_agent_rules
 from cerebrum.activity import run_activity_prune
 from cerebrum.api import health
@@ -357,6 +358,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Each configured vault's identity, before anything reads a rule or
         # a runtime vault is loaded.
         reconcile_vaults(app.state.auth_db, configs)
+        # A variable wider than a saved default widens access on upgrade.
+        warn_if_variable_shadows_main_default(app.state.auth_db, configs[0])
 
         # One runtime per served vault (KTD3), each with its own index:
         # the settings' vaults, then the runtime vaults.

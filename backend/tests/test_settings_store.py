@@ -77,6 +77,55 @@ def test_a_database_from_before_the_tables_gets_them_on_connect(vault: Path) -> 
         conn.close()
 
 
+def test_an_upgraded_database_resolves_to_the_defaults_and_the_environment(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An accounts database from before 0.9.0 holds neither table, and the
+    effective settings on it are what the environment and the defaults say."""
+    path = vault / ".cerebrum" / "auth.sqlite3"
+    old = connect_auth_db(path)
+    with old:
+        old.execute("DROP INDEX idx_activity_vault")
+        old.execute("DROP INDEX idx_activity_user")
+        old.execute("DROP TABLE instance_settings")
+        old.execute("DROP TABLE vault_preferences")
+    assert not _tables_and_indexes(old) & _NEW
+    old.close()
+
+    upgraded = connect_auth_db(path)
+    try:
+        assert _tables_and_indexes(upgraded) >= _NEW
+        with auth_write_lock:
+            stored = read_stored_settings(upgraded)
+    finally:
+        upgraded.close()
+    assert stored.instance == StoredInstance()
+    assert not stored.vaults
+
+    defaults = build_effective_settings(settings_with(monkeypatch), stored)
+    assert _facts(defaults.instance.activity_log)[:2] == (False, "default")
+    assert defaults.activity_retention_days is None
+    assert _facts(defaults.instance.timezone)[:2] == ("server", "default")
+    assert defaults.zone is None
+    main = defaults.for_name("default")
+    assert main.daily_note_folder.source == "default"
+    assert main.link_format.value == "markdown"
+    assert main.home_note.value == ""
+
+    locked = build_effective_settings(
+        settings_with(
+            monkeypatch,
+            CEREBRUM_ACTIVITY_LOG="true",
+            CEREBRUM_ACTIVITY_RETENTION_DAYS="30",
+            CEREBRUM_LINK_FORMAT="wikilink",
+        ),
+        stored,
+    )
+    assert _facts(locked.instance.activity_log)[:2] == (True, "env")
+    assert locked.activity_retention_days == 30
+    assert locked.for_name("default").link_format.source == "env"
+
+
 def test_the_tables_refuse_values_outside_their_checks(
     auth_db: sqlite3.Connection,
 ) -> None:
@@ -204,6 +253,23 @@ def test_retention_zero_means_keep_forever(monkeypatch: pytest.MonkeyPatch) -> N
     assert ninety.activity_retention_days == 90
     # Nothing set anywhere is forever too.
     assert _instance(monkeypatch, StoredInstance()).activity_retention_days is None
+
+
+@pytest.mark.parametrize("days", [36501, 10**12, -1])
+def test_a_stored_retention_out_of_range_is_ignored_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, days: int
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="cerebrum.settings_store"):
+        effective = _instance(monkeypatch, StoredInstance(activity_retention_days=days))
+    retention = effective.instance.activity_retention_days
+    assert (retention.value, retention.source) == (0, "default")
+    assert effective.activity_retention_days is None
+    assert "stored activity retention" in caplog.text
+
+
+def test_the_longest_stored_retention_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    effective = _instance(monkeypatch, StoredInstance(activity_retention_days=36500))
+    assert effective.activity_retention_days == 36500
 
 
 def test_timezone_server_is_the_servers_zone(

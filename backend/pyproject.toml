@@ -74,6 +74,7 @@ ignore = []
 "tests/test_embedding_worker_failures.py" = ["S101", "F811"]
 # Takes `admin` and `vaults_dir` from the runtime-vault tests by import.
 "tests/test_runtime_vault_settings.py" = ["S101", "F811"]
+"tests/test_runtime_vault_publish.py" = ["S101", "F811"]
 "src/cerebrum/api/**/*.py" = ["B008"]  # FastAPI's `Depends(...)` default-arg pattern
 
 [tool.ruff.format]

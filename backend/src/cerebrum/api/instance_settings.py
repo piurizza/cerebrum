@@ -25,12 +25,14 @@ from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings import DefaultAccessRole, get_settings
 from cerebrum.settings_store import (
+    MAX_RETENTION_DAYS,
     EffectiveSettings,
     InstancePreferences,
+    apply_effective_settings,
     current_settings,
     is_known_timezone,
     read_stored_settings,
-    rebuild_effective_settings,
+    resolve_effective_settings,
     server_timezone,
 )
 
@@ -61,6 +63,10 @@ class InstanceSettings(BaseModel):
     # when that is non-blank: then it cannot be changed in the app. `None`
     # otherwise.
     main_vault_access_env_var: str | None
+    # What the main vault's default becomes when the one saved in the app is
+    # cleared: the variable's value when it is set, else the built-in
+    # default. Never the saved value.
+    main_vault_access_fallback: DefaultAccessRole
     # Whether changes and admin actions are recorded, and how many days
     # an entry is kept (`None`: forever). Same values as in `fields`.
     activity_log: bool
@@ -82,8 +88,10 @@ class InstanceSettingsUpdate(BaseModel):
     variable locks)."""
 
     activity_log: StrictBool | None = None
-    # Days an entry is kept; 0 keeps everything.
-    activity_retention_days: int | None = Field(default=None, ge=0, strict=True)
+    # Days an entry is kept, up to 100 years; 0 keeps everything.
+    activity_retention_days: int | None = Field(
+        default=None, ge=0, le=MAX_RETENTION_DAYS, strict=True
+    )
     # An IANA zone name, or `server` for the server's own zone.
     timezone: str | None = None
 
@@ -96,20 +104,28 @@ def _fields(prefs: InstancePreferences) -> InstanceFields:
     )
 
 
-def _main_vault_access(auth_db: sqlite3.Connection) -> DefaultAccessRole:
-    """The main vault's default access in force (KTD6)."""
+def _main_vault_access(
+    auth_db: sqlite3.Connection,
+) -> tuple[DefaultAccessRole, DefaultAccessRole]:
+    """The main vault's default access in force (KTD6), and what it falls
+    back to with the one saved in the app cleared."""
     main = get_settings().vault_configs()[0]
     stored = get_vault_policy(auth_db, rule_key(main)).access_without_rule
-    return cast(DefaultAccessRole, default_level(main, stored))
+    return (
+        cast(DefaultAccessRole, default_level(main, stored)),
+        cast(DefaultAccessRole, default_level(main, None)),
+    )
 
 
 def _response(
     request: Request, snapshot: EffectiveSettings, auth_db: sqlite3.Connection
 ) -> InstanceSettings:
     settings = get_settings()
+    access, access_fallback = _main_vault_access(auth_db)
     return InstanceSettings(
-        main_vault_access=_main_vault_access(auth_db),
+        main_vault_access=access,
         main_vault_access_env_var=main_access_lock(),
+        main_vault_access_fallback=access_fallback,
         activity_log=snapshot.instance.activity_log.value,
         activity_retention_days=snapshot.activity_retention_days,
         fields=_fields(snapshot.instance),
@@ -166,28 +182,32 @@ def put_instance_settings(
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> InstanceSettings:
     """Change instance settings. The row, one activity entry per changed
-    field (always, whatever the log's switch says) and the new live
-    snapshot are written in one locked block, so two changes at once cannot
-    leave a stale snapshot."""
+    field (always, whatever the log's switch says) are committed in one
+    locked block, and the new live snapshot is published after the commit
+    under the same lock, so two changes at once cannot leave a stale
+    snapshot and the snapshot is never ahead of the database."""
     requested = _requested(body)
     _check(current_settings(), requested)
-    with auth_write_lock, auth_db:
-        changes = stored_changes(read_stored_settings(auth_db).instance, requested)
-        if changes:
-            # Column names come from the request model, never from input.
-            assignments = "".join(f", {name} = ?" for name in changes)
-            sql = (
-                "UPDATE instance_settings SET updated_at = ?, updated_by = ?"
-                f"{assignments} WHERE id = 1"
-            )
-            auth_db.execute(
-                sql,
-                (
-                    datetime.now(UTC).isoformat(),
-                    int(caller.user_id),
-                    *(_stored_value(new) for _, new in changes.values()),
-                ),
-            )
-            record_changes(auth_db, caller, None, "settings.changed", changes)
-        snapshot = rebuild_effective_settings(request.app, auth_db)
+    with auth_write_lock:
+        with auth_db:
+            changes = stored_changes(read_stored_settings(auth_db).instance, requested)
+            if changes:
+                # Column names come from the request model, never from input.
+                assignments = "".join(f", {name} = ?" for name in changes)
+                sql = (
+                    "UPDATE instance_settings SET updated_at = ?, updated_by = ?"
+                    f"{assignments} WHERE id = 1"
+                )
+                auth_db.execute(
+                    sql,
+                    (
+                        datetime.now(UTC).isoformat(),
+                        int(caller.user_id),
+                        *(_stored_value(new) for _, new in changes.values()),
+                    ),
+                )
+                record_changes(auth_db, caller, None, "settings.changed", changes)
+            snapshot = resolve_effective_settings(request.app, auth_db)
+        # Committed: now the live snapshot may follow, before the lock goes.
+        apply_effective_settings(request.app, snapshot)
     return _response(request, snapshot, auth_db)

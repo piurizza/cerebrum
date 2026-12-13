@@ -32,14 +32,15 @@ from cerebrum.api.setting_fields import (
 from cerebrum.api.vault_access_owner import managed_vault
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import LinkFormat, _clean_home_note, _clean_vault_folder
+from cerebrum.settings import LinkFormat, clean_home_note, clean_vault_folder
 from cerebrum.settings_store import (
     EffectiveSettings,
     StoredVault,
     VaultPreferences,
+    apply_effective_settings,
     current_settings,
     read_stored_settings,
-    rebuild_effective_settings,
+    resolve_effective_settings,
 )
 from cerebrum.vaults import VaultRuntime, caller_role
 
@@ -124,7 +125,7 @@ def _clean_path(name: str, value: str) -> str:
             detail=f"{name} must be relative to the vault, not start with '/', "
             f"got {value!r}",
         )
-    clean = _clean_home_note if name == "home_note" else _clean_vault_folder
+    clean = clean_home_note if name == "home_note" else clean_vault_folder
     try:
         return clean(value, name)
     except ValueError as exc:
@@ -177,19 +178,23 @@ def put_vault_preferences(
 ) -> VaultPreferencesView:
     """Change a vault's preferences. Everything is checked before anything
     is written. The row, one activity entry per changed field (always,
-    whatever the log's switch says) and the new live snapshot are written
-    in one locked block, so two changes at once cannot publish a stale
-    snapshot."""
+    whatever the log's switch says) are committed in one locked block, and
+    the new live snapshot is published after the commit under the same lock,
+    so two changes at once cannot publish a stale snapshot and the snapshot
+    is never ahead of the database."""
     runtime = managed_vault(
         request, auth_db, caller, vault, "maintainer", MAINTAINER_REQUIRED
     )
     requested = _requested(body)
     refuse_locked(current_settings().for_name(runtime.config.name), requested)
-    with auth_write_lock, auth_db:
-        vault_id = require_vault_id(auth_db, rule_key(runtime.config))
-        stored = read_stored_settings(auth_db).vaults.get(vault_id, StoredVault())
-        changes = stored_changes(stored, requested)
-        if changes:
-            _store(auth_db, caller, runtime, changes)
-        snapshot = rebuild_effective_settings(request.app, auth_db)
+    with auth_write_lock:
+        with auth_db:
+            vault_id = require_vault_id(auth_db, rule_key(runtime.config))
+            stored = read_stored_settings(auth_db).vaults.get(vault_id, StoredVault())
+            changes = stored_changes(stored, requested)
+            if changes:
+                _store(auth_db, caller, runtime, changes)
+            snapshot = resolve_effective_settings(request.app, auth_db)
+        # Committed: now the live snapshot may follow, before the lock goes.
+        apply_effective_settings(request.app, snapshot)
     return _response(snapshot, runtime)

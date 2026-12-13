@@ -124,7 +124,7 @@ def _is_set(raw: object) -> bool:
     return raw is not None
 
 
-def _clean_vault_folder(
+def clean_vault_folder(
     value: str,
     setting: str,
     *,
@@ -137,6 +137,8 @@ def _clean_vault_folder(
     folder = value.strip().strip("/")
     if not folder:
         return ""
+    if any(ord(char) < 32 or ord(char) == 127 for char in folder):
+        raise ValueError(f"{setting} can't contain control characters, got {value!r}")
     if any(segment in ("", ".", "..") for segment in folder.split("/")):
         raise ValueError(f"{setting} must be {example}, got {value!r}")
     # Same rule as `notes/wikilinks.py`'s `is_hidden_path`.
@@ -148,10 +150,10 @@ def _clean_vault_folder(
     return folder
 
 
-def _clean_home_note(value: str, setting: str) -> str:
+def clean_home_note(value: str, setting: str) -> str:
     """A vault-relative note path for the start page, `.md` added when
     missing; empty means no start note. Same path rules as a folder."""
-    note = _clean_vault_folder(
+    note = clean_vault_folder(
         value,
         setting,
         example="a plain vault-relative note path like 'index.md' or 'notes/home.md'",
@@ -225,7 +227,7 @@ class ExtraVault(BaseModel):
         if value is None:
             return None
         setting = f"{cls._label(info)} {info.field_name}"
-        return _clean_vault_folder(value, setting) or None
+        return clean_vault_folder(value, setting) or None
 
     @field_validator("home_note")
     @classmethod
@@ -234,7 +236,7 @@ class ExtraVault(BaseModel):
     ) -> str | None:
         if value is None:
             return None
-        return _clean_home_note(value, f"{cls._label(info)} home_note") or None
+        return clean_home_note(value, f"{cls._label(info)} home_note") or None
 
     @field_validator("link_format", mode="before")
     @classmethod
@@ -449,9 +451,9 @@ class Settings(BaseSettings):
     @field_validator("cerebrum_daily_note_folder", "cerebrum_templates_folder")
     @classmethod
     def _normalize_vault_folder(cls, value: str, info: ValidationInfo) -> str:
-        """See `_clean_vault_folder`; nothing left means the default."""
+        """See `clean_vault_folder`; nothing left means the default."""
         assert info.field_name is not None
-        return _clean_vault_folder(value, info.field_name) or (
+        return clean_vault_folder(value, info.field_name) or (
             DEFAULT_DAILY_NOTE_FOLDER
             if info.field_name == "cerebrum_daily_note_folder"
             else DEFAULT_TEMPLATES_FOLDER
@@ -460,7 +462,7 @@ class Settings(BaseSettings):
     @field_validator("cerebrum_home_note")
     @classmethod
     def _normalize_home_note(cls, value: str) -> str:
-        return _clean_home_note(value, "CEREBRUM_HOME_NOTE")
+        return clean_home_note(value, "CEREBRUM_HOME_NOTE")
 
     @field_validator("cerebrum_vault_name")
     @classmethod

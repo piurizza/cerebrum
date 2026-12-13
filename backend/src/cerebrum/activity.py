@@ -161,7 +161,13 @@ def prune_activity(
     retention (`None`) keeps everything. Returns how many were deleted."""
     if retention_days is None:
         return 0
-    cutoff = ((now or datetime.now(UTC)) - timedelta(days=retention_days)).isoformat()
+    try:
+        cutoff = (
+            (now or datetime.now(UTC)) - timedelta(days=retention_days)
+        ).isoformat()
+    except OverflowError:
+        # So many days back that no entry can be older: nothing to delete.
+        return 0
     total = 0
     while True:
         deleted = _delete_batch(auth_db, cutoff)

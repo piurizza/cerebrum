@@ -12,6 +12,7 @@ from typing import NamedTuple
 import pytest
 from fastapi.testclient import TestClient
 
+from cerebrum.api import vault_preferences
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings_store import current_settings, rebuild_effective_settings
 from tests.mcp_test_support import call_tool_over_http, issue_test_access_token
@@ -370,9 +371,13 @@ def test_an_unknown_link_format_is_a_422(admin: TestClient) -> None:
         ("home_note", "../escape.md"),
         ("home_note", "/abs.md"),
         ("home_note", ".cerebrum/x"),
+        ("daily_note_folder", "notes\x00x"),
+        ("templates_folder", "a\tb"),
+        ("home_note", "index\x07.md"),
+        ("home_note", "x\x00"),
     ],
 )
-def test_a_path_outside_the_vault_is_a_422_and_nothing_is_written(
+def test_a_bad_path_is_a_422_and_nothing_is_written(
     admin: TestClient, field: str, value: str
 ) -> None:
     response = admin.put(
@@ -383,6 +388,45 @@ def test_a_path_outside_the_vault_is_a_422_and_nothing_is_written(
     assert field in response.json()["detail"]
     assert _field(admin, "support", "link_format")["source"] == "default"
     assert _changes(admin) == []
+
+
+def test_a_failure_resolving_the_snapshot_rolls_the_change_back(
+    admin: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = current_settings()
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("the tables could not be read")
+
+    monkeypatch.setattr(vault_preferences, "resolve_effective_settings", boom)
+
+    with pytest.raises(RuntimeError, match="could not be read"):
+        admin.put(_url("support"), json={"link_format": "wikilink"})
+
+    assert current_settings() is before
+    assert _changes(admin) == []
+    monkeypatch.undo()
+    assert _field(admin, "support", "link_format")["source"] == "default"
+
+
+def test_the_snapshot_is_published_only_after_the_commit(
+    admin: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = accounts_db(admin)
+    seen: list[bool] = []
+    real = vault_preferences.apply_effective_settings
+
+    def checking(*args: object, **kwargs: object) -> None:
+        seen.append(db.in_transaction)
+        real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(vault_preferences, "apply_effective_settings", checking)
+
+    assert (
+        admin.put(_url("support"), json={"link_format": "wikilink"}).status_code == 200
+    )
+
+    assert seen == [False]
 
 
 # AE2 and R4: a variable locks a field, for that vault only.

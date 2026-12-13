@@ -144,6 +144,7 @@ export type _PinInstanceSettings = Expect<
     InstanceSettings,
     | "main_vault_access"
     | "main_vault_access_env_var"
+    | "main_vault_access_fallback"
     | "activity_log"
     | "activity_retention_days"
     | "fields"

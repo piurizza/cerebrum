@@ -23,7 +23,10 @@ two tables are read, so reading it never touches the database: a request, the
 activity writer and an MCP tool all read it through `current_settings()`.
 `rebuild_effective_settings` re-reads the tables, swaps in a new snapshot and
 updates every live vault's config, and runs at startup, after every change to
-these tables, and when a vault is created, restored or removed.
+these tables, and when a vault is created, restored or removed. A change
+resolves the new snapshot inside its transaction (`resolve_effective_settings`:
+a failure rolls the write back) and applies it only after the commit
+(`apply_effective_settings`), under the same lock.
 
 One uvicorn worker serves the app (`backend/Dockerfile`), so rebuilding in
 this process is enough for every reader to see a change at once. A second
@@ -57,8 +60,8 @@ from cerebrum.settings import (
     LinkFormat,
     Settings,
     VaultConfig,
-    _clean_home_note,
-    _clean_vault_folder,
+    clean_home_note,
+    clean_vault_folder,
     get_settings,
 )
 
@@ -75,6 +78,9 @@ FallbackSource = Literal["env", "inherited", "default"]
 # says any other), and what the stored retention says for "keep forever".
 SERVER_TIMEZONE = "server"
 KEEP_FOREVER = 0
+# The most days of retention the app accepts: 100 years. Beyond it a date
+# calculation overflows.
+MAX_RETENTION_DAYS = 36500
 
 # The variable that sets a vault's own preferences in `CEREBRUM_VAULTS`.
 _VAULTS_VARIABLE = "CEREBRUM_VAULTS"
@@ -206,22 +212,19 @@ def _pick[T](
 ) -> EffectiveField[T]:
     """The first of environment, stored value, inherited value and default
     that is there."""
+    if env is not None:
+        value, env_var = env
+        return EffectiveField(value, "env", value, "env", env_var, shadowed=stored)
     fallback: T
     fallback_source: FallbackSource
-    if env is not None:
-        fallback, fallback_source = env[0], "env"
-    elif inherited is not None:
-        fallback, fallback_source = inherited[0], "inherited"
+    variable: str | None
+    if inherited is not None:
+        (fallback, variable), fallback_source = inherited, "inherited"
     else:
-        fallback, fallback_source = default, "default"
-    if env is not None:
-        return EffectiveField(
-            env[0], "env", fallback, fallback_source, env[1], shadowed=stored
-        )
+        fallback, variable, fallback_source = default, None, "default"
     if stored is not None:
         return EffectiveField(stored, "stored", fallback, fallback_source)
     # Nothing stored: the value is its own fallback.
-    variable = inherited[1] if inherited is not None else None
     return EffectiveField(
         fallback, fallback_source, fallback, fallback_source, variable
     )
@@ -286,6 +289,21 @@ def _usable_zone(name: str | None) -> str | None:
     return None
 
 
+def _usable_retention(days: int | None) -> int | None:
+    """A stored retention as it can be used: 0 (forever) to
+    `MAX_RETENTION_DAYS`. A value outside that (a hand-edited database) is
+    dropped with a warning."""
+    if days is None or 0 <= days <= MAX_RETENTION_DAYS:
+        return days
+    logger.warning(
+        "the stored activity retention of %d days is outside 0 to %d; "
+        "using the default until it is changed in Settings",
+        days,
+        MAX_RETENTION_DAYS,
+    )
+    return None
+
+
 def _usable_folder(value: str | None, field_name: str) -> str | None:
     """A stored folder as it can be used, `None` when nothing is there or
     it breaks the folder rules (a hand-edited database): that is logged,
@@ -293,7 +311,7 @@ def _usable_folder(value: str | None, field_name: str) -> str | None:
     if value is None:
         return None
     try:
-        return _clean_vault_folder(value, f"the stored {field_name}") or None
+        return clean_vault_folder(value, f"the stored {field_name}") or None
     except ValueError as exc:
         logger.warning("ignoring a stored vault preference: %s", exc)
         return None
@@ -303,7 +321,7 @@ def _usable_home_note(value: str | None) -> str | None:
     if value is None:
         return None
     try:
-        return _clean_home_note(value, "the stored home_note") or None
+        return clean_home_note(value, "the stored home_note") or None
     except ValueError as exc:
         logger.warning("ignoring a stored vault preference: %s", exc)
         return None
@@ -320,7 +338,7 @@ def resolve_instance(settings: Settings, stored: StoredInstance) -> InstancePref
         ),
         activity_retention_days=_pick(
             env=_env(settings, "cerebrum_activity_retention_days"),
-            stored=stored.activity_retention_days,
+            stored=_usable_retention(stored.activity_retention_days),
             inherited=None,
             default=KEEP_FOREVER,
         ),
@@ -506,20 +524,19 @@ def apply_to_config(config: VaultConfig, prefs: VaultPreferences) -> VaultConfig
     )
 
 
-def rebuild_effective_settings(
+def resolve_effective_settings(
     app: FastAPI,
     auth_db: sqlite3.Connection,
     include: Iterable[VaultRuntime] = (),
 ) -> EffectiveSettings:
-    """Read both tables, publish a new snapshot and give every live vault's
-    runtime a config that follows it. `include` is runtimes about to join
-    `app.state.vaults` (a vault being created or restored), so they start
-    with the right config.
+    """Read both tables and resolve a new snapshot, changing nothing live.
+    `include` is runtimes about to join `app.state.vaults` (a vault being
+    created or restored). Called inside the transaction that wrote what the
+    snapshot should show, it sees those writes: a failure here rolls the
+    writes back and leaves the live snapshot as it was. Pair it with
+    `apply_effective_settings` once the transaction has committed.
 
-    The caller holds `auth_write_lock`, as around the write that made the
-    rebuild necessary: writing and rebuilding in one locked block means two
-    changes at once cannot publish a stale snapshot. This function never
-    takes the lock itself (it is not reentrant)."""
+    The caller holds `auth_write_lock`."""
     runtimes = {runtime.config.name: runtime for runtime in app.state.vaults.values()}
     runtimes.update({runtime.config.name: runtime for runtime in include})
     vault_ids: dict[str, int] = {}
@@ -527,10 +544,41 @@ def rebuild_effective_settings(
         vault_id = vault_id_for_key(auth_db, rule_key(runtime.config))
         if vault_id is not None:
             vault_ids[name] = vault_id
-    snapshot = build_effective_settings(
+    return build_effective_settings(
         get_settings(), read_stored_settings(auth_db), vault_ids
     )
+
+
+def apply_effective_settings(
+    app: FastAPI,
+    snapshot: EffectiveSettings,
+    include: Iterable[VaultRuntime] = (),
+) -> None:
+    """Publish `snapshot` and give every live vault's runtime (and each of
+    `include`) a config that follows it. Memory only, so it cannot fail on
+    the database; run it after the transaction that wrote the settings has
+    committed, still holding `auth_write_lock`, so the snapshot never gets
+    ahead of the database and two changes at once cannot publish a stale
+    one."""
+    runtimes = {runtime.config.name: runtime for runtime in app.state.vaults.values()}
+    runtimes.update({runtime.config.name: runtime for runtime in include})
     for name, runtime in runtimes.items():
         runtime.config = apply_to_config(runtime.config, snapshot.for_name(name))
     publish_settings(app, snapshot)
+
+
+def rebuild_effective_settings(
+    app: FastAPI,
+    auth_db: sqlite3.Connection,
+    include: Iterable[VaultRuntime] = (),
+) -> EffectiveSettings:
+    """Resolve and apply a new snapshot in one step, for a caller that has
+    nothing of its own left to write (startup, a removed vault). A caller
+    that writes the tables first resolves inside its transaction and applies
+    after the commit instead (see `resolve_effective_settings`).
+
+    The caller holds `auth_write_lock`; this function never takes it (it is
+    not reentrant)."""
+    snapshot = resolve_effective_settings(app, auth_db, include)
+    apply_effective_settings(app, snapshot, include)
     return snapshot

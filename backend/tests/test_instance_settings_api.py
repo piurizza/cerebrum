@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from cerebrum import activity
 from cerebrum.activity import prune_to_current_retention
+from cerebrum.api import instance_settings
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings_store import current_settings, rebuild_effective_settings
 from tests.settings_api_support import agent_headers
@@ -216,6 +217,8 @@ def test_zero_keeps_entries_forever_and_server_is_the_servers_zone(
         {"timezone": "Mars/Olympus"},
         {"timezone": ""},
         {"activity_retention_days": -1},
+        {"activity_retention_days": 36501},
+        {"activity_retention_days": 10**30},
         {"activity_retention_days": "ninety"},
         {"activity_retention_days": True},
         {"activity_log": "yes"},
@@ -229,6 +232,56 @@ def test_invalid_values_are_422_and_change_nothing(
 
     assert response.status_code == 422, response.text
     assert _changes(authenticated_client) == []
+
+
+def test_the_longest_retention_is_accepted(authenticated_client: TestClient) -> None:
+    admin = authenticated_client
+    response = admin.put(URL, json={"activity_retention_days": 36500})
+
+    assert response.status_code == 200, response.text
+    assert current_settings().activity_retention_days == 36500
+    # A pass with it deletes nothing and does not fail.
+    assert prune_to_current_retention(_db(admin)) == 0
+
+
+def test_a_failure_resolving_the_snapshot_rolls_the_change_back(
+    authenticated_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin = authenticated_client
+    before = current_settings()
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("the tables could not be read")
+
+    monkeypatch.setattr(instance_settings, "resolve_effective_settings", boom)
+
+    with pytest.raises(RuntimeError, match="could not be read"):
+        admin.put(URL, json={"activity_log": True})
+
+    # Nothing committed, nothing published, and the lock is free again.
+    assert current_settings() is before
+    assert _changes(admin) == []
+    monkeypatch.undo()
+    assert _field(admin, "activity_log")["source"] == "default"
+
+
+def test_the_snapshot_is_published_only_after_the_commit(
+    authenticated_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin = authenticated_client
+    db = _db(admin)
+    seen: list[bool] = []
+    real = instance_settings.apply_effective_settings
+
+    def checking(*args: object, **kwargs: object) -> None:
+        seen.append(db.in_transaction)
+        real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(instance_settings, "apply_effective_settings", checking)
+
+    assert admin.put(URL, json={"activity_log": True}).status_code == 200
+
+    assert seen == [False]
 
 
 def test_a_bad_value_among_good_ones_changes_none_of_them(

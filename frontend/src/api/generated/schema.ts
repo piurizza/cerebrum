@@ -661,9 +661,10 @@ export interface paths {
          * Put Vault Preferences
          * @description Change a vault's preferences. Everything is checked before anything
          *     is written. The row, one activity entry per changed field (always,
-         *     whatever the log's switch says) and the new live snapshot are written
-         *     in one locked block, so two changes at once cannot publish a stale
-         *     snapshot.
+         *     whatever the log's switch says) are committed in one locked block, and
+         *     the new live snapshot is published after the commit under the same lock,
+         *     so two changes at once cannot publish a stale snapshot and the snapshot
+         *     is never ahead of the database.
          */
         put: operations["put_vault_preferences_api_vaults__vault__preferences_put"];
         post?: never;
@@ -685,9 +686,10 @@ export interface paths {
         /**
          * Put Instance Settings
          * @description Change instance settings. The row, one activity entry per changed
-         *     field (always, whatever the log's switch says) and the new live
-         *     snapshot are written in one locked block, so two changes at once cannot
-         *     leave a stale snapshot.
+         *     field (always, whatever the log's switch says) are committed in one
+         *     locked block, and the new live snapshot is published after the commit
+         *     under the same lock, so two changes at once cannot leave a stale
+         *     snapshot and the snapshot is never ahead of the database.
          */
         put: operations["put_instance_settings_api_instance_settings_put"];
         post?: never;
@@ -1275,6 +1277,11 @@ export interface components {
             main_vault_access: "none" | "read" | "propose" | "write";
             /** Main Vault Access Env Var */
             main_vault_access_env_var: string | null;
+            /**
+             * Main Vault Access Fallback
+             * @enum {string}
+             */
+            main_vault_access_fallback: "none" | "read" | "propose" | "write";
             /** Activity Log */
             activity_log: boolean;
             /** Activity Retention Days */

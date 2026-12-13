@@ -222,6 +222,7 @@ def test_instance_settings_report_the_default_main_vault_access(
     assert _without_fields(response.json()) == {
         "main_vault_access": "write",
         "main_vault_access_env_var": None,
+        "main_vault_access_fallback": "write",
         "activity_log": False,
         "activity_retention_days": None,
         "vaults_dir": "",
@@ -249,6 +250,7 @@ def test_instance_settings_report_the_configured_main_vault_access(
     assert _without_fields(response.json()) == {
         "main_vault_access": "read",
         "main_vault_access_env_var": "CEREBRUM_MAIN_VAULT_ACCESS",
+        "main_vault_access_fallback": "read",
         "activity_log": False,
         "activity_retention_days": None,
         "vaults_dir": "",

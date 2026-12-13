@@ -805,6 +805,11 @@ def test_the_variable_wins_over_a_stored_default_and_the_policy_says_so(
         }
     # The instance settings report what applies.
     assert admin.get("/api/instance-settings").json()["main_vault_access"] == "read"
+    # Clearing the stored default falls back to the variable's value.
+    assert (
+        admin.get("/api/instance-settings").json()["main_vault_access_fallback"]
+        == "read"
+    )
 
 
 @pytest.mark.usefixtures("read_on_the_server")
@@ -862,3 +867,16 @@ def test_a_blank_variable_leaves_the_stored_default_in_force(
     assert response.json()["locked"] is False
     assert _roles(admin, colleague)[_MAIN] == "read"
     assert admin.get("/api/instance-settings").json()["main_vault_access"] == "read"
+
+
+def test_the_fallback_is_the_built_in_default_not_the_stored_one(
+    admin: TestClient,
+) -> None:
+    admin.put(
+        f"/api/vaults/{_MAIN}/access-default", json={"access_without_rule": "read"}
+    )
+
+    body = admin.get("/api/instance-settings").json()
+
+    assert body["main_vault_access"] == "read"
+    assert body["main_vault_access_fallback"] == "write"

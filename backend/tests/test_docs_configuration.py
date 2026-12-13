@@ -139,6 +139,17 @@ def test_compose_passes_every_app_editable_setting_through_blank() -> None:
     assert not wrong, f"pass these through as ${{NAME:-}}, with no default: {wrong}"
 
 
+def test_the_installer_unsets_every_app_editable_variable_and_the_vaults_list() -> None:
+    # Compose prefers a shell variable over `.env`, so one left in the shell
+    # would lock a field in the app that `.env` does not set.
+    install = (_ROOT / "deploy" / "install.sh").read_text(encoding="utf-8")
+    block = re.search(r"^\s*unset (?:[^\n]*\\\n)*[^\n]*$", install, flags=re.MULTILINE)
+    assert block is not None, "install.sh has no `unset` block"
+    unset = set(re.findall(r"[A-Z][A-Z0-9_]+", block.group(0)))
+    missing = sorted({*APP_EDITABLE_VARIABLES, "CEREBRUM_VAULTS"} - unset)
+    assert not missing, f"add these to the `unset` list in install.sh: {missing}"
+
+
 def test_env_example_leaves_the_app_editable_settings_commented_out() -> None:
     # Copied as it is, the file must leave these editable in the app.
     text = (_ROOT / ".env.example").read_text(encoding="utf-8")

@@ -386,6 +386,17 @@ def test_the_prune_deletes_2500_old_rows_in_three_batches(
     assert _count(auth_db) == 1
 
 
+@pytest.mark.parametrize("days", [36500, 10**9, 10**12, 10**30])
+def test_a_huge_retention_removes_nothing_and_does_not_fail(
+    auth_db: sqlite3.Connection, days: int
+) -> None:
+    _insert_old_rows(auth_db, [4000, 1])
+
+    assert prune_activity(auth_db, days) == 0
+
+    assert _count(auth_db) == 2
+
+
 def test_a_blank_retention_removes_nothing(auth_db: sqlite3.Connection) -> None:
     _insert_old_rows(auth_db, [4000, 1])
 
@@ -476,6 +487,7 @@ def test_instance_settings_report_the_activity_switches(admin: TestClient) -> No
     assert body == {
         "main_vault_access": "write",
         "main_vault_access_env_var": None,
+        "main_vault_access_fallback": "write",
         "activity_log": True,
         "activity_retention_days": None,
         "server_timezone": server_timezone(),

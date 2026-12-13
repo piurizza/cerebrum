@@ -131,6 +131,12 @@ next daily pass. A short retention can delete the entry that recorded the
 change. Download the log first if you need an older record: a deleted entry
 can't be brought back.
 
+An admin can switch the log off or shorten the retention from the app. If you
+need a log nobody can cut short that way, set `CEREBRUM_ACTIVITY_LOG` and
+`CEREBRUM_ACTIVITY_RETENTION_DAYS` in `.env`: a variable that is set locks its
+field in **Settings**. Retention is at most 36500 days (100 years) there and in
+the app.
+
 The log lives in the accounts database, so
 [backing it up](backups.md) covers it.
 

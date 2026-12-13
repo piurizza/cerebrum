@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -67,7 +67,7 @@ def _hand_over(
     agent_id: int,
     body: object,
     headers: dict[str, str] | None = None,
-) -> httpx.Response:
+) -> httpx2.Response:
     return admin.put(
         f"/api/accounts/{agent_id}/responsible-person", json=body, headers=headers
     )

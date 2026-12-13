@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from fastmcp import Client, FastMCP
@@ -335,7 +335,7 @@ _REFUSAL_BY_DETAIL = {
 }
 
 
-def _classify(response: httpx.Response) -> str:
+def _classify(response: httpx2.Response) -> str:
     if response.status_code == 404 and response.json() == {"detail": "Vault not found"}:
         return _HIDDEN
     if response.status_code < 300:
@@ -352,7 +352,7 @@ def _classify(response: httpx.Response) -> str:
 
 
 def _run_rest_routes(client: TestClient, headers: dict[str, str]) -> tuple[str, ...]:
-    requests: dict[str, Callable[[], httpx.Response]] = {
+    requests: dict[str, Callable[[], httpx2.Response]] = {
         "read": lambda: client.get("/api/notes/a.md", headers=headers),
         "create": lambda: client.put(
             "/api/notes/new.md", content="new", headers=headers

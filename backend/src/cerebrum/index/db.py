@@ -194,13 +194,34 @@ def _row_to_hit(row: sqlite3.Row) -> SearchHit:
     )
 
 
+def search_hits_for_paths(
+    conn: sqlite3.Connection, paths: list[str]
+) -> dict[str, SearchHit]:
+    """The search hit of each indexed note among `paths`, by path. A path
+    with no note (deleted since its vector was made) is left out."""
+    if not paths:
+        return {}
+    # One JSON argument, however many paths: no placeholder limit.
+    with write_lock:
+        rows = conn.execute(
+            "SELECT path, title, tags, created, updated, description FROM notes "
+            "WHERE path IN (SELECT value FROM json_each(?))",
+            (json.dumps(paths),),
+        ).fetchall()
+    return {row["path"]: _row_to_hit(row) for row in rows}
+
+
 def has_search_words(query: str) -> bool:
     """Whether `query` has words to match, not only `#tag` filters."""
     return bool(re.findall(r"\w+", parse_query(query).text))
 
 
 def search_notes(
-    conn: sqlite3.Connection, query: str, limit: int | None = None
+    conn: sqlite3.Connection,
+    query: str,
+    limit: int | None = None,
+    *,
+    match_all: bool = False,
 ) -> list[SearchHit]:
     """Full-text search over title, description and body, backed by
     `notes_fts` (kept in sync with `notes` on every upsert/delete -- see
@@ -211,7 +232,8 @@ def search_notes(
     when it has any of them. Results are ranked by relevance (`bm25`, title
     and description above body), the most recently updated note first among
     equals. A query of only tags lists every note carrying them, by path.
-    `limit` caps the result after the tag filter.
+    `limit` caps the result after the tag filter. With `match_all`, a
+    note must have every word (hybrid search's strong keyword list).
     """
     parsed = parse_query(query)
     terms = re.findall(r"\w+", parsed.text)
@@ -226,7 +248,8 @@ def search_notes(
             sql = _RANKED_SEARCH
             # Each term is quoted so a word like OR, AND or NOT is a plain
             # word, not an FTS5 operator. Terms are `\w+`: nothing to escape.
-            args: list[str | int] = [" OR ".join(f'"{term}"*' for term in terms)]
+            joiner = " AND " if match_all else " OR "
+            args: list[str | int] = [joiner.join(f'"{term}"*' for term in terms)]
         else:
             sql = (
                 "SELECT path, title, tags, created, updated, description "

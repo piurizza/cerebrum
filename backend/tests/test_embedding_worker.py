@@ -846,9 +846,11 @@ def test_a_save_does_not_wait_for_the_endpoint(
     real = endpoint.vector_for
 
     def blocked(request: httpx2.Request) -> httpx2.Response:
-        arrived.set()
-        assert release.wait(30)
         inputs = json.loads(request.content)["input"]
+        # Only the worker's passages are stuck; a search's query is answered.
+        if not all(text.startswith("query: ") for text in inputs):
+            arrived.set()
+            assert release.wait(30)
         data = [{"index": i, "embedding": real(text)} for i, text in enumerate(inputs)]
         return httpx2.Response(200, json={"data": data})
 

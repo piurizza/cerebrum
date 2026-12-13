@@ -331,13 +331,18 @@ def test_ragged_vectors_in_one_response_are_rejected(
 
 
 def test_a_down_endpoint_is_logged_once_per_outage(
-    endpoint: FakeEndpoint, caplog: pytest.LogCaptureFixture
+    endpoint: FakeEndpoint,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    now = [1_000.0]
+    monkeypatch.setattr(embeddings, "_clock", lambda: now[0])
     endpoint.handler = _unreachable
     with caplog.at_level(logging.INFO, logger="cerebrum.search.embeddings"):
         for _ in range(5):
             with pytest.raises(EmbeddingsUnavailableError):
                 embeddings.embed_query("ciao")
+            now[0] += embeddings.QUERY_RETRY_SECONDS
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert URL in warnings[0].getMessage()
@@ -349,7 +354,8 @@ def test_a_down_endpoint_is_logged_once_per_outage(
         assert len(recovered) == 1
         endpoint.handler = _server_error
         with pytest.raises(EmbeddingsUnavailableError):
-            embeddings.embed_query("ciao")
+            # Not "ciao": that vector is remembered now.
+            embeddings.embed_query("ciao di nuovo")
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
 
 

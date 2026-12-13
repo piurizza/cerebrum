@@ -18,7 +18,9 @@ from __future__ import annotations
 import logging
 import math
 import threading
+import time
 from array import array
+from collections import OrderedDict
 from collections.abc import Sequence
 from typing import Any
 
@@ -42,6 +44,19 @@ MAX_PASSAGE_CHARS = 4_000
 # unprocessable. Any other error (401 and 429 included, which are about the
 # key or the load) is an outage.
 _REJECTED_STATUSES = frozenset({400, 413, 422})
+# A search waits at most this long for its query's vector, then answers by
+# keyword alone: someone is waiting for it. Background work keeps the
+# configured timeout.
+QUERY_TIMEOUT_SECONDS = 3.0
+# After a query's vector could not be had, searches skip the endpoint this
+# long instead of each waiting out the timeout during an outage.
+QUERY_RETRY_SECONDS = 30.0
+# Query vectors kept, the most recently used last: a search box sends the
+# same words again as someone types and deletes, and agents repeat queries.
+QUERY_CACHE_SIZE = 256
+
+# Tests move this clock.
+_clock = time.monotonic
 
 
 class EmbeddingsUnavailableError(RuntimeError):
@@ -66,6 +81,11 @@ class _State:
         self.dimension: int | None = None
         # Whether the current outage has been logged.
         self.outage_logged = False
+        # When a query's vector last could not be had (`_clock`), if since
+        # then no request has succeeded.
+        self.query_failed_at: float | None = None
+        # (url, model, prefixed text) -> vector, see QUERY_CACHE_SIZE.
+        self.queries: OrderedDict[tuple[str, str, str], Vector] = OrderedDict()
 
 
 _STATE = _State()
@@ -83,6 +103,8 @@ def reset_state() -> None:
     with _STATE.lock:
         _STATE.dimension = None
         _STATE.outage_logged = False
+        _STATE.query_failed_at = None
+        _STATE.queries.clear()
 
 
 def configured() -> bool:
@@ -131,18 +153,48 @@ def embed_passages(notes: Sequence[tuple[str, str | None, str]]) -> list[Vector]
 
 
 def embed_query(text: str) -> Vector:
-    """The unit-length vector of a search query."""
+    """The unit-length vector of a search query. A search is waiting, so
+    the request gets `QUERY_TIMEOUT_SECONDS` at most, a recent query is
+    answered from memory, and for `QUERY_RETRY_SECONDS` after a failure
+    the call fails at once."""
     settings = get_settings()
-    prefix = settings.cerebrum_embeddings_query_prefix
-    return _embed([prefix + text.strip()], settings)[0]
+    url = settings.cerebrum_embeddings_url
+    if url is None:
+        raise EmbeddingsUnavailableError("no embeddings endpoint is configured")
+    query = settings.cerebrum_embeddings_query_prefix + text.strip()
+    key = (url, settings.cerebrum_embeddings_model, query)
+    with _STATE.lock:
+        cached = _STATE.queries.get(key)
+        if cached is not None:
+            _STATE.queries.move_to_end(key)
+            return cached
+        failed_at = _STATE.query_failed_at
+        if failed_at is not None and _clock() - failed_at < QUERY_RETRY_SECONDS:
+            raise EmbeddingsUnavailableError("the endpoint failed a moment ago")
+    timeout = min(settings.cerebrum_embeddings_timeout_seconds, QUERY_TIMEOUT_SECONDS)
+    try:
+        vector = _embed([query], settings, timeout)[0]
+    except EmbeddingsRejectedError:
+        raise
+    except EmbeddingsUnavailableError:
+        with _STATE.lock:
+            _STATE.query_failed_at = _clock()
+        raise
+    with _STATE.lock:
+        _STATE.queries[key] = vector
+        while len(_STATE.queries) > QUERY_CACHE_SIZE:
+            _STATE.queries.popitem(last=False)
+    return vector
 
 
-def _embed(texts: list[str], settings: Settings) -> list[Vector]:
+def _embed(
+    texts: list[str], settings: Settings, timeout: float | None = None
+) -> list[Vector]:
     url = settings.cerebrum_embeddings_url
     if url is None:
         raise EmbeddingsUnavailableError("no embeddings endpoint is configured")
     try:
-        vectors = _request(url, texts, settings)
+        vectors = _request(url, texts, settings, timeout)
     except EmbeddingsRejectedError:
         raise
     except EmbeddingsUnavailableError as error:
@@ -154,7 +206,9 @@ def _embed(texts: list[str], settings: Settings) -> list[Vector]:
     return vectors
 
 
-def _request(url: str, texts: list[str], settings: Settings) -> list[Vector]:
+def _request(
+    url: str, texts: list[str], settings: Settings, timeout: float | None = None
+) -> list[Vector]:
     headers = {"Accept": "application/json"}
     if settings.cerebrum_embeddings_api_key is not None:
         key = settings.cerebrum_embeddings_api_key.get_secret_value()
@@ -166,7 +220,7 @@ def _request(url: str, texts: list[str], settings: Settings) -> list[Vector]:
     }
     try:
         with httpx2.Client(
-            timeout=settings.cerebrum_embeddings_timeout_seconds,
+            timeout=timeout or settings.cerebrum_embeddings_timeout_seconds,
             transport=_STATE.transport,
         ) as client:
             response = client.post(f"{url}/v1/embeddings", json=body, headers=headers)
@@ -234,5 +288,6 @@ def _report_recovery(url: str) -> None:
     with _STATE.lock:
         was_down = _STATE.outage_logged
         _STATE.outage_logged = False
+        _STATE.query_failed_at = None
     if was_down:
         logger.info("Embeddings endpoint %s is available again", url)

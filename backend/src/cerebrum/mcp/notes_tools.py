@@ -10,7 +10,6 @@ from fastmcp.exceptions import ToolError
 
 from cerebrum.accounts.vault_access import at_least
 from cerebrum.index.db import list_notes as list_notes_in_index
-from cerebrum.index.db import search_notes as search_notes_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
 from cerebrum.mcp.context import (
@@ -35,6 +34,7 @@ from cerebrum.notes.service import (
     read_note,
     write_note,
 )
+from cerebrum.search import hybrid
 from cerebrum.settings import VaultConfig
 from cerebrum.vaults import VaultRuntime
 
@@ -153,8 +153,10 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         description=(
             "Call this to find notes about a topic, then read one with "
             "get-note. A note matches if it has any of the query's words (or "
-            "words starting with them); more words rank higher, title and "
-            "description above body. Returns at most 10 hits (path, title, "
+            "words starting with them) or, when search by meaning is on, if "
+            "it says the same in other words or another language; all the "
+            "words and close meaning rank first, title and description above "
+            "body. Returns at most 10 hits (path, title, "
             "tags, updated, description), best first, no content. "
             "'#tag' keeps notes with that tag or one nested under it ('#work' "
             "matches 'work/clientA'), '-#tag' drops them, '#\"two words\"' "
@@ -167,7 +169,7 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         annotations=_READ_ONLY_ANNOTATIONS,
     )
     def search_notes(query: str = "", vault: VaultArg = None) -> list[dict[str, Any]]:
-        hits = search_notes_in_index(
+        hits = hybrid.search(
             resolve_vault(app, vault, "read", indexed=True).conn,
             query,
             limit=SEARCH_LIMIT,

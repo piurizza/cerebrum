@@ -3,8 +3,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from cerebrum.api.deps import get_vault
-from cerebrum.index.db import has_search_words, search_notes
+from cerebrum.index.db import has_search_words
 from cerebrum.notes.models import SearchHit
+from cerebrum.search import hybrid
 from cerebrum.vaults import VaultRuntime
 
 router = APIRouter()
@@ -19,4 +20,4 @@ SEARCH_LIMIT = 200
 @router.get("/search", response_model=list[SearchHit])
 def search(q: str = "", vault: VaultRuntime = Depends(get_vault)) -> list[SearchHit]:
     limit = SEARCH_LIMIT if has_search_words(q) else None
-    return search_notes(vault.conn, q, limit=limit)
+    return hybrid.search(vault.conn, q, limit=limit)

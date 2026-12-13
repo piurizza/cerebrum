@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from cerebrum.api.deps import get_auth_db, require_admin
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import get_settings
+from cerebrum.settings_store import current_settings
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
@@ -63,9 +63,9 @@ class ActivityPage(BaseModel):
     entries: list[ActivityEntry]
     # Pass as `cursor` for the next, older page; None on the last page.
     next_cursor: int | None
-    # CEREBRUM_ACTIVITY_LOG: whether new entries are being recorded.
+    # Whether new entries are being recorded (the live setting).
     enabled: bool
-    # CEREBRUM_ACTIVITY_RETENTION_DAYS (None: kept forever).
+    # Days an entry is kept (the live setting; None: kept forever).
     retention_days: int | None
 
 
@@ -155,12 +155,12 @@ def list_activity(
 ) -> ActivityPage:
     rows = _query_page(auth_db, filters, cursor, limit + 1)
     page = rows[:limit]
-    settings = get_settings()
+    settings = current_settings()
     return ActivityPage(
         entries=[_entry(row) for row in page],
         next_cursor=page[-1]["id"] if len(rows) > limit else None,
-        enabled=settings.cerebrum_activity_log,
-        retention_days=settings.cerebrum_activity_retention_days,
+        enabled=settings.instance.activity_log.value,
+        retention_days=settings.activity_retention_days,
     )
 
 

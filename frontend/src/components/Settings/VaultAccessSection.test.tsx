@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeAccount } from "../../test/factories";
+import { makeInstanceSettings } from "../../test/instanceSettings";
 import { makeVaultInfo } from "../../test/renderWithVault";
 import type {
   AccessRole,
@@ -61,13 +62,9 @@ beforeEach(() => {
       makeVaultInfo("sales"),
       makeVaultInfo("hr"),
     ]);
-  mockGetInstanceSettings.mockReset().mockResolvedValue({
-    main_vault_access: "read",
-    activity_log: false,
-    activity_retention_days: null,
-    vaults_dir: "",
-    vaults_dir_not_mounted: false,
-  });
+  mockGetInstanceSettings
+    .mockReset()
+    .mockResolvedValue(makeInstanceSettings({ main_vault_access: "read" }));
   mockSetVaultRule.mockReset();
   mockDeleteVaultRule.mockReset().mockResolvedValue(undefined);
   mockGetVaultPolicy

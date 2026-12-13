@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 
 from cerebrum.api.activity import CSV_PAGE_SIZE, ActivityFilters, _csv_chunks
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import get_settings
 from tests.mcp_test_support import _PASSWORD, issue_test_access_token
 from tests.test_vault_routes import sign_up_member
 
@@ -86,15 +85,16 @@ def test_an_empty_log_lists_nothing_and_reports_the_settings(
     }
 
 
-def test_the_list_reports_the_log_switch_and_retention(
-    monkeypatch: pytest.MonkeyPatch, client: TestClient
-) -> None:
-    monkeypatch.setenv("CEREBRUM_ACTIVITY_LOG", "true")
-    monkeypatch.setenv("CEREBRUM_ACTIVITY_RETENTION_DAYS", "30")
-    get_settings.cache_clear()
+def test_the_list_reports_the_log_switch_and_retention(client: TestClient) -> None:
+    """The live settings, as set in the app."""
     client.headers.update(
         {"Authorization": f"Bearer {issue_test_access_token(client)}"}
     )
+    changed = client.put(
+        "/api/instance-settings",
+        json={"activity_log": True, "activity_retention_days": 30},
+    )
+    assert changed.status_code == 200, changed.text
 
     body = client.get("/api/activity").json()
 

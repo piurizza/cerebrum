@@ -202,13 +202,19 @@ def test_a_non_admin_is_refused_every_new_admin_route(
 # `GET /api/instance-settings`.
 
 
+def _without_fields(body: dict[str, object]) -> dict[str, object]:
+    """The instance settings without the per-field metadata, which
+    `test_instance_settings_api.py` covers."""
+    return {key: value for key, value in body.items() if key != "fields"}
+
+
 def test_instance_settings_report_the_default_main_vault_access(
     admin: TestClient,
 ) -> None:
     response = admin.get("/api/instance-settings")
 
     assert response.status_code == 200, response.text
-    assert response.json() == {
+    assert _without_fields(response.json()) == {
         "main_vault_access": "write",
         "activity_log": False,
         "activity_retention_days": None,
@@ -234,7 +240,7 @@ def test_instance_settings_report_the_configured_main_vault_access(
         "/api/instance-settings", headers={"Authorization": f"Bearer {token}"}
     )
 
-    assert response.json() == {
+    assert _without_fields(response.json()) == {
         "main_vault_access": "read",
         "activity_log": False,
         "activity_retention_days": None,

@@ -438,7 +438,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         # Independent of the watcher: the log can be on with it off. Started
         # after the accounts database opens and stopped before it closes.
-        _start_activity_prune(app, settings, stack)
+        _start_activity_prune(app, stack)
 
         yield
 
@@ -447,11 +447,10 @@ def _no_background_tasks(_runtime: VaultRuntime) -> None:
     """What `app.state.start_vault_tasks` is while the watcher is off."""
 
 
-def _start_activity_prune(
-    app: FastAPI, settings: Settings, stack: AsyncExitStack
-) -> None:
-    if not settings.cerebrum_activity_log:
-        return
+def _start_activity_prune(app: FastAPI, stack: AsyncExitStack) -> None:
+    """Always started: each pass reads the retention in force then, so
+    retention set in the app later applies without a restart, and entries
+    are pruned while the log is off."""
     task = asyncio.create_task(run_activity_prune(app))
     app.state.activity_prune_task = task
     stack.push_async_callback(_stop_task, task)

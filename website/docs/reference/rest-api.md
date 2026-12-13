@@ -276,6 +276,14 @@ Get instance settings
 
 Returns: [`InstanceSettings`](#instancesettings)
 
+### `PUT /api/instance-settings`
+
+Put instance settings
+
+Request body: `application/json` ([`InstanceSettingsUpdate`](#instancesettingsupdate))
+
+Returns: [`InstanceSettings`](#instancesettings)
+
 ## Invites
 
 Invite tokens for new accounts. Admins only.
@@ -697,6 +705,16 @@ Delete rule
 | `oidc` | [`OidcMethod`](#oidcmethod) or null | yes |
 | `setup_required` | boolean | yes |
 
+### BoolSetting
+
+| Field | Type | Required |
+|---|---|---|
+| `source` | `env` or `stored` or `inherited` or `default` | yes |
+| `env_var` | string or null | yes |
+| `locked` | boolean | yes |
+| `value` | boolean | yes |
+| `shadowed` | boolean or null | yes |
+
 ### ChangePasswordRequest
 
 | Field | Type | Required |
@@ -795,6 +813,14 @@ Delete rule
 |---|---|---|
 | `detail` | array of [`ValidationError`](#validationerror) | no |
 
+### InstanceFields
+
+| Field | Type | Required |
+|---|---|---|
+| `activity_log` | [`BoolSetting`](#boolsetting) | yes |
+| `activity_retention_days` | [`IntSetting`](#intsetting) | yes |
+| `timezone` | [`StringSetting`](#stringsetting) | yes |
+
 ### InstanceSettings
 
 | Field | Type | Required |
@@ -802,8 +828,27 @@ Delete rule
 | `main_vault_access` | `write` or `read` or `none` | yes |
 | `activity_log` | boolean | yes |
 | `activity_retention_days` | integer or null | yes |
+| `fields` | [`InstanceFields`](#instancefields) | yes |
 | `vaults_dir` | string | yes |
 | `vaults_dir_not_mounted` | boolean | yes |
+
+### InstanceSettingsUpdate
+
+| Field | Type | Required |
+|---|---|---|
+| `activity_log` | boolean or null | no |
+| `activity_retention_days` | integer or null | no |
+| `timezone` | string or null | no |
+
+### IntSetting
+
+| Field | Type | Required |
+|---|---|---|
+| `source` | `env` or `stored` or `inherited` or `default` | yes |
+| `env_var` | string or null | yes |
+| `locked` | boolean | yes |
+| `value` | integer | yes |
+| `shadowed` | integer or null | yes |
 
 ### LoginRequest
 
@@ -933,6 +978,16 @@ Delete rule
 | Field | Type | Required |
 |---|---|---|
 | `role` | `none` or `read` or `propose` or `write` or `maintainer` or `owner` | yes |
+
+### StringSetting
+
+| Field | Type | Required |
+|---|---|---|
+| `source` | `env` or `stored` or `inherited` or `default` | yes |
+| `env_var` | string or null | yes |
+| `locked` | boolean | yes |
+| `value` | string | yes |
+| `shadowed` | string or null | yes |
 
 ### TaskItem
 

@@ -137,6 +137,7 @@ export type _PinInstanceSettings = Expect<
     | "main_vault_access"
     | "activity_log"
     | "activity_retention_days"
+    | "fields"
     | "vaults_dir"
     | "vaults_dir_not_mounted"
   >

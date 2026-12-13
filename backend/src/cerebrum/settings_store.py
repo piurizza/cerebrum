@@ -221,6 +221,11 @@ def _known_zones() -> frozenset[str]:
     return frozenset(available_timezones())
 
 
+def is_known_timezone(name: str) -> bool:
+    """Whether `name` is `server` or an IANA zone this machine knows."""
+    return name == SERVER_TIMEZONE or name in _known_zones()
+
+
 def _usable_zone(name: str | None) -> str | None:
     """A stored time zone as it can be used: `server` or a name this
     machine's tzdata knows. Anything else is dropped with a warning, so a

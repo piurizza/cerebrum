@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeInstanceSettings } from "../../test/instanceSettings";
 import { makeVaultInfo } from "../../test/renderWithVault";
 import type { InstanceSettings } from "../../types/auth";
 import type { CreatedVault, RemovedVault, VaultInfo } from "../../types/vault";
@@ -32,14 +33,11 @@ const MAIN = makeVaultInfo("shared", { is_default: true });
 const ALPHA = makeVaultInfo("alpha", { source: "runtime" });
 
 function settings(overrides: Partial<InstanceSettings> = {}): InstanceSettings {
-  return {
+  return makeInstanceSettings({
     main_vault_access: "none",
-    activity_log: false,
-    activity_retention_days: null,
     vaults_dir: "/data/vaults",
-    vaults_dir_not_mounted: false,
     ...overrides,
-  };
+  });
 }
 
 function created(name: string, adopted: boolean, status: VaultInfo["status"]) {

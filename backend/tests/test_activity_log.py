@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from cerebrum import activity
 from cerebrum.activity import prune_activity
+from cerebrum.api import activity as activity_api
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.auth_db import hash_token
 from cerebrum.settings import Settings, get_settings
@@ -432,8 +433,10 @@ def test_the_prune_runs_at_startup_with_the_watcher_off(client: TestClient) -> N
     assert not client.app.state.activity_prune_task.done()  # type: ignore[attr-defined]
 
 
-def test_no_prune_task_while_the_log_is_off(client: TestClient) -> None:
-    assert not hasattr(client.app.state, "activity_prune_task")
+def test_the_prune_task_runs_while_the_log_is_off(client: TestClient) -> None:
+    """Retention can be set in the app later, and entries already there are
+    pruned while the log is off."""
+    assert not client.app.state.activity_prune_task.done()  # type: ignore[attr-defined]
 
 
 # Settings.
@@ -467,10 +470,33 @@ def test_retention_days_below_one_fails_startup(
 def test_instance_settings_report_the_activity_switches(admin: TestClient) -> None:
     response = admin.get("/api/instance-settings")
 
-    assert response.json() == {
+    body = response.json()
+    del body["fields"]
+    assert body == {
         "main_vault_access": "write",
         "activity_log": True,
         "activity_retention_days": None,
         "vaults_dir": "",
         "vaults_dir_not_mounted": False,
     }
+
+
+# The listing's queries use the indexes added for them (KTD7).
+
+
+@pytest.mark.parametrize(
+    ("clause", "index"),
+    [("a.vault = ?", "idx_activity_vault"), ("a.user_id = ?", "idx_activity_user")],
+    ids=["vault", "account"],
+)
+def test_a_filtered_listing_uses_its_index(
+    auth_db: sqlite3.Connection, clause: str, index: str
+) -> None:
+    plan = auth_db.execute(
+        f"EXPLAIN QUERY PLAN {activity_api._SELECT}"  # pylint: disable=protected-access
+        f" WHERE {clause} AND a.id < ? ORDER BY a.id DESC LIMIT ?",
+        ("hr", 100, 51),
+    ).fetchall()
+
+    steps = " ".join(row["detail"] for row in plan)
+    assert f"USING INDEX {index}" in steps or f"USING COVERING INDEX {index}" in steps

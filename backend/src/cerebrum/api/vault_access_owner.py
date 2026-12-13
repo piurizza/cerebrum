@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from cerebrum.accounts.directory import AccountDirectoryEntry, list_account_directory
-from cerebrum.accounts.service import ForbiddenError, NotFoundError, can_sign_in
+from cerebrum.accounts.service import ForbiddenError, NotFoundError
 from cerebrum.accounts.vault_access import at_least, rule_key
 from cerebrum.accounts.vault_policy import (
     VaultPolicy,
@@ -32,39 +32,22 @@ from cerebrum.accounts.vault_rules import (
     set_vault_rule_by,
 )
 from cerebrum.activity import record_admin_activity
-from cerebrum.api.deps import READ_ONLY_TOKEN_REFUSED, get_auth_db, get_caller
+from cerebrum.api.deps import (
+    get_auth_db,
+    get_caller,
+    refuse_non_person,
+)
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings import AccessRole, DefaultAccessRole
 from cerebrum.vaults import VaultRuntime, management_role
 
 router = APIRouter()
 
-NOT_A_PERSON = (
-    "Access is managed by a person: from a signed-in session or a token a "
-    "person owns, never an agent's"
-)
 OWNER_REQUIRED = "Only an owner of this vault can change who may use it"
 MAINTAINER_REQUIRED = "Only a maintainer of this vault can change its review period"
 DIRECTORY_REFUSED = "Only an admin or a vault owner can list accounts"
 _VAULT_NOT_FOUND = "Vault not found"
 ACCOUNT_NOT_FOUND = "Account not found"
-
-
-def _refuse_non_person(auth_db: sqlite3.Connection, caller: Caller) -> None:
-    """403 for a read-only token and for an agent's token (KTD20). An agent
-    is an account that cannot sign in; `require_admin`'s flag does not
-    matter here, so an agent given an admin flag is refused too."""
-    if caller.read_only:
-        raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
-    if not _can_sign_in(auth_db, int(caller.user_id)):
-        raise HTTPException(status_code=403, detail=NOT_A_PERSON)
-
-
-def _can_sign_in(auth_db: sqlite3.Connection, user_id: int) -> bool:
-    # `can_sign_in` asks its caller to hold the lock; see `auth_db.py`.
-    with auth_write_lock:
-        return can_sign_in(auth_db, user_id)
 
 
 def _role_in(
@@ -87,7 +70,7 @@ def _managed_vault(
     `need` there. A vault that is not served, or one the caller may not use
     at all, is a 404 -- an account learns no names of vaults it can't use;
     one it may use but not manage is a 403."""
-    _refuse_non_person(auth_db, caller)
+    refuse_non_person(auth_db, caller)
     runtime: VaultRuntime | None = request.app.state.vaults.get(vault)
     if runtime is not None and (runtime.removed or runtime.reason is not None):
         runtime = None
@@ -270,7 +253,7 @@ def account_directory_route(
 ) -> list[AccountDirectoryEntry]:
     """The usernames a vault owner picks from when giving access (KTD17):
     for an owner of any vault, and for admins -- nobody else."""
-    _refuse_non_person(auth_db, caller)
+    refuse_non_person(auth_db, caller)
     owns_one = any(
         at_least(_role_in(auth_db, caller, runtime), "owner")
         for runtime in request.app.state.vaults.values()

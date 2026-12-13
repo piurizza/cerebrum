@@ -649,7 +649,14 @@ export interface paths {
         };
         /** Get Instance Settings */
         get: operations["get_instance_settings_api_instance_settings_get"];
-        put?: never;
+        /**
+         * Put Instance Settings
+         * @description Change instance settings. The row, one activity entry per changed
+         *     field (always, whatever the log's switch says) and the new live
+         *     snapshot are written in one locked block, so two changes at once cannot
+         *     leave a stale snapshot.
+         */
+        put: operations["put_instance_settings_api_instance_settings_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1033,6 +1040,22 @@ export interface components {
             /** Setup Required */
             setup_required: boolean;
         };
+        /** BoolSetting */
+        BoolSetting: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "env" | "stored" | "inherited" | "default";
+            /** Env Var */
+            env_var: string | null;
+            /** Locked */
+            locked: boolean;
+            /** Value */
+            value: boolean;
+            /** Shadowed */
+            shadowed: boolean | null;
+        };
         /** ChangePasswordRequest */
         ChangePasswordRequest: {
             /** Current Password */
@@ -1167,10 +1190,21 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * InstanceFields
+         * @description The settings an admin can change here, each with where it came from.
+         *     Retention 0 is "keep forever" and the timezone `server` is the server's
+         *     own zone, as in a PUT.
+         */
+        InstanceFields: {
+            activity_log: components["schemas"]["BoolSetting"];
+            activity_retention_days: components["schemas"]["IntSetting"];
+            timezone: components["schemas"]["StringSetting"];
+        };
+        /**
          * InstanceSettings
-         * @description The effective values of the instance-wide switches (KTD8). They are
-         *     environment settings: Settings shows them read-only, with the variable
-         *     to change. Each setting added later adds its field here.
+         * @description The instance-wide switches. `fields` holds the ones editable in the
+         *     app; the flat values beside it are what applies now, kept for existing
+         *     readers.
          */
         InstanceSettings: {
             /**
@@ -1182,10 +1216,41 @@ export interface components {
             activity_log: boolean;
             /** Activity Retention Days */
             activity_retention_days: number | null;
+            fields: components["schemas"]["InstanceFields"];
             /** Vaults Dir */
             vaults_dir: string;
             /** Vaults Dir Not Mounted */
             vaults_dir_not_mounted: boolean;
+        };
+        /**
+         * InstanceSettingsUpdate
+         * @description A partial change. A field left out is not touched; `null` clears the
+         *     value stored in the app, so the default applies (allowed on a field a
+         *     variable locks).
+         */
+        InstanceSettingsUpdate: {
+            /** Activity Log */
+            activity_log?: boolean | null;
+            /** Activity Retention Days */
+            activity_retention_days?: number | null;
+            /** Timezone */
+            timezone?: string | null;
+        };
+        /** IntSetting */
+        IntSetting: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "env" | "stored" | "inherited" | "default";
+            /** Env Var */
+            env_var: string | null;
+            /** Locked */
+            locked: boolean;
+            /** Value */
+            value: number;
+            /** Shadowed */
+            shadowed: number | null;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -1338,6 +1403,22 @@ export interface components {
              * @enum {string}
              */
             role: "none" | "read" | "propose" | "write" | "maintainer" | "owner";
+        };
+        /** StringSetting */
+        StringSetting: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "env" | "stored" | "inherited" | "default";
+            /** Env Var */
+            env_var: string | null;
+            /** Locked */
+            locked: boolean;
+            /** Value */
+            value: string;
+            /** Shadowed */
+            shadowed: string | null;
         };
         /** TaskItem */
         TaskItem: {
@@ -2780,6 +2861,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceSettings"];
+                };
+            };
+        };
+    };
+    put_instance_settings_api_instance_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstanceSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

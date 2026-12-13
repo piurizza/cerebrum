@@ -1,27 +1,60 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
+import sqlite3
+from datetime import UTC, datetime
 
-from cerebrum.api.deps import require_admin
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field, StrictBool
+
+from cerebrum.activity import add_activity_entry, rest_channel
+from cerebrum.api.deps import get_auth_db, get_caller, require_admin, require_person
+from cerebrum.api.setting_fields import (
+    BoolSetting,
+    IntSetting,
+    StringSetting,
+    bool_setting,
+    int_setting,
+    string_setting,
+)
+from cerebrum.auth import Caller
+from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings import AccessLevel, get_settings
+from cerebrum.settings_store import (
+    EffectiveSettings,
+    InstancePreferences,
+    StoredInstance,
+    current_settings,
+    is_known_timezone,
+    read_stored_settings,
+    rebuild_effective_settings,
+)
 
 router = APIRouter()
 
 
+class InstanceFields(BaseModel):
+    """The settings an admin can change here, each with where it came from.
+    Retention 0 is "keep forever" and the timezone `server` is the server's
+    own zone, as in a PUT."""
+
+    activity_log: BoolSetting
+    activity_retention_days: IntSetting
+    timezone: StringSetting
+
+
 class InstanceSettings(BaseModel):
-    """The effective values of the instance-wide switches (KTD8). They are
-    environment settings: Settings shows them read-only, with the variable
-    to change. Each setting added later adds its field here."""
+    """The instance-wide switches. `fields` holds the ones editable in the
+    app; the flat values beside it are what applies now, kept for existing
+    readers."""
 
     # `CEREBRUM_MAIN_VAULT_ACCESS`: what an account without a rule on the
     # main vault may do there.
     main_vault_access: AccessLevel
-    # `CEREBRUM_ACTIVITY_LOG` and `CEREBRUM_ACTIVITY_RETENTION_DAYS`:
-    # whether changes and admin actions are recorded, and how many days
-    # an entry is kept (`None`: forever).
+    # Whether changes and admin actions are recorded, and how many days
+    # an entry is kept (`None`: forever). Same values as in `fields`.
     activity_log: bool
     activity_retention_days: int | None
+    fields: InstanceFields
     # `CEREBRUM_VAULTS_DIR` ("" when blank) and whether, in a container, it
     # is on the container's own filesystem, so vaults made there would be
     # lost with the container (`vault_registry.py`).
@@ -29,17 +62,131 @@ class InstanceSettings(BaseModel):
     vaults_dir_not_mounted: bool
 
 
-@router.get("/instance-settings", response_model=InstanceSettings)
-def get_instance_settings(
-    request: Request, _identity: str = Depends(require_admin)
-) -> InstanceSettings:
+class InstanceSettingsUpdate(BaseModel):
+    """A partial change. A field left out is not touched; `null` clears the
+    value stored in the app, so the default applies (allowed on a field a
+    variable locks)."""
+
+    activity_log: StrictBool | None = None
+    # Days an entry is kept; 0 keeps everything.
+    activity_retention_days: int | None = Field(default=None, ge=0, strict=True)
+    # An IANA zone name, or `server` for the server's own zone.
+    timezone: str | None = None
+
+
+def _fields(prefs: InstancePreferences) -> InstanceFields:
+    return InstanceFields(
+        activity_log=bool_setting(prefs.activity_log),
+        activity_retention_days=int_setting(prefs.activity_retention_days),
+        timezone=string_setting(prefs.timezone),
+    )
+
+
+def _response(request: Request, snapshot: EffectiveSettings) -> InstanceSettings:
     settings = get_settings()
     return InstanceSettings(
         main_vault_access=settings.cerebrum_main_vault_access,
-        activity_log=settings.cerebrum_activity_log,
-        activity_retention_days=settings.cerebrum_activity_retention_days,
+        activity_log=snapshot.instance.activity_log.value,
+        activity_retention_days=snapshot.activity_retention_days,
+        fields=_fields(snapshot.instance),
         vaults_dir=str(settings.cerebrum_vaults_dir or ""),
         vaults_dir_not_mounted=bool(
             getattr(request.app.state, "vaults_dir_not_mounted", False)
         ),
     )
+
+
+@router.get("/instance-settings", response_model=InstanceSettings)
+def get_instance_settings(
+    request: Request, _identity: str = Depends(require_admin)
+) -> InstanceSettings:
+    return _response(request, current_settings())
+
+
+def _requested(body: InstanceSettingsUpdate) -> dict[str, object]:
+    """The fields the request names, with `null` for a clear."""
+    return {name: getattr(body, name) for name in body.model_fields_set}
+
+
+def _check(snapshot: EffectiveSettings, requested: dict[str, object]) -> None:
+    """422 for a time zone this server does not know, 409 for a value on a
+    field a variable sets."""
+    zone = requested.get("timezone")
+    if isinstance(zone, str) and not is_known_timezone(zone):
+        raise HTTPException(
+            status_code=422,
+            detail=f"{zone!r} is not a time zone this server knows: use a name "
+            "such as Europe/Rome, or 'server' for the server's own zone",
+        )
+    for name, value in requested.items():
+        field = getattr(snapshot.instance, name)
+        if value is not None and field.locked:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{name} is set on the server by {field.env_var}: "
+                f"remove that variable to change it here",
+            )
+
+
+def _changes(
+    old: StoredInstance, requested: dict[str, object]
+) -> dict[str, tuple[object, object]]:
+    """Per field the request changes in what is stored: (old, new)."""
+    return {
+        name: (getattr(old, name), new)
+        for name, new in requested.items()
+        if getattr(old, name) != new
+    }
+
+
+def _stored_value(value: object) -> object:
+    """A value as the `instance_settings` column holds it."""
+    return int(value) if isinstance(value, bool) else value
+
+
+@router.put(
+    "/instance-settings",
+    response_model=InstanceSettings,
+    dependencies=[Depends(require_person)],
+)
+def put_instance_settings(
+    body: InstanceSettingsUpdate,
+    request: Request,
+    caller: Caller = Depends(get_caller),
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> InstanceSettings:
+    """Change instance settings. The row, one activity entry per changed
+    field (always, whatever the log's switch says) and the new live
+    snapshot are written in one locked block, so two changes at once cannot
+    leave a stale snapshot."""
+    requested = _requested(body)
+    _check(current_settings(), requested)
+    with auth_write_lock, auth_db:
+        changes = _changes(read_stored_settings(auth_db).instance, requested)
+        if changes:
+            # Column names come from the request model, never from input.
+            assignments = "".join(f", {name} = ?" for name in changes)
+            sql = (
+                "UPDATE instance_settings SET updated_at = ?, updated_by = ?"
+                f"{assignments} WHERE id = 1"
+            )
+            auth_db.execute(
+                sql,
+                (
+                    datetime.now(UTC).isoformat(),
+                    int(caller.user_id),
+                    *(_stored_value(new) for _, new in changes.values()),
+                ),
+            )
+            for name, (old, new) in changes.items():
+                add_activity_entry(
+                    auth_db,
+                    caller,
+                    rest_channel(caller),
+                    None,
+                    "settings.changed",
+                    detail={"field": name, "old": old, "new": new},
+                )
+        snapshot = rebuild_effective_settings(request.app, auth_db)
+    return _response(request, snapshot)

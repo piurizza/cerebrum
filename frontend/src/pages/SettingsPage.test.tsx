@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "../context/ThemeContext";
 import { makeAccount, makeApiToken } from "../test/factories";
+import { makeInstanceSettings } from "../test/instanceSettings";
 import { makeVaultInfo } from "../test/renderWithVault";
 import type {
   AccountSummary,
@@ -647,13 +648,9 @@ describe("SettingsPage tokens and admin sections", () => {
   it("shows an admin every admin section", async () => {
     mockListAccounts.mockResolvedValue([makeAccount(1, "admin", { is_admin: true })]);
     mockListVaultRules.mockResolvedValue([]);
-    mockGetInstanceSettings.mockResolvedValue({
-      main_vault_access: "none",
-      activity_log: false,
-      activity_retention_days: null,
-      vaults_dir: "",
-      vaults_dir_not_mounted: false,
-    });
+    mockGetInstanceSettings.mockResolvedValue(
+      makeInstanceSettings({ main_vault_access: "none" }),
+    );
     renderSettings("/settings#access");
 
     for (const name of ["Accounts (admin)", "Vault access (admin)", "Agents (admin)"]) {
@@ -704,13 +701,9 @@ describe("SettingsPage tokens and admin sections", () => {
     function asAdmin() {
       mockListAccounts.mockResolvedValue([makeAccount(1, "admin", { is_admin: true })]);
       mockListVaultRules.mockResolvedValue([]);
-      mockGetInstanceSettings.mockResolvedValue({
-        main_vault_access: "write",
-        activity_log: false,
-        activity_retention_days: null,
-        vaults_dir: "",
-        vaults_dir_not_mounted: false,
-      });
+      mockGetInstanceSettings.mockResolvedValue(
+        makeInstanceSettings({ main_vault_access: "write" }),
+      );
     }
 
     it("gives an admin Account, Access, Vaults and Server, opening on Account", async () => {

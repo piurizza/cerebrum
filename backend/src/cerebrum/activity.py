@@ -1,6 +1,9 @@
 """The activity log (R9-R12, KTD9, KTD10): one row in the accounts database
 per note change or admin action, written after it succeeded, and a daily
-prune of old rows. Off unless `CEREBRUM_ACTIVITY_LOG` is on."""
+prune of old rows. Note and admin actions are recorded while the log is on,
+which the environment or an admin sets (`settings_store.py`); changes to
+settings are recorded always. The prune always runs and follows the live
+retention."""
 
 from __future__ import annotations
 
@@ -16,7 +19,7 @@ from fastapi import FastAPI
 from cerebrum.accounts.tokens import ApiTokenMeta
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import get_settings
+from cerebrum.settings_store import current_settings
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +32,37 @@ PRUNE_INTERVAL_SECONDS = 24 * 60 * 60
 def rest_channel(caller: Caller) -> Channel:
     """`web` for a browser session, `api` for a personal API token."""
     return "web" if caller.token_id is None else "api"
+
+
+def add_activity_entry(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    auth_db: sqlite3.Connection,
+    caller: Caller,
+    channel: Channel,
+    vault: str | None,
+    action: str,
+    path: str | None = None,
+    detail: dict[str, object] | None = None,
+) -> None:
+    """Insert one entry, whatever the log's on/off switch says. The caller
+    holds `auth_write_lock` and is inside a transaction, so the entry lands
+    with the change it describes (a settings change, which is always
+    recorded). Never call `record_activity` from inside that block: it takes
+    the lock itself and would wait on it forever."""
+    auth_db.execute(
+        "INSERT INTO activity"
+        " (at, user_id, token_id, channel, vault, action, path, detail)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            datetime.now(UTC).isoformat(),
+            int(caller.user_id),
+            caller.token_id,
+            channel,
+            vault,
+            action,
+            path,
+            None if detail is None else json.dumps(detail, sort_keys=True),
+        ),
+    )
 
 
 def record_activity(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -44,25 +78,11 @@ def record_activity(  # pylint: disable=too-many-arguments,too-many-positional-a
     log is off. Never raises: a failed insert is logged as a warning, since
     the change it describes has been made. `detail` holds ids, names and
     old paths only -- never a token or invite, or a hash of one."""
-    if not get_settings().cerebrum_activity_log:
+    if not current_settings().instance.activity_log.value:
         return
     try:
         with auth_write_lock, auth_db:
-            auth_db.execute(
-                "INSERT INTO activity"
-                " (at, user_id, token_id, channel, vault, action, path, detail)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    datetime.now(UTC).isoformat(),
-                    int(caller.user_id),
-                    caller.token_id,
-                    channel,
-                    vault,
-                    action,
-                    path,
-                    None if detail is None else json.dumps(detail, sort_keys=True),
-                ),
-            )
+            add_activity_entry(auth_db, caller, channel, vault, action, path, detail)
     except Exception:  # noqa: BLE001 -- the change is made; logging must not fail it
         logger.warning("could not record %s in the activity log", action, exc_info=True)
 
@@ -150,15 +170,22 @@ def prune_activity(
             return total
 
 
+def prune_to_current_retention(auth_db: sqlite3.Connection) -> int:
+    """One prune pass, with the retention in force now. Keep-forever skips
+    the pass. It does not matter whether the log is on: entries already
+    there are still pruned while it is off."""
+    return prune_activity(auth_db, current_settings().activity_retention_days)
+
+
 async def run_activity_prune(app: FastAPI) -> None:
-    """Prune once at startup and then every 24 hours, until cancelled. One
-    failed run is logged and the loop carries on."""
+    """Prune once at startup and then every 24 hours, until cancelled. Each
+    pass reads the retention from the live settings, so a change made in the
+    app applies at the next pass. One failed run is logged and the loop
+    carries on."""
     while True:
         try:
             deleted = await asyncio.to_thread(
-                prune_activity,
-                app.state.auth_db,
-                get_settings().cerebrum_activity_retention_days,
+                prune_to_current_retention, app.state.auth_db
             )
             if deleted:
                 logger.info("pruned %d old activity log entries", deleted)

@@ -48,7 +48,7 @@ export type AccountSummary = components["schemas"]["AccountSummary"];
 export type _PinAccountSummary = Expect<
   EqualKeys<
     AccountSummary,
-    "id" | "username" | "is_admin" | "is_active" | "can_sign_in"
+    "id" | "username" | "is_admin" | "is_active" | "can_sign_in" | "responsible_user_id"
   >
 >;
 
@@ -90,6 +90,21 @@ export type _PinVaultRule = Expect<EqualKeys<VaultRule, "user_id" | "vault" | "r
 /** What an account may do in a vault: `none` only ever appears in a rule,
  * where it keeps the account out whatever the vault's default allows. */
 export type AccessRole = VaultRule["role"];
+
+export type VaultPolicy = components["schemas"]["VaultPolicy"];
+export type _PinVaultPolicy = Expect<
+  EqualKeys<VaultPolicy, "access_without_rule" | "review_period_days">
+>;
+
+/** What a vault gives an account without a rule: never above write. */
+export type DefaultAccess = NonNullable<
+  components["schemas"]["SetDefaultAccessRequest"]["access_without_rule"]
+>;
+
+export type AccountDirectoryEntry = components["schemas"]["AccountDirectoryEntry"];
+export type _PinAccountDirectoryEntry = Expect<
+  EqualKeys<AccountDirectoryEntry, "id" | "username">
+>;
 
 export type CreateAgentRequest = components["schemas"]["CreateAgentRequest"];
 export type _PinCreateAgentRequest = Expect<

@@ -8,6 +8,7 @@ import pytest
 from cerebrum import auth_db
 from cerebrum.auth_db import connect
 from tests.mcp_test_support import issue_test_access_token, mcp_test_client
+from tests.vault_rows import vault_id
 
 
 def _auth_db_path(vault: Path) -> Path:
@@ -30,8 +31,11 @@ def test_connect_creates_db_file_and_all_tables(vault: Path) -> None:
             "api_tokens",
             "invites",
             "oidc_identities",
+            "vaults",
             "vault_rules",
+            "vault_policy",
         } <= tables
+        assert not {"runtime_vaults", "vault_settings"} & tables
     finally:
         conn.close()
 
@@ -215,6 +219,11 @@ def _write_v0_6_0_db(db_path: Path) -> None:
     conn.close()
 
 
+# Where a fully migrated database stands. Every step this file's tests care
+# about is step 1, but a database that has run it has run the later ones too.
+_LATEST_VERSION = len(auth_db._MIGRATIONS)  # pylint: disable=protected-access
+
+
 def _user_version(conn: sqlite3.Connection) -> int:
     return int(conn.execute("PRAGMA user_version").fetchone()[0])
 
@@ -223,7 +232,9 @@ def _token_columns(conn: sqlite3.Connection) -> list[str]:
     return [row["name"] for row in conn.execute("PRAGMA table_info(api_tokens)")]
 
 
-def test_v0_6_0_db_gains_token_columns_and_reaches_version_1(vault: Path) -> None:
+def test_v0_6_0_db_gains_token_columns_and_reaches_the_latest_version(
+    vault: Path,
+) -> None:
     db_path = _auth_db_path(vault)
     _write_v0_6_0_db(db_path)
 
@@ -236,16 +247,16 @@ def test_v0_6_0_db_gains_token_columns_and_reaches_version_1(vault: Path) -> Non
             ("laptop", 0, None),
             ("agent", 0, None),
         ]
-        assert _user_version(conn) == 1
+        assert _user_version(conn) == _LATEST_VERSION
     finally:
         conn.close()
 
 
-def test_new_db_has_token_columns_and_starts_at_version_1(vault: Path) -> None:
+def test_new_db_has_token_columns_and_starts_at_the_latest_version(vault: Path) -> None:
     conn = connect(_auth_db_path(vault))
     try:
         assert {"read_only", "created_by"} <= set(_token_columns(conn))
-        assert _user_version(conn) == 1
+        assert _user_version(conn) == _LATEST_VERSION
     finally:
         conn.close()
 
@@ -268,12 +279,14 @@ def test_reopening_a_migrated_db_applies_nothing_and_changes_nothing(
             "SELECT read_only, created_by FROM api_tokens ORDER BY id"
         ).fetchall()
         assert [tuple(row) for row in rows] == [(0, None), (1, 1)]
-        assert _user_version(conn) == 1
+        assert _user_version(conn) == _LATEST_VERSION
     finally:
         conn.close()
 
 
-def test_db_with_the_columns_but_version_0_reaches_version_1(vault: Path) -> None:
+def test_db_with_the_columns_but_version_0_reaches_the_latest_version(
+    vault: Path,
+) -> None:
     db_path = _auth_db_path(vault)
     conn = connect(db_path)
     conn.execute("PRAGMA user_version = 0")
@@ -281,7 +294,7 @@ def test_db_with_the_columns_but_version_0_reaches_version_1(vault: Path) -> Non
 
     conn = connect(db_path)
     try:
-        assert _user_version(conn) == 1
+        assert _user_version(conn) == _LATEST_VERSION
     finally:
         conn.close()
 
@@ -299,7 +312,7 @@ def test_db_with_only_one_of_the_columns_gains_the_other(vault: Path) -> None:
     try:
         assert _token_columns(conn).count("read_only") == 1
         assert "created_by" in _token_columns(conn)
-        assert _user_version(conn) == 1
+        assert _user_version(conn) == _LATEST_VERSION
     finally:
         conn.close()
 
@@ -322,10 +335,10 @@ def test_failed_migration_step_rolls_back_and_leaves_the_version(
     raw = sqlite3.connect(db_path)
     raw.row_factory = sqlite3.Row
     try:
-        # Step 1 committed on its own; the failing step left no trace.
+        # The real steps committed on their own; the failing one left no trace.
         assert "read_only" in _token_columns(raw)
         assert "half_done" not in _token_columns(raw)
-        assert _user_version(raw) == 1
+        assert _user_version(raw) == _LATEST_VERSION
     finally:
         raw.close()
 
@@ -334,8 +347,8 @@ def _insert_rule(
     conn: sqlite3.Connection, user_id: int, vault_name: str, role: str
 ) -> None:
     conn.execute(
-        "INSERT INTO vault_rules (user_id, vault_name, role) VALUES (?, ?, ?)",
-        (user_id, vault_name, role),
+        "INSERT INTO vault_rules (vault_id, user_id, role) VALUES (?, ?, ?)",
+        (vault_id(conn, vault_name), user_id, role),
     )
 
 
@@ -347,7 +360,8 @@ def test_vault_rules_accept_read_write_and_none(vault: Path) -> None:
         _insert_rule(conn, user_id, "team", "read")
         _insert_rule(conn, user_id, "agents", "write")
         rows = conn.execute(
-            "SELECT vault_name, role FROM vault_rules ORDER BY vault_name"
+            "SELECT vaults.key, vault_rules.role FROM vault_rules"
+            " JOIN vaults ON vaults.id = vault_rules.vault_id ORDER BY vaults.key"
         ).fetchall()
         assert [tuple(row) for row in rows] == [
             ("@main", "none"),

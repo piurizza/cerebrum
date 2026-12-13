@@ -28,12 +28,14 @@ import { AppearanceSection } from "../components/Settings/AppearanceSection";
 import { type AdminLoad, adminLoadFailure } from "../components/Settings/adminLoad";
 import { InstanceSettingsSection } from "../components/Settings/InstanceSettingsSection";
 import { OneTimeSecret } from "../components/Settings/OneTimeSecret";
+import { OwnedVaultAccessSection } from "../components/Settings/OwnedVaultAccessSection";
 import { SettingsTabList, SettingsTabPanel } from "../components/Settings/SettingsTabs";
 import { AccountTokens, TokenList } from "../components/Settings/TokenList";
 import { VaultAccessSection } from "../components/Settings/VaultAccessSection";
 import { VaultsSection } from "../components/Settings/VaultsSection";
 import { useAuth } from "../context/AuthContext";
 import { useOffline } from "../context/OfflineContext";
+import { useVaults } from "../context/VaultContext";
 import { useAuthMethods, useOneShotSearchParams } from "../hooks/useAuthMethods";
 import { oidcErrorMessage } from "../lib/oidcErrors";
 import {
@@ -44,6 +46,7 @@ import {
 } from "../lib/pwaInstall";
 import { redirectTo } from "../lib/redirect";
 import type { AccountSummary, ApiTokenMeta, LinkedIdentity } from "../types/auth";
+import type { VaultInfo } from "../types/vault";
 
 // Mirrors the backend's floor (accounts/service.py's _MIN_PASSWORD_LENGTH)
 // so the obvious mistake is caught before a round trip; the server still
@@ -611,12 +614,20 @@ export function InstallSection() {
 const SETTINGS_QUERY_PARAMS = ["oidc_error"] as const;
 
 const MEMBER_TABS = [{ id: "account", label: "Account" }];
+// A member who owns a vault manages who may use it (R26).
+const OWNER_TABS = [...MEMBER_TABS, { id: "access", label: "Access" }];
 const ADMIN_TABS = [
   ...MEMBER_TABS,
   { id: "access", label: "Access" },
   { id: "vaults", label: "Vaults" },
   { id: "server", label: "Server" },
 ];
+
+// `manages`, not `role`: a vault served read-only caps `role` at read, yet
+// its owner still manages who may use it.
+function ownsVault(vault: VaultInfo): boolean {
+  return vault.manages === "owner";
+}
 
 export function SettingsPage() {
   const { oidc_error: oidcError } = useOneShotSearchParams(SETTINGS_QUERY_PARAMS);
@@ -653,7 +664,14 @@ export function SettingsPage() {
   // but a member's 403 (`hidden`): until then nothing says this account is
   // an admin, so a member never sees them flash up.
   const isAdmin = accounts.status === "ready" || accounts.status === "error";
-  const tabs = isAdmin ? ADMIN_TABS : MEMBER_TABS;
+  // A member (the accounts list said so with its 403) who owns a vault gets
+  // the one tab for those vaults. An admin owns every vault and has the
+  // whole Access tab instead.
+  const { vaults } = useVaults();
+  const ownedVaults = accounts.status === "hidden" ? vaults.filter(ownsVault) : [];
+  let tabs = MEMBER_TABS;
+  if (isAdmin) tabs = ADMIN_TABS;
+  else if (ownedVaults.length > 0) tabs = OWNER_TABS;
   // The selected tab lives in the URL hash (`/settings#vaults`), so a link
   // opens it; an unknown one, or an admin tab for a member, shows Account.
   const location = useLocation();
@@ -691,6 +709,11 @@ export function SettingsPage() {
         <AppearanceSection />
         <InstallSection />
       </SettingsTabPanel>
+      {ownedVaults.length > 0 && (
+        <SettingsTabPanel id="access" active={active === "access"}>
+          <OwnedVaultAccessSection vaults={ownedVaults} />
+        </SettingsTabPanel>
+      )}
       {isAdmin && (
         <>
           <SettingsTabPanel id="access" active={active === "access"}>

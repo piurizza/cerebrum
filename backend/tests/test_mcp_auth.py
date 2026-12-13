@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ from fastmcp.server.dependencies import get_access_token
 from starlette.routing import BaseRoute, Mount, Route
 
 from cerebrum.mcp import server as server_module
+from cerebrum.mcp.auth import _rewrite_invalid_token_response
 from cerebrum.settings import get_settings
 from tests.mcp_test_support import (
     INITIALIZE_PAYLOAD,
@@ -99,6 +101,28 @@ def test_invalid_credential_rejection_includes_discoverability_hint(
         # The rewrite must not silently disclose vault or account data --
         # only the fixed hint text is appended to FastMCP's own message.
         assert "vault" not in body["error_description"].lower()
+
+
+def _invalid_token_response(reasons: list[str]) -> str:
+    """The `error_description` `_rewrite_invalid_token_response` gives a
+    FastMCP `invalid_token` 401, for the refusal `reasons`."""
+    body = json.dumps(
+        {"error": "invalid_token", "error_description": "Authentication failed."}
+    ).encode()
+    start = {"type": "http.response.start", "status": 401, "headers": []}
+    message = {"type": "http.response.body", "body": body}
+    _, rewritten = _rewrite_invalid_token_response(start, message, reasons)  # type: ignore[arg-type]
+    return str(json.loads(rewritten["body"])["error_description"])
+
+
+def test_a_refusal_with_a_reason_names_it_and_drops_the_token_hint() -> None:
+    plain = _invalid_token_response([])
+    with_reason = _invalid_token_response(["The agent is stopped"])
+    with_full_stop = _invalid_token_response(["The agent is stopped."])
+
+    assert "personal API token" in plain
+    assert with_reason == "Authentication failed. The agent is stopped."
+    assert with_full_stop == with_reason
 
 
 def test_missing_credential_rejection_stays_rfc_6750_compliant(

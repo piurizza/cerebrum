@@ -30,7 +30,12 @@ import { useOffline } from "../context/OfflineContext";
 import { useTheme } from "../context/ThemeContext";
 import { useIsHiddenVaultMiss, useVault } from "../context/VaultContext";
 import { useZenMode } from "../context/ZenModeContext";
-import { useCanWrite, useVaultReadOnly } from "../hooks/useCanWrite";
+import {
+  useCanEdit,
+  useCanWrite,
+  useVaultNoDirectWrite,
+  useVaultReadOnly,
+} from "../hooks/useCanWrite";
 import { localIsoDate } from "../lib/dailyNote";
 import { setEditorDirty } from "../lib/editorDirty";
 import { mergeNote } from "../lib/mergeNote";
@@ -139,11 +144,15 @@ export function NoteViewPage() {
   const { isZen, toggleZen } = useZenMode();
   const { theme, toggleTheme } = useTheme();
   const { isOffline } = useOffline();
-  // Every write entry point below is gated on canWrite (online and the
-  // vault not read-only). How an unavailable control looks depends on why:
-  // hidden on a read-only vault (permanent), disabled offline (temporary).
+  // Every edit entry point below is gated on canEdit (online and the
+  // account may at least propose changes), and the direct-write ones (task
+  // ticks, image uploads) on canWrite (online and write access or more).
+  // How an unavailable control looks depends on why: hidden on a vault the
+  // account can't write (permanent), disabled offline (temporary).
+  const canEdit = useCanEdit();
   const canWrite = useCanWrite();
   const vaultReadOnly = useVaultReadOnly();
+  const noDirectWrite = useVaultNoDirectWrite();
 
   useEffect(() => {
     if (!path) return;
@@ -290,11 +299,11 @@ export function NoteViewPage() {
     [vault, path, content, canWrite, isDirty, adoptSavedNote, adoptReloadedNote],
   );
 
-  // Hidden on a read-only vault (the checkboxes only show their state),
+  // Hidden without write access (the checkboxes only show their state),
   // disabled offline and while there are unsaved edits.
   const taskToggle = useMemo<TaskToggle | undefined>(
     () =>
-      vaultReadOnly
+      noDirectWrite
         ? undefined
         : {
             content,
@@ -302,7 +311,7 @@ export function NoteViewPage() {
             hint: isDirty ? SAVE_FIRST_HINT : null,
             onToggle: handleToggleTask,
           },
-    [vaultReadOnly, content, canWrite, isDirty, handleToggleTask],
+    [noDirectWrite, content, canWrite, isDirty, handleToggleTask],
   );
 
   // Opening a task from the list (`?line=N`) lands on it in the preview,
@@ -472,9 +481,9 @@ export function NoteViewPage() {
     // attempted a real putNote() and surfaced a raw fetch-failure message
     // instead of the app's established offline messaging. The dialog's own
     // Save button is now also disabled via the isOffline prop below; this
-    // is defense in depth for any other caller of this handler. canWrite
+    // is defense in depth for any other caller of this handler. canEdit
     // also covers a read-only vault.
-    if (!canWrite) return;
+    if (!canEdit) return;
     setBlockerError(null);
     try {
       const outcome = await handleSave();
@@ -494,7 +503,7 @@ export function NoteViewPage() {
       // Discard is chosen, or Cancel is chosen (R3).
       setBlockerError(saveErrorMessage(err));
     }
-  }, [handleSave, blocker, canWrite]);
+  }, [handleSave, blocker, canEdit]);
 
   function handleBlockedDiscard() {
     setBlockerError(null);
@@ -521,7 +530,7 @@ export function NoteViewPage() {
       // A no-op offline, on a read-only vault, with nothing to save, or
       // while the conflict dialog is asking (still preventDefault'ed above,
       // so the browser's own "Save page" never opens).
-      if (saving || !canWrite || !isDirty || conflictOpen) return;
+      if (saving || !canEdit || !isDirty || conflictOpen) return;
       // Route through the dialog's own Save handler while it's blocking
       // navigation, so blocker.proceed()/the dialog's error state stay in
       // sync -- the plain handleSave() never calls blocker.proceed(), so
@@ -539,7 +548,7 @@ export function NoteViewPage() {
   }, [
     path,
     saving,
-    canWrite,
+    canEdit,
     isDirty,
     conflictOpen,
     handleSaveWithError,
@@ -573,7 +582,7 @@ export function NoteViewPage() {
         <UnsavedChangesDialog
           error={blockerError}
           busy={saving}
-          isOffline={!canWrite}
+          isOffline={!canEdit}
           onSave={handleBlockedSave}
           onDiscard={handleBlockedDiscard}
           onCancel={handleBlockedCancel}
@@ -584,7 +593,7 @@ export function NoteViewPage() {
           deleted={conflictDeleted}
           error={conflictError}
           busy={saving}
-          isOffline={!canWrite}
+          isOffline={!canEdit}
           onReload={handleConflictReload}
           onKeepMine={handleConflictKeepMine}
           onCancel={handleConflictCancel}
@@ -610,7 +619,7 @@ export function NoteViewPage() {
             }
           }}
           onDeleted={() => navigate(vaultRoute(vault, "/"))}
-          readOnly={!canWrite}
+          readOnly={!canEdit}
           actions={
             <>
               <button
@@ -650,7 +659,8 @@ export function NoteViewPage() {
             value={content}
             onChange={handleEditorChange}
             currentPath={path}
-            readOnly={!canWrite}
+            readOnly={!canEdit}
+            uploads={!noDirectWrite}
           />
         ) : (
           <MarkdownPreview

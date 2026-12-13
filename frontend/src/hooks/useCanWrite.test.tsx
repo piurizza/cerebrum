@@ -37,8 +37,13 @@ vi.mock("../context/VaultContext", () => ({
 const neverSynced = () => null;
 
 import { makeVaultInfo } from "../test/renderWithVault";
-import type { VaultInfo } from "../types/vault";
-import { useCanWrite, useVaultReadOnly } from "./useCanWrite";
+import type { VaultInfo, VaultRole } from "../types/vault";
+import {
+  useCanEdit,
+  useCanWrite,
+  useVaultNoDirectWrite,
+  useVaultReadOnly,
+} from "./useCanWrite";
 
 type VaultState = "writable" | "read-only" | "unknown";
 
@@ -148,5 +153,65 @@ describe("useVaultReadOnly", () => {
     const { result } = renderHook(() => useVaultReadOnly());
 
     expect(result.current).toBe(false);
+  });
+});
+
+describe("access levels", () => {
+  function openVault(role: VaultRole) {
+    mockUseOffline.mockReturnValue({ isOffline: false, lastSyncedAt: neverSynced });
+    mockUseVaults.mockReturnValue({
+      vault: "work",
+      vaults: [makeVaultInfo("work", { role })],
+      shownName: "work",
+      unavailable: false,
+    });
+  }
+
+  // [role, read-only, no direct write, can edit, can write]
+  it.each<[VaultRole, boolean, boolean, boolean, boolean]>([
+    ["read", true, true, false, false],
+    ["propose", false, true, true, false],
+    ["write", false, false, true, true],
+    ["maintainer", false, false, true, true],
+    ["owner", false, false, true, true],
+  ])("%s: readOnly=%s noDirectWrite=%s canEdit=%s canWrite=%s", (role, ...expected) => {
+    openVault(role);
+
+    const { result } = renderHook(() => [
+      useVaultReadOnly(),
+      useVaultNoDirectWrite(),
+      useCanEdit(),
+      useCanWrite(),
+    ]);
+
+    expect(result.current).toEqual(expected);
+  });
+
+  it("offline, nothing can be attempted whatever the level", () => {
+    openVault("owner");
+    mockUseOffline.mockReturnValue({ isOffline: true, lastSyncedAt: neverSynced });
+
+    const { result } = renderHook(() => [useCanEdit(), useCanWrite()]);
+
+    expect(result.current).toEqual([false, false]);
+  });
+
+  it("a read-only vault stays read-only for a level that would write", () => {
+    openVault("owner");
+    mockUseVaults.mockReturnValue({
+      vault: MAIN_VAULT,
+      vaults: [makeVaultInfo("default", { is_default: true, role: "owner" })],
+      shownName: null,
+      unavailable: false,
+    });
+    seedVault("read-only");
+
+    const { result } = renderHook(() => [
+      useVaultReadOnly(),
+      useVaultNoDirectWrite(),
+      useCanEdit(),
+    ]);
+
+    expect(result.current).toEqual([true, true, false]);
   });
 });

@@ -1,3 +1,14 @@
+-- auth_db.py's migration step 3 adds two columns to `users`, so a new
+-- database and an upgraded one reach them the same way (SQLite cannot
+-- rebuild `users` inside a migration, see `_migrate`):
+--   `kind`: 'person' or 'agent'. An agent is an account that cannot sign in,
+--     reached through its tokens only; it has no password (`password_hash`
+--     is the `!no-password` marker) and no provider identity. A person signs
+--     in with a password or a provider, so `kind` says what the hash alone
+--     cannot: a provider person has the marker too.
+--   `responsible_user_id`: the person answerable for an agent, set for an
+--     agent and never for a person (a CHECK on `kind` says so; an agent
+--     may lack one only when no admin was active to be handed it).
 CREATE TABLE IF NOT EXISTS users (
     id                    INTEGER PRIMARY KEY AUTOINCREMENT,
     username              TEXT NOT NULL UNIQUE,
@@ -77,16 +88,79 @@ CREATE TABLE IF NOT EXISTS oidc_identities (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_oidc_identities_user_issuer
     ON oidc_identities(user_id, issuer);
 
--- An admin's rule for one account on one vault, at most one per pair.
--- `vault_name` is the vault's name, except that rules on the main vault use
--- the reserved key `@main` (which no vault name can be), so renaming the
--- main vault through CEREBRUM_VAULT_NAME keeps its rules. `none` keeps the
+-- Every vault the accounts database knows, under a stable identity: rules
+-- and settings hang off `id`, never off a name, so a name that comes to mean
+-- a different folder cannot inherit what was set for the old one.
+-- `key` is the vault's name, except that the main vault is the reserved key
+-- `@main` (no vault name can be it: names start with a letter or digit), so
+-- renaming it with CEREBRUM_VAULT_NAME keeps its rules. `source` says where
+-- the vault is configured: `main` and `env` from the settings, `runtime`
+-- created from the app (its folder is `<CEREBRUM_VAULTS_DIR>/<key>`).
+--
+-- A row with `removed_at` set is retired. A removed runtime vault keeps its
+-- name until an admin restores it (devices and MCP clients key their copies
+-- and settings by vault name), and restoring clears `removed_at` on the same
+-- row, so its rules come back. Any other retired row is a name that began to
+-- mean a different vault: `accounts/vault_identity.py` gives the new vault
+-- a new row, so it starts with no rules. `key` is unique among the rows not
+-- removed, so at most one vault at a time answers to a name.
+--
+-- `last_root` and `last_seen_at` are the folder and the time the startup
+-- last saw a main or env vault under this key. `absent_since` is set the
+-- first startup the settings no longer list the vault, and cleared when
+-- they list it again; the row is kept, so listing it back restores its rules
+-- (same folder) or starts afresh (a different one), see `reconcile_vaults`.
+-- `created_by` is the creating account of a runtime vault.
+CREATE TABLE IF NOT EXISTS vaults (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    key          TEXT NOT NULL,
+    source       TEXT NOT NULL CHECK (source IN ('main', 'env', 'runtime')),
+    created_at   TEXT NOT NULL,
+    created_by   INTEGER REFERENCES users(id),
+    removed_at   TEXT,
+    last_root    TEXT,
+    last_seen_at TEXT,
+    absent_since TEXT
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vaults_live_key
+    ON vaults(key) WHERE removed_at IS NULL;
+
+-- An admin's rule for one account on one vault, at most one per pair. `role`
+-- is a rung of the ladder, each including the ones below it; `none` keeps the
 -- account out of the vault whatever the vault's default would allow.
+-- Databases from before the ladder had `read`, `write` and `none` only,
+-- keyed by the vault's name: auth_db.py's migration step 2 rebuilds their
+-- table to this one.
 CREATE TABLE IF NOT EXISTS vault_rules (
-    user_id    INTEGER NOT NULL REFERENCES users(id),
-    vault_name TEXT NOT NULL,
-    role       TEXT NOT NULL CHECK (role IN ('read', 'write', 'none')),
-    UNIQUE (user_id, vault_name)
+    vault_id INTEGER NOT NULL REFERENCES vaults(id),
+    user_id  INTEGER NOT NULL REFERENCES users(id),
+    role     TEXT NOT NULL CHECK (
+        role IN ('none', 'read', 'propose', 'write', 'maintainer', 'owner')
+    ),
+    PRIMARY KEY (vault_id, user_id)
+);
+
+-- The policy of one vault, at most one row per vault. A column left NULL
+-- falls back to the instance default. `access_without_rule` is what an
+-- account without a rule may do there; it stops at `write`, so no vault
+-- hands out the maintainer or owner rung by default. `review_period_days`
+-- is how long a proposal waits. The CHECK below repeats
+-- `settings.DefaultAccessRole`, the one definition of what a default may
+-- be: change both together (a test compares them).
+CREATE TABLE IF NOT EXISTS vault_policy (
+    vault_id            INTEGER PRIMARY KEY REFERENCES vaults(id),
+    access_without_rule TEXT CHECK (
+        access_without_rule IN ('none', 'read', 'propose', 'write')
+    ),
+    review_period_days  INTEGER CHECK (review_period_days >= 1)
+) STRICT;
+
+-- Data changes that run once at startup, because they need what only the
+-- running server knows (which vaults it serves, with what defaults), which
+-- a migration step in auth_db.py cannot. A row means the change has run.
+CREATE TABLE IF NOT EXISTS startup_backfills (
+    name    TEXT PRIMARY KEY,
+    done_at TEXT NOT NULL
 );
 
 -- One row: this accounts database's own identity, generated the first time
@@ -115,15 +189,3 @@ CREATE TABLE IF NOT EXISTS activity (
     detail   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_activity_at ON activity(at);
-
--- Vaults an admin created from the app, under CEREBRUM_VAULTS_DIR. The folder
--- is `<base>/<name>`. A row with `removed_at` set is a removed vault: its name
--- stays taken (devices and MCP clients key their copies and settings by vault
--- name) until an admin restores it. `created_by` is the creating account's
--- username, kept as text so it survives that account's deletion.
-CREATE TABLE IF NOT EXISTS runtime_vaults (
-    name       TEXT PRIMARY KEY,
-    created_at TEXT NOT NULL,
-    created_by TEXT,
-    removed_at TEXT
-);

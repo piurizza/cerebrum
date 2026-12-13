@@ -1,13 +1,29 @@
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
 
 from fastapi import FastAPI
 from fastmcp.server.auth import AccessToken, TokenVerifier
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from cerebrum.auth import AuthenticationError, verify_credential
+from cerebrum.auth import (
+    AuthenticationError,
+    ResponsiblePersonError,
+    verify_credential,
+)
 from cerebrum.mcp.context import get_auth_db
+
+# One request's reasons for refusing a credential that the response should
+# name (an agent whose responsible person is deactivated, R27).
+# `verify_token()` returns nothing but "no", so it writes the reason into
+# this list instead, and `DiscoverabilityHintMiddleware`, which set it up
+# before the request ran, reads it back when it rewrites the 401. A list,
+# not a plain value, because the verifier may run in a copy of the
+# request's context that the middleware never sees assigned to.
+_refusal_reasons: ContextVar[list[str] | None] = ContextVar(
+    "cerebrum_mcp_refusal_reasons", default=None
+)
 
 
 class SharedFunctionTokenVerifier(TokenVerifier):
@@ -43,6 +59,11 @@ class SharedFunctionTokenVerifier(TokenVerifier):
         back."""
         try:
             caller = await verify_credential(token, get_auth_db(self._app))
+        except ResponsiblePersonError as exc:
+            reasons = _refusal_reasons.get()
+            if reasons is not None:
+                reasons.append(str(exc))
+            return None
         except AuthenticationError:
             return None
         return AccessToken(
@@ -112,6 +133,8 @@ class DiscoverabilityHintMiddleware:
             return
 
         deferred_start: Message | None = None
+        reasons: list[str] = []
+        _refusal_reasons.set(reasons)
 
         async def capturing_send(message: Message) -> None:
             nonlocal deferred_start
@@ -125,7 +148,9 @@ class DiscoverabilityHintMiddleware:
                 return
             if message["type"] == "http.response.body" and deferred_start is not None:
                 start, deferred_start = deferred_start, None
-                new_start, new_body = _rewrite_invalid_token_response(start, message)
+                new_start, new_body = _rewrite_invalid_token_response(
+                    start, message, reasons
+                )
                 await send(new_start)
                 await send(new_body)
                 return
@@ -135,13 +160,15 @@ class DiscoverabilityHintMiddleware:
 
 
 def _rewrite_invalid_token_response(
-    start: Message, body_message: Message
+    start: Message, body_message: Message, reasons: list[str]
 ) -> tuple[Message, Message]:
     """Append the discoverability hint to `body_message` when it's the
     `invalid_token` shape `_send_auth_error()` sends; otherwise return
     `start`/`body_message` unchanged (e.g. the empty-body missing-auth
     case, or a shape from a future FastMCP version this wasn't written
-    against)."""
+    against). A refusal that has a reason to give (`reasons`) names it
+    instead of the hint, which tells a person to generate a token and is no
+    use to an agent whose responsible person is gone."""
     body = body_message.get("body", b"")
     try:
         payload = json.loads(body) if body else None
@@ -151,9 +178,15 @@ def _rewrite_invalid_token_response(
     if not isinstance(payload, dict) or payload.get("error") != "invalid_token":
         return start, body_message
 
-    payload["error_description"] = str(payload.get("error_description", "")) + (
-        _DISCOVERABILITY_HINT
-    )
+    description = str(payload.get("error_description", ""))
+    if reasons:
+        # An agent's token was refused for a reason only an admin can fix;
+        # the hint to generate a personal token is not for an agent.
+        reason = reasons[0].rstrip()
+        stop = "" if reason.endswith((".", "!", "?")) else "."
+        payload["error_description"] = f"{description} {reason}{stop}"
+    else:
+        payload["error_description"] = description + _DISCOVERABILITY_HINT
     new_body = json.dumps(payload).encode()
     headers = [
         (name, value)

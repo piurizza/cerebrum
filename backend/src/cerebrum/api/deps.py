@@ -1,14 +1,21 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import cast
+from typing import NoReturn, cast
 
 from fastapi import Depends, HTTPException, Request
 
-from cerebrum.auth import AuthenticationError, Caller, verify_credential
+from cerebrum.auth import (
+    AuthenticationError,
+    Caller,
+    ResponsiblePersonError,
+    verify_credential,
+)
 from cerebrum.auth_db import auth_write_lock
+from cerebrum.proposals import PROPOSALS_NOT_AVAILABLE
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.vaults import (
+    AccessNeeded,
     VaultAccess,
     VaultFailedToStartError,
     VaultNotFoundError,
@@ -53,6 +60,9 @@ async def get_caller(
     """
     try:
         return await verify_credential(bearer_credential(request), auth_db)
+    except ResponsiblePersonError as exc:
+        # A valid agent token whose responsible person is gone: say why.
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
     except AuthenticationError as exc:
         raise HTTPException(status_code=401, detail="Not authenticated") from exc
 
@@ -170,13 +180,30 @@ def get_vault(access: VaultAccess = Depends(get_vault_access)) -> VaultRuntime:
 
 
 def require_writable_vault(access: VaultAccess = Depends(get_vault_access)) -> None:
-    """Refuse a write `check_writable` refuses: to a vault the caller may
-    only read, or to an extra vault whose folder is missing or whose index
-    failed to start. Attached as a
-    route-level dependency, which runs before the handler reads the
-    request body -- so an upload is refused without being received.
+    """Refuse a write that needs write access (a move, a task change, an
+    upload) to a caller who may only read or propose, or to an extra
+    vault whose folder is missing or whose index failed to start.
+    Attached as a route-level dependency, which runs before the handler
+    reads the request body -- so an upload is refused without being
+    received. See `_check_write` for the statuses."""
+    _check_write(access, "write")
 
-    403, like `require_admin`: a policy refusal the frontend shows
+
+def require_proposable_vault(access: VaultAccess = Depends(get_vault_access)) -> None:
+    """The same for a create, edit or delete, which a caller with propose
+    access is let through on: the handler branches on `access.role` and,
+    below write, calls `refuse_proposal` (the seam merge requests replace)."""
+    _check_write(access, "propose")
+
+
+def refuse_proposal() -> NoReturn:
+    """A propose account's create, edit or delete, until merge requests
+    exist (R6): 403, with a message the frontend shows verbatim."""
+    raise HTTPException(status_code=403, detail=PROPOSALS_NOT_AVAILABLE)
+
+
+def _check_write(access: VaultAccess, need: AccessNeeded) -> None:
+    """403, like `require_admin`: a policy refusal the frontend shows
     verbatim, not a missing route (405) or a session problem (401). A
     missing folder is a 503, like the health check for a missing main
     vault: the server can't serve this write right now, and it works
@@ -185,7 +212,7 @@ def require_writable_vault(access: VaultAccess = Depends(get_vault_access)) -> N
     is there, so the folder-missing text would send the user looking in
     the wrong place."""
     try:
-        check_writable(access)
+        check_writable(access, need)
     except VaultReadOnlyError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (VaultFolderMissingError, VaultFailedToStartError) as exc:

@@ -28,17 +28,20 @@ _EXEMPT_ROUTES = {
 _PATH_PARAM = re.compile(r"\{[^/}]+\}")
 
 # The routes a read-only token may not even read (KTD4): the caller's own
-# tokens and account, and the admin routes. Every other GET only reads
-# notes or vault metadata.
+# tokens and account, the admin routes and a vault's access settings. Every
+# other GET only reads notes or vault metadata.
 _CLOSED_TO_READ_ONLY = (
     "/api/tokens",
     "/api/account/",
     "/api/accounts",
+    "/api/account-directory",
     "/api/invites",
     "/api/vault-rules",
     "/api/instance-settings",
     "/api/activity",
     "/api/vaults/removed",
+    "/api/vaults/{vault}/rules",
+    "/api/vaults/{vault}/policy",
 )
 
 _SETUP_TOKEN = "y" * 32

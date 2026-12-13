@@ -14,7 +14,9 @@ import { TASK_CHANGED_MESSAGE } from "../lib/tasks";
 import { MAIN_VAULT } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
 import { setCachedVaultReadOnly } from "../test/factories";
+import { makeVaultInfo } from "../test/renderWithVault";
 import type { Note, SetTaskDoneRequest, TaskItem } from "../types/note";
+import type { VaultRole } from "../types/vault";
 
 const TEST_PATH = "notes/a.md";
 
@@ -105,6 +107,25 @@ const mockUseOffline =
   vi.fn<() => { isOffline: boolean; lastSyncedAt: string | null }>();
 vi.mock("../context/OfflineContext", () => ({
   useOffline: () => mockUseOffline(),
+}));
+
+// The vault list this account sees: empty (not loaded) unless a test sets
+// the role it holds in the main vault.
+let vaultRole: VaultRole | null = null;
+vi.mock("../context/VaultContext", async () => ({
+  ...(await vi.importActual<typeof import("../context/VaultContext")>(
+    "../context/VaultContext",
+  )),
+  useVaults: () => ({
+    vault: MAIN_VAULT,
+    vaults: vaultRole
+      ? [makeVaultInfo("default", { is_default: true, role: vaultRole })]
+      : [],
+    shownName: null,
+    unavailable: false,
+    mainMayBeHidden: false,
+    refreshVaults: () => {},
+  }),
 }));
 
 const mockUseTheme = vi.fn<() => { theme: string; toggleTheme: () => void }>();
@@ -199,6 +220,7 @@ beforeEach(() => {
   searchParams = new URLSearchParams();
   routePath = TEST_PATH;
   realPreview = false;
+  vaultRole = null;
   mockGetVaultSettings.mockReset();
   // Never fetched: counts as writable.
   setCachedVaultReadOnly(null);
@@ -1130,5 +1152,70 @@ describe("NoteViewPage open at line", () => {
 
     expect(screen.queryByText(/task has moved/i)).toBeNull();
     expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+});
+
+describe("NoteViewPage by access level", () => {
+  const BASE = "# A\n- [ ] Water the herbs\n";
+
+  async function openNote() {
+    realPreview = true;
+    mockGetNote.mockResolvedValue(makeNote({ content: BASE }));
+    render(<NoteViewPage />);
+    await screen.findByTestId("markdown-preview");
+  }
+
+  const checkbox = () => screen.getByRole("checkbox", { name: "Water the herbs" });
+
+  it("offers a propose account the edit control, not the write-only ones", async () => {
+    vaultRole = "propose";
+    await openNote();
+
+    expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(checkbox()).toBeDisabled();
+    expect(capturedHeaderProps.readOnly).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await screen.findByTestId("markdown-editor");
+    expect(capturedEditorProps.readOnly).toBe(false);
+    // A pasted image is an upload, which needs write access.
+    expect(capturedEditorProps.uploads).toBe(false);
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("lets a propose account save with Ctrl+S", async () => {
+    vaultRole = "propose";
+    mockGetNote.mockResolvedValue(makeNote());
+    mockPutNote.mockResolvedValue(makeNote({ content: "Hello again" }));
+
+    render(<NoteViewPage />);
+    await screen.findByTestId("markdown-preview");
+    await typeInEditor("Hello again");
+    pressCtrlS();
+
+    await waitFor(() => expect(mockPutNote).toHaveBeenCalled());
+  });
+
+  it.each<VaultRole>(["write", "maintainer", "owner"])(
+    "gives a %s account every control",
+    async (role) => {
+      vaultRole = role;
+      await openNote();
+
+      expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+      expect(checkbox()).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      await screen.findByTestId("markdown-editor");
+      expect(capturedEditorProps.uploads).toBe(true);
+      expect(capturedEditorProps.readOnly).toBe(false);
+    },
+  );
+
+  it("gives a read account no edit control", async () => {
+    vaultRole = "read";
+    await openNote();
+
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(checkbox()).toBeDisabled();
   });
 });

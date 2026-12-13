@@ -47,6 +47,29 @@ LinkFormat = Literal["markdown", "wikilink"]
 # main vault's default for accounts without one. `none` means nothing.
 AccessLevel = Literal["write", "read", "none"]
 
+# The whole ladder of what an account may do in a vault, lowest first: each
+# rung includes the ones below it (R5). The accounts database stores any of
+# them as a rule; `AccessLevel` above is the part of it the admin API and
+# `CEREBRUM_MAIN_VAULT_ACCESS` give out so far.
+AccessRole = Literal["none", "read", "propose", "write", "maintainer", "owner"]
+ROLE_LADDER: tuple[AccessRole, ...] = (
+    "none",
+    "read",
+    "propose",
+    "write",
+    "maintainer",
+    "owner",
+)
+# The highest rung an agent account is ever given (R28).
+AGENT_ROLE_CAP: AccessRole = "write"
+# What a vault gives accounts without a rule: the ladder up to
+# `DEFAULT_ACCESS_CAP`, never maintainer or owner (R5). The one definition:
+# the policy checks, the request model and `vault_role` derive from it.
+# `auth_schema.sql`'s CHECK on `vault_settings.access_without_rule` repeats
+# it in SQL, and a test keeps the two equal.
+DefaultAccessRole = Literal["none", "read", "propose", "write"]
+DEFAULT_ACCESS_CAP: AccessRole = "write"
+
 # Defaults for the OpenID Connect settings below, also what a blank value
 # falls back to.
 _OIDC_DEFAULTS = {

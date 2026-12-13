@@ -11,7 +11,7 @@ way as one that doesn't exist.
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, the account's role in it (`write` or `read`), whether it is read-only, its link format, and whether its folder is there. A vault without its folder refuses writes. |
+| `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, the account's role in it (`read`, `propose`, `write`, `maintainer` or `owner`), whether it is read-only, its link format, and whether its folder is there. A vault without its folder refuses writes. |
 
 `list-vaults` appears only when the server has more than one vault, or when
 `CEREBRUM_VAULTS_DIR` is set, so that vaults created later are found. With
@@ -23,6 +23,15 @@ the vaults the token's account can use, as set under
 an admin's token, and only its own for an
 [agent account](../running/agents-and-access.md#agents) made for one vault.
 With a read-only token, every role is `read`.
+
+`role` is a level on the access ladder, lowest first: `read`, `propose`,
+`write`, `maintainer`, `owner`. An admin's token shows `owner`, and an agent
+never shows more than `write`. Compare against the ladder (at least `write`
+means `write`, `maintainer` or `owner`), not `role == "write"`; before 0.8.0
+the role was only `read` or `write`. A tool that needs `write` refuses a
+caller whose role is `propose` or `read`, and says which it is. Without
+`list-vaults` (one vault), that refusal is where an assistant learns its
+level. See [0.8.0](../upgrade/0.8.0.md).
 
 ## Reading
 

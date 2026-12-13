@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from starlette.datastructures import State
 
 from cerebrum import runtime_vaults
+from cerebrum.accounts.vault_policy import VaultPolicy, get_vault_policy
 from cerebrum.api.vaults import vaults_for
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
@@ -37,6 +38,7 @@ from tests.mcp_test_support import (
     set_test_app_env,
 )
 from tests.test_vault_routes import sign_up_member, vault_config
+from tests.vault_rows import add_rule, set_default
 
 _NOTE = "---\ntitle: {title}\n---\n{word}\n"
 _SUPPORT_NOTE = _NOTE.format(title="Guide", word="supportword")
@@ -139,7 +141,12 @@ def _rules(client: TestClient, vault: str) -> list[tuple[int, str]]:
     db = _state(client).auth_db
     with auth_write_lock:
         rows = db.execute(
-            "SELECT user_id, role FROM vault_rules WHERE vault_name = ?", (vault,)
+            "SELECT vault_rules.user_id, vault_rules.role FROM vault_rules"
+            " JOIN vaults ON vaults.id = vault_rules.vault_id"
+            " WHERE vaults.key = ?"
+            " AND (vaults.removed_at IS NULL OR vaults.source = 'runtime')"
+            " ORDER BY vault_rules.user_id",
+            (vault,),
         ).fetchall()
     return [(row[0], row[1]) for row in rows]
 
@@ -307,7 +314,8 @@ def test_creating_over_a_folder_with_notes_adopts_it_and_indexes_in_the_backgrou
     )
     assert created["vault"]["ok"] is True
     assert created["vault"]["source"] == "runtime"
-    assert created["vault"]["role"] == "write"
+    # The admin who creates it acts as its owner.
+    assert created["vault"]["role"] == "owner"
     assert _status(admin, "support") == "indexing"
     assert _search(admin, "support", "supportword") == []
 
@@ -352,16 +360,50 @@ def test_creating_a_fresh_name_makes_an_empty_folder(
 def test_a_rule_left_under_a_name_is_gone_after_creating_it(
     admin: TestClient,
 ) -> None:
-    with auth_write_lock, _state(admin).auth_db as db:
-        db.execute(
-            "INSERT INTO vault_rules (user_id, vault_name, role)"
-            " VALUES (1, 'support', 'read'), (1, 'other', 'read')"
-        )
+    """An env vault `support` that left `CEREBRUM_VAULTS` left its rule and
+    its default behind; the runtime vault that takes the name is a new vault
+    and gets neither."""
+    db = _state(admin).auth_db
+    with auth_write_lock:
+        add_rule(db, 1, "support", "read")
+        add_rule(db, 1, "other", "read")
+        set_default(db, "support", "read")
+    old_id = db.execute("SELECT id FROM vaults WHERE key = 'support'").fetchone()[0]
 
     _create(admin, "support")
 
     assert _rules(admin, "support") == []
+    assert get_vault_policy(db, "support") == VaultPolicy()
     assert _rules(admin, "other") == [(1, "read")]
+    rows = db.execute(
+        "SELECT id, source, removed_at FROM vaults WHERE key = 'support' ORDER BY id"
+    ).fetchall()
+    assert [(row["id"] == old_id, row["source"]) for row in rows] == [
+        (True, "env"),
+        (False, "runtime"),
+    ]
+    assert rows[0]["removed_at"] is not None and rows[1]["removed_at"] is None
+
+
+def test_removing_and_restoring_keeps_the_same_identity(
+    admin: TestClient, vaults_dir: Path
+) -> None:
+    del vaults_dir
+    _create_ready(admin, "support")
+    sign_up_member(admin)
+    member_id = _account_id(admin, "member")
+    _put_rule(admin, member_id, "support", "read")
+    db = _state(admin).auth_db
+    before = db.execute("SELECT id FROM vaults WHERE key = 'support'").fetchall()
+
+    assert admin.delete("/api/vaults/support").status_code == 204
+    assert admin.post("/api/vaults/support/restore").status_code == 200
+
+    assert (
+        db.execute("SELECT id FROM vaults WHERE key = 'support'").fetchall() == before
+    )
+    assert len(before) == 1
+    assert _rules(admin, "support") == [(member_id, "read")]
 
 
 def test_creating_records_who_created_the_vault(admin: TestClient) -> None:
@@ -370,12 +412,13 @@ def test_creating_records_who_created_the_vault(admin: TestClient) -> None:
     row = (
         _state(admin)
         .auth_db.execute(
-            "SELECT created_by, removed_at FROM runtime_vaults WHERE name = 'alpha'"
+            "SELECT users.username, vaults.removed_at, vaults.source FROM vaults"
+            " JOIN users ON users.id = vaults.created_by WHERE vaults.key = 'alpha'"
         )
         .fetchone()
     )
 
-    assert (row[0], row[1]) == ("mcp-test-user", None)
+    assert (row[0], row[1], row[2]) == ("mcp-test-user", None, "runtime")
 
 
 @pytest.mark.parametrize(

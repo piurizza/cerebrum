@@ -25,9 +25,9 @@ def register_vault_tools(
         description=(
             "Call this to list the vaults you can use, to pass a name as "
             "another tool's `vault` (the main vault, is_default, is the "
-            "default). Gives each one's role ('write' or 'read'), "
-            "link_format, and ok false when its folder is missing (writes "
-            "refused)."
+            "default). Gives each one's role (read, propose, write, "
+            "maintainer or owner), link_format, and ok false when its "
+            "folder is missing (writes refused)."
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )

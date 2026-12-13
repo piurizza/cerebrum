@@ -92,8 +92,8 @@ def live_runtime_names(auth_db: sqlite3.Connection) -> list[str]:
     """The names of the runtime vaults that are not removed, oldest first."""
     with auth_write_lock:
         rows = auth_db.execute(
-            "SELECT name FROM runtime_vaults WHERE removed_at IS NULL"
-            " ORDER BY created_at, name"
+            "SELECT key FROM vaults WHERE source = 'runtime' AND removed_at IS NULL"
+            " ORDER BY created_at, key"
         ).fetchall()
     return [row[0] for row in rows]
 
@@ -101,8 +101,9 @@ def live_runtime_names(auth_db: sqlite3.Connection) -> list[str]:
 def list_removed(auth_db: sqlite3.Connection) -> list[RemovedVault]:
     with auth_write_lock:
         rows = auth_db.execute(
-            "SELECT name, removed_at FROM runtime_vaults"
-            " WHERE removed_at IS NOT NULL ORDER BY removed_at DESC, name"
+            "SELECT key, removed_at FROM vaults"
+            " WHERE source = 'runtime' AND removed_at IS NOT NULL"
+            " ORDER BY removed_at DESC, key"
         ).fetchall()
     return [RemovedVault(name=row[0], removed_at=row[1]) for row in rows]
 
@@ -251,22 +252,25 @@ def _prepare_folder(
     return existed
 
 
-def _username(auth_db: sqlite3.Connection, caller: Caller) -> str | None:
-    row = auth_db.execute(
-        "SELECT username FROM users WHERE id = ?", (int(caller.user_id),)
-    ).fetchone()
-    return None if row is None else str(row[0])
-
-
-def _commit_creation(auth_db: sqlite3.Connection, caller: Caller, name: str) -> None:
-    """Record the new vault and delete any rules left under its name from
-    an earlier env vault, which must not be inherited."""
+def _commit_creation(
+    auth_db: sqlite3.Connection, caller: Caller, config: VaultConfig
+) -> None:
+    """Record the new vault as a new identity (`vaults` row), so it starts
+    with no rules and no policy. A main or env vault row of the same name --
+    an env vault taken out of `CEREBRUM_VAULTS` since -- is retired first,
+    and with it what was set for it: a name that now means this vault must
+    not inherit that."""
+    now = datetime.now(UTC).isoformat()
     with auth_write_lock, auth_db:
-        auth_db.execute("DELETE FROM vault_rules WHERE vault_name = ?", (name,))
         auth_db.execute(
-            "INSERT INTO runtime_vaults (name, created_at, created_by)"
-            " VALUES (?, ?, ?)",
-            (name, datetime.now(UTC).isoformat(), _username(auth_db, caller)),
+            "UPDATE vaults SET removed_at = ? WHERE key = ? AND removed_at IS NULL",
+            (now, config.name),
+        )
+        auth_db.execute(
+            "INSERT INTO vaults"
+            " (key, source, created_at, created_by, last_root, last_seen_at)"
+            " VALUES (?, 'runtime', ?, (SELECT id FROM users WHERE id = ?), ?, ?)",
+            (config.name, now, int(caller.user_id), str(config.root), now),
         )
 
 
@@ -301,11 +305,10 @@ async def create_vault(
         adopted = await _prepare_or_refuse(
             settings, base, name, _configs(app), refusal=400
         )
-        runtime = await asyncio.to_thread(
-            _open_runtime, runtime_config(settings, base, name), settings
-        )
+        config = runtime_config(settings, base, name)
+        runtime = await asyncio.to_thread(_open_runtime, config, settings)
         try:
-            _commit_creation(auth_db, caller, name)
+            _commit_creation(auth_db, caller, config)
         except Exception:
             runtime.conn.close()
             raise
@@ -331,7 +334,8 @@ async def restore_vault(
     app: FastAPI, auth_db: sqlite3.Connection, name: str
 ) -> tuple[VaultRuntime, bool]:
     """Bring back the removed runtime vault `name`, with its folder (made
-    empty when it is gone) and its rules. Raises `RuntimeVaultError`: 404
+    empty when it is gone) and its rules: it is the same `vaults` row again,
+    so what was set for it is in effect. Raises `RuntimeVaultError`: 404
     for an unknown name, 409 for a vault that is not removed, a blank base
     folder or a folder that fails the KTD16 check."""
     settings = get_settings()
@@ -339,11 +343,13 @@ async def restore_vault(
     async with app.state.vaults_lock:
         with auth_write_lock:
             row = auth_db.execute(
-                "SELECT removed_at FROM runtime_vaults WHERE name = ?", (name,)
+                "SELECT id, removed_at FROM vaults WHERE source = 'runtime'"
+                " AND key = ? ORDER BY id DESC LIMIT 1",
+                (name,),
             ).fetchone()
         if row is None:
             raise RuntimeVaultError(404, "Vault not found")
-        if row[0] is None:
+        if row["removed_at"] is None:
             raise RuntimeVaultError(409, f"vault {name!r} is not removed")
         adopted = await _prepare_or_refuse(
             settings, base, name, _configs(app), refusal=409
@@ -354,8 +360,7 @@ async def restore_vault(
         try:
             with auth_write_lock, auth_db:
                 auth_db.execute(
-                    "UPDATE runtime_vaults SET removed_at = NULL WHERE name = ?",
-                    (name,),
+                    "UPDATE vaults SET removed_at = NULL WHERE id = ?", (row["id"],)
                 )
         except Exception:
             runtime.conn.close()
@@ -379,7 +384,8 @@ async def remove_vault(app: FastAPI, auth_db: sqlite3.Connection, name: str) -> 
             )
         with auth_write_lock, auth_db:
             auth_db.execute(
-                "UPDATE runtime_vaults SET removed_at = ? WHERE name = ?",
+                "UPDATE vaults SET removed_at = ? WHERE source = 'runtime'"
+                " AND key = ? AND removed_at IS NULL",
                 (datetime.now(UTC).isoformat(), name),
             )
         await stop_vault(app, runtime)

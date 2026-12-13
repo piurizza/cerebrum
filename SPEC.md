@@ -132,8 +132,8 @@ uses none of it behaves as before, with nothing new to configure.
   single-vault install.
 - **Runtime vaults.** With `CEREBRUM_VAULTS_DIR` set (a folder inside the
   container; Docker installs mount a host folder there), an admin creates a
-  vault by name while the server runs. Each is one row of `runtime_vaults(name,
-  created_at, created_by, removed_at)` in the accounts database, kept in
+  vault by name while the server runs. Each is one row of `vaults` (`source = 'runtime'`, with
+  `created_at`, `created_by` and `removed_at`) in the accounts database, kept in
   `app.state.vaults` beside the env vaults (`source: "runtime"` against
   `"env"`; `runtime_vaults.py`, `vault_registry.py`). Its folder is
   `<base>/<name>`, created empty or, when it exists, adopted as it is; its
@@ -152,7 +152,7 @@ uses none of it behaves as before, with nothing new to configure.
   access (404), stops the vault's watcher, backstop and rebuild, deletes its
   index database and keeps the folder, the `vault_rules` rows and the name: a
   removed name can't be created again (409, with a hint to restore it).
-  Restore clears `removed_at`, creates the folder empty if it is gone, and
+  Restore clears `removed_at` on the same row (so the same vault id), creates the folder empty if it is gone, and
   starts the vault like a create, with its rules in effect again. An unmounted
   base folder in a container is reported (`vaults_dir_not_mounted`) because
   the vaults are lost when the container is recreated. Env vaults are
@@ -353,7 +353,7 @@ recreates its missing folder.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | Liveness, unauthenticated: `ok`, or `degraded` when any served vault isn't `ok` (its folder is missing or not a folder, or it failed to start) -- with a 503 only when it is the main vault, so a missing extra vault doesn't keep the frontend container or the desktop app from starting. Same keys either way; it never names the vault; the startup log does |
-| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, role, link_format, ok, status, source, unavailable_reason }` each, where `role` is the caller's `vault_role` (`write` or `read`), capped at `read` for a read-only token, `read_only` the same answer as a boolean, and `ok` is false when the folder is missing or not a folder, or the vault failed to start. `status` is `ready`, `indexing` (a vault created in the app that is building its first index; `ok` stays true and writes are accepted) or `unavailable` (`ok` false); `source` is `env` (the main vault and `CEREBRUM_VAULTS`) or `runtime` (created in the app); `unavailable_reason` is set for an admin caller only, as it names server paths. Vaults the caller may not use are left out |
+| GET | `/api/vaults` | The vaults the caller may use, main vault first: `{ name, is_default, read_only, role, link_format, ok, status, source, unavailable_reason }` each, where `role` is the caller's `vault_role` (`read`, `propose`, `write`, `maintainer` or `owner`; an admin acts as `owner`), capped at `read` for a read-only token or vault, `read_only` true only below `propose`, and `ok` is false when the folder is missing or not a folder, or the vault failed to start. `status` is `ready`, `indexing` (a vault created in the app that is building its first index; `ok` stays true and writes are accepted) or `unavailable` (`ok` false); `source` is `env` (the main vault and `CEREBRUM_VAULTS`) or `runtime` (created in the app); `unavailable_reason` is set for an admin caller only, as it names server paths. Vaults the caller may not use are left out |
 | POST | `/api/vaults` | Admin only. Body `{ name }`: create the runtime vault `<CEREBRUM_VAULTS_DIR>/<name>`, adopting an existing folder. 201 with `{ vault: VaultInfo, adopted }`, listed as `indexing`. 409 for a blank base folder, a taken name (a removed vault's name too, with a hint to restore it) or a folder that fails the checks; 400 for an invalid name |
 | GET | `/api/vaults/removed` | Admin only. The removed runtime vaults, each `{ name, removed_at }` |
 | DELETE | `/api/vaults/{name}` | Admin only, runtime vaults only. Ends access, keeps the folder, the vault's rules and the name. 204; 404 for an unknown name; 400 for the main vault or an env vault |
@@ -775,16 +775,26 @@ reason.
       `accounts/vault_access.py`'s `vault_role(auth_db, user_id, vault)`,
       answering `write`, `read` or nothing; REST and MCP both ask it. In
       order: an admin gets `write` and rules on admins are ignored; the
-      account's rule on the vault (`vault_rules(user_id, vault_name, role)`,
+      account's rule on the vault (`vault_rules(vault_id, user_id, role)`,
       role `read`, `write` or `none`) gives its role, `none` giving nothing;
       without a rule the vault's `access_without_rule` applies, which is
       `CEREBRUM_MAIN_VAULT_ACCESS` (`write` by default, `read` or `none`)
       on the main vault and nothing elsewhere; a read-only vault caps the
-      answer at `read`. Rules on the main vault are stored under the
-      reserved key `@main` (`rule_key`), which no vault name can be, so
-      renaming it with `CEREBRUM_VAULT_NAME` keeps them; extra vaults' rules
-      are kept by name, and a rule on a vault no longer served grants
-      nothing until it is back. `is_admin` and the rule are read fresh, in
+      answer at `read`. Rules hang off a vault's identity, a row
+      of `vaults(id, key, source, ...)`: the key is the vault's name, or the
+      reserved `@main` (`rule_key`, which no vault name can be) for the main
+      vault, so renaming it with `CEREBRUM_VAULT_NAME` keeps them. At startup
+      `accounts/vault_identity.reconcile_vaults` gives every configured vault
+      its row and keeps it while the vault is configured at each start (its
+      folder may move). A vault the settings stopped listing keeps its row,
+      marked `absent_since`; listed again with the same folder it gets its
+      rules back, and with a different folder it is a new vault (the old row
+      is retired, `removed_at`), so a reused name inherits no rule and no
+      policy. A rule on a vault no longer served grants nothing until it is
+      back. Per-vault policy (`access_without_rule`, `review_period_days`) is
+      `vault_policy(vault_id, ...)`. Each account has a `kind`, `person` or
+      `agent`, set when it is made, which says whether it can sign in; an
+      agent is never given a password or a provider identity. `is_admin` and the rule are read fresh, in
       one locked read, on every call, so a demoted admin (including by
       `OIDC_ADMIN_GROUP`) or an account whose rule changed gets the new
       answer on its next request. A read-only token's cap is applied on

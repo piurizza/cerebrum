@@ -24,7 +24,7 @@ import { TaskRow } from "../components/Tasks/TaskRow";
 import { useRefreshNotesIfLoaded } from "../context/NotesContext";
 import { useTagSelection } from "../context/TagSelectionContext";
 import { useVault } from "../context/VaultContext";
-import { useCanWrite, useVaultReadOnly } from "../hooks/useCanWrite";
+import { useCanWrite, useVaultNoDirectWrite } from "../hooks/useCanWrite";
 import { getDailyNoteHeading, localDateFromIso, localIsoDate } from "../lib/dailyNote";
 import { findDuplicateTitles } from "../lib/duplicateTitles";
 import { noteRoute } from "../lib/routes";
@@ -148,7 +148,7 @@ export function TasksPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const { chips, removeChip, clearChips } = useTagSelection();
   const canWrite = useCanWrite();
-  const vaultReadOnly = useVaultReadOnly();
+  const vaultReadOnly = useVaultNoDirectWrite();
   const refreshNotes = useRefreshNotesIfLoaded();
   const tabsId = useId();
   const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({

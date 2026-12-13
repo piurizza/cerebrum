@@ -1,5 +1,5 @@
-"""`vault_role`, the one rule for an account's vault access: admins, then
-the account's rule (`vault_rules`), then the vault's default
+"""`vault_role`, the one rule for an account's vault access: admins (who
+act as owners), then the account's rule (`vault_rules`), then the vault's default
 (`CEREBRUM_MAIN_VAULT_ACCESS` on the main vault), capped by a read-only
 vault -- directly, over REST and over MCP (AE1, AE2)."""
 
@@ -28,6 +28,7 @@ from tests.mcp_test_support import (
 from tests.test_mcp_tools import _call, _write_note
 from tests.test_settings import _vault_settings
 from tests.test_vault_routes import sign_up_member, vault_config
+from tests.vault_rows import add_rule
 
 _ADMIN = "1"
 _MEMBER = "2"
@@ -52,11 +53,7 @@ def accounts(auth_db: sqlite3.Connection) -> sqlite3.Connection:
 def _rule(
     auth_db: sqlite3.Connection, user_id: str, vault: VaultConfig, role: str
 ) -> None:
-    with auth_db:
-        auth_db.execute(
-            "INSERT INTO vault_rules (user_id, vault_name, role) VALUES (?, ?, ?)",
-            (int(user_id), rule_key(vault), role),
-        )
+    add_rule(auth_db, int(user_id), rule_key(vault), role)
 
 
 # The setting.
@@ -96,8 +93,8 @@ def test_unknown_main_vault_access_fails_startup_naming_it(
 @pytest.mark.parametrize(
     ("user_id", "is_default", "read_only", "role"),
     [
-        (_ADMIN, True, False, "write"),
-        (_ADMIN, False, False, "write"),
+        (_ADMIN, True, False, "owner"),
+        (_ADMIN, False, False, "owner"),
         (_ADMIN, False, True, "read"),
         (_ADMIN, True, True, "read"),
         (_MEMBER, True, False, "write"),
@@ -152,8 +149,8 @@ def test_rules_on_an_admin_are_ignored(accounts: sqlite3.Connection) -> None:
     _rule(accounts, _ADMIN, _MAIN, "none")
     _rule(accounts, _ADMIN, work, "read")
 
-    assert vault_role(accounts, _ADMIN, _MAIN) == "write"
-    assert vault_role(accounts, _ADMIN, work) == "write"
+    assert vault_role(accounts, _ADMIN, _MAIN) == "owner"
+    assert vault_role(accounts, _ADMIN, work) == "owner"
 
 
 @pytest.mark.parametrize(
@@ -197,7 +194,7 @@ def test_another_accounts_rule_does_not_apply(accounts: sqlite3.Connection) -> N
     _rule(accounts, _MEMBER, _MAIN, "none")
 
     assert vault_role(accounts, _MEMBER, work) == "write"
-    assert vault_role(accounts, _ADMIN, _MAIN) == "write"
+    assert vault_role(accounts, _ADMIN, _MAIN) == "owner"
 
 
 def test_a_missing_account_gets_nothing(accounts: sqlite3.Connection) -> None:
@@ -210,15 +207,17 @@ def test_a_missing_account_gets_nothing(accounts: sqlite3.Connection) -> None:
 
 
 def _rest_rule(vault: Path, username: str, vault_name: str, role: str) -> None:
-    """Give `username` the rule `role` under the `vault_rules` key
-    `vault_name` (`@main` for the main vault)."""
+    """Give `username` the rule `role` on the vault with the key
+    `vault_name` (`@main` for the main vault), a vault the app knows."""
     auth_db = sqlite3.connect(vault / ".cerebrum" / "auth.sqlite3")
     try:
         with auth_db:
             auth_db.execute(
-                "INSERT INTO vault_rules (user_id, vault_name, role)"
-                " SELECT id, ?, ? FROM users WHERE username = ?",
-                (vault_name, role, username),
+                "INSERT INTO vault_rules (vault_id, user_id, role)"
+                " SELECT vaults.id, users.id, ? FROM users, vaults"
+                " WHERE users.username = ? AND vaults.key = ?"
+                " AND vaults.removed_at IS NULL",
+                (role, username, vault_name),
             )
     finally:
         auth_db.close()

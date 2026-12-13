@@ -13,6 +13,7 @@ from cerebrum.api import (
     search,
     tasks,
     tokens,
+    vault_access_owner,
     vault_settings,
     vaults,
 )
@@ -78,6 +79,10 @@ api_router.include_router(tokens.router)
 # `api_router`'s default, `require_admin` layers the `is_admin` check, and
 # the refusal of a read-only token, on top.
 api_router.include_router(admin.router)
+# Each route of `vault_access_owner.router` checks the caller's own level in
+# the vault it names (owner, or maintainer for the review period), admins
+# counting as owners of all.
+api_router.include_router(vault_access_owner.router)
 api_router.include_router(instance_settings.router)
 api_router.include_router(activity.router)
 api_router.include_router(account.router)

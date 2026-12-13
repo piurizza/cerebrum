@@ -16,6 +16,7 @@ from cerebrum.accounts.admin import (
     deactivate_account,
     list_account_tokens,
     list_accounts,
+    reassign_responsible_person,
 )
 from cerebrum.accounts.service import (
     ForbiddenError,
@@ -24,12 +25,7 @@ from cerebrum.accounts.service import (
 )
 from cerebrum.accounts.tokens import ApiTokenMeta, revoke_api_token
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY, rule_key
-from cerebrum.accounts.vault_rules import (
-    VaultRule,
-    delete_vault_rule,
-    list_vault_rules,
-    set_vault_rule,
-)
+from cerebrum.accounts.vault_rules import VaultRule, list_vault_rules
 from cerebrum.activity import (
     record_admin_activity,
     record_token_created,
@@ -37,8 +33,9 @@ from cerebrum.activity import (
 )
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin
 from cerebrum.api.tokens import CreateApiTokenRequest, CreateApiTokenResponse
+from cerebrum.api.vault_access_owner import drop_rule, store_rule
 from cerebrum.auth import Caller
-from cerebrum.settings import AccessLevel
+from cerebrum.settings import AccessRole
 from cerebrum.vaults import VaultRuntime
 
 router = APIRouter()
@@ -114,7 +111,7 @@ def list_vault_rules_route(
 
 
 class SetVaultRuleRequest(BaseModel):
-    role: AccessLevel
+    role: AccessRole
 
 
 @router.put("/vault-rules/{user_id}/{vault}", response_model=VaultRule)
@@ -129,18 +126,8 @@ def set_vault_rule_route(  # pylint: disable=too-many-arguments,too-many-positio
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> VaultRule:
     runtime = _served_vault(request.app.state, vault)
-    try:
-        set_vault_rule(auth_db, user_id, rule_key(runtime.config), body.role)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=_ACCOUNT_NOT_FOUND) from exc
-    record_admin_activity(
-        auth_db,
-        caller,
-        "access-rule-set",
-        runtime.config.name,
-        {"account_id": user_id, "role": body.role},
-    )
-    return VaultRule(user_id=user_id, vault=vault, role=body.role)
+    key = rule_key(runtime.config)
+    return store_rule(auth_db, caller, (runtime.config.name, key), user_id, body.role)
 
 
 @router.delete("/vault-rules/{user_id}/{vault}", status_code=204)
@@ -158,11 +145,7 @@ def delete_vault_rule_route(
     if vault == MAIN_VAULT_KEY:
         raise HTTPException(status_code=404, detail=_VAULT_NOT_FOUND)
     key = MAIN_VAULT_KEY if vault == request.app.state.default_vault else vault
-    delete_vault_rule(auth_db, user_id, key)
-    record_admin_activity(
-        auth_db, caller, "access-rule-removed", vault, {"account_id": user_id}
-    )
-    return Response(status_code=204)
+    return drop_rule(auth_db, caller, (vault, key), user_id)
 
 
 # Agent accounts (KTD6) and account-scoped tokens (KTD7).
@@ -205,6 +188,8 @@ def create_agent_route(
         account, token, meta = create_agent_account(int(identity), agent, auth_db)
     except UsernameTakenError as exc:
         raise HTTPException(status_code=409, detail="Username already taken") from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     record_admin_activity(
         auth_db,
         caller,
@@ -220,6 +205,42 @@ def create_agent_route(
         },
     )
     return CreateAgentResponse(token=token, account=account, **meta.model_dump())
+
+
+class SetResponsiblePersonRequest(BaseModel):
+    # Required, and never null: an agent always has a person (R9).
+    responsible_user_id: int
+
+
+@router.put("/accounts/{account_id}/responsible-person", response_model=AccountSummary)
+def set_responsible_person_route(
+    account_id: int,
+    body: SetResponsiblePersonRequest,
+    _identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> AccountSummary:
+    """Hand an agent account to another active person -- the way back for
+    agents stopped by their person's deactivation (R27)."""
+    try:
+        before, agent = reassign_responsible_person(
+            account_id, body.responsible_user_id, auth_db
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=_ACCOUNT_NOT_FOUND) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    record_admin_activity(
+        auth_db,
+        caller,
+        "agent-responsible-changed",
+        detail={
+            "account_id": account_id,
+            "from": before,
+            "to": body.responsible_user_id,
+        },
+    )
+    return agent
 
 
 @router.get("/accounts/{account_id}/tokens", response_model=list[ApiTokenMeta])

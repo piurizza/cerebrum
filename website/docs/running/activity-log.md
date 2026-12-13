@@ -55,11 +55,18 @@ entry.
 
 ### Admin actions
 
+Access and settings changes are also made by vault owners and maintainers, not
+only admins. Each entry names the account that made the change and, when it came
+from an API token, the token.
+
 | Action | When |
 |---|---|
 | `access-rule-set` | A vault access rule was added or changed. |
 | `access-rule-removed` | A vault access rule was removed. |
+| `vault-default-access-set` | A vault's default access, for people without a rule, was set or cleared. |
+| `vault-review-period-set` | A vault's review period was set or cleared. |
 | `agent-created` | An agent account was created with its first token. |
+| `agent-responsible-changed` | An agent account was handed to another responsible person. |
 | `token-created` | A token was created, for anyone's account. |
 | `token-revoked` | A token was revoked, for anyone's account. |
 | `invite-created` | An invite was generated. |

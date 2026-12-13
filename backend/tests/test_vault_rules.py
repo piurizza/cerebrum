@@ -6,15 +6,18 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
+from cerebrum.accounts.vault_identity import reconcile_vaults
 from cerebrum.accounts.vault_rules import list_vault_rules
 from tests.mcp_test_support import call_tool_over_http, issue_test_access_token
-from tests.test_vault_routes import sign_up_member
+from tests.test_vault_routes import sign_up_member, vault_config
+from tests.vault_rows import add_rule
 
 
 @pytest.fixture
@@ -89,8 +92,11 @@ def test_the_main_vaults_rule_is_stored_under_the_reserved_key(
     _put_rule(admin, member_id, "default", "read")
 
     auth_db: sqlite3.Connection = admin.app.state.auth_db
-    rows = auth_db.execute("SELECT vault_name FROM vault_rules").fetchall()
-    assert [row["vault_name"] for row in rows] == [MAIN_VAULT_KEY]
+    rows = auth_db.execute(
+        "SELECT vaults.key FROM vault_rules"
+        " JOIN vaults ON vaults.id = vault_rules.vault_id"
+    ).fetchall()
+    assert [row["key"] for row in rows] == [MAIN_VAULT_KEY]
 
 
 def test_removing_a_rule_that_is_not_there_is_no_error(admin: TestClient) -> None:
@@ -132,21 +138,24 @@ def test_the_reserved_key_cannot_be_deleted_by_name(admin: TestClient) -> None:
     assert len(admin.get("/api/vault-rules").json()) == 1
 
 
-def test_a_rule_stored_under_the_main_vaults_current_name_is_not_listed(
+def test_a_vault_the_main_vault_took_the_name_of_is_not_listed(
     auth_db: sqlite3.Connection,
 ) -> None:
-    """Such a row was written for an extra vault of that name before the
-    main vault took it; no vault uses it, and listing it beside the main
-    vault's own rule would show two rules for one vault."""
+    """An extra vault `personal` that left `CEREBRUM_VAULTS` before the main
+    vault was renamed to `personal` is retired when the server next starts:
+    listing its rule beside the main vault's own would show two rules for
+    one vault."""
     with auth_db:
         auth_db.execute(
             "INSERT INTO users (id, username, password_hash, created_at)"
             " VALUES (2, 'member', 'x', 'now')"
         )
-        auth_db.executemany(
-            "INSERT INTO vault_rules (user_id, vault_name, role) VALUES (2, ?, ?)",
-            [(MAIN_VAULT_KEY, "read"), ("personal", "none"), ("work", "write")],
-        )
+    old = replace(vault_config("personal"), root=Path("/was/an/extra"))
+    reconcile_vaults(auth_db, [vault_config(is_default=True), old])
+    add_rule(auth_db, 2, "personal", "none")
+    add_rule(auth_db, 2, "work", "write")
+    reconcile_vaults(auth_db, [vault_config("personal", is_default=True)])
+    add_rule(auth_db, 2, MAIN_VAULT_KEY, "read")
 
     rules = list_vault_rules(auth_db, "personal")
 
@@ -299,6 +308,7 @@ def test_creating_an_agent_returns_the_account_and_the_minting_admin(
         "is_admin": False,
         "is_active": True,
         "can_sign_in": False,
+        "responsible_user_id": admin_id,
     }
 
 

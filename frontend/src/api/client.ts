@@ -1,6 +1,7 @@
 import { MAIN_VAULT, type VaultRef } from "../lib/vaultRef";
 import type {
   AccessRole,
+  AccountDirectoryEntry,
   AccountSummary,
   ActivityPage,
   ApiTokenMeta,
@@ -9,11 +10,13 @@ import type {
   CreateAgentResult,
   CreateApiTokenResult,
   CreateInviteResult,
+  DefaultAccess,
   InstanceSettings,
   LinkedIdentity,
   LoginResponse,
   OidcStartRequest,
   OidcStartResult,
+  VaultPolicy,
   VaultRule,
 } from "../types/auth";
 import type {
@@ -840,6 +843,56 @@ export function deleteVaultRule(userId: number, vault: string): Promise<void> {
   return request<void>(`/vault-rules/${userId}/${encodeURIComponent(vault)}`, {
     method: "DELETE",
   });
+}
+
+// The same for one vault, by the vault's own people (KTD17, KTD20): an owner
+// sets the rules and the default, a maintainer the review period. A 403 says
+// the account is not that, a 404 that it may not use the vault at all.
+function vaultAccessPath(vault: string): string {
+  return `/vaults/${encodeURIComponent(vault)}`;
+}
+
+export function listRulesOfVault(vault: string): Promise<VaultRule[]> {
+  return request<VaultRule[]>(`${vaultAccessPath(vault)}/rules`);
+}
+
+export function setRuleOfVault(
+  vault: string,
+  userId: number,
+  role: AccessRole,
+): Promise<VaultRule> {
+  return request<VaultRule>(`${vaultAccessPath(vault)}/rules/${userId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role }),
+  });
+}
+
+export function deleteRuleOfVault(vault: string, userId: number): Promise<void> {
+  return request<void>(`${vaultAccessPath(vault)}/rules/${userId}`, {
+    method: "DELETE",
+  });
+}
+
+export function getVaultPolicy(vault: string): Promise<VaultPolicy> {
+  return request<VaultPolicy>(`${vaultAccessPath(vault)}/policy`);
+}
+
+/** `null` goes back to the instance default. */
+export function setVaultDefaultAccess(
+  vault: string,
+  level: DefaultAccess | null,
+): Promise<VaultPolicy> {
+  return request<VaultPolicy>(`${vaultAccessPath(vault)}/access-default`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ access_without_rule: level }),
+  });
+}
+
+/** The usernames a vault owner picks from when giving access. */
+export function listAccountDirectory(): Promise<AccountDirectoryEntry[]> {
+  return request<AccountDirectoryEntry[]>("/account-directory");
 }
 
 // An account that cannot sign in, made for one vault, with its first token

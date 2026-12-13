@@ -15,6 +15,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastmcp.server.http import StarletteWithLifespan
 
+from cerebrum.accounts.vault_identity import reconcile_vaults
+from cerebrum.accounts.vault_rules import backfill_agent_rules
 from cerebrum.activity import run_activity_prune
 from cerebrum.api import health
 from cerebrum.api.auth import unauthenticated_router
@@ -352,6 +354,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stack.callback(app.state.auth_db.close)
         configs = settings.vault_configs()
         refuse_names_of_runtime_vaults(app.state.auth_db, configs)
+        # Each configured vault's identity, before anything reads a rule or
+        # a runtime vault is loaded.
+        reconcile_vaults(app.state.auth_db, configs)
 
         # One runtime per served vault (KTD3), each with its own index:
         # the settings' vaults, then the runtime vaults.
@@ -367,6 +372,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
         # `vault_configs()` lists the main vault first.
         main = vaults[configs[0].name]
+        # A vault's default access applies to people only; an agent that
+        # reached a vault through one gets the same level as a rule (once).
+        backfill_agent_rules(
+            app.state.auth_db, [runtime.config for runtime in vaults.values()]
+        )
         app.state.vaults = vaults
         app.state.default_vault = main.config.name
         # The registry is replaced, never mutated, under this lock

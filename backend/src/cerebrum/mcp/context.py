@@ -4,7 +4,7 @@ import copy
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Annotated, Literal, cast
+from typing import Annotated, NoReturn, cast
 
 import mcp.types as mt
 from fastapi import FastAPI
@@ -16,9 +16,16 @@ from pydantic import Field
 
 from cerebrum.activity import record_activity
 from cerebrum.auth import Caller
-from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
+from cerebrum.proposals import PROPOSALS_NOT_AVAILABLE
+from cerebrum.read_only import (
+    VaultFolderMissingError,
+    VaultReadOnlyError,
+    WriteAccessRequiredError,
+)
 from cerebrum.settings import LinkFormat, VaultConfig, get_settings
 from cerebrum.vaults import (
+    AccessNeeded,
+    VaultAccess,
     VaultFailedToStartError,
     VaultNotFoundError,
     VaultRuntime,
@@ -108,15 +115,32 @@ def vault_set_can_change() -> bool:
 def resolve_vault(
     app: FastAPI,
     name: str | None,
-    need: Literal["read", "write"],
+    need: AccessNeeded,
     *,
     indexed: bool = False,
 ) -> VaultRuntime:
+    """The vault a tool call addresses, after checking the caller may use
+    it the way `need` asks: `resolve_vault_access`, without the caller's
+    level. For a tool that needs `read` or `write` and never branches on
+    what the caller is."""
+    return resolve_vault_access(app, name, need, indexed=indexed).runtime
+
+
+def resolve_vault_access(
+    app: FastAPI,
+    name: str | None,
+    need: AccessNeeded,
+    *,
+    indexed: bool = False,
+) -> VaultAccess:
     """The vault a tool call addresses -- `name`, or the main vault when
-    it is left out -- after checking the caller may use it the way `need`
-    asks. The MCP counterpart of `api/deps.py`'s `get_vault_access`: both
-    ask `access_vault`, which asks `vault_role`, the one access rule, and
-    map its refusals to their own answers.
+    it is left out -- and what the caller may do there, after checking the
+    caller may use it the way `need` asks: `read`; `propose` for a create,
+    edit or delete, which a propose account is routed on (the tool
+    branches on `access.role` and calls `refuse_proposal`); `write` for
+    what needs a direct write. The MCP counterpart of `api/deps.py`'s
+    `get_vault_access`: both ask `access_vault`, which asks `vault_role`,
+    the one access rule, and map its refusals to their own answers.
 
     An unknown vault and one the caller may not use fail with the same
     message, so an account learns no names of vaults it can't use. A
@@ -133,7 +157,7 @@ def resolve_vault(
     caller = require_caller()
     resolved = name or app.state.default_vault
     try:
-        runtime = access_vault(app.state, get_auth_db(app), caller, name, need).runtime
+        access = access_vault(app.state, get_auth_db(app), caller, name, need)
     except VaultNotFoundError as exc:
         several = len(app.state.vaults) > 1 or vault_set_can_change()
         if name is None:
@@ -155,14 +179,18 @@ def resolve_vault(
             else "this server has one vault, so leave `vault` out"
         )
         raise ToolError(f"No vault named '{exc.name}'; {hint}") from exc
+    except WriteAccessRequiredError as exc:
+        raise ToolError(
+            f"The vault '{resolved}' needs write access for this. Your access "
+            "there is propose, and proposing changes is not available yet, so "
+            "nothing was written"
+        ) from exc
     except VaultReadOnlyError as exc:
         if caller.read_only:
             raise ToolError(
                 "This token is read-only: it can only read notes; nothing was written"
             ) from exc
-        raise ToolError(
-            f"The vault '{resolved}' is read-only; nothing was written"
-        ) from exc
+        raise _read_only_refusal(app, resolved) from exc
     except VaultFolderMissingError as exc:
         raise _folder_missing(resolved) from exc
     except VaultFailedToStartError as exc:
@@ -170,12 +198,32 @@ def resolve_vault(
             f"The vault '{resolved}' failed to start (its index could not be "
             "opened or built); see the server log, nothing was written"
         ) from exc
-    if indexed and runtime.status == "indexing":
+    if indexed and access.runtime.status == "indexing":
         raise ToolError(
             f"The vault '{resolved}' is still building its index; "
             "retry in a few seconds"
         )
-    return runtime
+    return access
+
+
+def refuse_proposal(vault_name: str) -> NoReturn:
+    """A propose account's create, edit or delete, until merge requests
+    exist (R6)."""
+    raise ToolError(f"{PROPOSALS_NOT_AVAILABLE} (vault '{vault_name}')")
+
+
+def _read_only_refusal(app: FastAPI, name: str) -> ToolError:
+    """A write refused for want of write access to a vault `name` that is
+    served. A vault served read-only says so; otherwise the caller's rule
+    gives only `read`, and the message says that, because a server with one
+    vault offers no `list-vaults` to learn the level from."""
+    runtime: VaultRuntime | None = app.state.vaults.get(name)
+    if runtime is not None and runtime.config.read_only:
+        return ToolError(f"The vault '{name}' is read-only; nothing was written")
+    return ToolError(
+        f"The vault '{name}' is read-only for you: your access there is read, "
+        "so nothing was written"
+    )
 
 
 def _folder_missing(name: str) -> ToolError:

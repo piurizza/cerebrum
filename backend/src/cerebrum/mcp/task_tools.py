@@ -168,7 +168,8 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
         description=(
             "Call this to add a task to a day's daily note (created if "
             "missing). `text` is one line, without `- [ ]`. "
-            f"{_DATE_GUIDANCE} Returns the task with its path and line."
+            f"{_DATE_GUIDANCE} Returns the task with its path and line. "
+            "Refused while your access is propose."
         ),
         annotations=_ADD_ANNOTATIONS,
     )
@@ -197,7 +198,8 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
             "Call this to tick (`done` true) or untick a task. Pass `path`, "
             "`line` and `text` exactly as list-tasks gave them; nothing else "
             f"changes. A tick adds a done date. {_DATE_GUIDANCE} Fails if the "
-            "note changed since listing: call list-tasks again."
+            "note changed since listing: call list-tasks again. Refused while "
+            "your access is propose."
         ),
         annotations=_SET_DONE_ANNOTATIONS,
     )

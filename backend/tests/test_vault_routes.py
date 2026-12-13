@@ -118,15 +118,16 @@ def member_headers(admin: TestClient) -> dict[str, str]:
     return sign_up_member(admin)
 
 
-def sign_up_member(admin: TestClient) -> dict[str, str]:
-    """A bearer header for a second, non-admin account named `member`,
-    invited by `admin`, a client signed in as an admin."""
+def sign_up_member(admin: TestClient, username: str = "member") -> dict[str, str]:
+    """A bearer header for a second, non-admin account named `username`
+    (`member` unless a test needs more than one), invited by `admin`, a
+    client signed in as an admin."""
     invite = admin.post("/api/invites")
     assert invite.status_code == 201, invite.text
     registered = admin.post(
         "/api/auth/register",
         json={
-            "username": "member",
+            "username": username,
             "password": _PASSWORD,
             "token": invite.json()["token"],
         },
@@ -134,7 +135,7 @@ def sign_up_member(admin: TestClient) -> dict[str, str]:
     assert registered.status_code == 201, registered.text
     assert registered.json()["is_admin"] is False
     login = admin.post(
-        "/api/auth/login", json={"username": "member", "password": _PASSWORD}
+        "/api/auth/login", json={"username": username, "password": _PASSWORD}
     )
     assert login.status_code == 200, login.text
     return {"Authorization": f"Bearer {login.json()['access_token']}"}
@@ -377,8 +378,8 @@ def test_access_vault_resolves_a_name_or_the_main_vault(
     work = access_vault(state, auth_db, Caller(admin_id), "work", need="write")
     main = access_vault(state, auth_db, Caller(admin_id), None, need="read")
 
-    assert (work.runtime.config.name, work.role) == ("work", "write")
-    assert (main.runtime.config.name, main.role) == ("default", "write")
+    assert (work.runtime.config.name, work.role) == ("work", "owner")
+    assert (main.runtime.config.name, main.role) == ("default", "owner")
 
 
 def test_access_vault_refuses_unknown_and_forbidden_vaults_alike(
@@ -463,7 +464,7 @@ def test_access_vault_tells_a_vault_that_failed_to_start_from_a_missing_folder(
     assert str(missing.value) == _FOLDER_MISSING["detail"]
     assert (
         access_vault(state, auth_db, Caller(admin_id), "work", need="read").role
-        == "write"
+        == "owner"
     )
 
 
@@ -742,6 +743,7 @@ def test_vaults_lists_only_the_main_vault_for_a_non_admin(
             "is_default": True,
             "read_only": False,
             "role": "write",
+            "manages": None,
             "link_format": "markdown",
             "ok": True,
             "status": "ready",
@@ -763,8 +765,8 @@ def test_vaults_lists_every_vault_for_an_admin_main_first(
         (v["name"], v["is_default"], v["read_only"], v["role"], v["ok"])
         for v in response.json()
     ] == [
-        ("default", True, False, "write", True),
-        ("work", False, False, "write", False),
+        ("default", True, False, "owner", True),
+        ("work", False, False, "owner", False),
         ("archive", False, True, "read", True),
     ]
 

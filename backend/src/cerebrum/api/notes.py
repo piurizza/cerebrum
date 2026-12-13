@@ -6,11 +6,15 @@ import sqlite3
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from cerebrum.accounts.vault_access import at_least
 from cerebrum.activity import record_rest_activity
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
     get_vault,
+    get_vault_access,
+    refuse_proposal,
+    require_proposable_vault,
     require_writable_vault,
 )
 from cerebrum.auth import Caller
@@ -29,7 +33,7 @@ from cerebrum.notes.service import (
     read_note,
     write_note_reporting_creation,
 )
-from cerebrum.vaults import VaultRuntime
+from cerebrum.vaults import VaultAccess, VaultRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -61,13 +65,14 @@ def get_note(path: str, vault: VaultRuntime = Depends(get_vault)) -> Note:
 @router.put(
     "/notes/{path:path}",
     response_model=Note,
-    dependencies=[Depends(require_writable_vault)],
+    dependencies=[Depends(require_proposable_vault)],
 )
 # Each argument is a path, header or dependency FastAPI injects.
 async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     path: str,
     request: Request,
     vault: VaultRuntime = Depends(get_vault),
+    access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
     x_base_version: str | None = Header(
@@ -84,6 +89,10 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
         description="`1` to refuse the save with 412 if a note already exists.",
     ),
 ) -> Note:
+    if not at_least(access.role, "write"):
+        # The seam for a propose account's create or edit (R6): merge
+        # requests replace this refusal (`proposals.py`).
+        refuse_proposal()
     # Custom headers rather than If-Match/If-None-Match: nginx's
     # not-modified filter evaluates those itself, and on a proxied 200
     # without an ETag it can turn a save that already happened into a 412.
@@ -132,14 +141,19 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
 @router.delete(
     "/notes/{path:path}",
     status_code=204,
-    dependencies=[Depends(require_writable_vault)],
+    dependencies=[Depends(require_proposable_vault)],
 )
 def delete_note_endpoint(
     path: str,
     vault: VaultRuntime = Depends(get_vault),
+    access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Response:
+    if not at_least(access.role, "write"):
+        # The seam for a propose account's delete (R6): merge requests
+        # replace this refusal (`proposals.py`).
+        refuse_proposal()
     try:
         delete_note(vault.config.root, path)
     except NoteNotFoundError as exc:

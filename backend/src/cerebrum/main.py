@@ -373,7 +373,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # `vault_configs()` lists the main vault first.
         main = vaults[configs[0].name]
         # A vault's default access applies to people only; an agent that
-        # reached a vault through one gets the same level as a rule (once).
+        # reached a vault through one before this version gets the same level
+        # as a rule, once per vault, when the vault is first served.
         backfill_agent_rules(
             app.state.auth_db, [runtime.config for runtime in vaults.values()]
         )

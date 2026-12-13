@@ -1,7 +1,8 @@
 """A vault's default access applies to people only, so an agent that reached
 a vault through a default before the upgrade needs a rule of its own: the
-one-time backfill at startup gives it one equal to what it had, and nothing
-more (decision 3; no agent loses what it had)."""
+backfill gives it one equal to what it had, and nothing more (decision 3; no
+agent loses what it had), once per vault that existed then, the first time
+the vault is served."""
 
 from __future__ import annotations
 
@@ -22,8 +23,10 @@ from cerebrum.accounts.vault_rules import (
 )
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.settings import VaultConfig
+from tests import test_runtime_vaults as runtime_vaults
+from tests.test_runtime_vaults import _create, _wait_status
 from tests.test_vault_routes import vault_config
-from tests.vault_rows import add_rule, vault_id
+from tests.vault_rows import add_rule, set_default, vault_id
 
 _ADMIN = 1
 _PERSON = 2
@@ -31,6 +34,10 @@ _AGENT = 3
 _OTHER_AGENT = 4
 
 _NOW = datetime.now(UTC).isoformat()
+
+# The fixtures of vaults created in the running app (U10), reused here.
+vaults_dir = runtime_vaults.vaults_dir
+admin = runtime_vaults.admin
 _MAIN = vault_config(is_default=True, access_without_rule="write")
 _WORK = vault_config("work")
 
@@ -178,6 +185,67 @@ def test_a_database_without_agents_is_marked_done_too(
     assert list_vault_rules(auth_db, "default") == []
 
 
+def _add_runtime_vault(
+    auth_db: sqlite3.Connection, name: str, default: str, *, removed: bool
+) -> VaultConfig:
+    """A runtime vault's row with a stored default; its config."""
+    with auth_db:
+        cursor = auth_db.execute(
+            "INSERT INTO vaults (key, source, created_at, removed_at)"
+            " VALUES (?, 'runtime', ?, ?)",
+            (name, _NOW, _NOW if removed else None),
+        )
+        auth_db.execute(
+            "INSERT INTO vault_policy (vault_id, access_without_rule) VALUES (?, ?)",
+            (cursor.lastrowid, default),
+        )
+    return vault_config(name)
+
+
+def test_a_vault_not_served_at_the_first_start_gets_its_rules_when_it_is(
+    accounts: sqlite3.Connection,
+) -> None:
+    # `work` existed before the upgrade, but the first start left it out of
+    # the settings.
+    set_default(accounts, "work", "read")
+    assert backfill_agent_rules(accounts, [_MAIN]) == 2
+    assert vault_role(accounts, str(_AGENT), _WORK) is None
+
+    assert backfill_agent_rules(accounts, [_MAIN, _WORK]) == 2
+
+    assert vault_role(accounts, str(_AGENT), _WORK) == "read"
+    with accounts:
+        accounts.execute("DELETE FROM vault_rules WHERE user_id = ?", (_AGENT,))
+    assert backfill_agent_rules(accounts, [_MAIN, _WORK]) == 0
+    assert vault_role(accounts, str(_AGENT), _WORK) is None
+
+
+def test_a_removed_vault_gets_its_rules_when_it_is_restored(
+    accounts: sqlite3.Connection,
+) -> None:
+    archive = _add_runtime_vault(accounts, "archive", "write", removed=True)
+    assert backfill_agent_rules(accounts, [_MAIN]) == 2
+
+    with accounts:
+        accounts.execute("UPDATE vaults SET removed_at = NULL WHERE key = 'archive'")
+    assert backfill_agent_rules(accounts, [archive]) == 2
+
+    assert vault_role(accounts, str(_AGENT), archive) == "write"
+    assert vault_role(accounts, str(_OTHER_AGENT), archive) == "write"
+
+
+def test_a_vault_made_after_the_first_start_gets_no_rules(
+    accounts: sqlite3.Connection,
+) -> None:
+    assert backfill_agent_rules(accounts, [_MAIN]) == 2
+    later = _add_runtime_vault(accounts, "later", "write", removed=False)
+
+    assert backfill_agent_rules(accounts, [_MAIN, later]) == 0
+
+    assert vault_role(accounts, str(_AGENT), later) is None
+    assert vault_role(accounts, str(_PERSON), later) == "write"
+
+
 @pytest.fixture
 def agent_before_the_upgrade(vault: Path) -> None:
     """An accounts database holding an agent with no rule at all, as an
@@ -202,3 +270,41 @@ def test_server_startup_gives_an_existing_agent_its_rule_once(
     assert _rules(auth_db) == [(_AGENT, MAIN_VAULT_KEY, "write")]
     marker = auth_db.execute("SELECT name FROM startup_backfills").fetchall()
     assert [row["name"] for row in marker] == [AGENT_RULES_BACKFILL]
+
+
+def test_restoring_a_vault_removed_before_the_upgrade_gives_agents_their_rules(
+    admin: TestClient,
+) -> None:
+    _create(admin, "support")
+    _wait_status(admin, "support", "ready")
+    assert admin.delete("/api/vaults/support").status_code == 204
+    auth_db: sqlite3.Connection = admin.app.state.auth_db
+    # As if `support` had been removed before this version first started:
+    # its agents reached it through its default, and are owed a rule.
+    support_id = _removed_vault_id(auth_db, "support")
+    with auth_db:
+        auth_db.execute(
+            "INSERT INTO agent_rules_owed (vault_id) VALUES (?)", (support_id,)
+        )
+        auth_db.execute(
+            "INSERT INTO vault_policy (vault_id, access_without_rule)"
+            " VALUES (?, 'write')",
+            (support_id,),
+        )
+        auth_db.execute(
+            "INSERT INTO users (id, username, password_hash, created_at, kind)"
+            " VALUES (?, 'old-bot', ?, ?, 'agent')",
+            (_AGENT + 100, NO_PASSWORD_HASH, _NOW),
+        )
+
+    assert admin.post("/api/vaults/support/restore").status_code == 200
+
+    assert (_AGENT + 100, "support", "write") in _rules(auth_db)
+    assert auth_db.execute("SELECT vault_id FROM agent_rules_owed").fetchall() == []
+
+
+def _removed_vault_id(auth_db: sqlite3.Connection, name: str) -> int:
+    row = auth_db.execute(
+        "SELECT id FROM vaults WHERE key = ? AND removed_at IS NOT NULL", (name,)
+    ).fetchone()
+    return int(row["id"])

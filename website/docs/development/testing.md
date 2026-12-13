@@ -72,14 +72,32 @@ check reads the built files; the second watches what the pages actually load.
 
 `backend/scripts/search_replay.py` scores how well search finds the right
 note, offline. Give it a vault folder and a file of queries, one JSON object
-per line with the `query` and the `expected` note path:
+per line with the `query`, the `expected` note path and, optionally, a `kind`
+(such as `keyword`, `paraphrase` or `cross-language`) to get scores per kind:
 
 ```
 cd backend
 uv run python scripts/search_replay.py <vault folder> <queries.jsonl>
 ```
 
-For each rule (`all-words`, `any-word`, `any-word-weighted`) it prints how
-often the expected note is the first hit and how often it is in the top 10.
-It only reads the vault. A small demo vault and query file are in
-`backend/tests/fixtures/search_replay/`.
+For each rule (`all-words`, `any-word`, `keyword`) it prints how often the
+expected note is the first hit, how often it is in the top 10, and how many
+queries found nothing. It only reads the vault: the index is built in memory.
+
+With `CEREBRUM_EMBEDDINGS_URL` set, it also embeds the notes and scores
+`hybrid` (the search Cerebrum serves with search by meaning on) and
+`meaning-only`; without it, it says those were skipped. To use Cerebrum's
+own embedder from a checkout, fetch the model once and start it on a free
+port:
+
+```
+cd embedder
+uv run python scripts/download_model.py models/multilingual-e5-small
+PYTHONPATH=src EMBEDDER_MODEL_DIR=models/multilingual-e5-small \
+  EMBEDDER_HOST=127.0.0.1 EMBEDDER_PORT=18765 uv run python -m cerebrum_embedder
+```
+
+A demo vault of 36 notes in English and Italian, with paraphrased and
+cross-language queries, is in `backend/tests/fixtures/search_replay/`. The
+test that checks hybrid against keyword search on it runs only when
+`CEREBRUM_REPLAY_EMBEDDINGS_URL` names an embeddings service.

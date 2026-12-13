@@ -28,6 +28,21 @@ note comes first.
 
 Results are ranked by relevance. Clear the box to get the folder tree back.
 
+## Search by meaning
+
+When your instance has [search by meaning](../reference/configuration.md#search-by-meaning)
+turned on, search also finds notes that say the same thing in other words or
+in another language: `deploy fails` finds a note titled "Rilascio fallito in
+produzione". A note found both ways, with all your words and close in
+meaning, comes first. Notes that have only some of your words come after the
+ones found by meaning.
+
+A note saved a moment ago is found by its words at once and by its meaning a
+few seconds later. After an upgrade, or when search by meaning is first turned
+on, every note is read in the background; until that ends, notes not read yet
+are found by their words only. If the embeddings service stops answering,
+search goes back to words alone until it returns.
+
 ## Filtering by tag
 
 Type `#` in the search box to see your tags, with how many notes carry each.

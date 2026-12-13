@@ -64,7 +64,7 @@ moved where Cerebrum keeps its state needs that step undone too.
 
 !!! warning "Going back to 0.7.1 or older"
     Back up the accounts database before upgrading to 0.8.0 and restore that
-    backup to go back: 0.7.1 reads the new access levels as `write`. See
+    backup to go back: 0.7.1 can't use an upgraded accounts database. See
     [0.8.0](../upgrade/0.8.0.md).
 
 !!! warning "Going back to 0.6.0 or older"

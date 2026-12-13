@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.0](https://github.com/piurizza/cerebrum/compare/v0.7.1...v0.8.0) (2026-12-13)
+
+
+### Features
+
+* index vaults in the background, and index v5 ([#107](https://github.com/piurizza/cerebrum/issues/107)) ([cb6a6a7](https://github.com/piurizza/cerebrum/commit/cb6a6a772084da7f3e011a40d8f3614e830b8b76))
+* semantic search, hybrid with keyword search ([d8d9287](https://github.com/piurizza/cerebrum/commit/d8d9287f8433bdd6b3500f82063f8091b3f2deca))
+* vault role ladder, owner-managed access and stable vault identity ([#105](https://github.com/piurizza/cerebrum/issues/105)) ([15d8fa2](https://github.com/piurizza/cerebrum/commit/15d8fa2b77371e778688e1ddcca39ea906a0769b))
+
 ## [0.7.1](https://github.com/piurizza/cerebrum/compare/v0.7.0...v0.7.1) (2026-12-11)
 
 

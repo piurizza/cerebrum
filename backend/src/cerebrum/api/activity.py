@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -27,13 +28,23 @@ MAX_PAGE_SIZE = 200
 # page, so a long export never holds it for the whole file.
 CSV_PAGE_SIZE = 500
 
-CSV_HEADER = ["time", "account", "token", "channel", "vault", "action", "path"]
+CSV_HEADER = [
+    "time",
+    "account",
+    "token",
+    "channel",
+    "vault",
+    "action",
+    "path",
+    "detail",
+]
 # A cell starting with one of these is read as a formula by a spreadsheet.
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
 _SELECT = (
     "SELECT a.id, a.at, a.user_id, u.username, u.is_active, a.token_id,"
-    " t.name AS token_name, t.revoked_at, a.channel, a.vault, a.action, a.path"
+    " t.name AS token_name, t.revoked_at, a.channel, a.vault, a.action, a.path,"
+    " a.detail"
     " FROM activity a"
     " JOIN users u ON u.id = a.user_id"
     " LEFT JOIN api_tokens t ON t.id = a.token_id"
@@ -57,6 +68,9 @@ class ActivityEntry(BaseModel):
     vault: str | None
     action: str
     path: str | None
+    # What the action recorded besides the path, such as `{field, old, new}`
+    # for a settings change; None when nothing was, or it can't be read.
+    detail: dict[str, object] | None
 
 
 class ActivityPage(BaseModel):
@@ -127,6 +141,18 @@ def _query_page(
         ).fetchall()
 
 
+def _detail(row: sqlite3.Row) -> dict[str, object] | None:
+    """The stored JSON detail as an object; None when absent, unparseable
+    or not an object."""
+    if not row["detail"]:
+        return None
+    try:
+        parsed = json.loads(row["detail"])
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _entry(row: sqlite3.Row) -> ActivityEntry:
     return ActivityEntry(
         id=row["id"],
@@ -141,6 +167,7 @@ def _entry(row: sqlite3.Row) -> ActivityEntry:
         vault=row["vault"],
         action=row["action"],
         path=row["path"],
+        detail=_detail(row),
     )
 
 
@@ -186,6 +213,7 @@ def _csv_cells(row: sqlite3.Row) -> list[str]:
         row["vault"] or "",
         row["action"],
         row["path"] or "",
+        row["detail"] or "",
     ]
     return [neutralise_formula(cell) for cell in cells]
 

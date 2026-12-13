@@ -170,6 +170,7 @@ export type _PinActivityEntry = Expect<
     | "vault"
     | "action"
     | "path"
+    | "detail"
   >
 >;
 

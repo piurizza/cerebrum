@@ -32,7 +32,8 @@ still read and download until [retention](#retention) deletes them.
 ## What it records
 
 Each entry has a time, the account, the token, the channel, the vault, an
-action and, for a note, its path.
+action and, for a note, its path. A settings change also has a detail naming
+the field and its old and new value.
 
 - **Account** is who acted. An [agent account](agents-and-access.md#agents)
   shows under its own name.
@@ -95,6 +96,9 @@ Narrow it with the **Vault**, **Account**, **From** and **To** fields. Both
 days are included. Times show in your browser's time zone, not the server's
 **Time zone** setting. **Load older entries** shows more.
 
+A settings change shows what it changed under its action, such as
+`Time zone: not set → Europe/Rome`.
+
 When the log is off, a notice says so above the list. Entries recorded earlier
 stay readable and downloadable.
 
@@ -102,7 +106,9 @@ stay readable and downloadable.
 
 **Download CSV** saves what the filters show, as `activity.csv`, with one line
 per entry and these columns: `time`, `account`, `token`, `channel`, `vault`,
-`action` and `path`. Times are UTC, in ISO form, so a file reads the same
+`action`, `path` and `detail`. `detail` is the JSON the entry stored, such as
+`{"field": "timezone", "new": "Europe/Rome", "old": null}`, and is empty for most
+entries. Times are UTC, in ISO form, so a file reads the same
 wherever it is opened.
 
 A cell that would start with `=`, `+`, `-` or `@`, or with a tab or a carriage

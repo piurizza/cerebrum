@@ -2184,6 +2184,12 @@ a {
   word-break: break-word;
 }
 
+.activity-change {
+  display: block;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
 .activity-more,
 .activity-download {
   display: flex;

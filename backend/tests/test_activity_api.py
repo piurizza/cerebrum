@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
@@ -17,6 +18,7 @@ from tests.mcp_test_support import _PASSWORD, issue_test_access_token
 from tests.test_vault_routes import sign_up_member
 
 _BASE = datetime(2026, 3, 1, 12, 0, 0, tzinfo=UTC)
+_CHANGE = '{"field": "link_format", "new": "wikilink", "old": null}'
 
 
 @pytest.fixture
@@ -40,14 +42,16 @@ def _seed(  # pylint: disable=too-many-arguments
     vault: str | None = "alpha",
     action: str = "edit",
     path: str | None = "note.md",
+    detail: str | None = None,
     start: datetime = _BASE,
 ) -> None:
     """`count` rows one minute apart from `start`, oldest first."""
     auth_db = _auth_db(client)
     with auth_write_lock, auth_db:
         auth_db.executemany(
-            "INSERT INTO activity (at, user_id, token_id, channel, vault, action, path)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO activity"
+            " (at, user_id, token_id, channel, vault, action, path, detail)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     (start + timedelta(minutes=i)).isoformat(),
@@ -57,6 +61,7 @@ def _seed(  # pylint: disable=too-many-arguments
                     vault,
                     action,
                     path,
+                    detail,
                 )
                 for i in range(count)
             ],
@@ -125,7 +130,41 @@ def test_entries_come_newest_first_with_account_and_token_names(
         "vault": "alpha",
         "action": "edit",
         "path": "one.md",
+        "detail": None,
     }
+
+
+def test_an_entry_carries_its_detail_as_an_object(admin: TestClient) -> None:
+    _seed(admin, action="vault.preferences_changed", detail=_CHANGE, path=None)
+
+    [entry] = admin.get("/api/activity").json()["entries"]
+
+    assert entry["detail"] == {"field": "link_format", "old": None, "new": "wikilink"}
+
+
+def test_a_change_made_in_settings_shows_what_changed(admin: TestClient) -> None:
+    changed = admin.put("/api/instance-settings", json={"activity_retention_days": 30})
+    assert changed.status_code == 200, changed.text
+
+    entries = admin.get("/api/activity").json()["entries"]
+
+    assert [(e["action"], e["detail"]) for e in entries] == [
+        (
+            "settings.changed",
+            {"field": "activity_retention_days", "old": None, "new": 30},
+        )
+    ]
+
+
+@pytest.mark.parametrize("stored", ["not json", "[1, 2]", "7", '"text"', ""])
+def test_a_detail_that_is_not_an_object_reads_as_none(
+    admin: TestClient, stored: str
+) -> None:
+    _seed(admin, detail=stored)
+
+    [entry] = admin.get("/api/activity").json()["entries"]
+
+    assert entry["detail"] is None
 
 
 def test_filters_by_vault_account_and_date_each_narrow_the_list(
@@ -253,10 +292,23 @@ def test_the_csv_has_a_header_and_one_line_per_entry_with_utc_times(
     assert response.headers["content-type"].startswith("text/csv")
     assert "attachment" in response.headers["content-disposition"]
     rows = list(csv.reader(io.StringIO(response.text)))
-    assert rows[0] == ["time", "account", "token", "channel", "vault", "action", "path"]
+    assert ",".join(rows[0]) == "time,account,token,channel,vault,action,path,detail"
     assert len(rows) == 3
     assert rows[1][0] == (_BASE + timedelta(minutes=1)).isoformat()
-    assert rows[1][1:] == [rows[1][1], "session", "web", "alpha", "edit", "a.md"]
+    assert rows[1][1:] == [rows[1][1], "session", "web", "alpha", "edit", "a.md", ""]
+
+
+def test_the_csv_ends_each_line_with_the_detail_as_json(admin: TestClient) -> None:
+    _seed(admin, action="vault.preferences_changed", detail=_CHANGE, path=None)
+
+    rows = _csv_rows(admin)
+
+    assert rows[1][-1] == _CHANGE
+    assert json.loads(rows[1][-1]) == {
+        "field": "link_format",
+        "old": None,
+        "new": "wikilink",
+    }
 
 
 def test_a_path_with_a_comma_or_quote_is_quoted(admin: TestClient) -> None:

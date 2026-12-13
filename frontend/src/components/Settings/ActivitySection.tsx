@@ -8,6 +8,7 @@ import {
 } from "../../api/client";
 import type { AccountSummary, ActivityEntry, ActivityPage } from "../../types/auth";
 import type { VaultInfo } from "../../types/vault";
+import { describeChange } from "./activityChange";
 import { type AdminLoad, adminLoadFailure } from "./adminLoad";
 
 type Entries = Pick<ActivityPage, "entries" | "next_cursor" | "enabled">;
@@ -281,7 +282,12 @@ function ActivityTable({ entries }: { entries: ActivityEntry[] }) {
             <td data-label="Token">{tokenLabel(entry)}</td>
             <td data-label="Channel">{entry.channel}</td>
             <td data-label="Vault">{entry.vault ?? ""}</td>
-            <td data-label="Action">{entry.action}</td>
+            <td data-label="Action">
+              <div>
+                {entry.action}
+                <ChangeLine entry={entry} />
+              </div>
+            </td>
             <td data-label="Path" className="activity-path">
               {entry.path ?? ""}
             </td>
@@ -290,4 +296,11 @@ function ActivityTable({ entries }: { entries: ActivityEntry[] }) {
       </tbody>
     </table>
   );
+}
+
+/** What a settings change altered, under its action; nothing for any other
+ * action. */
+function ChangeLine({ entry }: { entry: ActivityEntry }) {
+  const change = describeChange(entry.action, entry.detail);
+  return change === null ? null : <span className="activity-change">{change}</span>;
 }

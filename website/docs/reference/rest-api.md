@@ -677,6 +677,7 @@ Delete rule
 | `vault` | string or null | yes |
 | `action` | string | yes |
 | `path` | string or null | yes |
+| `detail` | map of any or null | yes |
 
 ### ActivityPage
 

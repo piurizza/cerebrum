@@ -1003,6 +1003,10 @@ export interface components {
             action: string;
             /** Path */
             path: string | null;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ActivityPage */
         ActivityPage: {

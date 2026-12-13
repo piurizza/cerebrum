@@ -142,3 +142,26 @@ def test_shows_the_body_of_201_responses() -> None:
     page = render(SCHEMA)
     section = page.split("### `POST /api/notes/{path}`")[1].split("###")[0]
     assert "Returns: [`NoteMeta`](#notemeta)" in section
+
+
+def test_an_open_object_field_reads_as_a_map_of_any() -> None:
+    """`dict[str, object]` becomes `additionalProperties: true`, a bare bool."""
+    schema: dict[str, Any] = {
+        "paths": {},
+        "components": {
+            "schemas": {
+                "Entry": {
+                    "properties": {
+                        "detail": {
+                            "anyOf": [
+                                {"type": "object", "additionalProperties": True},
+                                {"type": "null"},
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+    }
+
+    assert "| `detail` | map of any or null | no |" in render(schema)

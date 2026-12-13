@@ -23,11 +23,11 @@ Under **Instance settings (admin)** on the **Server** tab, an admin sees:
 |---|---|---|
 | **Activity log** | Records note changes and admin actions. See [Activity log](activity-log.md). | `CEREBRUM_ACTIVITY_LOG` |
 | **Activity log retention** | Days an entry is kept. **Keep forever** keeps every entry. | `CEREBRUM_ACTIVITY_RETENTION_DAYS` |
-| **Time zone** | The zone whose "today" an assistant's task tools use when it gives no date. **Server's zone** uses the server's own, which is UTC in Docker. | `CEREBRUM_TIMEZONE` |
+| **Time zone** | The zone whose "today" an assistant's task tools use when it gives no date. **Server's zone** uses the server's own, and the list shows its name, such as **Server's zone (UTC)**. It is UTC in Docker. | `CEREBRUM_TIMEZONE` |
 
 The settings you can change are under **Editable here**. Those a variable
 sets are under **Set in the environment (read-only)**. **Save** sends only
-what you changed. **Reset to default** removes a saved value. Switching the log
+what you changed. **Reset** removes a saved value and says what the field goes back to, such as **Reset to default (Kept for ever)**. Switching the log
 off, or keeping fewer days, asks you to confirm first.
 
 The time zone is for assistants only. The web app always uses your device's
@@ -75,7 +75,8 @@ of these that applies is used:
    says it is set by `CEREBRUM_VAULTS`.
 2. **A value saved in the app.**
 3. **The main vault's variable,** for a vault other than the main vault: "Follows
-   the main vault's server setting." **Reset** goes back to this.
+   the main vault's server setting." **Reset** goes back to this, and its
+   button says **Reset to the main vault's setting**.
 4. **The built-in default.**
 
 Two details:
@@ -93,7 +94,10 @@ Choose **Clear** to drop it, or remove the line from `.env` and run
 
 The main vault's default access, **People without a rule**, follows the same
 rule: while `CEREBRUM_MAIN_VAULT_ACCESS` is set, it is read-only in the **Access**
-panels, and the value saved in the app applies once the variable is removed.
+panels, and the value saved in the app applies once the variable is removed. On
+the **Server** tab it is listed read-only and says either "Set on the server by
+`CEREBRUM_MAIN_VAULT_ACCESS`" or, when no variable sets it, to change it in the
+**Access** tab.
 See [Vault access and agents](agents-and-access.md#the-main-vault-default).
 
 !!! note "An install that already sets these variables"

@@ -667,9 +667,7 @@ describe("SettingsPage tokens and admin sections", () => {
       await screen.findByRole("heading", { name: "Instance settings (admin)" }),
     ).toBeInTheDocument();
     const instance = screen.getByRole("region", { name: "Instance settings (admin)" });
-    expect(
-      within(instance).getByText("CEREBRUM_MAIN_VAULT_ACCESS"),
-    ).toBeInTheDocument();
+    expect(within(instance).getByText(/Access tab/)).toBeInTheDocument();
     expect(within(instance).getByText("No access")).toBeInTheDocument();
   });
 

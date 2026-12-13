@@ -17,6 +17,7 @@ from cerebrum.settings import LinkFormat
 from cerebrum.settings_store import EffectiveField
 
 FieldSource = Literal["env", "stored", "inherited", "default"]
+FallbackSource = Literal["env", "inherited", "default"]
 
 
 class SettingFieldBase(BaseModel):
@@ -31,10 +32,15 @@ class SettingFieldBase(BaseModel):
     # True when a variable sets it: a new value is refused with 409, and
     # `null` clears only the stored value.
     locked: bool
+    # Where the field lands when its saved value is cleared (a Reset): `env`
+    # (a variable locks it, so it is its value), `inherited` (the main
+    # vault's server setting) or `default`. `fallback_value` is that value.
+    fallback_source: FallbackSource
 
 
 class BoolSetting(SettingFieldBase):
     value: bool
+    fallback_value: bool
     # The value saved in the app under a lock, which applies if the variable
     # is removed; None when nothing is saved or nothing locks the field.
     shadowed: bool | None
@@ -42,16 +48,19 @@ class BoolSetting(SettingFieldBase):
 
 class IntSetting(SettingFieldBase):
     value: int
+    fallback_value: int
     shadowed: int | None
 
 
 class StringSetting(SettingFieldBase):
     value: str
+    fallback_value: str
     shadowed: str | None
 
 
 class LinkFormatSetting(SettingFieldBase):
     value: LinkFormat
+    fallback_value: LinkFormat
     shadowed: LinkFormat | None
 
 
@@ -61,6 +70,8 @@ def bool_setting(field: EffectiveField[bool]) -> BoolSetting:
         source=field.source,
         env_var=field.env_var,
         locked=field.locked,
+        fallback_value=field.fallback,
+        fallback_source=field.fallback_source,
         shadowed=field.shadowed,
     )
 
@@ -71,6 +82,8 @@ def int_setting(field: EffectiveField[int]) -> IntSetting:
         source=field.source,
         env_var=field.env_var,
         locked=field.locked,
+        fallback_value=field.fallback,
+        fallback_source=field.fallback_source,
         shadowed=field.shadowed,
     )
 
@@ -81,6 +94,8 @@ def string_setting(field: EffectiveField[str]) -> StringSetting:
         source=field.source,
         env_var=field.env_var,
         locked=field.locked,
+        fallback_value=field.fallback,
+        fallback_source=field.fallback_source,
         shadowed=field.shadowed,
     )
 
@@ -91,6 +106,8 @@ def link_format_setting(field: EffectiveField[LinkFormat]) -> LinkFormatSetting:
         source=field.source,
         env_var=field.env_var,
         locked=field.locked,
+        fallback_value=field.fallback,
+        fallback_source=field.fallback_source,
         shadowed=field.shadowed,
     )
 

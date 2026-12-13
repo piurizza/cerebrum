@@ -1084,8 +1084,15 @@ export interface components {
             env_var: string | null;
             /** Locked */
             locked: boolean;
+            /**
+             * Fallback Source
+             * @enum {string}
+             */
+            fallback_source: "env" | "inherited" | "default";
             /** Value */
             value: boolean;
+            /** Fallback Value */
+            fallback_value: boolean;
             /** Shadowed */
             shadowed: boolean | null;
         };
@@ -1266,11 +1273,15 @@ export interface components {
              * @enum {string}
              */
             main_vault_access: "none" | "read" | "propose" | "write";
+            /** Main Vault Access Env Var */
+            main_vault_access_env_var: string | null;
             /** Activity Log */
             activity_log: boolean;
             /** Activity Retention Days */
             activity_retention_days: number | null;
             fields: components["schemas"]["InstanceFields"];
+            /** Server Timezone */
+            server_timezone: string;
             /** Vaults Dir */
             vaults_dir: string;
             /** Vaults Dir Not Mounted */
@@ -1301,8 +1312,15 @@ export interface components {
             env_var: string | null;
             /** Locked */
             locked: boolean;
+            /**
+             * Fallback Source
+             * @enum {string}
+             */
+            fallback_source: "env" | "inherited" | "default";
             /** Value */
             value: number;
+            /** Fallback Value */
+            fallback_value: number;
             /** Shadowed */
             shadowed: number | null;
         };
@@ -1318,10 +1336,20 @@ export interface components {
             /** Locked */
             locked: boolean;
             /**
+             * Fallback Source
+             * @enum {string}
+             */
+            fallback_source: "env" | "inherited" | "default";
+            /**
              * Value
              * @enum {string}
              */
             value: "markdown" | "wikilink";
+            /**
+             * Fallback Value
+             * @enum {string}
+             */
+            fallback_value: "markdown" | "wikilink";
             /** Shadowed */
             shadowed: ("markdown" | "wikilink") | null;
         };
@@ -1488,8 +1516,15 @@ export interface components {
             env_var: string | null;
             /** Locked */
             locked: boolean;
+            /**
+             * Fallback Source
+             * @enum {string}
+             */
+            fallback_source: "env" | "inherited" | "default";
             /** Value */
             value: string;
+            /** Fallback Value */
+            fallback_value: string;
             /** Shadowed */
             shadowed: string | null;
         };

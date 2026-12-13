@@ -5,9 +5,11 @@ import type { RowAria } from "./SettingRow";
 /** The value that means "the server's own zone". */
 export const SERVER_ZONE = "server";
 
-/** How a time zone setting reads: the server's own zone, or a name. */
-export function timeZoneLabel(value: string): string {
-  return value === SERVER_ZONE ? "Server's zone" : value;
+/** How a time zone setting reads: the server's own zone (with its name,
+ * when known), or a zone name. */
+export function timeZoneLabel(value: string, serverZone?: string): string {
+  if (value !== SERVER_ZONE) return value;
+  return serverZone ? `Server's zone (${serverZone})` : "Server's zone";
 }
 
 /** Pick a time zone: a box narrows the list of zone names (there are
@@ -17,11 +19,14 @@ export function timeZoneLabel(value: string): string {
  * not know. */
 export function TimeZonePicker({
   value,
+  serverZone,
   onChange,
   disabled,
   aria,
 }: {
   value: string;
+  /** The server's own zone, as an IANA name. */
+  serverZone?: string;
   onChange: (zone: string) => void;
   disabled: boolean;
   aria: RowAria;
@@ -49,7 +54,7 @@ export function TimeZonePicker({
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
       >
-        <option value={SERVER_ZONE}>{timeZoneLabel(SERVER_ZONE)}</option>
+        <option value={SERVER_ZONE}>{timeZoneLabel(SERVER_ZONE, serverZone)}</option>
         {shown.map((zone) => (
           <option key={zone} value={zone}>
             {zone}

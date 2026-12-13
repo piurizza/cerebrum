@@ -143,9 +143,11 @@ export type _PinInstanceSettings = Expect<
   EqualKeys<
     InstanceSettings,
     | "main_vault_access"
+    | "main_vault_access_env_var"
     | "activity_log"
     | "activity_retention_days"
     | "fields"
+    | "server_timezone"
     | "vaults_dir"
     | "vaults_dir_not_mounted"
   >

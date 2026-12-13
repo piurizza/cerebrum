@@ -14,7 +14,9 @@ Per field, the first of these that applies wins:
 4. the built-in default.
 
 A stored value under a lock is kept in `shadowed`, so Settings can say what
-applies if the variable is removed.
+applies if the variable is removed. `fallback` and `fallback_source` say what
+the field would resolve to with its stored value cleared (steps 1, 3 and 4),
+so Settings can say what a Reset goes back to.
 
 `EffectiveSettings` is immutable and built from memory-only inputs once the
 two tables are read, so reading it never touches the database: a request, the
@@ -33,6 +35,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import os
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -65,6 +68,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 FieldSource = Literal["env", "stored", "inherited", "default"]
+# Where a field lands when its stored value is cleared.
+FallbackSource = Literal["env", "inherited", "default"]
 
 # What the stored timezone says for "the server's own zone" (an IANA name
 # says any other), and what the stored retention says for "keep forever".
@@ -81,10 +86,13 @@ class EffectiveField[T]:
     variable behind an `env` value (`CEREBRUM_VAULTS` for a vault's own
     entry) and behind an `inherited` one (the main vault's variable).
     `shadowed` is the value stored in the app while a variable locks the
-    field, `None` otherwise."""
+    field, `None` otherwise. `fallback` is the value the field would have
+    with nothing stored, and `fallback_source` where that comes from."""
 
     value: T
     source: FieldSource
+    fallback: T
+    fallback_source: FallbackSource
     env_var: str | None = None
     shadowed: T | None = None
 
@@ -198,13 +206,25 @@ def _pick[T](
 ) -> EffectiveField[T]:
     """The first of environment, stored value, inherited value and default
     that is there."""
+    fallback: T
+    fallback_source: FallbackSource
     if env is not None:
-        return EffectiveField(env[0], "env", env[1], shadowed=stored)
+        fallback, fallback_source = env[0], "env"
+    elif inherited is not None:
+        fallback, fallback_source = inherited[0], "inherited"
+    else:
+        fallback, fallback_source = default, "default"
+    if env is not None:
+        return EffectiveField(
+            env[0], "env", fallback, fallback_source, env[1], shadowed=stored
+        )
     if stored is not None:
-        return EffectiveField(stored, "stored")
-    if inherited is not None:
-        return EffectiveField(inherited[0], "inherited", inherited[1])
-    return EffectiveField(default, "default")
+        return EffectiveField(stored, "stored", fallback, fallback_source)
+    # Nothing stored: the value is its own fallback.
+    variable = inherited[1] if inherited is not None else None
+    return EffectiveField(
+        fallback, fallback_source, fallback, fallback_source, variable
+    )
 
 
 def _env[T](settings: Settings, field_name: str) -> tuple[T, str] | None:
@@ -224,6 +244,30 @@ def _known_zones() -> frozenset[str]:
 def is_known_timezone(name: str) -> bool:
     """Whether `name` is `server` or an IANA zone this machine knows."""
     return name == SERVER_TIMEZONE or name in _known_zones()
+
+
+def server_timezone(localtime: str = "/etc/localtime") -> str:
+    """The server process's own zone as an IANA name, for Settings to show
+    next to "the server's zone". A valid `TZ` names it; otherwise the target
+    of the `localtime` link under a `zoneinfo` folder does. When neither
+    says (no link, a POSIX `TZ` such as `CET-1`), the zone's current offset:
+    `UTC`, or `UTC+02:00`. Never raises."""
+    try:
+        override = os.environ.get("TZ", "").strip().removeprefix(":")
+        if override in _known_zones():
+            return override
+        if not override:
+            _, found, name = os.path.realpath(localtime).rpartition("zoneinfo/")
+            if found and name in _known_zones():
+                return name
+        offset = datetime.now().astimezone().utcoffset()
+        minutes = round(offset.total_seconds() / 60) if offset else 0
+    except (OSError, ValueError, OverflowError):
+        return "UTC"
+    if minutes == 0:
+        return "UTC"
+    sign = "+" if minutes > 0 else "-"
+    return f"UTC{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
 
 
 def _usable_zone(name: str | None) -> str | None:

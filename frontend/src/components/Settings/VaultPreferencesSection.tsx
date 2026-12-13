@@ -22,7 +22,7 @@ import type {
 } from "../../types/settings";
 import type { VaultInfo } from "../../types/vault";
 import { type AdminLoad, orNullWhenMissing } from "./adminLoad";
-import { SettingRow } from "./SettingRow";
+import { resetAction, SettingRow } from "./SettingRow";
 
 type FieldName = keyof VaultPreferencesUpdate;
 
@@ -129,8 +129,6 @@ export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
     );
   } else {
     const { preferences, missing } = data.value;
-    const main = vaults.find((v) => v.is_default);
-    const mainPreferences = main ? (preferences[main.name] ?? null) : null;
     body = [...vaults]
       .sort((a, b) => Number(b.is_default) - Number(a.is_default))
       .map((vault) => (
@@ -139,7 +137,6 @@ export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
           vault={vault}
           preferences={preferences[vault.name] ?? null}
           served={!missing.has(vault.name)}
-          mainPreferences={vault.is_default ? null : mainPreferences}
           onSaved={(next) => saved(vault.name, next)}
           onStale={load}
         />
@@ -164,7 +161,6 @@ function VaultPreferencesPanel({
   vault,
   preferences,
   served,
-  mainPreferences,
   onSaved,
   onStale,
 }: {
@@ -172,9 +168,6 @@ function VaultPreferencesPanel({
   /** `null` while the vault is not served. */
   preferences: VaultPreferences | null;
   served: boolean;
-  /** The main vault's preferences, to tell whether resetting a field here
-   * lands on the main vault's server setting or on the default. */
-  mainPreferences: VaultPreferences | null;
   onSaved: (preferences: VaultPreferences) => void;
   onStale: () => void;
 }) {
@@ -263,22 +256,14 @@ function VaultPreferencesPanel({
     if (dirty && !saving) void send(change, "Saved.");
   }
 
-  /** What a stored field goes back to: the main vault's server setting
-   * when that is set, otherwise the default. The home note never follows
-   * the main vault's. */
-  function resetLabel(name: FieldName): string {
-    const follows =
-      !vault.is_default && name !== "home_note" && mainPreferences?.[name].locked;
-    return follows ? "Reset to the main vault's setting" : "Reset to default";
-  }
-
   const rowProps = (name: FieldName) => ({
-    resetLabel: resetLabel(name),
     disabled: saving || isOffline,
     onReset: () =>
       void send(
         { [name]: null },
-        prefs[name].locked ? "Cleared the saved value." : `${resetLabel(name)}.`,
+        prefs[name].locked
+          ? "Cleared the saved value."
+          : `${resetAction(prefs[name])}.`,
       ),
   });
 
@@ -292,6 +277,7 @@ function VaultPreferencesPanel({
       label={label}
       field={prefs[name] as StringSetting}
       display={name === "home_note" ? homeNoteLabel : (v) => v}
+      resetDisplay={name === "home_note" ? (v) => v || "None" : undefined}
       help={help}
       {...rowProps(name)}
       control={(aria) => (

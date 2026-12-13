@@ -1,6 +1,7 @@
 import type { SettingField, VaultPreferences } from "../types/settings";
 
-/** One settings field the server set to its default: not locked, no variable. */
+/** One settings field the server set to its default: not locked, no variable,
+ * and its own fallback. */
 export function makeSettingField<T>(
   value: T,
   overrides: Partial<SettingField<T>> = {},
@@ -11,6 +12,8 @@ export function makeSettingField<T>(
     env_var: null,
     locked: false,
     shadowed: null,
+    fallback_value: value,
+    fallback_source: "default",
     ...overrides,
   };
 }

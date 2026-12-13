@@ -88,6 +88,8 @@ def test_the_fields_report_value_source_and_lock(
             "env_var": None,
             "locked": False,
             "shadowed": None,
+            "fallback_value": False,
+            "fallback_source": "default",
         },
         "activity_retention_days": {
             "value": 0,
@@ -95,6 +97,8 @@ def test_the_fields_report_value_source_and_lock(
             "env_var": None,
             "locked": False,
             "shadowed": None,
+            "fallback_value": 0,
+            "fallback_source": "default",
         },
         "timezone": {
             "value": "server",
@@ -102,6 +106,8 @@ def test_the_fields_report_value_source_and_lock(
             "env_var": None,
             "locked": False,
             "shadowed": None,
+            "fallback_value": "server",
+            "fallback_source": "default",
         },
     }
     assert body["activity_log"] is False

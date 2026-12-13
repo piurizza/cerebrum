@@ -17,7 +17,7 @@ import type { InstanceSettings } from "../../types/auth";
 import type { InstanceSettingsUpdate } from "../../types/settings";
 import { ConfirmDialog } from "../ConfirmDialog/ConfirmDialog";
 import { type AdminLoad, adminLoadFailure } from "./adminLoad";
-import { SettingRow, SettingRowShell } from "./SettingRow";
+import { resetAction, SettingRow, SettingRowShell } from "./SettingRow";
 import { TimeZonePicker, timeZoneLabel } from "./TimeZonePicker";
 
 const MAIN_VAULT_ACCESS_LABELS: Record<InstanceSettings["main_vault_access"], string> =
@@ -297,9 +297,10 @@ function InstanceSettingsBody({
                   field={fields.activity_log}
                   display={logLabel}
                   help="Records note and other activity. Changes to these settings are always recorded."
-                  resetLabel="Reset to default"
                   disabled={saving || isOffline}
-                  onReset={() => resetField("activity_log", "Reset to default.")}
+                  onReset={() =>
+                    resetField("activity_log", `${resetAction(fields.activity_log)}.`)
+                  }
                   control={(aria) => (
                     <label className="settings-checkbox settings-row-field">
                       <input
@@ -328,10 +329,12 @@ function InstanceSettingsBody({
                         ? "Entries older than this many days are deleted at the next prune."
                         : `Entries older than ${retentionDays} days are deleted at the next prune.`
                   }
-                  resetLabel="Reset to default"
                   disabled={saving || isOffline}
                   onReset={() =>
-                    resetField("activity_retention_days", "Reset to default.")
+                    resetField(
+                      "activity_retention_days",
+                      `${resetAction(fields.activity_retention_days)}.`,
+                    )
                   }
                   control={(aria) => (
                     <span className="settings-row-field">
@@ -377,14 +380,17 @@ function InstanceSettingsBody({
                 <SettingRow
                   label="Time zone"
                   field={fields.timezone}
-                  display={timeZoneLabel}
+                  display={(value) => timeZoneLabel(value, settings.server_timezone)}
+                  resetDisplay={(value) => timeZoneLabel(value)}
                   help="Sets what day it is for agents asking for today's tasks."
-                  resetLabel="Reset to default"
                   disabled={saving || isOffline}
-                  onReset={() => resetField("timezone", "Reset to default.")}
+                  onReset={() =>
+                    resetField("timezone", `${resetAction(fields.timezone)}.`)
+                  }
                   control={(aria) => (
                     <TimeZonePicker
                       value={zone}
+                      serverZone={settings.server_timezone}
                       aria={aria}
                       disabled={saving}
                       onChange={(value) => edit({ timezone: value })}
@@ -431,7 +437,6 @@ function InstanceSettingsBody({
               label="Activity log"
               field={fields.activity_log}
               display={logLabel}
-              resetLabel="Reset to default"
               disabled={saving || isOffline}
               onReset={() => resetField("activity_log", "Cleared the saved value.")}
               control={() => null}
@@ -442,7 +447,6 @@ function InstanceSettingsBody({
               label="Activity log retention"
               field={fields.activity_retention_days}
               display={retentionLabel}
-              resetLabel="Reset to default"
               disabled={saving || isOffline}
               onReset={() =>
                 resetField("activity_retention_days", "Cleared the saved value.")
@@ -454,8 +458,8 @@ function InstanceSettingsBody({
             <SettingRow
               label="Time zone"
               field={fields.timezone}
-              display={timeZoneLabel}
-              resetLabel="Reset to default"
+              display={(value) => timeZoneLabel(value, settings.server_timezone)}
+              resetDisplay={(value) => timeZoneLabel(value)}
               disabled={saving || isOffline}
               onReset={() => resetField("timezone", "Cleared the saved value.")}
               control={() => null}
@@ -465,10 +469,14 @@ function InstanceSettingsBody({
             label="Main vault access without a rule"
             value={MAIN_VAULT_ACCESS_LABELS[settings.main_vault_access]}
             note={
-              <span>
-                Change it in the Access tab, unless{" "}
-                <code>CEREBRUM_MAIN_VAULT_ACCESS</code> sets it on the server.
-              </span>
+              settings.main_vault_access_env_var ? (
+                <span>
+                  Set on the server by <code>{settings.main_vault_access_env_var}</code>
+                  .
+                </span>
+              ) : (
+                <span>Change it in the Access tab.</span>
+              )
             }
           />
           <SettingRowShell

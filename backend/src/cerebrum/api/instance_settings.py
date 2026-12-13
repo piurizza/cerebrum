@@ -7,7 +7,7 @@ from typing import cast
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StrictBool
 
-from cerebrum.accounts.vault_access import default_level, rule_key
+from cerebrum.accounts.vault_access import default_level, main_access_lock, rule_key
 from cerebrum.accounts.vault_policy import get_vault_policy
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin, require_person
 from cerebrum.api.setting_fields import (
@@ -31,6 +31,7 @@ from cerebrum.settings_store import (
     is_known_timezone,
     read_stored_settings,
     rebuild_effective_settings,
+    server_timezone,
 )
 
 router = APIRouter()
@@ -56,11 +57,18 @@ class InstanceSettings(BaseModel):
     # stored in the app, else `write`. Read-only here: the vault's Access
     # panel changes it (and shows when the variable locks it).
     main_vault_access: DefaultAccessRole
+    # The variable that sets it on the server (`CEREBRUM_MAIN_VAULT_ACCESS`)
+    # when that is non-blank: then it cannot be changed in the app. `None`
+    # otherwise.
+    main_vault_access_env_var: str | None
     # Whether changes and admin actions are recorded, and how many days
     # an entry is kept (`None`: forever). Same values as in `fields`.
     activity_log: bool
     activity_retention_days: int | None
     fields: InstanceFields
+    # The server process's own zone as an IANA name (`UTC` when it cannot
+    # tell), which the timezone `server` stands for.
+    server_timezone: str
     # `CEREBRUM_VAULTS_DIR` ("" when blank) and whether, in a container, it
     # is on the container's own filesystem, so vaults made there would be
     # lost with the container (`vault_registry.py`).
@@ -101,9 +109,11 @@ def _response(
     settings = get_settings()
     return InstanceSettings(
         main_vault_access=_main_vault_access(auth_db),
+        main_vault_access_env_var=main_access_lock(),
         activity_log=snapshot.instance.activity_log.value,
         activity_retention_days=snapshot.activity_retention_days,
         fields=_fields(snapshot.instance),
+        server_timezone=server_timezone(),
         vaults_dir=str(settings.cerebrum_vaults_dir or ""),
         vaults_dir_not_mounted=bool(
             getattr(request.app.state, "vaults_dir_not_mounted", False)

@@ -21,6 +21,7 @@ from cerebrum.api import activity as activity_api
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.auth_db import hash_token
 from cerebrum.settings import Settings, get_settings
+from cerebrum.settings_store import server_timezone
 from tests.mcp_test_support import (
     call_tool_over_http,
     issue_test_access_token,
@@ -474,8 +475,10 @@ def test_instance_settings_report_the_activity_switches(admin: TestClient) -> No
     del body["fields"]
     assert body == {
         "main_vault_access": "write",
+        "main_vault_access_env_var": None,
         "activity_log": True,
         "activity_retention_days": None,
+        "server_timezone": server_timezone(),
         "vaults_dir": "",
         "vaults_dir_not_mounted": False,
     }

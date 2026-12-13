@@ -35,7 +35,16 @@ import { VaultPreferencesSection } from "./VaultPreferencesSection";
 const NOTES = makeVaultInfo("notes", { is_default: true, role: "owner" });
 const HR = makeVaultInfo("hr", { role: "maintainer" });
 
-const stored = <T,>(value: T) => makeSettingField(value, { source: "stored" });
+const stored = <T,>(
+  value: T,
+  fallback: T,
+  fallback_source: "env" | "inherited" | "default" = "default",
+) =>
+  makeSettingField(value, {
+    source: "stored",
+    fallback_value: fallback,
+    fallback_source,
+  });
 const locked = <T,>(value: T, env_var: string, shadowed: T | null = null) =>
   makeSettingField(value, { source: "env", env_var, locked: true, shadowed });
 const inherited = <T,>(value: T, env_var: string) =>
@@ -64,9 +73,9 @@ describe("VaultPreferencesSection", () => {
     mockGet.mockImplementation(async (vault) =>
       vault === "hr"
         ? makeVaultPreferences({
-            templates_folder: stored("tpl"),
-            link_format: stored("wikilink"),
-            home_note: stored("index.md"),
+            templates_folder: stored("tpl", "templates"),
+            link_format: stored("wikilink", "markdown"),
+            home_note: stored("index.md", ""),
           })
         : makeVaultPreferences(),
     );
@@ -108,7 +117,7 @@ describe("VaultPreferencesSection", () => {
 
   it("sends only the changed fields, then shows what the server says", async () => {
     mockUpdate.mockResolvedValue(
-      makeVaultPreferences({ templates_folder: stored("meta/tpl") }),
+      makeVaultPreferences({ templates_folder: stored("meta/tpl", "templates") }),
     );
     render(<VaultPreferencesSection vaults={[HR]} />);
 
@@ -157,7 +166,7 @@ describe("VaultPreferencesSection", () => {
     );
 
     expect(await within(hr).findByRole("button", { name: "Saving..." })).toBeDisabled();
-    finish(makeVaultPreferences({ home_note: stored("index.md") }));
+    finish(makeVaultPreferences({ home_note: stored("index.md", "") }));
     expect(await within(hr).findByRole("status")).toHaveTextContent("Saved.");
     // The home note was given without `.md`; the server added it.
     expect(within(hr).getByRole("textbox", { name: "Home note" })).toHaveValue(
@@ -166,7 +175,9 @@ describe("VaultPreferencesSection", () => {
   });
 
   it("sends an emptied home note as blank, which clears it", async () => {
-    mockGet.mockResolvedValue(makeVaultPreferences({ home_note: stored("index.md") }));
+    mockGet.mockResolvedValue(
+      makeVaultPreferences({ home_note: stored("index.md", "") }),
+    );
     mockUpdate.mockResolvedValue(makeVaultPreferences());
     render(<VaultPreferencesSection vaults={[HR]} />);
 
@@ -181,7 +192,7 @@ describe("VaultPreferencesSection", () => {
 
   it("refreshes the vault's cached settings, so note creation follows without a reload", async () => {
     mockUpdate.mockResolvedValue(
-      makeVaultPreferences({ daily_note_folder: stored("journal") }),
+      makeVaultPreferences({ daily_note_folder: stored("journal", "daily") }),
     );
     mockGetVaultSettings.mockResolvedValue({
       daily_note_folder: "journal",
@@ -210,7 +221,7 @@ describe("VaultPreferencesSection", () => {
 
   it("refreshes another vault's settings by its name", async () => {
     mockUpdate.mockResolvedValue(
-      makeVaultPreferences({ templates_folder: stored("tpl") }),
+      makeVaultPreferences({ templates_folder: stored("tpl", "templates") }),
     );
     mockGetVaultSettings.mockResolvedValue({
       daily_note_folder: "daily",
@@ -386,7 +397,9 @@ describe("VaultPreferencesSection", () => {
           ? makeVaultPreferences({
               templates_folder: locked("meta/tpl", "CEREBRUM_TEMPLATES_FOLDER"),
             })
-          : makeVaultPreferences({ templates_folder: stored("mine") }),
+          : makeVaultPreferences({
+              templates_folder: stored("mine", "meta/tpl", "inherited"),
+            }),
       );
       mockUpdate.mockResolvedValue(
         makeVaultPreferences({
@@ -396,15 +409,14 @@ describe("VaultPreferencesSection", () => {
       render(<VaultPreferencesSection vaults={[NOTES, HR]} />);
 
       const hr = await block("hr");
-      // The other fields go back to the default, as the main vault sets none.
       expect(
         within(hr).getByRole("button", {
-          name: "Reset to the main vault's setting: Templates folder",
+          name: "Reset to the main vault's setting (meta/tpl): Templates folder",
         }),
       ).toBeInTheDocument();
       await userEvent.click(
         within(hr).getByRole("button", {
-          name: "Reset to the main vault's setting: Templates folder",
+          name: "Reset to the main vault's setting (meta/tpl): Templates folder",
         }),
       );
 
@@ -417,38 +429,40 @@ describe("VaultPreferencesSection", () => {
       );
     });
 
-    it("resets to the default where the main vault sets nothing, and for the home note", async () => {
+    it("resets to the default where the server says so, even when the main vault sets a field, and for the home note", async () => {
       mockGet.mockImplementation(async (vault) =>
         vault === "notes"
           ? makeVaultPreferences({
               templates_folder: locked("meta/tpl", "CEREBRUM_TEMPLATES_FOLDER"),
             })
           : makeVaultPreferences({
-              daily_note_folder: stored("journal"),
-              home_note: stored("index.md"),
+              daily_note_folder: stored("journal", "daily"),
+              home_note: stored("index.md", ""),
             }),
       );
       render(<VaultPreferencesSection vaults={[NOTES, HR]} />);
 
       const hr = await block("hr");
       expect(
-        within(hr).getByRole("button", { name: "Reset to default: Daily note folder" }),
+        within(hr).getByRole("button", {
+          name: "Reset to default (daily): Daily note folder",
+        }),
       ).toBeInTheDocument();
       expect(
-        within(hr).getByRole("button", { name: "Reset to default: Home note" }),
+        within(hr).getByRole("button", { name: "Reset to default (None): Home note" }),
       ).toBeInTheDocument();
     });
 
     it("resets a main vault's saved value to the default", async () => {
       mockGet.mockResolvedValue(
-        makeVaultPreferences({ daily_note_folder: stored("journal") }),
+        makeVaultPreferences({ daily_note_folder: stored("journal", "daily") }),
       );
       render(<VaultPreferencesSection vaults={[NOTES]} />);
 
       const notes = await block("notes");
       expect(
         within(notes).getByRole("button", {
-          name: "Reset to default: Daily note folder",
+          name: "Reset to default (daily): Daily note folder",
         }),
       ).toBeInTheDocument();
     });
@@ -472,7 +486,7 @@ describe("VaultPreferencesSection", () => {
   it("disables saving and resetting while offline, and says why", async () => {
     mockUseOffline.mockReturnValue({ isOffline: true, lastSyncedAt: null });
     mockGet.mockResolvedValue(
-      makeVaultPreferences({ daily_note_folder: stored("journal") }),
+      makeVaultPreferences({ daily_note_folder: stored("journal", "daily") }),
     );
     render(<VaultPreferencesSection vaults={[HR]} />);
 
@@ -483,7 +497,9 @@ describe("VaultPreferencesSection", () => {
       within(hr).getByRole("button", { name: "Save preferences of hr" }),
     ).toBeDisabled();
     expect(
-      within(hr).getByRole("button", { name: "Reset to default: Daily note folder" }),
+      within(hr).getByRole("button", {
+        name: "Reset to default (daily): Daily note folder",
+      }),
     ).toBeDisabled();
     expect(hr).toHaveTextContent("Reconnect to the server to change preferences.");
   });

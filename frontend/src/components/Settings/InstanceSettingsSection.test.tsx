@@ -42,7 +42,11 @@ function settingsWith(fields: Partial<Fields>, rest: Partial<InstanceSettings> =
   });
 }
 
-const stored = <T,>(value: T) => makeSettingField(value, { source: "stored" });
+const stored = <T,>(value: T, fallback: T) =>
+  makeSettingField(value, {
+    source: "stored",
+    fallback_value: fallback,
+  });
 
 beforeEach(() => {
   mockGet.mockReset().mockResolvedValue(makeInstanceSettings());
@@ -65,9 +69,9 @@ describe("InstanceSettingsSection", () => {
   it("shows an admin the editable fields with what applies now", async () => {
     mockGet.mockResolvedValue(
       settingsWith({
-        activity_log: stored(true),
-        activity_retention_days: stored(30),
-        timezone: stored("Europe/Rome"),
+        activity_log: stored(true, false),
+        activity_retention_days: stored(30, 0),
+        timezone: stored("Europe/Rome", "server"),
       }),
     );
     const section = await renderSection();
@@ -88,6 +92,36 @@ describe("InstanceSettingsSection", () => {
     expect(within(section).getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
+  it("points to the Access tab for the main vault access, unless a variable sets it", async () => {
+    mockGet.mockResolvedValue(makeInstanceSettings({ main_vault_access: "read" }));
+    const section = await renderSection();
+
+    const row = within(section).getByRole("group", {
+      name: "Main vault access without a rule",
+    });
+    expect(row).toHaveAccessibleDescription("Change it in the Access tab.");
+    expect(section).not.toHaveTextContent("unless");
+  });
+
+  it("says the variable sets the main vault access when it locks it", async () => {
+    mockGet.mockResolvedValue(
+      makeInstanceSettings({
+        main_vault_access: "read",
+        main_vault_access_env_var: "CEREBRUM_MAIN_VAULT_ACCESS",
+      }),
+    );
+    const section = await renderSection();
+
+    const row = within(section).getByRole("group", {
+      name: "Main vault access without a rule",
+    });
+    expect(row).toHaveAccessibleDescription(
+      "Set on the server by CEREBRUM_MAIN_VAULT_ACCESS.",
+    );
+    expect(within(section).getByText("CEREBRUM_MAIN_VAULT_ACCESS")).toBeInTheDocument();
+    expect(section).not.toHaveTextContent("Access tab");
+  });
+
   it("groups what only the environment sets, read-only", async () => {
     mockGet.mockResolvedValue(
       makeInstanceSettings({ main_vault_access: "read", vaults_dir: "/vaults" }),
@@ -101,7 +135,6 @@ describe("InstanceSettingsSection", () => {
     ).toBeInTheDocument();
     expect(within(section).getByText("CEREBRUM_VAULTS_DIR")).toBeInTheDocument();
     expect(within(section).getByText("/vaults")).toBeInTheDocument();
-    expect(within(section).getByText("CEREBRUM_MAIN_VAULT_ACCESS")).toBeInTheDocument();
     expect(within(section).getByText("Read")).toBeInTheDocument();
     expect(section).not.toHaveTextContent("set its variable and restart");
     expect(section).toHaveTextContent("A setting that is also set in the server's");
@@ -220,7 +253,7 @@ describe("InstanceSettingsSection", () => {
       expect(
         await within(section).findByRole("button", { name: "Saving..." }),
       ).toBeDisabled();
-      finish(settingsWith({ activity_log: stored(true) }));
+      finish(settingsWith({ activity_log: stored(true, false) }));
 
       expect(await within(section).findByRole("status")).toHaveTextContent("Saved.");
       expect(
@@ -229,7 +262,9 @@ describe("InstanceSettingsSection", () => {
       expect(within(section).getByRole("button", { name: "Save" })).toBeDisabled();
       // Now a saved value, so it can be reset.
       expect(
-        within(section).getByRole("button", { name: "Reset to default: Activity log" }),
+        within(section).getByRole("button", {
+          name: "Reset to default (Off): Activity log",
+        }),
       ).toBeInTheDocument();
     });
 
@@ -289,12 +324,16 @@ describe("InstanceSettingsSection", () => {
     });
 
     it("resets a saved field by sending null", async () => {
-      mockGet.mockResolvedValue(settingsWith({ timezone: stored("Asia/Tokyo") }));
+      mockGet.mockResolvedValue(
+        settingsWith({ timezone: stored("Asia/Tokyo", "server") }),
+      );
       mockUpdate.mockResolvedValue(makeInstanceSettings());
       const section = await renderSection();
 
       await userEvent.click(
-        within(section).getByRole("button", { name: "Reset to default: Time zone" }),
+        within(section).getByRole("button", {
+          name: "Reset to default (Server's zone): Time zone",
+        }),
       );
 
       expect(mockUpdate).toHaveBeenCalledWith({ timezone: null });
@@ -308,7 +347,9 @@ describe("InstanceSettingsSection", () => {
     });
 
     it("keeps other edits while a field is reset", async () => {
-      mockGet.mockResolvedValue(settingsWith({ timezone: stored("Asia/Tokyo") }));
+      mockGet.mockResolvedValue(
+        settingsWith({ timezone: stored("Asia/Tokyo", "server") }),
+      );
       mockUpdate.mockResolvedValue(makeInstanceSettings());
       const section = await renderSection();
 
@@ -316,7 +357,9 @@ describe("InstanceSettingsSection", () => {
         within(section).getByRole("checkbox", { name: "Activity log" }),
       );
       await userEvent.click(
-        within(section).getByRole("button", { name: "Reset to default: Time zone" }),
+        within(section).getByRole("button", {
+          name: "Reset to default (Server's zone): Time zone",
+        }),
       );
 
       await within(section).findByRole("status");
@@ -339,7 +382,7 @@ describe("InstanceSettingsSection", () => {
       expect(section).toHaveTextContent("Entries are kept for ever.");
 
       mockUpdate.mockResolvedValueOnce(
-        settingsWith({ activity_retention_days: stored(90) }),
+        settingsWith({ activity_retention_days: stored(90, 0) }),
       );
       await userEvent.click(forever);
       await userEvent.type(days, "90");
@@ -364,7 +407,9 @@ describe("InstanceSettingsSection", () => {
     });
 
     it("asks before saving a shorter retention, and saves nothing on cancel", async () => {
-      mockGet.mockResolvedValue(settingsWith({ activity_retention_days: stored(90) }));
+      mockGet.mockResolvedValue(
+        settingsWith({ activity_retention_days: stored(90, 0) }),
+      );
       const section = await renderSection();
 
       const days = within(section).getByRole("spinbutton", {
@@ -386,9 +431,11 @@ describe("InstanceSettingsSection", () => {
     });
 
     it("saves a longer retention without asking", async () => {
-      mockGet.mockResolvedValue(settingsWith({ activity_retention_days: stored(30) }));
+      mockGet.mockResolvedValue(
+        settingsWith({ activity_retention_days: stored(30, 0) }),
+      );
       mockUpdate.mockResolvedValue(
-        settingsWith({ activity_retention_days: stored(365) }),
+        settingsWith({ activity_retention_days: stored(365, 0) }),
       );
       const section = await renderSection();
 
@@ -419,8 +466,8 @@ describe("InstanceSettingsSection", () => {
   });
 
   it("asks before switching the activity log off", async () => {
-    mockGet.mockResolvedValue(settingsWith({ activity_log: stored(true) }));
-    mockUpdate.mockResolvedValue(settingsWith({ activity_log: stored(false) }));
+    mockGet.mockResolvedValue(settingsWith({ activity_log: stored(true, false) }));
+    mockUpdate.mockResolvedValue(settingsWith({ activity_log: stored(false, false) }));
     const section = await renderSection();
 
     await userEvent.click(
@@ -436,9 +483,53 @@ describe("InstanceSettingsSection", () => {
     expect(mockUpdate).toHaveBeenCalledWith({ activity_log: false });
   });
 
+  describe("what a Reset goes back to", () => {
+    it("names the value from the server in the button, in the zone's short form", async () => {
+      mockGet.mockResolvedValue(
+        settingsWith(
+          {
+            activity_retention_days: stored(90, 0),
+            timezone: stored("Asia/Tokyo", "server"),
+          },
+          { server_timezone: "Europe/London" },
+        ),
+      );
+      const section = await renderSection();
+
+      expect(
+        within(section).getByRole("button", {
+          name: "Reset to default (Kept for ever): Activity log retention",
+        }),
+      ).toHaveTextContent("Reset to default (Kept for ever)");
+      expect(
+        within(section).getByRole("button", {
+          name: "Reset to default (Server's zone): Time zone",
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it("follows the server's fallback, whatever it is", async () => {
+      mockGet.mockResolvedValue(
+        settingsWith({ activity_retention_days: stored(90, 30) }),
+      );
+      const section = await renderSection();
+
+      expect(
+        within(section).getByRole("button", {
+          name: "Reset to default (30 days): Activity log retention",
+        }),
+      ).toBeInTheDocument();
+    });
+  });
+
   describe("time zone", () => {
     it("narrows the zones with the filter and accepts the server's zone", async () => {
-      mockGet.mockResolvedValue(settingsWith({ timezone: stored("Asia/Tokyo") }));
+      mockGet.mockResolvedValue(
+        settingsWith(
+          { timezone: stored("Asia/Tokyo", "server") },
+          { server_timezone: "Europe/London" },
+        ),
+      );
       mockUpdate.mockResolvedValue(makeInstanceSettings());
       const section = await renderSection();
       const select = within(section).getByRole("combobox", { name: "Time zone" });
@@ -450,39 +541,44 @@ describe("InstanceSettingsSection", () => {
         .map((o) => o.textContent);
       // The chosen zone and the server's stay, whatever the filter says.
       expect(offered).toEqual([
-        "Server's zone",
+        "Server's zone (Europe/London)",
         "Asia/Tokyo",
         "Europe/Paris",
         "Europe/Rome",
       ]);
 
-      await userEvent.selectOptions(select, "Server's zone");
+      await userEvent.selectOptions(select, "Server's zone (Europe/London)");
       await userEvent.click(within(section).getByRole("button", { name: "Save" }));
       expect(mockUpdate).toHaveBeenCalledWith({ timezone: "server" });
     });
 
     it("shows a locked zone by name, the server's own as such", async () => {
       mockGet.mockResolvedValue(
-        settingsWith({
-          timezone: makeSettingField("server", {
-            source: "env",
-            env_var: "CEREBRUM_TIMEZONE",
-            locked: true,
-          }),
-        }),
+        settingsWith(
+          {
+            timezone: makeSettingField("server", {
+              source: "env",
+              env_var: "CEREBRUM_TIMEZONE",
+              locked: true,
+            }),
+          },
+          { server_timezone: "Europe/London" },
+        ),
       );
       const section = await renderSection();
 
       expect(
         within(section).getByRole("group", { name: "Time zone" }),
-      ).toHaveTextContent("Server's zone");
+      ).toHaveTextContent("Server's zone (Europe/London)");
       expect(within(section).queryByRole("combobox", { name: "Time zone" })).toBeNull();
     });
   });
 
   it("disables saving while offline, edits or not, and says why", async () => {
     mockUseOffline.mockReturnValue({ isOffline: true, lastSyncedAt: null });
-    mockGet.mockResolvedValue(settingsWith({ timezone: stored("Asia/Tokyo") }));
+    mockGet.mockResolvedValue(
+      settingsWith({ timezone: stored("Asia/Tokyo", "server") }),
+    );
     const section = await renderSection();
 
     await userEvent.click(
@@ -491,7 +587,9 @@ describe("InstanceSettingsSection", () => {
 
     expect(within(section).getByRole("button", { name: "Save" })).toBeDisabled();
     expect(
-      within(section).getByRole("button", { name: "Reset to default: Time zone" }),
+      within(section).getByRole("button", {
+        name: "Reset to default (Server's zone): Time zone",
+      }),
     ).toBeDisabled();
     expect(section).toHaveTextContent(
       "Reconnect to the server to change these settings.",

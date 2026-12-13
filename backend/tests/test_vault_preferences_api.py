@@ -136,6 +136,8 @@ def test_the_fields_report_value_source_and_lock(admin: TestClient) -> None:
         "env_var": None,
         "locked": False,
         "shadowed": None,
+        "fallback_value": "templates",
+        "fallback_source": "default",
     }
     assert body["link_format"]["value"] == "markdown"
     assert body["home_note"]["value"] == ""
@@ -150,6 +152,8 @@ def test_a_vault_defined_in_the_environment_reports_its_own_entry(
         "env_var": "CEREBRUM_VAULTS",
         "locked": True,
         "shadowed": None,
+        "fallback_value": "work-tpl",
+        "fallback_source": "env",
     }
     assert _field(admin, "work", "daily_note_folder")["locked"] is False
 
@@ -197,6 +201,8 @@ def test_a_maintainer_sets_templates_for_their_vault_and_it_is_recorded(
         "env_var": None,
         "locked": False,
         "shadowed": None,
+        "fallback_value": "templates",
+        "fallback_source": "default",
     }
     assert admin.app.state.vaults["support"].config.templates_folder == "tpl"  # type: ignore[attr-defined]
     assert _field(admin, "default", "templates_folder")["value"] == "templates"
@@ -311,6 +317,8 @@ def test_a_partial_change_leaves_other_fields_alone_and_null_clears(
         "env_var": None,
         "locked": False,
         "shadowed": None,
+        "fallback_value": "",
+        "fallback_source": "default",
     }
     assert [c["detail"] for c in _changes(admin)] == [
         {"field": "daily_note_folder", "old": None, "new": "journal"},
@@ -397,6 +405,8 @@ def test_a_field_the_main_vaults_variable_sets_is_locked_there(
         "env_var": "CEREBRUM_LINK_FORMAT",
         "locked": True,
         "shadowed": None,
+        "fallback_value": "wikilink",
+        "fallback_source": "env",
     }
 
     response = admin.put(_url("default"), json={"link_format": "markdown"})

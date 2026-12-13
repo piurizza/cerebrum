@@ -65,6 +65,16 @@ export function SettingRowShell({
   );
 }
 
+/** What a Reset of `field` does, from where the field lands without its
+ * saved value: "Reset to default" or "Reset to the main vault's setting". */
+export function resetAction(
+  field: Pick<SettingField<unknown>, "fallback_source">,
+): string {
+  return field.fallback_source === "inherited"
+    ? "Reset to the main vault's setting"
+    : "Reset to default";
+}
+
 /** One settings field with where its value came from (R3). Editable, it
  * shows `control`, with a Reset button while the app holds a saved value
  * and "Follows the main vault's server setting" when that is where it comes
@@ -77,7 +87,7 @@ export function SettingRow<T>({
   display,
   control,
   help,
-  resetLabel,
+  resetDisplay = display,
   disabled,
   onReset,
 }: {
@@ -88,14 +98,15 @@ export function SettingRow<T>({
   control: (aria: RowAria) => ReactNode;
   /** Plain advice about the field, under it while editable. */
   help?: ReactNode;
-  /** What Reset says and does for a saved value: "Reset to default", or
-   * "Reset to the main vault's setting". */
-  resetLabel: string;
+  /** How the value a Reset goes back to reads in the Reset button, when
+   * `display` is too long for it. */
+  resetDisplay?: (value: T) => string;
   disabled: boolean;
   /** Clears the value saved in the app (a Reset, or a Clear under a lock). */
   onReset: () => void;
 }) {
   const variable = field.env_var && <code>{field.env_var}</code>;
+  const resetLabel = `${resetAction(field)} (${resetDisplay(field.fallback_value)})`;
   let note: ReactNode = help;
   let actions: ReactNode = null;
   if (field.locked) {

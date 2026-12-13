@@ -734,7 +734,9 @@ Delete rule
 | `source` | `env` or `stored` or `inherited` or `default` | yes |
 | `env_var` | string or null | yes |
 | `locked` | boolean | yes |
+| `fallback_source` | `env` or `inherited` or `default` | yes |
 | `value` | boolean | yes |
+| `fallback_value` | boolean | yes |
 | `shadowed` | boolean or null | yes |
 
 ### ChangePasswordRequest
@@ -858,9 +860,11 @@ Delete rule
 | Field | Type | Required |
 |---|---|---|
 | `main_vault_access` | `none` or `read` or `propose` or `write` | yes |
+| `main_vault_access_env_var` | string or null | yes |
 | `activity_log` | boolean | yes |
 | `activity_retention_days` | integer or null | yes |
 | `fields` | [`InstanceFields`](#instancefields) | yes |
+| `server_timezone` | string | yes |
 | `vaults_dir` | string | yes |
 | `vaults_dir_not_mounted` | boolean | yes |
 
@@ -879,7 +883,9 @@ Delete rule
 | `source` | `env` or `stored` or `inherited` or `default` | yes |
 | `env_var` | string or null | yes |
 | `locked` | boolean | yes |
+| `fallback_source` | `env` or `inherited` or `default` | yes |
 | `value` | integer | yes |
+| `fallback_value` | integer | yes |
 | `shadowed` | integer or null | yes |
 
 ### LinkFormatSetting
@@ -889,7 +895,9 @@ Delete rule
 | `source` | `env` or `stored` or `inherited` or `default` | yes |
 | `env_var` | string or null | yes |
 | `locked` | boolean | yes |
+| `fallback_source` | `env` or `inherited` or `default` | yes |
 | `value` | `markdown` or `wikilink` | yes |
+| `fallback_value` | `markdown` or `wikilink` | yes |
 | `shadowed` | `markdown` or `wikilink` or null | yes |
 
 ### LoginRequest
@@ -1028,7 +1036,9 @@ Delete rule
 | `source` | `env` or `stored` or `inherited` or `default` | yes |
 | `env_var` | string or null | yes |
 | `locked` | boolean | yes |
+| `fallback_source` | `env` or `inherited` or `default` | yes |
 | `value` | string | yes |
+| `fallback_value` | string | yes |
 | `shadowed` | string or null | yes |
 
 ### TaskItem

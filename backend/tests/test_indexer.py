@@ -246,15 +246,15 @@ def test_a_note_is_found_by_its_description_alone(
     assert [h.path for h in search_notes(db, "supplier")] == ["a.md"]
 
 
-def test_rebuild_index_skips_version_bump_when_backfill_has_a_failure(
+def test_rebuild_index_retries_a_note_that_failed_during_the_backfill(
     vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A note that fails during the one-shot backfill pass must not be
-    silently orphaned: its mtime never changes again on its own, so if
-    the version were bumped anyway, the ordinary mtime-skip path would
-    never retry it on any later rescan. Leaving the version un-bumped
-    means the next rebuild_index call retries the whole backfill instead
-    of permanently losing that one note's tasks."""
+    silently orphaned: its mtime never changes again on its own, so the
+    ordinary mtime-skip path would never retry it. Its row is marked for
+    a retry instead (`_retry_later`), and the version is bumped all the
+    same, so one bad note doesn't rewrite the whole vault at every
+    rescan."""
     write_note(vault, "a.md", "- [ ] Task A\n")
     write_note(vault, "b.md", "- [ ] Task B\n")
     rebuild_index(db, vault)  # user_version -> current, both notes indexed
@@ -274,17 +274,44 @@ def test_rebuild_index_skips_version_bump_when_backfill_has_a_failure(
 
     rebuild_index(db, vault)
 
-    # a.md's backfill succeeded; the version was NOT bumped because b.md
-    # failed -- otherwise b.md's tasks would be lost forever.
     assert [row["text"] for row in _task_rows(db, "a.md")] == ["Task A"]
     assert _task_rows(db, "b.md") == []
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 0
+    assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
+    # b.md keeps its row, marked so the mtime check reads it again.
+    mtime = db.execute("SELECT mtime FROM notes WHERE path = 'b.md'").fetchone()[0]
+    assert mtime == -1
 
     monkeypatch.setattr(indexer, "parse_note", original_parse)
     rebuild_index(db, vault)  # retried on the next pass, now succeeds
 
     assert [row["text"] for row in _task_rows(db, "b.md")] == ["Task B"]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
+
+
+def test_rebuild_index_skips_version_bump_when_a_failed_note_cant_be_marked(
+    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a failed note can't be marked for a retry either, the version
+    stays where it was, so the next rescan runs the whole backfill again
+    rather than losing that note behind an unchanged mtime."""
+    write_note(vault, "a.md", "- [ ] Task A\n")
+    write_note(vault, "b.md", "- [ ] Task B\n")
+    rebuild_index(db, vault)
+    db.execute("PRAGMA user_version = 0")
+    db.commit()
+
+    original_parse = indexer.parse_note
+
+    def failing_parse(path: str, raw_content: str) -> ParsedNote:
+        if path == "b.md":
+            raise RuntimeError("simulated transient failure")
+        return original_parse(path, raw_content)
+
+    monkeypatch.setattr(indexer, "parse_note", failing_parse)
+    monkeypatch.setattr(indexer, "_retry_later", lambda conn, path: False)
+
+    rebuild_index(db, vault)
+
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 0
 
 
 def test_rebuild_index_resumes_mtime_skip_after_schema_backfill(

@@ -3,6 +3,7 @@ batches, and the vector table exists (U2, KTD8)."""
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from pathlib import Path
@@ -244,7 +245,175 @@ def test_a_note_saved_by_another_thread_mid_rescan_is_not_lost(
     target = saved[0]
     assert [hit.path for hit in search_notes(db, "freshly")] == [target]
     stale_word = f"word{target.removeprefix('n').removesuffix('.md')}"
-    assert not search_notes(db, stale_word)
+    # Search matches prefixes, so "word2" also finds n20..n29.
+    assert target not in [hit.path for hit in search_notes(db, stale_word)]
     assert [hit.path for hit in search_notes(db, "created")] == ["created.md"]
     assert _rowids_match(db)
     assert _version(db) == 5
+
+
+def _save_like_0_7_1(db: sqlite3.Connection, path: str) -> None:
+    """A save the way 0.7.1 writes it into a version 5 index it accepts:
+    the search row is dropped by path and added again on a new rowid.
+
+    The new rowid is set past every note's so the rows go out of step
+    whatever order the folder walk indexed the notes in (0.7.1 lets
+    SQLite pick it, which reuses the old one only for the newest row)."""
+    with db:
+        row = db.execute(
+            "SELECT title, body FROM notes_fts WHERE path = ?", (path,)
+        ).fetchone()
+        db.execute("DELETE FROM notes_fts WHERE path = ?", (path,))
+        db.execute(
+            "INSERT INTO notes_fts (rowid, path, title, body) VALUES "
+            "((SELECT MAX(rowid) FROM notes) + 1, ?, ?, ?)",
+            (path, row[0], row[1]),
+        )
+
+
+def test_one_malformed_note_does_not_wipe_search_at_every_rescan(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    """A note that can't be parsed doesn't hold the backfill back: the
+    version is bumped once, the search table is emptied only that once,
+    and the other notes stay searchable on every later rescan."""
+    _write_notes(vault, 3)
+    (vault / "broken.md").write_text("---\ntitle: [unclosed\n---\nx\n", "utf-8")
+    rebuild_index(db, vault)
+    _make_version_4(db)
+
+    statements: list[str] = []
+    db.set_trace_callback(statements.append)
+    try:
+        rebuild_index(db, vault)
+        rebuild_index(db, vault)
+        rebuild_index(db, vault)
+    finally:
+        db.set_trace_callback(None)
+
+    wipes = [s for s in statements if s.strip() == "DELETE FROM notes_fts"]
+    assert len(wipes) == 1
+    assert _version(db) == 5
+    assert indexer.index_is_current(db)
+    assert [hit.path for hit in search_notes(db, "word1")] == ["n1.md"]
+
+
+def test_an_index_saved_into_by_0_7_1_is_rewritten_by_the_next_rescan(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    """A downgrade to 0.7.1 and back: 0.7.1's saves put search rows on new
+    rowids at version 5. The index is not current, and the next rescan
+    rewrites every note, so search finds them all again."""
+    _write_notes(vault, 5)
+    rebuild_index(db, vault)
+    _save_like_0_7_1(db, "n2.md")
+    assert _version(db) == 5
+
+    assert not indexer.index_is_current(db)
+    rebuild_index(db, vault)
+
+    assert indexer.index_is_current(db)
+    assert _rowids_match(db)
+    for number in range(5):
+        assert [hit.path for hit in search_notes(db, f"word{number}")] == [
+            f"n{number}.md"
+        ]
+
+
+def test_a_stopped_rewrite_of_an_out_of_step_index_finishes_next_time(
+    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rewrite runs as a backfill from version 4, so a scan stopped
+    partway doesn't leave notes without a search row behind version 5."""
+    _write_notes(vault, 10)
+    rebuild_index(db, vault)
+    _save_like_0_7_1(db, "n2.md")
+    stop = threading.Event()
+    real_parse = indexer.parse_note
+    parsed: list[str] = []
+
+    def stop_midway(path: str, raw: str) -> Any:
+        parsed.append(path)
+        if len(parsed) == 3:
+            stop.set()
+        return real_parse(path, raw)
+
+    monkeypatch.setattr(indexer, "parse_note", stop_midway)
+    rebuild_index(db, vault, stop=stop)
+    assert _version(db) == 4
+
+    monkeypatch.setattr(indexer, "parse_note", real_parse)
+    rebuild_index(db, vault)
+    assert _version(db) == 5
+    assert _rowids_match(db)
+
+
+def test_a_note_created_during_the_backfill_walk_keeps_its_search_row(
+    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The search table is emptied before the folder walk, so a note
+    saved while the walk runs keeps the row its save wrote."""
+    _write_notes(vault, 3)
+    rebuild_index(db, vault)
+    _make_version_4(db)
+    real_walk = indexer.iter_note_paths
+
+    def walk_then_save(root: Path) -> Any:
+        paths = list(real_walk(root))
+        write_note(vault, "late.md", "latecomer prose")
+        upsert_note(db, vault, "late.md")
+        return iter(paths)
+
+    monkeypatch.setattr(indexer, "iter_note_paths", walk_then_save)
+    rebuild_index(db, vault)
+
+    assert [hit.path for hit in search_notes(db, "latecomer")] == ["late.md"]
+    assert _rowids_match(db)
+
+
+def test_a_failed_batch_is_written_again_one_note_at_a_time(
+    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One note whose rows can't be written fails its batch; the batch is
+    written again note by note, so only that note is left out, marked for
+    the next rescan, and the backfill still completes."""
+    _write_notes(vault, 5)
+    rebuild_index(db, vault)
+    _make_version_4(db)
+    real_write = indexer._write_note_rows  # pylint: disable=protected-access
+
+    def failing_write(conn: sqlite3.Connection, note: Any) -> None:
+        if note.path == "n3.md":
+            raise sqlite3.OperationalError("simulated write failure")
+        real_write(conn, note)
+
+    monkeypatch.setattr(indexer, "_write_note_rows", failing_write)
+    rebuild_index(db, vault)
+
+    for number in (0, 1, 2, 4):
+        assert [hit.path for hit in search_notes(db, f"word{number}")] == [
+            f"n{number}.md"
+        ]
+    assert not search_notes(db, "word3")
+    mtime = db.execute("SELECT mtime FROM notes WHERE path = 'n3.md'").fetchone()[0]
+    assert mtime == -1
+    assert _version(db) == 5
+
+    monkeypatch.setattr(indexer, "_write_note_rows", real_write)
+    rebuild_index(db, vault)
+    assert [hit.path for hit in search_notes(db, "word3")] == ["n3.md"]
+    assert _rowids_match(db)
+
+
+def test_a_save_with_the_same_mtime_but_another_size_counts_as_changed(
+    vault: Path,
+) -> None:
+    """On a filesystem with a coarse clock a save can keep the mtime; the
+    size still tells the scan the file changed since it read it."""
+    write_note(vault, "a.md", "short")
+    note = indexer._read_note(vault, "a.md")  # pylint: disable=protected-access
+    mtime = (vault / "a.md").stat().st_mtime
+    (vault / "a.md").write_text("a rather longer body now", encoding="utf-8")
+    os.utime(vault / "a.md", (mtime, mtime))
+
+    assert indexer._changed_since_read(vault, note)  # pylint: disable=protected-access

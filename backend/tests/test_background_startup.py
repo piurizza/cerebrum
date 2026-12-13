@@ -7,6 +7,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -223,3 +224,47 @@ def test_mcp_search_on_a_vault_still_indexing_asks_for_a_retry(
     )
     assert not found.get("isError")
     assert "guide.md" in found["content"][0]["text"]
+
+
+def test_a_ready_vault_whose_rescan_fails_keeps_serving_its_index(
+    vault: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A vault whose index was current started `ready`: a rescan that then
+    fails (a transient error) keeps the index it had, writes still work,
+    and the watcher and backstop start so the next rescan tries again."""
+    (vault / "guide.md").write_text(_NOTE, encoding="utf-8")
+    _index_ahead_of_startup(vault)
+
+    def boom(*_args: Any, **_kwargs: Any) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(runtime_vaults, "rebuild_index", boom)
+
+    with (
+        caplog.at_level(logging.ERROR, logger="cerebrum"),
+        _started(vault, monkeypatch) as client,
+    ):
+        runtime = _runtime(client)
+        assert runtime.index_task is not None
+        deadline = time.monotonic() + 10
+        while not runtime.index_task.done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert runtime.index_task.done()
+        health = client.get("/api/health")
+        status = _status(client)
+        found = _search(client, "supportword")
+        write = client.put("/api/notes/new.md", content="x")
+
+        assert health.status_code == 200
+        assert status == "ready"
+        assert found == ["guide.md"]
+        assert write.status_code in (200, 201), write.text
+        assert runtime.available
+        assert runtime.watcher_task is not None
+        assert runtime.backstop_task is not None
+    assert any(
+        "keeps serving the index it had" in record.getMessage()
+        for record in caplog.records
+    )

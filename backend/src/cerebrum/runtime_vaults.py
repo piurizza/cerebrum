@@ -173,7 +173,9 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
     """Build the vault's index off the event loop, then start its watcher
     and backstop (KTD13). A removed vault, or a shutdown, ends it early
     without starting them. A failed build leaves the vault `unavailable`
-    and refusing writes -- the main vault included (KTD9)."""
+    and refusing writes -- the main vault included (KTD9) -- unless its
+    index was already current and the vault `ready`: it keeps serving that
+    index, and its backstop's next rescan tries again."""
     try:
         await asyncio.to_thread(
             rebuild_index,
@@ -183,6 +185,15 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
             stop=runtime.rebuild_stop,
         )
     except Exception as exc:  # noqa: BLE001 -- a failed index must not crash the app
+        if not runtime.indexing:
+            logger.error(
+                "vault %r: its index rescan failed (%s); it keeps serving "
+                "the index it had, and the next rescan tries again",
+                runtime.config.name,
+                exc,
+            )
+            _start_tasks_unless_stopped(app, runtime)
+            return
         logger.error(
             "vault %r: could not build its index at %s (%s); it is served "
             "empty and refuses writes until Cerebrum restarts with this fixed",
@@ -195,11 +206,17 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
         runtime.available = False
         runtime.indexing = False
         return
-    # No await between this check and starting the tasks, so a removal
-    # (which sets `removed` before it stops anything) can't slip between.
+    runtime.indexing = False
+    _start_tasks_unless_stopped(app, runtime)
+
+
+def _start_tasks_unless_stopped(app: FastAPI, runtime: VaultRuntime) -> None:
+    """Starts `runtime`'s watcher and backstop, unless it was removed or
+    the server is shutting down. No await between the check and starting
+    the tasks, so a removal (which sets `removed` before it stops
+    anything) can't slip between."""
     if runtime.removed or runtime.rebuild_stop.is_set():
         return
-    runtime.indexing = False
     app.state.start_vault_tasks(runtime)
 
 

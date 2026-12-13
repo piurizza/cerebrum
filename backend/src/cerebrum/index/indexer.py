@@ -34,7 +34,9 @@ logger = logging.getLogger(__name__)
 # body python-frontmatter returns. Version 4 adds each note's
 # frontmatter `description`, stored on `notes` and searched with the title.
 # Version 5 gives each `notes_fts` row its note's rowid (KTD8): the backfill
-# empties `notes_fts` first, then writes every note again.
+# empties `notes_fts` first, then writes every note again
+# (`_search_rows_misaligned` re-runs that for an index whose search rows
+# went out of step later).
 _SCHEMA_BACKFILL_VERSION = 5
 
 # How many notes a rescan writes per transaction (KTD8).
@@ -42,15 +44,42 @@ _REBUILD_BATCH_SIZE = 200
 
 
 def index_is_current(conn: sqlite3.Connection) -> bool:
-    """Whether a full scan already built this index at the current schema.
-    `rebuild_index` is the only writer of the index's `PRAGMA user_version`
-    and sets it to `_SCHEMA_BACKFILL_VERSION` only at the end of a scan
-    that was neither stopped nor hit a failing note during a backfill, so
-    the version alone says "indexed before": a new index reads 0, and an
-    older one needs a backfill. An empty vault indexed before counts."""
+    """Whether a full scan already built this index at the current schema,
+    with every search row on its note's rowid. `rebuild_index` is the only
+    writer of the index's `PRAGMA user_version` and sets it to
+    `_SCHEMA_BACKFILL_VERSION` only at the end of a backfill that was not
+    stopped, so the version says "indexed before": a new index reads 0,
+    and an older one needs a backfill. An empty vault indexed before
+    counts. An index whose search rows went out of step since (a
+    downgrade's saves, a VACUUM) is rewritten by the next rescan, so it
+    is not current either."""
     with write_lock:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-    return bool(version == _SCHEMA_BACKFILL_VERSION)
+        return bool(
+            version == _SCHEMA_BACKFILL_VERSION and not _search_rows_misaligned(conn)
+        )
+
+
+def _search_rows_misaligned(conn: sqlite3.Connection) -> bool:
+    """Whether a search row sits on a rowid that isn't its note's. Version
+    5 writes each row on its note's rowid (KTD8), but an index can go out
+    of step after that: 0.7.1 accepts a version 5 index and re-adds a
+    saved note's row on a new rowid, and a VACUUM may renumber the notes.
+    A save then replaces its row by the note's rowid and could drop
+    another note's row instead, so such an index is rewritten whole
+    (`rebuild_index`). A note with no search row (one that failed to
+    parse) is not out of step. The caller holds `write_lock`."""
+    row = conn.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM notes_fts f
+            WHERE NOT EXISTS (
+                SELECT 1 FROM notes n WHERE n.rowid = f.rowid AND n.path = f.path
+            )
+        )
+        """
+    ).fetchone()
+    return bool(row[0])
 
 
 @dataclass
@@ -199,6 +228,10 @@ class _ReadNote:
     parsed: ParsedNote
     content_hash: str
     mtime: float
+    # The file's size when read: with the mtime, how a rescan tells the
+    # file changed since (`_stamp`), where a coarse clock gives a save the
+    # same mtime.
+    size: int
 
 
 def _read_note(
@@ -209,14 +242,15 @@ def _read_note(
     taken before the read: if the file changes after it, the stored mtime
     is older than the file and the next scan reads it again."""
     file_path = resolve_note_path(vault_root, path)
-    mtime = file_path.stat().st_mtime
+    stat = file_path.stat()
     if raw_content is None:
         raw_content = file_path.read_text(encoding="utf-8")
     return _ReadNote(
         path=path,
         parsed=parse_note(path, raw_content),
         content_hash=_hash_content(raw_content),
-        mtime=mtime,
+        mtime=stat.st_mtime,
+        size=stat.st_size,
     )
 
 
@@ -347,7 +381,6 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     vault_root: Path,
     pending_renames: PendingRenameCache | None = None,
     *,
-    folder_ids: set[tuple[int, int]] | None = None,
     stop: threading.Event | None = None,
 ) -> None:
     """Full rescan: upsert changed/new notes, drop rows for deleted ones.
@@ -377,39 +410,44 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     either way -- only a path with no prior row at all is eligible,
     mirroring R4.
 
-    `folder_ids` is passed on to `iter_note_paths`, which fills it with
-    the folders the scan entered.
-
     `stop`, when set from another thread, ends the scan early, checked
     between notes (KTD12): a vault removed while it indexes does not wait
     for the whole folder. The index is left as far as it got, which is a
     valid state, and the schema version is not bumped.
     """
     scan_began = time.time()
-    current_paths = set(iter_note_paths(vault_root, folder_ids))
-    if pending_renames is not None:
-        _prepare_pending_renames(pending_renames, current_paths, time.monotonic())
-
-    with write_lock:
-        existing_rows = conn.execute("SELECT path, mtime FROM notes").fetchall()
+    # Before the walk, so a note saved while the scan walks the folders
+    # writes its search row after the table was emptied, and keeps it.
+    with write_lock, conn:
         schema_version = conn.execute("PRAGMA user_version").fetchone()[0]
+        # A database at a version older than _SCHEMA_BACKFILL_VERSION may be
+        # missing rows a newer schema derives (the `tasks` table is the
+        # first case) for any note whose mtime hasn't changed since it was
+        # last indexed -- normally the signal that a note's derived rows are
+        # already current, but not true across a schema change that adds a
+        # new kind of derived row. Every note is written once to backfill,
+        # then the version is bumped so this is a one-time cost.
+        needs_schema_backfill = schema_version < _SCHEMA_BACKFILL_VERSION
+        # An index whose search rows went out of step after version 5
+        # (`_search_rows_misaligned`) is taken back to version 4, in this
+        # transaction, so it gets the backfill below; one stopped partway
+        # keeps the lower version and finishes at the next rescan, instead
+        # of the mtime check skipping the notes not yet written again.
+        if not needs_schema_backfill and _search_rows_misaligned(conn):
+            conn.execute(f"PRAGMA user_version = {_SCHEMA_BACKFILL_VERSION - 1}")
+            needs_schema_backfill = True
+        # An older index numbered its search rows unlike its notes. Once a
+        # save replaces a search row by the note's rowid (KTD8) it could
+        # delete another note's row instead, so the backfill empties the
+        # table and every note is written again, each with its own rowid.
+        if needs_schema_backfill:
+            conn.execute("DELETE FROM notes_fts")
+        existing_rows = conn.execute("SELECT path, mtime FROM notes").fetchall()
     existing_mtimes = {row["path"]: row["mtime"] for row in existing_rows}
 
-    # A database at a version older than _SCHEMA_BACKFILL_VERSION may be
-    # missing rows a newer schema derives (the `tasks` table is the first
-    # case) for any note whose mtime hasn't changed since it was last
-    # indexed -- normally the signal that a note's derived rows are
-    # already current, but not true across a schema change that adds a
-    # new kind of derived row. Force every note through a write once
-    # to backfill, then bump the version so this is a one-time cost.
-    needs_schema_backfill = schema_version < _SCHEMA_BACKFILL_VERSION
-    if needs_schema_backfill:
-        # The backfill's first write: an older index numbered its search rows
-        # unlike its notes, and once a save replaces a search row by the
-        # note's rowid (KTD8) it could delete another note's row instead.
-        # Every note is written again below, each with its own rowid.
-        with write_lock, conn:
-            conn.execute("DELETE FROM notes_fts")
+    current_paths = set(iter_note_paths(vault_root))
+    if pending_renames is not None:
+        _prepare_pending_renames(pending_renames, current_paths, time.monotonic())
 
     for path in existing_mtimes:
         if stop is not None and stop.is_set():
@@ -426,15 +464,14 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     # `_REBUILD_BATCH_SIZE` at a time in one transaction, the lock released
     # between batches so saves and reads go through (KTD8).
     #
-    # A note that raises during a backfill must not be treated as
-    # backfilled -- without this, bumping the version unconditionally would
-    # permanently hide the gap: the note's mtime never changes again on its
-    # own, so the ordinary mtime-skip path would never retry it either. Any
-    # failure during a backfill pass skips the version bump, so the next
-    # rebuild_index call retries the whole backfill rather than silently
-    # orphaning that one note.
+    # A note that fails during a backfill is marked for a retry
+    # (`_retry_later`): the next rescan reads it again by the ordinary
+    # mtime check, and the version is bumped all the same, so one bad note
+    # doesn't rewrite the whole vault at every rescan. Only a note that
+    # can't be marked holds the version back, since an unchanged mtime
+    # would otherwise hide its gap for good.
     batch: list[_ReadNote] = []
-    failed = False
+    unmarked = False
     for path in current_paths:
         if stop is not None and stop.is_set():
             return
@@ -465,22 +502,38 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
             batch.append(_read_note(vault_root, path, raw_content))
         except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
             logger.exception("Failed to index note %s; skipping", path)
-            failed = True
+            unmarked = not _retry_later(conn, path) or unmarked
         if len(batch) >= _REBUILD_BATCH_SIZE:
-            failed = _write_batch(conn, vault_root, batch) or failed
+            unmarked = _write_batch(conn, vault_root, batch) or unmarked
             batch = []
-    failed = _write_batch(conn, vault_root, batch) or failed
+    unmarked = _write_batch(conn, vault_root, batch) or unmarked
 
-    if needs_schema_backfill and not failed:
+    if needs_schema_backfill and not unmarked:
         with write_lock:
             conn.execute(f"PRAGMA user_version = {_SCHEMA_BACKFILL_VERSION}")
+
+
+def _retry_later(conn: sqlite3.Connection, path: str) -> bool:
+    """Marks `path`'s note row so the next rescan reads the note again,
+    and returns whether that worked. A note that failed to index keeps
+    its row from before (it stays listed), but with an mtime no file has,
+    so the mtime check doesn't skip it. A note with no row is read again
+    anyway."""
+    try:
+        with write_lock, conn:
+            conn.execute("UPDATE notes SET mtime = -1 WHERE path = ?", (path,))
+    except Exception:  # noqa: BLE001 -- reported to the caller
+        logger.exception("Failed to mark note %s for the next rescan", path)
+        return False
+    return True
 
 
 def _write_batch(
     conn: sqlite3.Connection, vault_root: Path, batch: list[_ReadNote]
 ) -> bool:
     """Writes a rescan's batch of read notes in one transaction, and
-    returns whether any note failed.
+    returns whether a note failed and could not be marked for a retry
+    (`_retry_later`).
 
     A note whose file changed since it was read -- a save landing while
     the scan read the batch -- is not written from the stale read: it is
@@ -493,15 +546,41 @@ def _write_batch(
     try:
         with write_lock, conn:
             for note in batch:
-                if _mtime(vault_root / note.path) != note.mtime:
+                if _changed_since_read(vault_root, note):
                     changed.append(note.path)
                     continue
                 _write_note_rows(conn, note)
     except Exception:  # noqa: BLE001 -- retried note by note below
         logger.exception("Failed to write a batch of notes; retrying one by one")
         return _write_one_by_one(conn, vault_root, batch)
-    failed = False
-    for path in changed:
+    return _index_again(conn, vault_root, changed)
+
+
+def _write_one_by_one(
+    conn: sqlite3.Connection, vault_root: Path, batch: list[_ReadNote]
+) -> bool:
+    """`_write_batch`'s fallback: each note in its own transaction."""
+    unmarked = False
+    changed: list[str] = []
+    for note in batch:
+        if _changed_since_read(vault_root, note):
+            changed.append(note.path)
+            continue
+        try:
+            with write_lock, conn:
+                _write_note_rows(conn, note)
+        except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
+            logger.exception("Failed to index note %s; skipping", note.path)
+            unmarked = not _retry_later(conn, note.path) or unmarked
+    return _index_again(conn, vault_root, changed) or unmarked
+
+
+def _index_again(conn: sqlite3.Connection, vault_root: Path, paths: list[str]) -> bool:
+    """Indexes again the notes saved or removed since a rescan read them,
+    from the file as it is now, and returns whether one failed and could
+    not be marked for a retry."""
+    unmarked = False
+    for path in paths:
         try:
             if (vault_root / path).is_file():
                 upsert_note(conn, vault_root, path)
@@ -509,32 +588,22 @@ def _write_batch(
                 remove_note(conn, path)
         except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
             logger.exception("Failed to index note %s; skipping", path)
-            failed = True
-    return failed
+            unmarked = not _retry_later(conn, path) or unmarked
+    return unmarked
 
 
-def _write_one_by_one(
-    conn: sqlite3.Connection, vault_root: Path, batch: list[_ReadNote]
-) -> bool:
-    failed = False
-    for note in batch:
-        try:
-            if _mtime(vault_root / note.path) != note.mtime:
-                upsert_note(conn, vault_root, note.path)
-                continue
-            with write_lock, conn:
-                _write_note_rows(conn, note)
-        except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
-            logger.exception("Failed to index note %s; skipping", note.path)
-            failed = True
-    return failed
-
-
-def _mtime(file: Path) -> float | None:
+def _stamp(file: Path) -> tuple[float, int] | None:
+    """The file's mtime and size, or None when it is gone."""
     try:
-        return file.stat().st_mtime
+        stat = file.stat()
     except OSError:
         return None
+    return stat.st_mtime, stat.st_size
+
+
+def _changed_since_read(vault_root: Path, note: _ReadNote) -> bool:
+    """Whether `note`'s file was saved, or removed, after it was read."""
+    return _stamp(vault_root / note.path) != (note.mtime, note.size)
 
 
 def _match_unambiguous_pairs(

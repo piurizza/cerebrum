@@ -1,26 +1,66 @@
-"""Score search matching rules against a vault and a list of queries.
+"""Score search rules against a vault and a list of queries.
 
     uv run python scripts/search_replay.py <vault folder> <queries.jsonl>
 
-Each line of the queries file is {"query": "...", "expected": "<note path>"}.
-The vault is only read: the index is built in memory. Prints, for each rule,
-how often the expected note is the first hit and how often it is in the top
-10. A dev tool for tuning search, not part of the product.
+Each line of the queries file is {"query": "...", "expected": "<note path>"},
+optionally with "kind" (for example keyword, paraphrase, cross-language):
+scores are then given per kind too. The vault is only read: the index is
+built in memory. For each rule, prints how often the expected note is the
+first hit, how often it is in the top 10, and how many queries found nothing.
+
+With `CEREBRUM_EMBEDDINGS_URL` set (Cerebrum's own embedder, or any
+OpenAI-compatible endpoint), the in-memory index is embedded first and two
+more rules are scored: `hybrid`, the search Cerebrum serves (keyword and
+meaning fused), and `meaning-only`. Without it, or when the endpoint does not
+answer, they are reported as skipped. A dev tool for tuning search, not part
+of the product.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
+# The settings require these, and nothing here signs anything: the replay
+# runs no server. Set only when the environment has none.
+os.environ.setdefault(
+    "AUTH_JWT_SECRET", "search-replay-runs-no-server-and-signs-no-sessions"
+)
+os.environ.setdefault(
+    "AUTH_SETUP_TOKEN", "search-replay-runs-no-server-and-has-no-setup-step"
+)
+
+# pylint: disable=wrong-import-position
+
 from cerebrum.index.db import connect_in_memory, search_notes
-from cerebrum.index.indexer import rebuild_index
+from cerebrum.index.indexer import PendingRenameCache, rebuild_index
+from cerebrum.search import embeddings, hybrid, vectors
+from cerebrum.search.embeddings import EmbeddingsUnavailableError
+from cerebrum.search.worker import EmbeddingWorker
+from cerebrum.settings import VaultConfig
+from cerebrum.vaults import VaultRuntime
+
+# pylint: enable=wrong-import-position
 
 Rule = Callable[[sqlite3.Connection, str], list[str]]
+
+# (first hit, in the top 10, no hit at all)
+Score = tuple[int, int, int]
+
+ALL = "all"
+
+
+@dataclass(frozen=True)
+class Query:
+    text: str
+    expected: str
+    kind: str = ALL
 
 
 def _words(query: str) -> list[str]:
@@ -42,48 +82,118 @@ def _sql_rule(joiner: str, order: str) -> Rule:
     return run
 
 
-def _current(conn: sqlite3.Connection, query: str) -> list[str]:
-    return [hit.path for hit in search_notes(conn, query)]
+def _keyword(conn: sqlite3.Connection, query: str) -> list[str]:
+    return [hit.path for hit in search_notes(conn, query, limit=10)]
 
 
-RULES: dict[str, Rule] = {
+def _hybrid(conn: sqlite3.Connection, query: str) -> list[str]:
+    return [hit.path for hit in hybrid.search(conn, query, limit=10)]
+
+
+def _meaning_only(conn: sqlite3.Connection, query: str) -> list[str]:
+    vector = embeddings.embed_query(" ".join(_words(query)))
+    return [
+        path
+        for path, _ in vectors.nearest_paths(conn, vector, embeddings.model_id(), 10)
+    ]
+
+
+KEYWORD_RULES: dict[str, Rule] = {
     "all-words": _sql_rule(" AND ", "bm25(notes_fts)"),
     "any-word": _sql_rule(" OR ", "bm25(notes_fts)"),
-    "any-word-weighted": _current,
+    "keyword": _keyword,
+}
+
+MEANING_RULES: dict[str, Rule] = {
+    "hybrid": _hybrid,
+    "meaning-only": _meaning_only,
 }
 
 
-def load_queries(path: Path) -> list[tuple[str, str]]:
+def load_queries(path: Path) -> list[Query]:
     queries = []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
         try:
             item = json.loads(line)
-            queries.append((str(item["query"]), str(item["expected"])))
-        except (ValueError, KeyError, TypeError) as exc:
+            queries.append(
+                Query(
+                    str(item["query"]),
+                    str(item["expected"]),
+                    str(item.get("kind", ALL)),
+                )
+            )
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise SystemExit(f"{path}:{number}: bad query line ({exc!r})") from exc
     return queries
 
 
+def embed_index(conn: sqlite3.Connection, vault: Path) -> str | None:
+    """Embed every note of the in-memory index through the embedding worker,
+    as the server would. Returns why it could not, or None when it did."""
+    if not embeddings.configured():
+        return "CEREBRUM_EMBEDDINGS_URL is not set"
+    config = VaultConfig(
+        name="replay",
+        root=vault,
+        index_path=Path(":memory:"),
+        read_only=True,
+        daily_note_folder="",
+        templates_folder="",
+        link_format="wikilink",
+        home_note="",
+        is_default=True,
+        access_without_rule="read",
+    )
+    runtime = VaultRuntime(
+        config=config,
+        conn=conn,
+        pending_renames=PendingRenameCache(30),
+    )
+    worker = EmbeddingWorker()
+    worker.register(runtime)
+    try:
+        while worker.run_once():
+            pass
+        if worker.backoff_seconds:
+            return "the embeddings endpoint did not answer"
+    except EmbeddingsUnavailableError as exc:
+        return str(exc)
+    return None
+
+
 def score(
-    vault: Path, queries: list[tuple[str, str]]
-) -> dict[str, tuple[int, int, int]]:
-    """For each rule: queries whose expected note is first, in the top 10,
-    and that found nothing."""
+    vault: Path, queries: list[Query]
+) -> tuple[dict[str, dict[str, Score]], str | None]:
+    """For each rule, the score over all queries (`ALL`) and per kind; and
+    why the meaning rules were skipped, or None when they ran."""
     conn = connect_in_memory()
-    rebuild_index(conn, vault)
-    results = {}
-    for name, rule in RULES.items():
-        first = top10 = empty = 0
-        for query, expected in queries:
-            paths = rule(conn, query)
-            first += paths[:1] == [expected]
-            top10 += expected in paths[:10]
-            empty += not paths
-        results[name] = (first, top10, empty)
-    conn.close()
-    return results
+    try:
+        rebuild_index(conn, vault)
+        skipped = embed_index(conn, vault)
+        rules = dict(KEYWORD_RULES)
+        if skipped is None:
+            rules.update(MEANING_RULES)
+        return {
+            name: _score_rule(conn, rule, queries) for name, rule in rules.items()
+        }, skipped
+    finally:
+        conn.close()
+
+
+def _score_rule(
+    conn: sqlite3.Connection, rule: Rule, queries: list[Query]
+) -> dict[str, Score]:
+    tally: dict[str, list[int]] = {}
+    for query in queries:
+        paths = rule(conn, query.text)
+        hit = (paths[:1] == [query.expected], query.expected in paths[:10], not paths)
+        for kind in (ALL,) if query.kind == ALL else (ALL, query.kind):
+            counts = tally.setdefault(kind, [0, 0, 0])
+            for index, value in enumerate(hit):
+                counts[index] += value
+    return {kind: (c[0], c[1], c[2]) for kind, c in tally.items()}
 
 
 def main(argv: list[str]) -> int:
@@ -91,9 +201,18 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     vault, queries = Path(argv[1]), load_queries(Path(argv[2]))
-    total = len(queries)
-    for name, (first, top10, empty) in score(vault, queries).items():
-        print(f"{name:20} first {first}/{total}  top10 {top10}/{total}  no hit {empty}")
+    totals: dict[str, int] = {ALL: len(queries)}
+    for query in queries:
+        if query.kind != ALL:
+            totals[query.kind] = totals.get(query.kind, 0) + 1
+    results, skipped = score(vault, queries)
+    for kind, total in totals.items():
+        print(f"{kind} ({total} queries)")
+        for name, by_kind in results.items():
+            first, top10, empty = by_kind.get(kind, (0, 0, 0))
+            print(f"  {name:13} first {first:>3}  top10 {top10:>3}  no hit {empty:>3}")
+    if skipped is not None:
+        print(f"hybrid and meaning-only skipped: {skipped}")
     return 0
 
 

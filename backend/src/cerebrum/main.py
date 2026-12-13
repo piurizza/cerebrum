@@ -22,6 +22,7 @@ from cerebrum.api import health
 from cerebrum.api.auth import unauthenticated_router
 from cerebrum.api.oidc import oidc_router
 from cerebrum.api.router import api_router
+from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, index_is_current, rebuild_index
@@ -39,6 +40,7 @@ from cerebrum.runtime_vaults import (
 )
 from cerebrum.search.worker import start_embedding_worker
 from cerebrum.settings import Settings, VaultConfig, get_settings
+from cerebrum.settings_store import clear_settings, rebuild_effective_settings
 from cerebrum.vault_registry import (
     check_vaults_dir_at_startup,
     refuse_names_of_runtime_vaults,
@@ -374,6 +376,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.auth_db, [runtime.config for runtime in vaults.values()]
         )
         app.state.vaults = vaults
+        # What admins changed in the app, laid over the environment: every
+        # vault's config follows it from here on, and it is rebuilt at each
+        # change (`settings_store.py`). Cleared at shutdown.
+        with auth_write_lock:
+            rebuild_effective_settings(app, app.state.auth_db)
+        stack.callback(clear_settings, app)
         # `vault_configs()` lists the main vault first.
         app.state.default_vault = configs[0].name
         # The registry is replaced, never mutated, under this lock

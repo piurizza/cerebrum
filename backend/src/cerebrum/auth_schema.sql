@@ -155,6 +155,36 @@ CREATE TABLE IF NOT EXISTS vault_policy (
     review_period_days  INTEGER CHECK (review_period_days >= 1)
 ) STRICT;
 
+-- What an admin changed in the app, for the instance as a whole: one row. A
+-- column left NULL is "not set in the app" and falls back to the built-in
+-- default; a non-blank environment variable outranks any stored value
+-- (`settings_store.py`, which also reads the explicit values below).
+-- `activity_retention_days` 0 keeps every entry forever, and `timezone`
+-- 'server' is the server's own zone, so neither needs a NULL to say it.
+CREATE TABLE IF NOT EXISTS instance_settings (
+    id                      INTEGER PRIMARY KEY CHECK (id = 1),
+    activity_log            INTEGER CHECK (activity_log IN (0, 1)),
+    activity_retention_days INTEGER CHECK (activity_retention_days >= 0),
+    timezone                TEXT,
+    updated_at              TEXT,
+    updated_by              INTEGER REFERENCES users(id)
+) STRICT;
+
+-- The note preferences of one vault, at most one row per vault, keyed by the
+-- vault's identity like `vault_policy` (a retired identity keeps its row,
+-- unreachable). Kept apart from `vault_policy`: every reader of a vault sees
+-- these, its maintainers edit them, and the policy setters rewrite their
+-- whole row. A column left NULL is "not set in the app".
+CREATE TABLE IF NOT EXISTS vault_preferences (
+    vault_id          INTEGER PRIMARY KEY REFERENCES vaults(id),
+    daily_note_folder TEXT,
+    templates_folder  TEXT,
+    link_format       TEXT CHECK (link_format IN ('markdown', 'wikilink')),
+    home_note         TEXT,
+    updated_at        TEXT,
+    updated_by        INTEGER REFERENCES users(id)
+) STRICT;
+
 -- Data changes that run once at startup, because they need what only the
 -- running server knows (which vaults it serves, with what defaults), which
 -- a migration step in auth_db.py cannot. A row means the change has run.
@@ -189,3 +219,7 @@ CREATE TABLE IF NOT EXISTS activity (
     detail   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_activity_at ON activity(at);
+-- Listing one vault's entries, or one account's, newest first, would scan the
+-- whole table without these.
+CREATE INDEX IF NOT EXISTS idx_activity_vault ON activity(vault, id);
+CREATE INDEX IF NOT EXISTS idx_activity_user ON activity(user_id, id);

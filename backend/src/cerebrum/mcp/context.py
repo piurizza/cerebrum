@@ -22,7 +22,7 @@ from cerebrum.read_only import (
     VaultReadOnlyError,
     WriteAccessRequiredError,
 )
-from cerebrum.settings import LinkFormat, VaultConfig, get_settings
+from cerebrum.settings import VaultConfig, get_settings
 from cerebrum.vaults import (
     AccessNeeded,
     VaultAccess,
@@ -43,22 +43,22 @@ VaultArg = Annotated[
 ]
 _ONE_VAULT_ARG = "Leave it out; this server has one vault."
 
-_LINK_GUIDANCE: dict[LinkFormat, str] = {
-    "markdown": (
-        "Link notes with markdown links relative to this note, e.g. "
-        "[Text](other-note.md), a space as %20. [[wikilinks]] also work."
-    ),
-    "wikilink": (
-        "Link notes with wikilinks by file name, not title: [[file-name]] "
-        "or [[file-name|Text]] (add a folder only if two notes share a "
-        "name). Markdown links to a .md path also work."
-    ),
-}
+# What the note-writing tools tell an assistant about links. The link format
+# can be changed in the app while the server runs, but a tool's description is
+# fixed when it is registered, so it never names a format: with several
+# vaults it points to list-vaults, which reports each vault's live one.
 _MIXED_LINK_GUIDANCE = (
     "Link notes in the form the vault prefers (link_format in list-vaults). "
     "'markdown': a path relative to this note, e.g. [Text](other-note.md), "
     "a space as %20. 'wikilink': [[file-name]] or [[file-name|Text]], by "
     "file name, not title. Either works in every vault."
+)
+# A server with one vault and no way to add more offers no list-vaults.
+_SINGLE_VAULT_LINK_GUIDANCE = (
+    "Link notes with markdown links relative to this note, e.g. "
+    "[Text](other-note.md), a space as %20, or with wikilinks by file name, "
+    "not title: [[file-name]] or [[file-name|Text]]. Either works; follow the "
+    "form the vault's other notes use."
 )
 
 
@@ -275,11 +275,11 @@ def offers_writes(configs: list[VaultConfig]) -> bool:
 
 
 def link_guidance(configs: list[VaultConfig]) -> str:
-    """How the note-writing tools tell an assistant to write links: the
-    vaults' link format when they all agree and no vault can appear later,
-    otherwise a pointer to
-    list-vaults, which gives each vault's."""
-    formats = {config.link_format for config in configs}
-    if len(formats) == 1 and not vault_set_can_change():
-        return _LINK_GUIDANCE[formats.pop()]
+    """How the note-writing tools tell an assistant to write links. Never the
+    vaults' format itself, which can change in the app after the tools are
+    registered (KTD11): a pointer to list-vaults, which gives each vault's
+    live `link_format`. Where list-vaults is not offered (one vault, no way to
+    add more), both forms are named."""
+    if len(configs) < 2 and not vault_set_can_change():
+        return _SINGLE_VAULT_LINK_GUIDANCE
     return _MIXED_LINK_GUIDANCE

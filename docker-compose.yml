@@ -26,15 +26,23 @@ services:
       # unreliable (Docker Desktop on macOS/Windows, NFS) -- left empty by
       # default so the operator decides, not an auto-detect guess.
       WATCHFILES_FORCE_POLLING: ${WATCHFILES_FORCE_POLLING:-}
+      # Settings an admin can also change in the app (Settings). Left blank
+      # they stay editable there, with the built-in default until then; set
+      # to a value, they win and lock the field ("set on the server"). Do
+      # not give them `:-default` values here: a default would count as set
+      # and lock the field for everyone.
+      #
       # Vault folders the web app uses for "Today" and the template picker,
-      # served by `GET /api/vault-settings`. Changing them needs only a
-      # restart. Falls back to the VITE_* names these had when they were
-      # baked into the frontend build, so an existing .env keeps working.
-      CEREBRUM_DAILY_NOTE_FOLDER: ${CEREBRUM_DAILY_NOTE_FOLDER:-${VITE_DAILY_NOTE_FOLDER:-daily}}
-      CEREBRUM_TEMPLATES_FOLDER: ${CEREBRUM_TEMPLATES_FOLDER:-${VITE_TEMPLATES_FOLDER:-templates}}
+      # served by `GET /api/vault-settings`. The VITE_* names are what these
+      # had when they were baked into the frontend build, still read so an
+      # existing .env keeps working.
+      CEREBRUM_DAILY_NOTE_FOLDER: ${CEREBRUM_DAILY_NOTE_FOLDER:-}
+      VITE_DAILY_NOTE_FOLDER: ${VITE_DAILY_NOTE_FOLDER:-}
+      CEREBRUM_TEMPLATES_FOLDER: ${CEREBRUM_TEMPLATES_FOLDER:-}
+      VITE_TEMPLATES_FOLDER: ${VITE_TEMPLATES_FOLDER:-}
       # `markdown` or `wikilink`: the link form the editor's `[[` picker
       # inserts and MCP tools ask agents to write. Both are always read.
-      CEREBRUM_LINK_FORMAT: ${CEREBRUM_LINK_FORMAT:-markdown}
+      CEREBRUM_LINK_FORMAT: ${CEREBRUM_LINK_FORMAT:-}
       # A vault-relative note the web app opens in place of the tag browser
       # (`index.md`). Blank keeps the tag browser as the front page.
       CEREBRUM_HOME_NOTE: ${CEREBRUM_HOME_NOTE:-}
@@ -63,9 +71,10 @@ services:
       # it: `write`, `read` or `none`. Admins always get `write`. Empty
       # means `write`.
       CEREBRUM_MAIN_VAULT_ACCESS: ${CEREBRUM_MAIN_VAULT_ACCESS:-}
-      # Record note changes and admin actions in the accounts database, and
+      # Record note changes and admin actions in the accounts database
+      # (`true` or `false`; empty leaves it off, editable in Settings), and
       # how many days to keep them (empty keeps everything).
-      CEREBRUM_ACTIVITY_LOG: ${CEREBRUM_ACTIVITY_LOG:-false}
+      CEREBRUM_ACTIVITY_LOG: ${CEREBRUM_ACTIVITY_LOG:-}
       CEREBRUM_ACTIVITY_RETENTION_DAYS: ${CEREBRUM_ACTIVITY_RETENTION_DAYS:-}
       # A folder inside the container where admins can create vaults from
       # the app. Mount a host folder there under volumes below, or the

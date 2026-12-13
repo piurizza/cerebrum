@@ -63,9 +63,11 @@ date.
   elsewhere.
 - With no templates, **+ New note** just creates an empty note.
 
-The folder is set by `CEREBRUM_TEMPLATES_FOLDER` (default `templates`). If you
-already have an unrelated folder with that name, choose another one before you
-start: every note in it becomes a template.
+The folder is the vault's **Templates folder** (default `templates`), set in
+**Settings** on the **Preferences** tab or by `CEREBRUM_TEMPLATES_FOLDER`. If
+you already have an unrelated folder with that name, choose another one before
+you start: every note in it becomes a template. See
+[Change settings in the app](../running/settings-in-the-app.md).
 
 ## Known limits
 

@@ -24,6 +24,7 @@ import type {
   VaultRule,
 } from "../../types/auth";
 import { type AdminLoad, adminLoadFailure, orNullWhenMissing } from "./adminLoad";
+import { SettingRowShell } from "./SettingRow";
 
 const ROLE_LABELS: Record<AccessRole, string> = {
   read: "Read",
@@ -72,6 +73,8 @@ interface AccessData {
   /** Each served vault's own settings, by vault name; a vault that failed
    * to start has none, and its default is shown, not changed. */
   policies: Record<string, VaultPolicy>;
+  /** What clearing the main vault's saved default falls back to: the
+   * variable's value, else the built-in default. Not the saved default. */
   mainVaultAccess: AccessRole;
 }
 
@@ -144,7 +147,7 @@ export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] })
             rules,
             vaults: blocks,
             policies: await loadPolicies(blocks),
-            mainVaultAccess: settings.main_vault_access,
+            mainVaultAccess: settings.main_vault_access_fallback,
           },
         });
       })
@@ -383,7 +386,10 @@ function rolesFor(current: AccessRole, account: AccountSummary | undefined) {
 }
 
 /** What people without a rule get here: the vault's own setting, or the
- * instance's when it has none. A change saves as soon as it is made. */
+ * instance's when it has none. A change saves as soon as it is made. On the
+ * main vault, `CEREBRUM_MAIN_VAULT_ACCESS` can lock it (R5): then it is
+ * shown read-only with the variable, and the default saved in the app, which
+ * applies if the variable is removed, with a Clear button. */
 function DefaultAccessRow({
   vault,
   inherited,
@@ -409,6 +415,43 @@ function DefaultAccessRow({
     } finally {
       setSaving(false);
     }
+  }
+
+  if (policy?.locked && policy.access_without_rule) {
+    const variable = <code>{policy.env_var}</code>;
+    return (
+      <SettingRowShell
+        label="People without a rule"
+        value={ROLE_LABELS[policy.access_without_rule]}
+        note={
+          <span>
+            Applies to people only: an agent needs a rule to use this vault. Set on the
+            server by {variable}.
+            {policy.shadowed && (
+              <>
+                {" "}
+                Your saved default ({ROLE_LABELS[policy.shadowed]}) applies if{" "}
+                {variable} is removed.
+              </>
+            )}
+          </span>
+        }
+        actions={
+          policy.shadowed && (
+            <button
+              type="button"
+              className="btn btn-sm btn-after-value"
+              aria-label={`Clear: saved default access on ${vault.name}`}
+              disabled={saving}
+              onClick={() => void save("")}
+            >
+              Clear
+            </button>
+          )
+        }
+        error={error}
+      />
+    );
   }
 
   return (
@@ -440,12 +483,6 @@ function DefaultAccessRow({
       )}
       <div className="settings-list-item-meta">
         Applies to people only: an agent needs a rule to use this vault.
-        {vault.isMain && own === null && (
-          <>
-            {" "}
-            Set by <code>CEREBRUM_MAIN_VAULT_ACCESS</code>.
-          </>
-        )}
       </div>
       {error && (
         <p className="error-text settings-row-error" role="alert">

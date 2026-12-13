@@ -45,6 +45,7 @@ function entry(id: number, overrides: Partial<ActivityEntry> = {}): ActivityEntr
     vault: "alpha",
     action: "edit",
     path: "plans/roadmap.md",
+    detail: null,
     ...overrides,
   };
 }
@@ -183,7 +184,8 @@ describe("ActivitySection", () => {
 
     const notice = await screen.findByRole("status");
     expect(notice).toHaveTextContent("Activity log is off");
-    expect(notice).toHaveTextContent("CEREBRUM_ACTIVITY_LOG");
+    expect(notice).toHaveTextContent("turned on in Instance settings above");
+    expect(notice).not.toHaveTextContent("CEREBRUM_ACTIVITY_LOG");
     const table = screen.getByRole("table");
     expect(
       notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -211,6 +213,64 @@ describe("ActivitySection", () => {
     const date = new Date("2026-03-02T12:00:00+00:00").toLocaleDateString();
     expect(await screen.findByText(`old-key (revoked ${date})`)).toBeInTheDocument();
     expect(screen.getByText("beta-member (deactivated)")).toBeInTheDocument();
+  });
+
+  it("shows what a settings entry changed, in words, under its action", async () => {
+    mockGetActivity.mockResolvedValue(
+      page([
+        entry(1, {
+          action: "settings.changed",
+          path: null,
+          detail: { field: "activity_retention_days", old: null, new: 0 },
+        }),
+        entry(2, {
+          action: "settings.changed",
+          path: null,
+          detail: { field: "activity_log", old: false, new: true },
+        }),
+        entry(3, {
+          action: "settings.changed",
+          path: null,
+          detail: { field: "timezone", old: "Europe/Rome", new: "server" },
+        }),
+        entry(4, {
+          action: "vault.preferences_changed",
+          path: null,
+          detail: { field: "link_format", old: "markdown", new: "wikilink" },
+        }),
+        entry(5, {
+          action: "vault.preferences_changed",
+          path: null,
+          detail: { field: "home_note", old: "Start.md", new: null },
+        }),
+      ]),
+    );
+
+    render(<ActivitySection accounts={ACCOUNTS} />);
+
+    expect(
+      await screen.findByText("Activity log retention: not set → Kept forever"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Activity log: Off → On")).toBeInTheDocument();
+    expect(
+      screen.getByText("Time zone: Europe/Rome → Server's zone"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Link format: Markdown links → Wikilinks"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Home note: Start.md → not set")).toBeInTheDocument();
+  });
+
+  it("shows no change line for an action that only has ids in its detail", async () => {
+    mockGetActivity.mockResolvedValue(
+      page([entry(1, { action: "token-created", detail: { token_id: 4 } })]),
+    );
+
+    render(<ActivitySection accounts={ACCOUNTS} />);
+
+    await screen.findByText("token-created");
+    expect(document.querySelector(".activity-change")).toBeNull();
+    expect(screen.queryByText(/token_id/)).toBeNull();
   });
 
   it("shows times in the browser's time zone, keeping UTC in the markup", async () => {

@@ -31,6 +31,11 @@ import type {
   TaskWriteResult,
 } from "../types/note";
 import type {
+  InstanceSettingsUpdate,
+  VaultPreferences,
+  VaultPreferencesUpdate,
+} from "../types/settings";
+import type {
   CreatedVault,
   RemovedVault,
   VaultInfo,
@@ -929,9 +934,41 @@ export function revokeAccountToken(accountId: number, tokenId: number): Promise<
   });
 }
 
-// The instance-wide switches, set in the server's environment (KTD8).
+// The instance-wide switches: each field says where its value came from, and
+// one a server variable sets is locked (R3).
 export function getInstanceSettings(): Promise<InstanceSettings> {
   return request<InstanceSettings>("/instance-settings");
+}
+
+/** Only the fields in `change` are touched; `null` clears a saved value,
+ * even on a locked field. A new value on a locked field is refused (409). */
+export function updateInstanceSettings(
+  change: InstanceSettingsUpdate,
+): Promise<InstanceSettings> {
+  return request<InstanceSettings>("/instance-settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+}
+
+/** What applies in `vault` now: daily-note folder, templates folder, link
+ * format and home note, each with where it came from. */
+export function getVaultPreferences(vault: string): Promise<VaultPreferences> {
+  return request<VaultPreferences>(`${vaultAccessPath(vault)}/preferences`);
+}
+
+/** Only the fields in `change` are touched; `null` or a blank text clears
+ * a saved value, even on a locked field. */
+export function updateVaultPreferences(
+  vault: string,
+  change: VaultPreferencesUpdate,
+): Promise<VaultPreferences> {
+  return request<VaultPreferences>(`${vaultAccessPath(vault)}/preferences`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
 }
 
 // --- Activity log (admin) ---

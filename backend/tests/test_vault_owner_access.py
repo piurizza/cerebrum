@@ -15,8 +15,11 @@ from fastapi.testclient import TestClient
 
 from tests.mcp_test_support import issue_test_access_token
 from tests.test_vault_routes import sign_up_member
+from tests.vault_rows import set_default
 
 _MAIN = "default"
+# What a policy reports besides its two stored fields, when nothing locks it.
+_UNLOCKED = {"locked": False, "env_var": None, "shadowed": None}
 
 
 @dataclass(frozen=True)
@@ -535,7 +538,11 @@ def test_a_maintainer_sets_the_review_period_and_nothing_else(
     )
 
     assert period.status_code == 200, period.text
-    assert period.json() == {"access_without_rule": None, "review_period_days": 30}
+    assert period.json() == {
+        "access_without_rule": None,
+        "review_period_days": 30,
+        **_UNLOCKED,
+    }
     assert policy.json() == period.json()
     assert rule.status_code == 403
     assert default.status_code == 403
@@ -604,6 +611,7 @@ def test_an_owner_sets_the_default_for_accounts_without_a_rule(
     assert response.json() == {
         "access_without_rule": "propose",
         "review_period_days": None,
+        **_UNLOCKED,
     }
     assert _roles(admin, colleague)["hr"] == "propose"
     assert (
@@ -619,13 +627,21 @@ def test_the_default_and_the_review_period_are_set_independently(
     response = admin.put(
         "/api/vaults/hr/access-default", json={"access_without_rule": "read"}
     )
-    assert response.json() == {"access_without_rule": "read", "review_period_days": 9}
+    assert response.json() == {
+        "access_without_rule": "read",
+        "review_period_days": 9,
+        **_UNLOCKED,
+    }
 
     cleared = admin.put(
         "/api/vaults/hr/access-default", json={"access_without_rule": None}
     )
 
-    assert cleared.json() == {"access_without_rule": None, "review_period_days": 9}
+    assert cleared.json() == {
+        "access_without_rule": None,
+        "review_period_days": 9,
+        **_UNLOCKED,
+    }
 
 
 @pytest.mark.parametrize("level", ["maintainer", "owner", "admin"])
@@ -752,3 +768,115 @@ def test_unauthenticated_requests_are_refused(admin: TestClient) -> None:
             method, path, json=body, headers={"Authorization": "Bearer nope"}
         )
         assert response.status_code == 401, (method, path)
+
+
+# AE4: a variable that sets the main vault's default access locks it (R5, KTD6).
+
+
+@pytest.fixture
+def read_on_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`CEREBRUM_MAIN_VAULT_ACCESS=read`. Request it before `admin`."""
+    monkeypatch.setenv("CEREBRUM_MAIN_VAULT_ACCESS", "read")
+
+
+def _store_main_default(admin: TestClient, level: str) -> None:
+    """A default an owner stored before the variable was set, straight into
+    the table."""
+    set_default(_db(admin), "@main", level)
+
+
+@pytest.mark.usefixtures("read_on_the_server")
+def test_the_variable_wins_over_a_stored_default_and_the_policy_says_so(
+    admin: TestClient,
+) -> None:
+    _store_main_default(admin, "write")
+    colleague = _person(admin, "colin")
+    owner = _owner(admin, "olga", _MAIN)
+
+    assert _roles(admin, colleague)[_MAIN] == "read"
+    for headers in (owner.session, admin.headers):
+        policy = admin.get(f"/api/vaults/{_MAIN}/policy", headers=headers).json()
+        assert policy == {
+            "access_without_rule": "read",
+            "review_period_days": None,
+            "locked": True,
+            "env_var": "CEREBRUM_MAIN_VAULT_ACCESS",
+            "shadowed": "write",
+        }
+    # The instance settings report what applies.
+    assert admin.get("/api/instance-settings").json()["main_vault_access"] == "read"
+    # Clearing the stored default falls back to the variable's value.
+    assert (
+        admin.get("/api/instance-settings").json()["main_vault_access_fallback"]
+        == "read"
+    )
+
+
+@pytest.mark.usefixtures("read_on_the_server")
+def test_a_value_for_the_locked_default_is_a_409_for_an_owner_and_an_admin(
+    admin: TestClient,
+) -> None:
+    owner = _owner(admin, "olga", _MAIN)
+    url = f"/api/vaults/{_MAIN}/access-default"
+
+    by_owner = admin.put(
+        url, json={"access_without_rule": "write"}, headers=owner.session
+    )
+    by_admin = admin.put(url, json={"access_without_rule": "none"})
+
+    for response in (by_owner, by_admin):
+        assert response.status_code == 409, response.text
+        assert "CEREBRUM_MAIN_VAULT_ACCESS" in response.json()["detail"]
+    assert not _activity(admin, "vault-default-access-set")
+
+
+@pytest.mark.usefixtures("read_on_the_server")
+def test_null_clears_the_stored_default_under_the_lock(admin: TestClient) -> None:
+    _store_main_default(admin, "write")
+    url = f"/api/vaults/{_MAIN}/access-default"
+
+    response = admin.put(url, json={"access_without_rule": None})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["shadowed"] is None
+    assert response.json()["access_without_rule"] == "read"
+    assert response.json()["locked"] is True
+
+
+@pytest.mark.usefixtures("read_on_the_server")
+def test_the_lock_is_for_the_main_vault_only(admin: TestClient) -> None:
+    response = admin.put(
+        "/api/vaults/hr/access-default", json={"access_without_rule": "read"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["locked"] is False
+
+
+def test_a_blank_variable_leaves_the_stored_default_in_force(
+    admin: TestClient,
+) -> None:
+    colleague = _person(admin, "colin")
+    assert _roles(admin, colleague)[_MAIN] == "write"
+
+    response = admin.put(
+        f"/api/vaults/{_MAIN}/access-default", json={"access_without_rule": "read"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["locked"] is False
+    assert _roles(admin, colleague)[_MAIN] == "read"
+    assert admin.get("/api/instance-settings").json()["main_vault_access"] == "read"
+
+
+def test_the_fallback_is_the_built_in_default_not_the_stored_one(
+    admin: TestClient,
+) -> None:
+    admin.put(
+        f"/api/vaults/{_MAIN}/access-default", json={"access_without_rule": "read"}
+    )
+
+    body = admin.get("/api/instance-settings").json()
+
+    assert body["main_vault_access"] == "read"
+    assert body["main_vault_access_fallback"] == "write"

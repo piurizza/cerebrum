@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeAccount } from "../../test/factories";
+import { makeInstanceSettings } from "../../test/instanceSettings";
 import { makeVaultInfo } from "../../test/renderWithVault";
 import type {
   AccessRole,
@@ -40,6 +41,7 @@ vi.mock("../../api/client", async () => {
 });
 
 import { ApiError } from "../../api/client";
+import { makeVaultPolicy } from "../../test/vaultPolicy";
 import { VaultAccessSection } from "./VaultAccessSection";
 
 const ADMIN = makeAccount(1, "admin", { is_admin: true });
@@ -61,18 +63,15 @@ beforeEach(() => {
       makeVaultInfo("sales"),
       makeVaultInfo("hr"),
     ]);
-  mockGetInstanceSettings.mockReset().mockResolvedValue({
-    main_vault_access: "read",
-    activity_log: false,
-    activity_retention_days: null,
-    vaults_dir: "",
-    vaults_dir_not_mounted: false,
-  });
+  mockGetInstanceSettings.mockReset().mockResolvedValue(
+    makeInstanceSettings({
+      main_vault_access: "read",
+      main_vault_access_fallback: "read",
+    }),
+  );
   mockSetVaultRule.mockReset();
   mockDeleteVaultRule.mockReset().mockResolvedValue(undefined);
-  mockGetVaultPolicy
-    .mockReset()
-    .mockResolvedValue({ access_without_rule: null, review_period_days: null });
+  mockGetVaultPolicy.mockReset().mockResolvedValue(makeVaultPolicy());
   mockSetDefault.mockReset();
 });
 
@@ -93,7 +92,8 @@ describe("VaultAccessSection", () => {
     expect(
       within(mainDefault).getByRole("option", { name: "Instance default (Read)" }),
     ).toBeInTheDocument();
-    expect(within(main).getByText("CEREBRUM_MAIN_VAULT_ACCESS")).toBeInTheDocument();
+    // Nothing locks it, so the variable is not mentioned.
+    expect(within(main).queryByText("CEREBRUM_MAIN_VAULT_ACCESS")).toBeNull();
     const sales = await vaultBlock("sales");
     expect(
       within(within(sales).getByLabelText("Access without a rule on sales")).getByRole(
@@ -109,6 +109,33 @@ describe("VaultAccessSection", () => {
       "read",
     );
     expect(within(sales).queryByLabelText("Role for admin on sales")).toBeNull();
+  });
+
+  it("names what clearing the saved default falls back to, not the saved default itself", async () => {
+    // The main vault's own saved default is Read, so Read applies now; clearing
+    // it goes back to the built-in Write.
+    mockGetInstanceSettings.mockResolvedValue(
+      makeInstanceSettings({
+        main_vault_access: "read",
+        main_vault_access_fallback: "write",
+      }),
+    );
+    mockListVaultRules.mockResolvedValue([]);
+    mockGetVaultPolicy.mockResolvedValue(
+      makeVaultPolicy({ access_without_rule: "read" }),
+    );
+
+    render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+    const main = await vaultBlock("notes");
+    const mainDefault = within(main).getByLabelText("Access without a rule on notes");
+    expect(mainDefault).toHaveValue("read");
+    expect(
+      within(mainDefault).getByRole("option", { name: "Instance default (Write)" }),
+    ).toBeInTheDocument();
+    expect(
+      within(mainDefault).queryByRole("option", { name: "Instance default (Read)" }),
+    ).toBeNull();
   });
 
   it("offers a person every rung and an agent none above write", async () => {
@@ -140,14 +167,12 @@ describe("VaultAccessSection", () => {
 
   it("shows a vault's own default and saves a changed one at once", async () => {
     mockListVaultRules.mockResolvedValue([]);
-    mockGetVaultPolicy.mockImplementation(async (vault) => ({
-      access_without_rule: vault === "hr" ? "read" : null,
-      review_period_days: null,
-    }));
-    mockSetDefault.mockResolvedValue({
-      access_without_rule: "propose",
-      review_period_days: null,
-    });
+    mockGetVaultPolicy.mockImplementation(async (vault) =>
+      makeVaultPolicy({ access_without_rule: vault === "hr" ? "read" : null }),
+    );
+    mockSetDefault.mockResolvedValue(
+      makeVaultPolicy({ access_without_rule: "propose" }),
+    );
     render(<VaultAccessSection accounts={ACCOUNTS} />);
 
     const hr = await vaultBlock("hr");
@@ -159,12 +184,74 @@ describe("VaultAccessSection", () => {
     await waitFor(() => expect(select).toHaveValue("propose"));
     expect(within(hr).queryByRole("alert")).toBeNull();
     // Back to the instance default.
-    mockSetDefault.mockResolvedValue({
-      access_without_rule: null,
-      review_period_days: null,
-    });
+    mockSetDefault.mockResolvedValue(makeVaultPolicy());
     await userEvent.selectOptions(select, "");
     expect(mockSetDefault).toHaveBeenLastCalledWith("hr", null);
+  });
+
+  describe("when CEREBRUM_MAIN_VAULT_ACCESS locks the main vault's default", () => {
+    const LOCKED = {
+      access_without_rule: "read",
+      locked: true,
+      env_var: "CEREBRUM_MAIN_VAULT_ACCESS",
+      shadowed: "write",
+    } as const;
+
+    beforeEach(() => {
+      mockListVaultRules.mockResolvedValue([]);
+      mockGetVaultPolicy.mockImplementation(async (vault) =>
+        makeVaultPolicy(vault === "notes" ? LOCKED : {}),
+      );
+    });
+
+    it("shows it read-only with the variable and the saved value under it", async () => {
+      render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+      const main = await vaultBlock("notes");
+      expect(
+        within(main).queryByLabelText("Access without a rule on notes"),
+      ).toBeNull();
+      const row = within(main).getByText("People without a rule").closest("li");
+      expect(row).toHaveTextContent("Read");
+      expect(row).toHaveTextContent("Set on the server by CEREBRUM_MAIN_VAULT_ACCESS.");
+      expect(row).toHaveTextContent(
+        "Your saved default (Write) applies if CEREBRUM_MAIN_VAULT_ACCESS is removed.",
+      );
+      // Another vault is not locked.
+      const sales = await vaultBlock("sales");
+      expect(
+        within(sales).getByLabelText("Access without a rule on sales"),
+      ).toBeEnabled();
+    });
+
+    it("clears the saved value without changing what applies", async () => {
+      mockSetDefault.mockResolvedValue(makeVaultPolicy({ ...LOCKED, shadowed: null }));
+      render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+      const main = await vaultBlock("notes");
+      await userEvent.click(
+        within(main).getByRole("button", {
+          name: "Clear: saved default access on notes",
+        }),
+      );
+
+      expect(mockSetDefault).toHaveBeenCalledWith("notes", null);
+      await waitFor(() =>
+        expect(within(main).queryByRole("button", { name: /^Clear/ })).toBeNull(),
+      );
+      expect(within(main).queryByText(/Your saved default/)).toBeNull();
+    });
+
+    it("offers no Clear when nothing is saved under the lock", async () => {
+      mockGetVaultPolicy.mockImplementation(async () =>
+        makeVaultPolicy({ ...LOCKED, shadowed: null }),
+      );
+      render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+      const main = await vaultBlock("notes");
+      expect(within(main).getByText("People without a rule")).toBeInTheDocument();
+      expect(within(main).queryByRole("button", { name: /^Clear/ })).toBeNull();
+    });
   });
 
   it("keeps the old default and says why when saving a new one fails", async () => {
@@ -281,7 +368,7 @@ describe("VaultAccessSection", () => {
     mockListVaultRules.mockResolvedValue([{ user_id: 2, vault: "hr", role: "write" }]);
     mockGetVaultPolicy.mockImplementation(async (vault) => {
       if (vault === "hr") throw new ApiError("Vault not found", 404);
-      return { access_without_rule: "read", review_period_days: null };
+      return makeVaultPolicy({ access_without_rule: "read" });
     });
 
     render(<VaultAccessSection accounts={ACCOUNTS} />);

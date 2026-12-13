@@ -5,6 +5,7 @@ from typing import NoReturn, cast
 
 from fastapi import Depends, HTTPException, Request
 
+from cerebrum.accounts.service import can_sign_in
 from cerebrum.auth import (
     AuthenticationError,
     Caller,
@@ -132,6 +133,36 @@ def require_admin(
         raise HTTPException(status_code=403, detail="Admin privileges required")
 
     return caller.user_id
+
+
+# What an agent's token is told when it reaches a route a person answers for.
+NOT_A_PERSON = (
+    "Access is managed by a person: from a signed-in session or a token a "
+    "person owns, never an agent's"
+)
+
+
+def refuse_non_person(auth_db: sqlite3.Connection, caller: Caller) -> None:
+    """403 for a read-only token and for an agent's token (KTD20). An agent
+    is an account that cannot sign in; `require_admin`'s flag does not
+    matter here, so an agent given an admin flag is refused too. Routes that
+    change policy or preferences run it before their own permission check."""
+    if caller.read_only:
+        raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
+    # `can_sign_in` asks its caller to hold the lock; see `auth_db.py`.
+    with auth_write_lock:
+        person = can_sign_in(auth_db, int(caller.user_id))
+    if not person:
+        raise HTTPException(status_code=403, detail=NOT_A_PERSON)
+
+
+def require_person(
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> None:
+    """`refuse_non_person` as a route dependency. List it before
+    `require_admin` so an agent with an admin flag is refused first."""
+    refuse_non_person(auth_db, caller)
 
 
 def vault_path_parameter(vault: str) -> None:

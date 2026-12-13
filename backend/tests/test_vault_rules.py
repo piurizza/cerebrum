@@ -202,14 +202,27 @@ def test_a_non_admin_is_refused_every_new_admin_route(
 # `GET /api/instance-settings`.
 
 
+def _without_fields(body: dict[str, object]) -> dict[str, object]:
+    """The instance settings without the per-field metadata and the server's
+    zone, which `test_instance_settings_api.py` and `test_settings_fallback.py`
+    cover."""
+    return {
+        key: value
+        for key, value in body.items()
+        if key not in ("fields", "server_timezone")
+    }
+
+
 def test_instance_settings_report_the_default_main_vault_access(
     admin: TestClient,
 ) -> None:
     response = admin.get("/api/instance-settings")
 
     assert response.status_code == 200, response.text
-    assert response.json() == {
+    assert _without_fields(response.json()) == {
         "main_vault_access": "write",
+        "main_vault_access_env_var": None,
+        "main_vault_access_fallback": "write",
         "activity_log": False,
         "activity_retention_days": None,
         "vaults_dir": "",
@@ -234,8 +247,10 @@ def test_instance_settings_report_the_configured_main_vault_access(
         "/api/instance-settings", headers={"Authorization": f"Bearer {token}"}
     )
 
-    assert response.json() == {
+    assert _without_fields(response.json()) == {
         "main_vault_access": "read",
+        "main_vault_access_env_var": "CEREBRUM_MAIN_VAULT_ACCESS",
+        "main_vault_access_fallback": "read",
         "activity_log": False,
         "activity_retention_days": None,
         "vaults_dir": "",

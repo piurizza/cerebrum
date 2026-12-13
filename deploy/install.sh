@@ -259,12 +259,17 @@ main() {
 
 	# Compose prefers shell variables over .env, while this script reads only
 	# .env: without these the stack could bind a port the health check never
-	# probes. A fresh .env has already taken the settings above.
+	# probes. A fresh .env has already taken the settings above. This includes
+	# every setting an admin can also change in the app (and CEREBRUM_VAULTS,
+	# which carries them per vault): a variable left in the shell would lock
+	# that field in the app without .env saying so.
 	unset CEREBRUM_VERSION CEREBRUM_UID CEREBRUM_GID AUTH_JWT_SECRET AUTH_SETUP_TOKEN \
 		WATCHFILES_FORCE_POLLING CEREBRUM_DAILY_NOTE_FOLDER VITE_DAILY_NOTE_FOLDER \
 		CEREBRUM_TEMPLATES_FOLDER VITE_TEMPLATES_FOLDER CEREBRUM_VAULT_HOST_PATH \
 		CEREBRUM_TLS_SAN CEREBRUM_BIND_ADDRESS CEREBRUM_PORT CEREBRUM_HTTPS_PORT \
-		CEREBRUM_LINK_FORMAT CEREBRUM_TIMEZONE CEREBRUM_ALLOW_REMOTE_IMAGES \
+		CEREBRUM_LINK_FORMAT CEREBRUM_HOME_NOTE CEREBRUM_TIMEZONE \
+		CEREBRUM_ACTIVITY_LOG CEREBRUM_ACTIVITY_RETENTION_DAYS \
+		CEREBRUM_MAIN_VAULT_ACCESS CEREBRUM_VAULTS CEREBRUM_ALLOW_REMOTE_IMAGES \
 		COMPOSE_PROFILES CEREBRUM_EMBEDDINGS_URL
 
 	PROBE_HOST=$(probe_host "$(env_value CEREBRUM_BIND_ADDRESS)")

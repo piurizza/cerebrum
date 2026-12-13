@@ -31,6 +31,11 @@ from cerebrum.auth_db import auth_write_lock
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.settings import Settings, VaultConfig, get_settings
+from cerebrum.settings_store import (
+    apply_effective_settings,
+    rebuild_effective_settings,
+    resolve_effective_settings,
+)
 from cerebrum.vault_registry import (
     VaultRegistryError,
     check_name_free,
@@ -71,7 +76,9 @@ class RemovedVault:
 def runtime_config(settings: Settings, base: Path, name: str) -> VaultConfig:
     """The config of the runtime vault `name`: the folder `<base>/<name>`,
     its index in the env-vault default place, always writable, and the
-    main vault's link settings (KTD11)."""
+    main vault's server settings for its folders and link format (KTD11).
+    What was stored in the app for it comes with the next
+    `rebuild_effective_settings`."""
     main = settings.vault_configs()[0]
     root = base / name
     return VaultConfig(
@@ -284,25 +291,34 @@ def _prepare_folder(
 
 
 def _commit_creation(
-    auth_db: sqlite3.Connection, caller: Caller, config: VaultConfig
+    app: FastAPI, auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime
 ) -> None:
     """Record the new vault as a new identity (`vaults` row), so it starts
-    with no rules and no policy. A main or env vault row of the same name --
-    an env vault taken out of `CEREBRUM_VAULTS` since -- is retired first,
-    and with it what was set for it: a name that now means this vault must
-    not inherit that."""
+    with no rules and no policy, and publish it. A main or env vault row of
+    the same name -- an env vault taken out of `CEREBRUM_VAULTS` since -- is
+    retired first, and with it what was set for it: a name that now means
+    this vault must not inherit that. The effective settings are resolved in
+    the transaction (a failure rolls the row back), and applied together
+    with the vault joining the registry after the commit, under the same
+    lock, so it is live with its own preferences and the snapshot is never
+    ahead of the database."""
+    config = runtime.config
     now = datetime.now(UTC).isoformat()
-    with auth_write_lock, auth_db:
-        auth_db.execute(
-            "UPDATE vaults SET removed_at = ? WHERE key = ? AND removed_at IS NULL",
-            (now, config.name),
-        )
-        auth_db.execute(
-            "INSERT INTO vaults"
-            " (key, source, created_at, created_by, last_root, last_seen_at)"
-            " VALUES (?, 'runtime', ?, (SELECT id FROM users WHERE id = ?), ?, ?)",
-            (config.name, now, int(caller.user_id), str(config.root), now),
-        )
+    with auth_write_lock:
+        with auth_db:
+            auth_db.execute(
+                "UPDATE vaults SET removed_at = ? WHERE key = ? AND removed_at IS NULL",
+                (now, config.name),
+            )
+            auth_db.execute(
+                "INSERT INTO vaults"
+                " (key, source, created_at, created_by, last_root, last_seen_at)"
+                " VALUES (?, 'runtime', ?, (SELECT id FROM users WHERE id = ?), ?, ?)",
+                (config.name, now, int(caller.user_id), str(config.root), now),
+            )
+            snapshot = resolve_effective_settings(app, auth_db, include=[runtime])
+        apply_effective_settings(app, snapshot, include=[runtime])
+        _publish(app, runtime)
 
 
 def _base_folder(settings: Settings) -> Path:
@@ -339,11 +355,10 @@ async def create_vault(
         config = runtime_config(settings, base, name)
         runtime = await asyncio.to_thread(_open_runtime, config, settings)
         try:
-            _commit_creation(auth_db, caller, config)
+            _commit_creation(app, auth_db, caller, runtime)
         except Exception:
             runtime.conn.close()
             raise
-        _publish(app, runtime)
     return runtime, adopted
 
 
@@ -389,14 +404,22 @@ async def restore_vault(
             _open_runtime, runtime_config(settings, base, name), settings
         )
         try:
-            with auth_write_lock, auth_db:
-                auth_db.execute(
-                    "UPDATE vaults SET removed_at = NULL WHERE id = ?", (row["id"],)
-                )
+            with auth_write_lock:
+                with auth_db:
+                    auth_db.execute(
+                        "UPDATE vaults SET removed_at = NULL WHERE id = ?",
+                        (row["id"],),
+                    )
+                    snapshot = resolve_effective_settings(
+                        app, auth_db, include=[runtime]
+                    )
+                # Committed: the vault joins the registry and the snapshot
+                # follows under the same lock (see `_commit_creation`).
+                apply_effective_settings(app, snapshot, include=[runtime])
+                _publish(app, runtime)
         except Exception:
             runtime.conn.close()
             raise
-        _publish(app, runtime)
     return runtime, adopted
 
 
@@ -420,6 +443,8 @@ async def remove_vault(app: FastAPI, auth_db: sqlite3.Connection, name: str) -> 
                 (datetime.now(UTC).isoformat(), name),
             )
         await stop_vault(app, runtime)
+        with auth_write_lock:
+            rebuild_effective_settings(app, auth_db)
 
 
 async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:

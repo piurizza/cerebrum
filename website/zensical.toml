@@ -37,6 +37,7 @@ nav = [
       "install/upgrade.md",
       { "Upgrade notes" = [
         "upgrade/index.md",
+        "upgrade/0.9.0.md",
         "upgrade/0.8.0.md",
         "upgrade/0.7.1.md",
         "upgrade/0.7.0.md",
@@ -69,6 +70,7 @@ nav = [
     "running/identity-provider.md",
     "running/read-only-and-second-instance.md",
     "running/several-vaults.md",
+    "running/settings-in-the-app.md",
     "running/agents-and-access.md",
     "running/activity-log.md",
     "running/security.md",

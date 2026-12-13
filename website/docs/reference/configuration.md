@@ -6,12 +6,65 @@ script, `docker-compose.yml` for a hand install) and restart with
 `docker compose up -d`. Running the backend by
 hand, set them in `backend/.env`.
 
+Seven of them can also be changed in the app, with no restart. See
+[Settings you can change in the app](#settings-you-can-change-in-the-app).
+
 The **Docker `.env`** column says whether a variable takes effect from
 Docker's `.env`. Variables marked *no* are not passed into the container by
 `docker-compose.yml`; to change one there, add it under the backend's
 `environment:` in a `docker-compose.override.yml`.
 
 This is the one list of every variable.
+
+## Settings you can change in the app
+
+Some variables set a default that can also be changed in **Settings**, by an
+admin or a vault's maintainer or owner, with no restart. Their rows below start
+with **In the app.**:
+
+| Where in Settings | Variables |
+|---|---|
+| **Server** tab, **Instance settings (admin)**, for admins | `CEREBRUM_ACTIVITY_LOG`, `CEREBRUM_ACTIVITY_RETENTION_DAYS`, `CEREBRUM_TIMEZONE` |
+| **Preferences** tab, **Vault preferences**, one block per vault | `CEREBRUM_DAILY_NOTE_FOLDER`, `CEREBRUM_TEMPLATES_FOLDER`, `CEREBRUM_LINK_FORMAT`, `CEREBRUM_HOME_NOTE` |
+
+`CEREBRUM_MAIN_VAULT_ACCESS` is not on these tabs. It is the main vault's
+default access, which the main vault's **Access** panel shows and changes, and
+it follows the same rule below.
+
+**A variable wins.** For each field, the first of these that applies is used:
+
+1. **The environment.** A variable that is set and not blank. The field is
+   then locked in the app and reads "Set on the server by `VARIABLE`."
+2. **A value saved in the app.**
+3. **The main vault's variable,** for a vault other than the main vault. The
+   field reads "Follows the main vault's server setting." Only the main
+   vault's *variable* is followed, never a value saved in its own
+   preferences, so changing the main vault's preferences never changes
+   another vault. The home note is never followed.
+4. **The built-in default.**
+
+A blank variable counts as unset: `CEREBRUM_LINK_FORMAT=` locks nothing.
+
+A value saved in the app under a locked field is kept, and the field shows
+"Your saved value (...) applies if `VARIABLE` is removed." with a **Clear**
+button. Remove the line from `.env`, run `docker compose up -d`, and the saved
+value applies. The same holds for `CEREBRUM_MAIN_VAULT_ACCESS`, which locks the
+main vault's default access in both **Access** panels.
+
+A key in a vault's `CEREBRUM_VAULTS` entry (`daily_note_folder`,
+`templates_folder`, `link_format`, `home_note`) locks that field for that vault
+only, and shows as set by `CEREBRUM_VAULTS`. Remove the key to edit the field
+in the app.
+
+Everything else stays in `.env`: paths and mounts, ports, bind address and
+TLS, sign-in and OIDC, CORS, `CEREBRUM_ALLOW_REMOTE_IMAGES`,
+`CEREBRUM_VAULT_READ_ONLY` and the embeddings settings.
+
+In the app, a retention of `0` means keep every entry. The variable still
+rejects `0`: leave it blank to keep everything.
+
+Changes apply at once and need no restart, but they assume the backend runs
+as one worker, as in the shipped image.
 
 ## Vault and notes
 
@@ -21,14 +74,14 @@ This is the one list of every variable.
 | `CEREBRUM_VAULT_HOST_PATH` | `./vault` | yes | Host folder mounted into the container as the vault. |
 | `CEREBRUM_VAULT_READ_ONLY` | `false` | yes | `true` serves the vault without ever writing to it. See [Read-only vault](../running/read-only-and-second-instance.md). |
 | `CEREBRUM_VAULT_NAME` | `default` | yes | The main vault's name, shown in the vault switcher: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 64 characters. Blank means `default`. See [Several vaults](../running/several-vaults.md). |
-| `CEREBRUM_VAULTS` | *(unset)* | yes | Extra vaults served next to the main one, as a JSON list such as `[{"name": "work", "path": "/data/vaults/work"}]`. Each needs a `name` (same rule as `CEREBRUM_VAULT_NAME`, unique) and a `path` (in Docker, a mounted folder inside the container). Optional keys: `read_only`, `index_path` (default `<path>/.cerebrum/index.sqlite3`; required for a read-only vault), `daily_note_folder`, `templates_folder` and `link_format`, which default to the main vault's settings. Folders must not overlap and indexes must not be shared, or Cerebrum refuses to start. Admins can use every extra vault; other accounts need an access rule, set in **Settings** (see [Vault access and agents](../running/agents-and-access.md)). Unset means no extra vaults. See [Several vaults](../running/several-vaults.md). |
-| `CEREBRUM_DAILY_NOTE_FOLDER` | `daily` | yes | Vault folder the **Today** button creates daily notes in. Applied on restart. |
-| `CEREBRUM_TEMPLATES_FOLDER` | `templates` | yes | Vault folder that holds note templates. Applied on restart. |
-| `CEREBRUM_LINK_FORMAT` | `markdown` | yes | `markdown` or `wikilink`: the link form the editor inserts and agents are asked to write. Both forms are always read. |
-| `CEREBRUM_HOME_NOTE` | *(unset)* | yes | A vault-relative note, such as `index.md` (`.md` is added if missing), that the web app opens when you open the vault, instead of the tag browser. The tag browser stays at `/tags`, with a **Tags** link in the sidebar. If the note does not exist, the tag browser is shown. Applied on restart. |
-| `CEREBRUM_TIMEZONE` | *(unset)* | yes | IANA time zone, such as `Europe/Rome`, whose today the MCP task tools use when an agent gives no date. Unset means the server's zone, which is UTC in Docker. The web app uses the device's date. |
-| `VITE_DAILY_NOTE_FOLDER` | *(unset)* | yes | Older name for `CEREBRUM_DAILY_NOTE_FOLDER`, still read as a fallback. |
-| `VITE_TEMPLATES_FOLDER` | *(unset)* | yes | Older name for `CEREBRUM_TEMPLATES_FOLDER`, still read as a fallback. |
+| `CEREBRUM_VAULTS` | *(unset)* | yes | Extra vaults served next to the main one, as a JSON list such as `[{"name": "work", "path": "/data/vaults/work"}]`. Each needs a `name` (same rule as `CEREBRUM_VAULT_NAME`, unique) and a `path` (in Docker, a mounted folder inside the container). Optional keys: `read_only`, `index_path` (default `<path>/.cerebrum/index.sqlite3`; required for a read-only vault), `daily_note_folder`, `templates_folder`, `link_format` and `home_note`. A key here locks that field for that vault in the app. An omitted `daily_note_folder`, `templates_folder` or `link_format` follows the main vault's variable, unless a value is saved for the vault in the app; `home_note` is never followed. Folders must not overlap and indexes must not be shared, or Cerebrum refuses to start. Admins can use every extra vault; other accounts need an access rule, set in **Settings** (see [Vault access and agents](../running/agents-and-access.md)). Unset means no extra vaults. See [Several vaults](../running/several-vaults.md). |
+| `CEREBRUM_DAILY_NOTE_FOLDER` | `daily` | yes | **In the app.** Vault folder the **Today** button creates daily notes in. Set here, it locks the main vault's field in the app, and other vaults follow it unless they have their own. Preferences, per vault. |
+| `CEREBRUM_TEMPLATES_FOLDER` | `templates` | yes | **In the app.** Vault folder that holds note templates. Locks and is followed like the daily note folder. Preferences, per vault. |
+| `CEREBRUM_LINK_FORMAT` | `markdown` | yes | **In the app.** `markdown` or `wikilink`: the link form the editor inserts and agents are asked to write. Both forms are always read. Locks and is followed like the daily note folder. Preferences, per vault. |
+| `CEREBRUM_HOME_NOTE` | *(unset)* | yes | **In the app.** A vault-relative note, such as `index.md` (`.md` is added if missing), that the web app opens when you open the main vault, instead of the tag browser. The tag browser stays at `/tags`, with a **Tags** link in the sidebar. If the note does not exist, the tag browser is shown. Locks the main vault's field only; other vaults never follow it. Preferences, per vault. |
+| `CEREBRUM_TIMEZONE` | *(unset)* | yes | **In the app.** IANA time zone, such as `Europe/Rome`, whose today the MCP task tools use when an agent gives no date. Unset means the server's zone, which is UTC in Docker. The web app uses the device's date. **Server** tab. |
+| `VITE_DAILY_NOTE_FOLDER` | *(unset)* | yes | Older name for `CEREBRUM_DAILY_NOTE_FOLDER`, still read as a fallback, and locks the field the same way. |
+| `VITE_TEMPLATES_FOLDER` | *(unset)* | yes | Older name for `CEREBRUM_TEMPLATES_FOLDER`, still read as a fallback, and locks the field the same way. |
 | `MAX_ATTACHMENT_SIZE_BYTES` | `10000000` | yes | Largest image, in bytes, that can be pasted into a note. In Docker, the bundled web server follows it. |
 
 ## State outside the vault
@@ -48,9 +101,9 @@ This is the one list of every variable.
 | `AUTH_ACCESS_TOKEN_TTL_MINUTES` | `10` | yes | How long an access token lasts, in minutes. |
 | `AUTH_REFRESH_TOKEN_TTL_DAYS` | `30` | yes | How long a session lasts without signing in again, in days. |
 | `AUTH_COOKIE_SECURE` | `false` | yes | Marks the session cookie as HTTPS-only. Turn on once Cerebrum is served only over HTTPS. |
-| `CEREBRUM_MAIN_VAULT_ACCESS` | `write` | yes | What a person gets on the main vault when no access rule names them: `write`, `read` or `none`. Admins always get `write`, and a rule on an account overrides this. An agent account gets nothing without a rule. Other vaults give nothing without a rule. Blank means `write`. See [Vault access and agents](../running/agents-and-access.md). |
-| `CEREBRUM_ACTIVITY_LOG` | `false` | yes | `true` records every note change (create, edit, move, delete, attachment upload, task change) and every admin action in the accounts database, with the account, token, channel (web, API or MCP), vault, path and time. Off by default. |
-| `CEREBRUM_ACTIVITY_RETENTION_DAYS` | *(unset)* | yes | Days an activity entry is kept; older ones are deleted once a day, and at startup. Blank keeps every entry. Only used while the activity log is on. |
+| `CEREBRUM_MAIN_VAULT_ACCESS` | `write` | yes | **In the app.** What a person gets on the main vault when no access rule names them: `write`, `read` or `none`. Admins always get `write`, and a rule on an account overrides this. An agent account gets nothing without a rule. Other vaults give nothing without a rule. Blank means the default an owner saved in the app, else `write`. When set, it wins over the saved default and locks it in the **Access** panels. See [Vault access and agents](../running/agents-and-access.md). |
+| `CEREBRUM_ACTIVITY_LOG` | `false` | yes | **In the app.** `true` records every note change (create, edit, move, delete, attachment upload, task change) and every admin action in the accounts database, with the account, token, channel (web, API or MCP), vault, path and time. Off by default. Changes to settings are recorded even when it is off. **Server** tab. |
+| `CEREBRUM_ACTIVITY_RETENTION_DAYS` | *(unset)* | yes | **In the app.** Days an activity entry is kept; older ones are deleted once a day, and at startup. Blank keeps every entry, and is the only way to keep everything from the variable (`0` is refused). Applies whether or not the log is on. **Server** tab, where `0` means keep forever. |
 | `CEREBRUM_VAULTS_DIR` | *(unset)* | yes | A folder where admins can create vaults from the app: a vault named `support` is the folder `support` inside it, and an existing folder of that name is adopted. In Docker this is a folder inside the container, so mount a host folder there, or created vaults vanish with the container (Settings warns when it is not mounted). The folder must not be inside, or contain, the main vault, an extra vault, an index or the accounts database, or Cerebrum refuses to start. Unset means vaults can't be created in the app. |
 | `AUTH_PASSWORD_LOGIN` | `true` | yes | `false` turns off password registration, and password sign-in for non-admins who have linked a provider. Admins always keep their password. Needs a provider configured. |
 | `OIDC_ISSUER` | *(unset)* | yes | Issuer URL of an OpenID Connect provider. Set it with `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` to turn on sign-in with the provider. |

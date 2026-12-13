@@ -285,6 +285,31 @@ def test_a_settings_row_without_a_default_falls_back_to_the_setting(
     assert vault_role(accounts, _MEMBER, _WORK) is None
 
 
+def test_a_variable_for_the_main_vault_beats_the_stored_default(
+    accounts: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KTD6: a non-blank `CEREBRUM_MAIN_VAULT_ACCESS` is first, the stored
+    default second; blank leaves the stored one in force."""
+    main = vault_config(is_default=True, access_without_rule="read")
+    _default(accounts, main, "write")
+    monkeypatch.setenv("CEREBRUM_MAIN_VAULT_ACCESS", "read")
+    get_settings.cache_clear()
+    try:
+        assert vault_role(accounts, _MEMBER, main) == "read"
+        # An explicit rule still wins, and the lock is the main vault's only.
+        _default(accounts, _WORK, "write")
+        assert vault_role(accounts, _MEMBER, _WORK) == "write"
+        _rule(accounts, _MEMBER, main, "propose")
+        assert vault_role(accounts, _MEMBER, main) == "propose"
+        with accounts:
+            accounts.execute("DELETE FROM vault_rules")
+        monkeypatch.setenv("CEREBRUM_MAIN_VAULT_ACCESS", "")
+        get_settings.cache_clear()
+        assert vault_role(accounts, _MEMBER, main) == "write"
+    finally:
+        get_settings.cache_clear()
+
+
 def test_a_vault_default_gives_an_extra_vault_access_to_accounts_without_a_rule(
     accounts: sqlite3.Connection,
 ) -> None:

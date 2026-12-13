@@ -1,64 +1,170 @@
-import { useCallback, useEffect, useId, useState } from "react";
-import { getInstanceSettings } from "../../api/client";
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import {
+  ApiError,
+  errorMessage,
+  getInstanceSettings,
+  updateInstanceSettings,
+} from "../../api/client";
+import { useOffline } from "../../context/OfflineContext";
 import type { InstanceSettings } from "../../types/auth";
+import type { InstanceSettingsUpdate } from "../../types/settings";
+import { ConfirmDialog } from "../ConfirmDialog/ConfirmDialog";
 import { type AdminLoad, adminLoadFailure } from "./adminLoad";
-
-/** One instance-wide switch: what it is called here, the environment
- * variable that sets it, and how its value reads. */
-interface SettingRow {
-  label: string;
-  variable: string;
-  value: (settings: InstanceSettings) => string;
-}
+import { resetAction, SettingRow, SettingRowShell } from "./SettingRow";
+import { TimeZonePicker, timeZoneLabel } from "./TimeZonePicker";
 
 const MAIN_VAULT_ACCESS_LABELS: Record<InstanceSettings["main_vault_access"], string> =
   {
     write: "Write",
     read: "Read",
+    propose: "Propose",
     none: "No access",
   };
 
-// Each setting a later change adds to `GET /api/instance-settings` gets a
-// row here (KTD8).
-const SETTINGS: SettingRow[] = [
-  {
-    label: "Main vault access without a rule",
-    variable: "CEREBRUM_MAIN_VAULT_ACCESS",
-    value: (s) => MAIN_VAULT_ACCESS_LABELS[s.main_vault_access],
-  },
-  {
-    label: "Activity log",
-    variable: "CEREBRUM_ACTIVITY_LOG",
-    value: (s) => (s.activity_log ? "On" : "Off"),
-  },
-  {
-    label: "Activity log retention",
-    variable: "CEREBRUM_ACTIVITY_RETENTION_DAYS",
-    value: (s) =>
-      s.activity_retention_days === null
-        ? "Kept for ever"
-        : `${s.activity_retention_days} days`,
-  },
-  {
-    label: "Folder for vaults created in the app",
-    variable: "CEREBRUM_VAULTS_DIR",
-    value: (s) => s.vaults_dir || "Not set",
-  },
-];
+/** Retention as the server stores it: 0 keeps every entry. */
+const KEEP_FOREVER = 0;
+/** The most days the server accepts: 100 years. */
+const MAX_RETENTION_DAYS = 36500;
 
-/** The instance-wide switches (KTD8), read-only: they are environment
- * settings, so each row names the variable to change. Hidden for a member
- * (403) and while loading; a failed load says so with a retry. */
+const logLabel = (on: boolean) => (on ? "On" : "Off");
+
+const retentionLabel = (days: number) =>
+  days === KEEP_FOREVER ? "Kept forever" : `${days} days`;
+
+/** What the retention controls hold while being edited. */
+interface RetentionDraft {
+  forever: boolean;
+  days: string;
+}
+
+/** Edits not yet saved, by field: a field is here only once touched. */
+interface Draft {
+  activity_log?: boolean;
+  activity_retention_days?: RetentionDraft;
+  timezone?: string;
+}
+
+type FieldName = keyof InstanceSettingsUpdate;
+
+function retentionDraftOf(stored: number): RetentionDraft {
+  return stored === KEEP_FOREVER
+    ? { forever: true, days: "" }
+    : { forever: false, days: String(stored) };
+}
+
+/** The stored retention a draft means, or `null` when the days are not a
+ * whole number from 1 to `MAX_RETENTION_DAYS`. */
+function retentionOf(draft: RetentionDraft): number | null {
+  if (draft.forever) return KEEP_FOREVER;
+  const days = draft.days.trim();
+  if (!/^\d+$/.test(days)) return null;
+  const count = Number(days);
+  return count >= 1 && count <= MAX_RETENTION_DAYS ? count : null;
+}
+
+/** Whether keeping entries for `next` days deletes some a retention of
+ * `current` keeps (0 is forever). */
+function shortens(current: number, next: number): boolean {
+  if (next === KEEP_FOREVER) return false;
+  return current === KEEP_FOREVER || next < current;
+}
+
+interface Planned {
+  change: InstanceSettingsUpdate;
+  /** Why the edits cannot be saved yet. */
+  invalid: string | null;
+  /** What the change deletes or stops: asked about before saving. */
+  warnings: string[];
+  titles: string[];
+}
+
+/** What saving `draft` sends: the fields whose edit differs from what
+ * applies now, never one a variable locks. */
+function plan(draft: Draft, settings: InstanceSettings): Planned {
+  const { fields } = settings;
+  const planned: Planned = { change: {}, invalid: null, warnings: [], titles: [] };
+
+  const log = draft.activity_log;
+  if (
+    log !== undefined &&
+    !fields.activity_log.locked &&
+    log !== fields.activity_log.value
+  ) {
+    planned.change.activity_log = log;
+    if (!log) {
+      planned.titles.push("Switch the activity log off");
+      planned.warnings.push(
+        "Cerebrum stops recording note and other activity. Changes to settings are still recorded.",
+      );
+    }
+  }
+
+  const retention = draft.activity_retention_days;
+  if (retention !== undefined && !fields.activity_retention_days.locked) {
+    const days = retentionOf(retention);
+    const current = fields.activity_retention_days.value;
+    if (days === null) {
+      planned.invalid = `Enter a whole number of days from 1 to ${MAX_RETENTION_DAYS}, or keep entries forever.`;
+    } else if (days !== current) {
+      planned.change.activity_retention_days = days;
+      if (shortens(current, days)) {
+        planned.titles.push("Shorten activity retention");
+        planned.warnings.push(
+          `Entries older than ${days} days are deleted at the next prune. They can't be recovered.`,
+        );
+      }
+    }
+  }
+
+  const zone = draft.timezone;
+  if (zone !== undefined && !fields.timezone.locked && zone !== fields.timezone.value) {
+    planned.change.timezone = zone;
+  }
+  return planned;
+}
+
+/** The instance-wide switches (R1, R3): the ones an admin can change here
+ * (the activity log, how long it is kept, the time zone) in one form, and
+ * what only the server's environment sets, read-only. A field a variable
+ * sets is locked: it shows its value and the variable, and the value saved
+ * in the app under it, which applies if the variable is removed. Hidden for
+ * a member (403) and while loading; a failed load says so with a retry. */
 export function InstanceSettingsSection() {
   const headingId = useId();
   const [settings, setSettings] = useState<AdminLoad<InstanceSettings>>({
     status: "loading",
   });
 
+  // The newest request's number: an answer to an older one (a slow reload
+  // that a save has overtaken) is dropped, so it can't show stale data.
+  const latest = useRef(0);
+
   const load = useCallback(() => {
+    const request = ++latest.current;
     getInstanceSettings()
-      .then((value) => setSettings({ status: "ready", value }))
-      .catch((err: unknown) => setSettings(adminLoadFailure(err)));
+      .then((value) => {
+        if (request === latest.current) setSettings({ status: "ready", value });
+      })
+      .catch((err: unknown) => {
+        if (request !== latest.current) return;
+        setSettings((current) =>
+          current.status === "ready" ? current : adminLoadFailure(err),
+        );
+      });
+  }, []);
+
+  /** A save's answer is newer than any load still in flight. */
+  const saved = useCallback((value: InstanceSettings) => {
+    latest.current += 1;
+    setSettings({ status: "ready", value });
   }, []);
 
   useEffect(() => {
@@ -67,37 +173,354 @@ export function InstanceSettingsSection() {
 
   if (settings.status === "hidden" || settings.status === "loading") return null;
 
+  let body: ReactNode;
+  if (settings.status === "error") {
+    body = (
+      <div className="settings-load-error">
+        <p className="error-text" role="alert">
+          Could not load the instance settings: {settings.message}
+        </p>
+        <button type="button" className="btn btn-sm" onClick={load}>
+          Retry
+        </button>
+      </div>
+    );
+  } else {
+    body = (
+      <InstanceSettingsBody settings={settings.value} onSaved={saved} onStale={load} />
+    );
+  }
+
   return (
     <section className="settings-section" aria-labelledby={headingId}>
       <h2 id={headingId}>Instance settings (admin)</h2>
       <p className="empty-hint">
-        Set in the server's environment. To change one, set its variable and restart
-        Cerebrum.
+        Changes made here are saved in Cerebrum. A setting that is also set in the
+        server's environment wins: it is read-only here, and its variable has to be
+        removed before it can be changed.
       </p>
-      {settings.status === "error" ? (
-        <div className="settings-load-error">
-          <p className="error-text" role="alert">
-            Could not load the instance settings: {settings.message}
-          </p>
-          <button type="button" className="btn btn-sm" onClick={load}>
-            Retry
-          </button>
-        </div>
-      ) : (
-        <ul className="settings-list">
-          {SETTINGS.map((row) => (
-            <li key={row.variable} className="settings-list-item">
-              <div className="settings-list-item-main">
-                <span className="settings-list-item-name">{row.label}</span>
-              </div>
-              <span className="settings-row-value">{row.value(settings.value)}</span>
-              <div className="settings-list-item-meta">
-                <code>{row.variable}</code>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+      {body}
     </section>
+  );
+}
+
+function InstanceSettingsBody({
+  settings,
+  onSaved,
+  onStale,
+}: {
+  settings: InstanceSettings;
+  onSaved: (settings: InstanceSettings) => void;
+  /** The server says this page is out of date: load it again. */
+  onStale: () => void;
+}) {
+  const { isOffline } = useOffline();
+  const editableId = useId();
+  const environmentId = useId();
+  const [draft, setDraft] = useState<Draft>({});
+  const [saving, setSaving] = useState(false);
+  // Set at once, where `saving` only changes after a render: a second submit
+  // before then must not send the change twice.
+  const sending = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<Planned | null>(null);
+  const { fields } = settings;
+
+  const planned = plan(draft, settings);
+  const dirty = Object.keys(planned.change).length > 0 || planned.invalid !== null;
+  const editable = [
+    fields.activity_log,
+    fields.activity_retention_days,
+    fields.timezone,
+  ].some((field) => !field.locked);
+
+  function edit(change: Draft) {
+    setNotice(null);
+    setDraft((current) => ({ ...current, ...change }));
+  }
+
+  /** Sends `change`, then shows what the server says now. A 409 means a
+   * variable locked a field since this page loaded: say so and load it
+   * again. */
+  async function send(
+    change: InstanceSettingsUpdate,
+    done: string,
+    settled: FieldName[],
+  ) {
+    if (sending.current) return;
+    sending.current = true;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const next = await updateInstanceSettings(change);
+      onSaved(next);
+      setDraft((current) => {
+        const rest = { ...current };
+        for (const name of settled) delete rest[name];
+        return rest;
+      });
+      setNotice(done);
+    } catch (err) {
+      setError(errorMessage(err));
+      // A variable locked a field since this page loaded: show the page as
+      // the server has it now. Edits to a locked field are no longer sent.
+      if (err instanceof ApiError && err.status === 409) onStale();
+    } finally {
+      sending.current = false;
+      setSaving(false);
+    }
+  }
+
+  const settledBy = (change: InstanceSettingsUpdate) =>
+    Object.keys(change) as FieldName[];
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!dirty || saving) return;
+    if (planned.invalid) {
+      setNotice(null);
+      setError(planned.invalid);
+      return;
+    }
+    if (planned.warnings.length > 0) {
+      setConfirming(planned);
+      return;
+    }
+    void send(planned.change, "Saved.", settledBy(planned.change));
+  }
+
+  function resetField(field: FieldName, done: string) {
+    void send({ [field]: null }, done, [field]);
+  }
+
+  const log = draft.activity_log ?? fields.activity_log.value;
+  const retention =
+    draft.activity_retention_days ??
+    retentionDraftOf(fields.activity_retention_days.value);
+  const zone = draft.timezone ?? fields.timezone.value;
+  const retentionDays = retentionOf(retention);
+
+  return (
+    <>
+      <section className="settings-subsection" aria-labelledby={editableId}>
+        <h3 id={editableId} className="settings-subsection-title">
+          Editable here
+        </h3>
+        {editable ? (
+          <form onSubmit={handleSubmit} className="settings-section" noValidate>
+            <ul className="settings-list">
+              {!fields.activity_log.locked && (
+                <SettingRow
+                  label="Activity log"
+                  field={fields.activity_log}
+                  display={logLabel}
+                  help="Records note and other activity. Changes to these settings are always recorded."
+                  disabled={saving || isOffline}
+                  onReset={() =>
+                    resetField("activity_log", `${resetAction(fields.activity_log)}.`)
+                  }
+                  control={(aria) => (
+                    <label className="settings-checkbox settings-row-field">
+                      <input
+                        type="checkbox"
+                        {...aria}
+                        checked={log}
+                        disabled={saving}
+                        onChange={(event) =>
+                          edit({ activity_log: event.target.checked })
+                        }
+                      />
+                      Record activity
+                    </label>
+                  )}
+                />
+              )}
+              {!fields.activity_retention_days.locked && (
+                <SettingRow
+                  label="Activity log retention"
+                  field={fields.activity_retention_days}
+                  display={retentionLabel}
+                  help={
+                    retention.forever
+                      ? "Entries are kept forever."
+                      : retentionDays === null
+                        ? "Entries older than this many days are deleted at the next prune."
+                        : `Entries older than ${retentionDays} days are deleted at the next prune.`
+                  }
+                  disabled={saving || isOffline}
+                  onReset={() =>
+                    resetField(
+                      "activity_retention_days",
+                      `${resetAction(fields.activity_retention_days)}.`,
+                    )
+                  }
+                  control={(aria) => (
+                    <span className="settings-row-field">
+                      <input
+                        type="number"
+                        min={1}
+                        max={MAX_RETENTION_DAYS}
+                        step={1}
+                        inputMode="numeric"
+                        {...aria}
+                        value={retention.days}
+                        disabled={saving || retention.forever}
+                        onChange={(event) =>
+                          edit({
+                            activity_retention_days: {
+                              forever: false,
+                              days: event.target.value,
+                            },
+                          })
+                        }
+                      />
+                      <span aria-hidden="true">days</span>
+                      <label className="settings-checkbox">
+                        <input
+                          type="checkbox"
+                          checked={retention.forever}
+                          disabled={saving}
+                          onChange={(event) =>
+                            edit({
+                              activity_retention_days: {
+                                forever: event.target.checked,
+                                days: retention.days,
+                              },
+                            })
+                          }
+                        />
+                        Keep forever
+                      </label>
+                    </span>
+                  )}
+                />
+              )}
+              {!fields.timezone.locked && (
+                <SettingRow
+                  label="Time zone"
+                  field={fields.timezone}
+                  display={(value) => timeZoneLabel(value, settings.server_timezone)}
+                  resetDisplay={(value) => timeZoneLabel(value)}
+                  help="Sets what day it is for agents asking for today's tasks."
+                  disabled={saving || isOffline}
+                  onReset={() =>
+                    resetField("timezone", `${resetAction(fields.timezone)}.`)
+                  }
+                  control={(aria) => (
+                    <TimeZonePicker
+                      value={zone}
+                      serverZone={settings.server_timezone}
+                      aria={aria}
+                      disabled={saving}
+                      onChange={(value) => edit({ timezone: value })}
+                    />
+                  )}
+                />
+              )}
+            </ul>
+            <div className="settings-inline-form">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={saving || isOffline || !dirty}
+              >
+                {saving ? "Saving..." : "Save"}
+              </button>
+            </div>
+            {isOffline && (
+              <p className="empty-hint">
+                Reconnect to the server to change these settings.
+              </p>
+            )}
+            {error && (
+              <p className="error-text" role="alert">
+                {error}
+              </p>
+            )}
+            {notice && <p role="status">{notice}</p>}
+          </form>
+        ) : (
+          <p className="empty-hint">
+            The server's environment sets all of these, so none can be changed here.
+          </p>
+        )}
+      </section>
+
+      <section className="settings-subsection" aria-labelledby={environmentId}>
+        <h3 id={environmentId} className="settings-subsection-title">
+          Set in the environment (read-only)
+        </h3>
+        <ul className="settings-list">
+          {fields.activity_log.locked && (
+            <SettingRow
+              label="Activity log"
+              field={fields.activity_log}
+              display={logLabel}
+              disabled={saving || isOffline}
+              onReset={() => resetField("activity_log", "Cleared the saved value.")}
+              control={() => null}
+            />
+          )}
+          {fields.activity_retention_days.locked && (
+            <SettingRow
+              label="Activity log retention"
+              field={fields.activity_retention_days}
+              display={retentionLabel}
+              disabled={saving || isOffline}
+              onReset={() =>
+                resetField("activity_retention_days", "Cleared the saved value.")
+              }
+              control={() => null}
+            />
+          )}
+          {fields.timezone.locked && (
+            <SettingRow
+              label="Time zone"
+              field={fields.timezone}
+              display={(value) => timeZoneLabel(value, settings.server_timezone)}
+              resetDisplay={(value) => timeZoneLabel(value)}
+              disabled={saving || isOffline}
+              onReset={() => resetField("timezone", "Cleared the saved value.")}
+              control={() => null}
+            />
+          )}
+          <SettingRowShell
+            label="Main vault access without a rule"
+            value={MAIN_VAULT_ACCESS_LABELS[settings.main_vault_access]}
+            note={
+              settings.main_vault_access_env_var ? (
+                <span>
+                  Set on the server by <code>{settings.main_vault_access_env_var}</code>
+                  .
+                </span>
+              ) : (
+                <span>Change it in the Access tab.</span>
+              )
+            }
+          />
+          <SettingRowShell
+            label="Folder for vaults created in the app"
+            value={settings.vaults_dir || "Not set"}
+            note={<code>CEREBRUM_VAULTS_DIR</code>}
+          />
+        </ul>
+      </section>
+
+      {confirming && (
+        <ConfirmDialog
+          title={confirming.titles.join(" and ")}
+          message={confirming.warnings.join(" ")}
+          confirmLabel="Save"
+          onConfirm={() => {
+            const change = confirming.change;
+            setConfirming(null);
+            void send(change, "Saved.", settledBy(change));
+          }}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
+    </>
   );
 }

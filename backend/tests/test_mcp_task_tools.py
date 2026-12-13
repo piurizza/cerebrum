@@ -9,12 +9,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
 
 from cerebrum.index.indexer import upsert_note
 from cerebrum.mcp import task_tools
 from cerebrum.settings import get_settings
+from cerebrum.settings_store import (
+    StoredInstance,
+    StoredSettings,
+    build_effective_settings,
+    clear_settings,
+    publish_settings,
+)
 from tests.mcp_test_support import (
     WORK_DAILY_FOLDER,
     WORK_TEMPLATES_FOLDER,
@@ -485,3 +493,30 @@ def test_task_tools_use_the_daily_and_templates_folders_of_the_vault_named(
     assert not (dirs["default"] / "daily").exists()
     assert sorted(task["text"] for task in work_tasks) == ["Plain folder", "Ship"]
     assert main_tasks == []
+
+
+def test_a_time_zone_changed_in_the_app_applies_to_the_next_task(
+    vault: Path, task_mcp: FastMCP, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No restart: the tool reads the live settings, which a PUT replaces."""
+    # The fixture's variable would lock the zone; the app can set it only
+    # while the variable is blank.
+    monkeypatch.setenv("CEREBRUM_TIMEZONE", "")
+    get_settings.cache_clear()
+    app = FastAPI()
+    try:
+        # 23:30 UTC on the 26th is the 26th in UTC, the 27th in Rome.
+        publish_settings(
+            app,
+            build_effective_settings(
+                get_settings(), StoredSettings(StoredInstance(timezone="Europe/Rome"))
+            ),
+        )
+
+        result = _call(task_mcp, "add-task", {"text": "Order timber"})
+    finally:
+        clear_settings(app)
+
+    assert result.structured_content is not None
+    assert result.structured_content["date_used"] == "2026-10-27"
+    assert (vault / "daily" / "2026-10-27.md").is_file()

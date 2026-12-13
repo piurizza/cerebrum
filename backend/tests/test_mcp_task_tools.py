@@ -443,9 +443,9 @@ def test_task_writing_tools_say_to_take_the_locator_from_list_tasks(
             assert description.startswith("Call this to ")
             assert "list-tasks" in description
             assert tools["list-tasks"].annotations is not None
-            assert tools["list-tasks"].annotations.readOnlyHint
+            assert tools["list-tasks"].annotations.read_only_hint
             assert tools["add-task"].annotations is not None
-            assert tools["add-task"].annotations.readOnlyHint is False
+            assert tools["add-task"].annotations.read_only_hint is False
 
     asyncio.run(run())
 

@@ -458,9 +458,9 @@ API calls.
 - **pydantic-settings** `BaseSettings` + `@lru_cache get_settings()`
 - **hatchling** as the PEP 517 build backend
 - New, not present in interview-blueprint: **FastAPI** + **uvicorn** (API
-  layer), **python-frontmatter** (frontmatter parsing), **httpx** (for
-  FastAPI's `TestClient` in tests), **tzdata** (so `CEREBRUM_TIMEZONE`
-  validates without the image's system time zone files)
+  layer), **python-frontmatter** (frontmatter parsing), **httpx2** (the
+  embeddings client, and FastAPI's `TestClient` in tests), **tzdata** (so
+  `CEREBRUM_TIMEZONE` validates without the image's system time zone files)
 
 ### Frontend — React + TypeScript
 

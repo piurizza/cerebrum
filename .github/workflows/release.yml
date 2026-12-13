@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        component: [backend, frontend]
+        component: [backend, frontend, embedder]
     permissions:
       contents: read
       packages: write
@@ -338,7 +338,7 @@ jobs:
           # Only the assignment: the installer's sentinel comparison must keep the placeholder.
           sed "s/^RELEASE_TAG=\"__CEREBRUM_RELEASE_TAG__\"$/RELEASE_TAG=\"${TAG}\"/" deploy/install.sh > dist/install.sh
           # Fail loudly rather than publish a file that still says "latest".
-          test "$(grep -c "CEREBRUM_VERSION:-${version}}" dist/compose.yaml)" -eq 2
+          test "$(grep -c "CEREBRUM_VERSION:-${version}}" dist/compose.yaml)" -eq 3
           grep -q "^RELEASE_TAG=\"${TAG}\"$" dist/install.sh
           test "$(grep -c "__CEREBRUM_RELEASE_TAG__" dist/install.sh)" -eq 1
 

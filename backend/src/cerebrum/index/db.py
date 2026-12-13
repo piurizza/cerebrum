@@ -5,15 +5,16 @@ import logging
 import re
 import sqlite3
 import threading
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 from cerebrum.index.search_query import parse_query
 from cerebrum.notes.models import NoteMeta, SearchHit
 
-_SCHEMA_PATH = Path(__file__).parent / "schema.sql"
-
 logger = logging.getLogger(__name__)
+
+_SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 # The app holds a single sqlite3.Connection for its lifetime, shared across
 # every request handler (some run in Starlette's threadpool, one runs on
@@ -37,6 +38,26 @@ logger = logging.getLogger(__name__)
 # rebuild_index's own read (index/indexer.py) all take this lock around
 # their `conn.execute(...)` calls too.
 write_lock = threading.Lock()
+
+# Called after a note's rows are written, with `write_lock` held, so the
+# embedding worker (`search/worker.py`) knows a vector may be missing. A hook
+# must only set a flag: it runs inside a save.
+_note_written_hooks: list[Callable[[], None]] = []
+
+
+def add_note_written_hook(hook: Callable[[], None]) -> None:
+    if hook not in _note_written_hooks:
+        _note_written_hooks.append(hook)
+
+
+def remove_note_written_hook(hook: Callable[[], None]) -> None:
+    if hook in _note_written_hooks:
+        _note_written_hooks.remove(hook)
+
+
+def note_written() -> None:
+    for hook in tuple(_note_written_hooks):
+        hook()
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -63,6 +84,7 @@ def _prepare(conn: sqlite3.Connection) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous = NORMAL")
     _drop_index_without_note_ids(conn)
     conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    _load_sqlite_vec(conn)
     return conn
 
 
@@ -98,6 +120,37 @@ def _drop_index_without_note_ids(conn: sqlite3.Connection) -> None:
         conn.rollback()
         raise
     conn.commit()
+
+
+def _load_sqlite_vec(conn: sqlite3.Connection) -> None:
+    """Load sqlite-vec's distance functions where this Python's sqlite3 can
+    load extensions at all (some builds leave the method out). Never fails:
+    without it `distance_engine` says "python" and vectors are ranked in
+    Python instead."""
+    if not hasattr(conn, "enable_load_extension"):
+        return
+    try:
+        # pylint: disable-next=import-outside-toplevel
+        import sqlite_vec
+
+        conn.enable_load_extension(True)
+        try:
+            sqlite_vec.load(conn)
+        finally:
+            conn.enable_load_extension(False)
+    except Exception:
+        logger.info("sqlite-vec is not available; ranking vectors in Python")
+
+
+def distance_engine(conn: sqlite3.Connection) -> str:
+    """Which engine ranks vectors on this connection: "sqlite-vec" when its
+    functions loaded, else "python"."""
+    try:
+        with write_lock:
+            conn.execute("SELECT vec_version()").fetchone()
+    except sqlite3.Error:
+        return "python"
+    return "sqlite-vec"
 
 
 def row_to_note_meta(row: sqlite3.Row) -> NoteMeta:
@@ -141,13 +194,34 @@ def _row_to_hit(row: sqlite3.Row) -> SearchHit:
     )
 
 
+def search_hits_for_paths(
+    conn: sqlite3.Connection, paths: list[str]
+) -> dict[str, SearchHit]:
+    """The search hit of each indexed note among `paths`, by path. A path
+    with no note (deleted since its vector was made) is left out."""
+    if not paths:
+        return {}
+    # One JSON argument, however many paths: no placeholder limit.
+    with write_lock:
+        rows = conn.execute(
+            "SELECT path, title, tags, created, updated, description FROM notes "
+            "WHERE path IN (SELECT value FROM json_each(?))",
+            (json.dumps(paths),),
+        ).fetchall()
+    return {row["path"]: _row_to_hit(row) for row in rows}
+
+
 def has_search_words(query: str) -> bool:
     """Whether `query` has words to match, not only `#tag` filters."""
     return bool(re.findall(r"\w+", parse_query(query).text))
 
 
 def search_notes(
-    conn: sqlite3.Connection, query: str, limit: int | None = None
+    conn: sqlite3.Connection,
+    query: str,
+    limit: int | None = None,
+    *,
+    match_all: bool = False,
 ) -> list[SearchHit]:
     """Full-text search over title, description and body, backed by
     `notes_fts` (kept in sync with `notes` on every upsert/delete -- see
@@ -158,7 +232,8 @@ def search_notes(
     when it has any of them. Results are ranked by relevance (`bm25`, title
     and description above body), the most recently updated note first among
     equals. A query of only tags lists every note carrying them, by path.
-    `limit` caps the result after the tag filter.
+    `limit` caps the result after the tag filter. With `match_all`, a
+    note must have every word (hybrid search's strong keyword list).
     """
     parsed = parse_query(query)
     terms = re.findall(r"\w+", parsed.text)
@@ -173,7 +248,8 @@ def search_notes(
             sql = _RANKED_SEARCH
             # Each term is quoted so a word like OR, AND or NOT is a plain
             # word, not an FTS5 operator. Terms are `\w+`: nothing to escape.
-            args: list[str | int] = [" OR ".join(f'"{term}"*' for term in terms)]
+            joiner = " AND " if match_all else " OR "
+            args: list[str | int] = [joiner.join(f'"{term}"*' for term in terms)]
         else:
             sql = (
                 "SELECT path, title, tags, created, updated, description "

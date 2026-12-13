@@ -1,6 +1,6 @@
 """An in-process fake OpenID Connect provider for tests.
 
-Serves discovery, JWKS and the token endpoint through `httpx.MockTransport`,
+Serves discovery, JWKS and the token endpoint through `httpx2.MockTransport`,
 so `cerebrum.accounts.oidc` talks to it exactly as it would to Keycloak or
 Authentik, with no network. The browser's trip to the provider's login page
 is `FakeProvider.authorize()`: it reads the authorization URL Cerebrum built
@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import parse_qs, unquote, urlsplit
 
-import httpx
+import httpx2
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -160,7 +160,7 @@ class FakeProvider:  # pylint: disable=too-many-instance-attributes
         self.unreachable = False
 
         # What the client sent, for assertions.
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
         self.last_authorization_params: dict[str, str] = {}
 
     # -- endpoints ---------------------------------------------------------
@@ -182,14 +182,14 @@ class FakeProvider:  # pylint: disable=too-many-instance-attributes
         return f"{self._base}/protocol/openid-connect/certs"
 
     @property
-    def transport(self) -> httpx.MockTransport:
-        return httpx.MockTransport(self._handle)
+    def transport(self) -> httpx2.MockTransport:
+        return httpx2.MockTransport(self._handle)
 
-    def requests_to(self, url: str) -> list[httpx.Request]:
+    def requests_to(self, url: str) -> list[httpx2.Request]:
         return [request for request in self.requests if str(request.url) == url]
 
     @property
-    def token_requests(self) -> list[httpx.Request]:
+    def token_requests(self) -> list[httpx2.Request]:
         return self.requests_to(self.token_endpoint)
 
     # -- the browser's side ------------------------------------------------
@@ -230,19 +230,19 @@ class FakeProvider:  # pylint: disable=too-many-instance-attributes
 
     # -- request handling --------------------------------------------------
 
-    def _handle(self, request: httpx.Request) -> httpx.Response:
+    def _handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         if self.unreachable:
-            raise httpx.ConnectTimeout("fake provider unreachable", request=request)
+            raise httpx2.ConnectTimeout("fake provider unreachable", request=request)
         url = str(request.url)
         if request.method == "GET" and url == self.discovery_url:
-            return httpx.Response(200, json=self._discovery())
+            return httpx2.Response(200, json=self._discovery())
         if request.method == "GET" and url == self.jwks_uri:
             keys = [key.public_jwk() for key in self.published_keys]
-            return httpx.Response(200, json={"keys": keys})
+            return httpx2.Response(200, json={"keys": keys})
         if request.method == "POST" and url == self.token_endpoint:
             return self._token(request)
-        return httpx.Response(404, json={"error": "not_found"})
+        return httpx2.Response(404, json={"error": "not_found"})
 
     def _discovery(self) -> dict[str, Any]:
         document: dict[str, Any] = {
@@ -260,7 +260,7 @@ class FakeProvider:  # pylint: disable=too-many-instance-attributes
         return document
 
     def _client_authenticated(
-        self, request: httpx.Request, form: dict[str, str]
+        self, request: httpx2.Request, form: dict[str, str]
     ) -> bool:
         header = request.headers.get("authorization", "")
         if header.startswith("Basic "):
@@ -275,16 +275,16 @@ class FakeProvider:  # pylint: disable=too-many-instance-attributes
             self.client_secret,
         )
 
-    def _token(self, request: httpx.Request) -> httpx.Response:
+    def _token(self, request: httpx2.Request) -> httpx2.Response:
         if self.token_error is not None:
             status, body = self.token_error
-            return httpx.Response(status, json=body)
+            return httpx2.Response(status, json=body)
         form = {
             key: values[0]
             for key, values in parse_qs(request.content.decode("ascii")).items()
         }
         if not self._client_authenticated(request, form):
-            return httpx.Response(401, json={"error": "invalid_client"})
+            return httpx2.Response(401, json={"error": "invalid_client"})
         grant = self._grants.pop(form.get("code", ""), None)
         if (
             form.get("grant_type") != "authorization_code"
@@ -292,8 +292,8 @@ class FakeProvider:  # pylint: disable=too-many-instance-attributes
             or form.get("redirect_uri") != grant.redirect_uri
             or pkce_challenge(form.get("code_verifier", "")) != grant.code_challenge
         ):
-            return httpx.Response(400, json={"error": "invalid_grant"})
-        return httpx.Response(
+            return httpx2.Response(400, json={"error": "invalid_grant"})
+        return httpx2.Response(
             200,
             json={
                 "access_token": "fake-access-token",

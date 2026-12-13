@@ -61,7 +61,8 @@ def _state_paths_inside_test_vault(monkeypatch: pytest.MonkeyPatch) -> None:
     Read-only mode and the OpenID Connect provider are pinned off, the
     vault time zone to the local one, and the vaults to just the main one
     named `default`, with `write` for every account, the activity log
-    off and no folder for vaults created in the app, for the same reason;
+    off, no folder for vaults created in the app and no embeddings endpoint,
+    for the same reason;
     `read_only_env` and `fake_provider` turn them back on."""
     monkeypatch.setenv("CEREBRUM_INDEX_PATH", "")
     monkeypatch.setenv("CEREBRUM_AUTH_DB_PATH", "")
@@ -73,6 +74,9 @@ def _state_paths_inside_test_vault(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CEREBRUM_ACTIVITY_RETENTION_DAYS", "")
     monkeypatch.setenv("CEREBRUM_VAULTS_DIR", "")
     monkeypatch.setenv("CEREBRUM_TIMEZONE", "")
+    # Search by meaning stays off, so no test reaches an embeddings endpoint
+    # a developer's shell or backend/.env names.
+    monkeypatch.setenv("CEREBRUM_EMBEDDINGS_URL", "")
     pin_oidc_env_off(monkeypatch)
 
 
@@ -194,7 +198,7 @@ def authenticated_client(client: TestClient) -> TestClient:
     above) is what lets that registration call succeed against an
     otherwise-empty `auth.sqlite3`.
 
-    Setting the header on `client.headers` (an `httpx.Client` default,
+    Setting the header on `client.headers` (an `httpx2.Client` default,
     applied to every request `client` makes from here on) rather than
     threading `headers=...` through every call site is what lets the three
     REST test files below switch fixtures with a mechanical rename instead

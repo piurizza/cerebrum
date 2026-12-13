@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -24,7 +24,7 @@ def _create_note(client: TestClient, path: str = "idea.md") -> None:
 
 def _upload(
     client: TestClient, note_path: str, content: bytes = _PNG_BYTES
-) -> httpx.Response:
+) -> httpx2.Response:
     return client.post(
         "/api/attachments",
         params={"note_path": note_path},
@@ -99,9 +99,9 @@ def test_upload_exceeding_size_cap_returns_413(small_cap_client: TestClient) -> 
 def test_upload_with_spoofed_content_length_returns_413_without_consuming_body(
     authenticated_client: TestClient, vault: Path
 ) -> None:
-    # httpx (unlike some HTTP client libraries) does NOT recompute
+    # httpx2 (unlike some HTTP client libraries) does NOT recompute
     # Content-Length when the caller sets it explicitly -- verified
-    # separately with an httpx.MockTransport handler that observed the
+    # separately with an httpx2.MockTransport handler that observed the
     # spoofed value arriving unchanged server-side. That means this *can*
     # isolate the early Content-Length guard from the general
     # over-the-cap path: the default (10MB) cap is used here, the real

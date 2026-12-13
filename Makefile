@@ -1,7 +1,7 @@
 .PHONY: install install-backend install-frontend install-desktop \
-        lint lint-backend lint-frontend lint-desktop \
-        format format-backend format-frontend format-desktop \
-        type-check test test-backend test-frontend test-desktop \
+        lint lint-backend lint-embedder lint-frontend lint-desktop \
+        format format-backend format-embedder format-frontend format-desktop \
+        type-check test test-backend test-embedder test-frontend test-desktop \
         check clean up down logs \
         generate-api-types check-api-types build-desktop audit-deps \
         lint-website format-website test-website \
@@ -26,10 +26,13 @@ install-desktop:
 	cd desktop && $(NPM) install
 	cp -n desktop/.env.example desktop/.env
 
-lint: lint-backend lint-frontend lint-desktop lint-website
+lint: lint-backend lint-embedder lint-frontend lint-desktop lint-website
 
 lint-backend:
 	cd backend && $(UV) run ruff check src tests && $(UV) run pylint src tests
+
+lint-embedder:
+	cd embedder && $(UV) run ruff check . && $(UV) run pylint src tests scripts
 
 lint-frontend:
 	cd frontend && $(NPM) run check
@@ -40,10 +43,13 @@ lint-desktop:
 lint-website:
 	cd website && $(UV) run ruff check scripts tests && $(UV) run ruff format --check scripts tests
 
-format: format-backend format-frontend format-desktop format-website
+format: format-backend format-embedder format-frontend format-desktop format-website
 
 format-backend:
 	cd backend && $(UV) run ruff format src tests && $(UV) run ruff check --fix src tests
+
+format-embedder:
+	cd embedder && $(UV) run ruff format . && $(UV) run ruff check --fix .
 
 format-frontend:
 	cd frontend && $(NPM) run format
@@ -59,13 +65,17 @@ format-website:
 # need to retrofit the split just to add one more `cd && run` line.
 type-check:
 	cd backend && $(UV) run mypy
+	cd embedder && $(UV) run mypy
 	cd frontend && $(NPM) run type-check
 	cd desktop && $(NPM) run type-check
 
-test: test-backend test-frontend test-desktop test-website
+test: test-backend test-embedder test-frontend test-desktop test-website
 
 test-backend:
 	cd backend && $(UV) run pytest
+
+test-embedder:
+	cd embedder && $(UV) run pytest
 
 test-frontend:
 	cd frontend && $(NPM) run test:run

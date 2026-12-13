@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import State
@@ -141,7 +141,7 @@ def sign_up_member(admin: TestClient, username: str = "member") -> dict[str, str
     return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
 
-def _paths(response: httpx.Response) -> set[str]:
+def _paths(response: httpx2.Response) -> set[str]:
     assert response.status_code == 200, response.text
     return {item["path"] for item in response.json()}
 
@@ -579,7 +579,7 @@ def test_conditional_put_under_a_vault_refuses_a_stale_version(
     assert (vault_dirs["work"] / "plan.md").read_text(encoding="utf-8") == _WORK_PLAN
 
 
-def _put_conditionally(client: TestClient) -> httpx.Response:
+def _put_conditionally(client: TestClient) -> httpx2.Response:
     version = client.get("/api/v/work/notes/plan.md").json()["version"]
     return client.put(
         "/api/v/work/notes/plan.md",
@@ -588,7 +588,7 @@ def _put_conditionally(client: TestClient) -> httpx.Response:
     )
 
 
-_WORK_WRITES: dict[str, Callable[[TestClient], httpx.Response]] = {
+_WORK_WRITES: dict[str, Callable[[TestClient], httpx2.Response]] = {
     "put": lambda c: c.put("/api/v/work/notes/a.md", content="replaced in work"),
     "put_new": lambda c: c.put("/api/v/work/notes/b.md", content="new in work"),
     "put_conditional": _put_conditionally,
@@ -620,7 +620,7 @@ _WORK_WRITES: dict[str, Callable[[TestClient], httpx.Response]] = {
 def test_a_work_write_leaves_the_main_vault_and_its_index_alone(
     admin: TestClient,
     vault_dirs: dict[str, Path],
-    write: Callable[[TestClient], httpx.Response],
+    write: Callable[[TestClient], httpx2.Response],
 ) -> None:
     # `work` shares `a.md` and `b.md` names with the main vault, so a write
     # that resolved the wrong folder or index would show up here.
@@ -648,7 +648,7 @@ def test_a_work_write_leaves_the_main_vault_and_its_index_alone(
 def test_a_write_to_a_vault_whose_folder_is_missing_is_refused(
     admin: TestClient,
     vault_dirs: dict[str, Path],
-    write: Callable[[TestClient], httpx.Response],
+    write: Callable[[TestClient], httpx2.Response],
 ) -> None:
     vault_dirs["work"].rename(vault_dirs["work"].with_name("gone"))
 
@@ -877,7 +877,7 @@ _MCP_WORK_WRITES: dict[str, tuple[str, dict[str, object]]] = {
 }
 
 
-def _bearer(headers: httpx.Headers | dict[str, str]) -> str:
+def _bearer(headers: httpx2.Headers | dict[str, str]) -> str:
     return str(headers["Authorization"]).removeprefix("Bearer ")
 
 

@@ -35,7 +35,9 @@ from cerebrum.runtime_vaults import (
     start_indexing,
     startup_runtime_configs,
     stop_all_vault_tasks,
+    stop_embedding_worker,
 )
+from cerebrum.search.worker import start_embedding_worker
 from cerebrum.settings import Settings, VaultConfig, get_settings
 from cerebrum.vault_registry import (
     check_vaults_dir_at_startup,
@@ -410,6 +412,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         if not settings.watcher_enabled:
             app.state.start_vault_tasks = _no_background_tasks
+        # The one embedding worker of the process (KTD4), or None when no
+        # embeddings endpoint is configured. Vaults register with it when
+        # their scan ends. Stopped after the scans (which register) and
+        # before the connections close.
+        app.state.embedding_worker = start_embedding_worker()
+        stack.push_async_callback(stop_embedding_worker, app)
         # Registered before any scan starts, and after MCP, so on shutdown
         # every scan in flight stops first, then the watchers and backstops
         # -- before the index and accounts connections close (KTD2). Covers

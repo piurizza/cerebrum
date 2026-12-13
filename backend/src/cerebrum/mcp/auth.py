@@ -90,7 +90,7 @@ class DiscoverabilityHintMiddleware:
 
     This can't be done inside `SharedFunctionTokenVerifier` above:
     `verify_token()`'s return value carries no message channel, and reading
-    the installed `fastmcp==3.4.5` middleware source directly
+    the installed fastmcp 4.2 middleware source directly
     (`fastmcp/server/auth/middleware.py`'s `RequireAuthMiddleware.
     _send_auth_error()`) confirms it unconditionally *overwrites* the
     description for every `invalid_token` 401 with its own hardcoded,

@@ -18,6 +18,14 @@ SEARCH_INSTRUCTIONS = (
     "get-note and answer from it. Only the 10 best hits come back; if they "
     "look off, search again with different words."
 )
+# The same with search by meaning on: a short phrase in any language finds
+# notes worded otherwise, so keywords are no longer required.
+MEANING_SEARCH_INSTRUCTIONS = (
+    "To recall something from the vault, call search-notes with a short "
+    "phrase or a few keywords, in any language: it matches by meaning too. "
+    "Read the best hit with get-note and answer from it. Only the 10 best "
+    "hits come back; if they look off, search again with different words."
+)
 
 
 def create_mcp_server(app: FastAPI) -> FastMCP:
@@ -39,9 +47,12 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
     settings = get_settings()
     configs = settings.vault_configs()
     verifier = SharedFunctionTokenVerifier(app=app)
-    mcp = FastMCP(
-        name=settings.app_name, auth=verifier, instructions=SEARCH_INSTRUCTIONS
+    instructions = (
+        MEANING_SEARCH_INSTRUCTIONS
+        if settings.cerebrum_embeddings_url is not None
+        else SEARCH_INSTRUCTIONS
     )
+    mcp = FastMCP(name=settings.app_name, auth=verifier, instructions=instructions)
     register_vault_tools(mcp, app, configs)
     register_notes_tools(mcp, app, configs)
     register_graph_tools(mcp, app)

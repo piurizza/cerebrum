@@ -48,6 +48,7 @@ curl -fsSL https://github.com/piurizza/cerebrum/releases/latest/download/install
 | `CEREBRUM_HTTPS_PORT` | `7812` | HTTPS port. |
 | `CEREBRUM_BIND_ADDRESS` | `127.0.0.1` | `127.0.0.1` answers on this machine only. `0.0.0.0`, or one of the machine's addresses, lets phones and other computers connect directly. |
 | `CEREBRUM_TLS_SAN` | empty | Extra names for the built-in HTTPS certificate, for example `IP:192.0.2.10`. See [HTTPS](../running/https.md). |
+| `CEREBRUM_SEMANTIC_SEARCH` | unset | `1` also installs the embedder container, which lets search find notes by meaning (needs about 1 GB of free memory). See [Configuration](../reference/configuration.md#search-by-meaning). |
 
 The installer reads the ports, bind address and certificate names only on the
 first install, and writes them into `.env`. To change them later, edit

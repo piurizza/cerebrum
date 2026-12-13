@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from fastmcp import FastMCP
@@ -238,7 +238,7 @@ def admin(client: TestClient) -> TestClient:
     return client
 
 
-def _refused(response: httpx.Response) -> None:
+def _refused(response: httpx2.Response) -> None:
     assert (response.status_code, response.json()) == (404, _NOT_FOUND)
 
 

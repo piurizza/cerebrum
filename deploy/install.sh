@@ -16,6 +16,8 @@
 #   CEREBRUM_BIND_ADDRESS  127.0.0.1 = this machine only (default);
 #                          0.0.0.0 or a LAN address = phone and other devices
 #   CEREBRUM_TLS_SAN       extra HTTPS certificate names, e.g. IP:192.0.2.10
+#   CEREBRUM_SEMANTIC_SEARCH  1 = also run the embedder container, so search
+#                          finds notes by meaning (needs about 1 GB of memory)
 #
 # Testing hooks (CI runs the installer against locally built images):
 #   CEREBRUM_COMPOSE_SOURCE  copy this local compose file instead of downloading
@@ -126,6 +128,12 @@ write_env() {
 			fi
 			if [ -n "${CEREBRUM_VERSION:-}" ]; then
 				say "CEREBRUM_VERSION=$CEREBRUM_VERSION"
+			fi
+			if [ "${CEREBRUM_SEMANTIC_SEARCH:-}" = "1" ]; then
+				# The embedder is a compose profile; the backend reaches it by
+				# its service name on the compose network.
+				say "COMPOSE_PROFILES=semantic"
+				say "CEREBRUM_EMBEDDINGS_URL=http://embedder:8000"
 			fi
 		} >.env.tmp
 		mkdir -p vault
@@ -256,7 +264,8 @@ main() {
 		WATCHFILES_FORCE_POLLING CEREBRUM_DAILY_NOTE_FOLDER VITE_DAILY_NOTE_FOLDER \
 		CEREBRUM_TEMPLATES_FOLDER VITE_TEMPLATES_FOLDER CEREBRUM_VAULT_HOST_PATH \
 		CEREBRUM_TLS_SAN CEREBRUM_BIND_ADDRESS CEREBRUM_PORT CEREBRUM_HTTPS_PORT \
-		CEREBRUM_LINK_FORMAT CEREBRUM_TIMEZONE CEREBRUM_ALLOW_REMOTE_IMAGES
+		CEREBRUM_LINK_FORMAT CEREBRUM_TIMEZONE CEREBRUM_ALLOW_REMOTE_IMAGES \
+		COMPOSE_PROFILES CEREBRUM_EMBEDDINGS_URL
 
 	PROBE_HOST=$(probe_host "$(env_value CEREBRUM_BIND_ADDRESS)")
 	if [ "$fresh" = false ]; then

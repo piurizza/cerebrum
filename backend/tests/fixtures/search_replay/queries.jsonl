@@ -1,6 +1,36 @@
-{"query": "budget review plan", "expected": "budget.md"}
-{"query": "supplier", "expected": "suppliers.md"}
-{"query": "garden", "expected": "garden.md"}
-{"query": "japan itinerary", "expected": "travel.md"}
-{"query": "sourdough flour", "expected": "recipes.md"}
-{"query": "how much did we plan to spend", "expected": "budget.md"}
+{"query": "release checklist", "expected": "engineering/release-checklist.md", "kind": "keyword"}
+{"query": "sourdough", "expected": "personal/sourdough.md", "kind": "keyword"}
+{"query": "parental leave", "expected": "people/parental-leave.md", "kind": "keyword"}
+{"query": "quarterly budget", "expected": "finance/quarterly-budget.md", "kind": "keyword"}
+{"query": "phishing", "expected": "security/phishing.md", "kind": "keyword"}
+{"query": "japan trip", "expected": "personal/japan-trip.md", "kind": "keyword"}
+{"query": "monitoraggio server", "expected": "ingegneria/monitoraggio.md", "kind": "keyword"}
+{"query": "lasagne", "expected": "personale/lasagne.md", "kind": "keyword"}
+{"query": "assemblea condominio", "expected": "riunioni/assemblea-condominio.md", "kind": "keyword"}
+{"query": "polizza assicurativa", "expected": "amministrazione/assicurazione.md", "kind": "keyword"}
+{"query": "who has to wake up when an alert fires", "expected": "engineering/on-call.md", "kind": "paraphrase"}
+{"query": "unreliable checks breaking the build randomly", "expected": "engineering/flaky-tests.md", "kind": "paraphrase"}
+{"query": "paying vendors", "expected": "finance/invoices.md", "kind": "paraphrase"}
+{"query": "restoring lost data", "expected": "engineering/database-backups.md", "kind": "paraphrase"}
+{"query": "staying home instead of commuting", "expected": "people/remote-work.md", "kind": "paraphrase"}
+{"query": "getting reimbursed for a taxi", "expected": "finance/expense-policy.md", "kind": "paraphrase"}
+{"query": "falling asleep earlier", "expected": "personal/sleep.md", "kind": "paraphrase"}
+{"query": "quando prendere le vacanze", "expected": "persone/ferie.md", "kind": "paraphrase"}
+{"query": "gomma bucata", "expected": "personale/bicicletta.md", "kind": "paraphrase"}
+{"query": "carie da curare", "expected": "personale/dentista.md", "kind": "paraphrase"}
+{"query": "spostare i dati sul nuovo server", "expected": "ingegneria/migrazione-database.md", "kind": "paraphrase"}
+{"query": "deploy fails", "expected": "ingegneria/rilascio-fallito.md", "kind": "cross-language"}
+{"query": "login with a code from my phone", "expected": "sicurezza/autenticazione-due-fattori.md", "kind": "cross-language"}
+{"query": "moving to a new apartment", "expected": "personale/trasloco.md", "kind": "cross-language"}
+{"query": "growing tomatoes on the terrace", "expected": "personale/orto.md", "kind": "cross-language"}
+{"query": "office rent agreement", "expected": "amministrazione/affitto-ufficio.md", "kind": "cross-language"}
+{"query": "pane con lievito madre", "expected": "personal/sourdough.md", "kind": "cross-language"}
+{"query": "allenamento per la mezza maratona", "expected": "personal/running-plan.md", "kind": "cross-language"}
+{"query": "come curare le piante di casa", "expected": "personal/houseplants.md", "kind": "cross-language"}
+{"query": "primo giorno di un nuovo collega", "expected": "people/onboarding.md", "kind": "cross-language"}
+{"query": "app per il telefono", "expected": "meetings/mobile-app-kickoff.md", "kind": "cross-language"}
+{"query": "Marco", "expected": "riunioni/assemblea-condominio.md", "kind": "keyword"}
+{"query": "Postgres", "expected": "ingegneria/migrazione-database.md", "kind": "keyword"}
+{"query": "Kyoto", "expected": "personal/japan-trip.md", "kind": "keyword"}
+{"query": "monstera", "expected": "personal/houseplants.md", "kind": "keyword"}
+{"query": "versione 2.3", "expected": "ingegneria/rilascio-fallito.md", "kind": "keyword"}

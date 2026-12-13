@@ -8,3 +8,5 @@ services:
     build: ./backend
   frontend:
     build: ./frontend
+  embedder:
+    build: ./embedder

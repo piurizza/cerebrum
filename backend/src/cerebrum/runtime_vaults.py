@@ -26,7 +26,6 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from cerebrum.accounts.vault_rules import backfill_agent_rules_locked
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.index.db import connect, connect_in_memory
@@ -363,9 +362,6 @@ async def restore_vault(
                 auth_db.execute(
                     "UPDATE vaults SET removed_at = NULL WHERE id = ?", (row["id"],)
                 )
-                # A vault removed before this version started gets its agents'
-                # explicit rules now, as served vaults did at that start.
-                backfill_agent_rules_locked(auth_db, [runtime.config])
         except Exception:
             runtime.conn.close()
             raise

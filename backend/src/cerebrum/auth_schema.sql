@@ -163,16 +163,6 @@ CREATE TABLE IF NOT EXISTS startup_backfills (
     done_at TEXT NOT NULL
 );
 
--- The vaults that existed when a vault's default stopped applying to agents
--- and whose agents have not had their explicit rules yet
--- (`accounts/vault_rules.backfill_agent_rules`). The first start fills it
--- with every vault there is; a vault leaves it when it is next served -- at
--- that start, at a later one, or when a removed vault is restored. A vault
--- made after that first start is never in it.
-CREATE TABLE IF NOT EXISTS agent_rules_owed (
-    vault_id INTEGER PRIMARY KEY REFERENCES vaults(id)
-) STRICT;
-
 -- One row: this accounts database's own identity, generated the first time
 -- it is opened. Access tokens carry it as their audience, so a token another
 -- Cerebrum issued -- even one sharing AUTH_JWT_SECRET -- is not accepted

@@ -202,72 +202,50 @@ def delete_vault_rule_by(
         )
 
 
-# The `startup_backfills` row that says `backfill_agent_rules` has listed
-# the vaults that existed then in `agent_rules_owed`.
+# The `startup_backfills` row that says `backfill_agent_rules` has run.
 AGENT_RULES_BACKFILL = "agent-vault-rules"
 
 
 def backfill_agent_rules(
     auth_db: sqlite3.Connection, vaults: Iterable[VaultConfig]
 ) -> int:
-    """`backfill_agent_rules_locked` in its own locked transaction, for
-    startup: `vaults` is every vault the server serves now, the main vault
-    and the runtime vaults included -- the reason this runs at startup
-    rather than as a migration step."""
+    """Once, when this version first starts on an accounts database: give
+    every agent account an explicit rule on each of `vaults` it reaches
+    through a default today, equal to what that default gives it (capped at
+    `AGENT_ROLE_CAP`). A vault's default applies to people only from this
+    version on, so without these rules an agent that worked the day before
+    would lose the vault. An agent that already has a rule on a vault keeps
+    it; an admin account is skipped, as it ignores rules.
+
+    `vaults` is every vault the server serves now, the main vault and the
+    runtime vaults included -- the reason this runs at startup rather than
+    as a migration step. A `startup_backfills` row marks it done, written in
+    the same transaction as the rules, so it never runs twice. Returns how
+    many rules it wrote."""
     with auth_write_lock, auth_db:
-        return backfill_agent_rules_locked(auth_db, vaults)
-
-
-def backfill_agent_rules_locked(
-    auth_db: sqlite3.Connection, vaults: Iterable[VaultConfig]
-) -> int:
-    """Give every agent account an explicit rule on each of `vaults` that
-    existed before this version and it reaches through a default, equal to
-    what that default gives it (capped at `AGENT_ROLE_CAP`). A vault's
-    default applies to people only from this version on, so without these
-    rules an agent that worked the day before would lose the vault. An
-    agent that already has a rule on a vault keeps it; an admin account is
-    skipped, as it ignores rules.
-
-    The first time it runs on an accounts database it lists every vault
-    there is in `agent_rules_owed` and marks that done in
-    `startup_backfills`. Each vault then gets its rules the first time it is
-    among `vaults` -- served at that start, at a later one (an env vault
-    left out of `CEREBRUM_VAULTS` for a while), or restored
-    (`runtime_vaults.restore_vault`) -- and leaves the list, so it never
-    gets them twice and a rule an admin removes later stays removed. A
-    vault made after the first run was never on the list. Returns how many
-    rules it wrote. The caller holds `auth_write_lock` and the
-    transaction."""
-    done = auth_db.execute(
-        "SELECT 1 FROM startup_backfills WHERE name = ?", (AGENT_RULES_BACKFILL,)
-    ).fetchone()
-    if done is None:
-        auth_db.execute("INSERT INTO agent_rules_owed (vault_id) SELECT id FROM vaults")
+        done = auth_db.execute(
+            "SELECT 1 FROM startup_backfills WHERE name = ?", (AGENT_RULES_BACKFILL,)
+        ).fetchone()
+        if done is not None:
+            return 0
+        written = 0
+        for vault in vaults:
+            written += _backfill_vault(auth_db, vault)
         auth_db.execute(
             "INSERT INTO startup_backfills (name, done_at) VALUES (?, ?)",
             (AGENT_RULES_BACKFILL, datetime.now(UTC).isoformat()),
         )
-    written = 0
-    for vault in vaults:
-        written += _backfill_vault(auth_db, vault)
     if written:
         logger.info("gave agent accounts %d explicit vault rules", written)
     return written
 
 
 def _backfill_vault(auth_db: sqlite3.Connection, vault: VaultConfig) -> int:
-    """`backfill_agent_rules_locked` for one vault; the caller holds the lock
-    and the transaction."""
+    """`backfill_agent_rules` for one vault; the caller holds the lock and
+    the transaction."""
     key = rule_key(vault)
     vault_id = vault_id_for_key(auth_db, key)
     if vault_id is None:
-        return 0
-    owed = auth_db.execute(
-        "DELETE FROM agent_rules_owed WHERE vault_id = ? RETURNING vault_id",
-        (vault_id,),
-    ).fetchone()
-    if owed is None:
         return 0
     stored = auth_db.execute(
         "SELECT access_without_rule FROM vault_policy WHERE vault_id = ?", (vault_id,)

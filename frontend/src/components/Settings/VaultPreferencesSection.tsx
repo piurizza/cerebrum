@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react";
 import {
@@ -70,8 +71,18 @@ export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
     .map((v) => v.name)
     .join("\n");
 
+  // One tick for each load and each save, so a load's answer can tell which
+  // saves happened after it was asked for.
+  const clock = useRef(0);
+  // The newest load: an answer to an older one is dropped.
+  const newestLoad = useRef(0);
+  // When each vault was last saved.
+  const savedAt = useRef<Record<string, number>>({});
+
   const load = useCallback(() => {
     const listed = names.split("\n");
+    const request = ++clock.current;
+    newestLoad.current = request;
     setData((current) =>
       current.status === "ready" ? current : { status: "loading" },
     );
@@ -79,6 +90,7 @@ export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
     // others' preferences down with it.
     Promise.all(listed.map((name) => orNullWhenMissing(getVaultPreferences(name))))
       .then((answers) => {
+        if (request !== newestLoad.current) return;
         const preferences: Record<string, VaultPreferences> = {};
         const missing = new Set<string>();
         listed.forEach((name, i) => {
@@ -86,11 +98,25 @@ export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
           if (answer === null) missing.add(name);
           else preferences[name] = answer;
         });
-        setData({ status: "ready", value: { preferences, missing } });
+        setData((current) => {
+          // A vault saved since this load began has newer data than the
+          // answer: keep what the save showed.
+          if (current.status === "ready") {
+            for (const name of listed) {
+              const kept = current.value.preferences[name];
+              if ((savedAt.current[name] ?? 0) > request && kept !== undefined) {
+                preferences[name] = kept;
+                missing.delete(name);
+              }
+            }
+          }
+          return { status: "ready", value: { preferences, missing } };
+        });
       })
-      .catch((err: unknown) =>
-        setData((current) => (current.status === "ready" ? current : loadFailure(err))),
-      );
+      .catch((err: unknown) => {
+        if (request !== newestLoad.current) return;
+        setData((current) => (current.status === "ready" ? current : loadFailure(err)));
+      });
   }, [names]);
 
   useEffect(() => {
@@ -98,6 +124,7 @@ export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
   }, [load]);
 
   function saved(vault: string, next: VaultPreferences) {
+    savedAt.current[vault] = ++clock.current;
     setData((current) =>
       current.status === "ready"
         ? {
@@ -136,7 +163,7 @@ export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
           key={vault.name}
           vault={vault}
           preferences={preferences[vault.name] ?? null}
-          served={!missing.has(vault.name)}
+          served={missing.has(vault.name) ? "no" : "unknown"}
           onSaved={(next) => saved(vault.name, next)}
           onStale={load}
         />
@@ -165,9 +192,11 @@ function VaultPreferencesPanel({
   onStale,
 }: {
   vault: VaultInfo;
-  /** `null` while the vault is not served. */
+  /** `null` until the vault's answer is in, or while it is not served. */
   preferences: VaultPreferences | null;
-  served: boolean;
+  /** `no`: the server answered 404. Otherwise whatever `preferences` is
+   * decides: a vault with no answer yet is still loading. */
+  served: "no" | "unknown";
   onSaved: (preferences: VaultPreferences) => void;
   onStale: () => void;
 }) {
@@ -175,6 +204,9 @@ function VaultPreferencesPanel({
   const headingId = useId();
   const [draft, setDraft] = useState<Draft>({});
   const [saving, setSaving] = useState(false);
+  // Set at once, where `saving` only changes after a render: a second submit
+  // before then must not send the change twice.
+  const sending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -185,13 +217,21 @@ function VaultPreferencesPanel({
     </h3>
   );
 
-  if (!served || preferences === null) {
+  if (served === "no") {
     return (
       <section className="settings-subsection" aria-labelledby={headingId}>
         {title}
         <p className="empty-hint">
           This vault isn't served right now, so its preferences can't be changed.
         </p>
+      </section>
+    );
+  }
+  if (preferences === null) {
+    return (
+      <section className="settings-subsection" aria-labelledby={headingId}>
+        {title}
+        <p className="loading-indicator">Loading...</p>
       </section>
     );
   }
@@ -229,6 +269,8 @@ function VaultPreferencesPanel({
    * variable locked a field since this page loaded: say so and load it
    * again. */
   async function send(body: VaultPreferencesUpdate, done: string) {
+    if (sending.current) return;
+    sending.current = true;
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -247,6 +289,7 @@ function VaultPreferencesPanel({
       setError(errorMessage(err));
       if (err instanceof ApiError && err.status === 409) onStale();
     } finally {
+      sending.current = false;
       setSaving(false);
     }
   }

@@ -8,6 +8,7 @@ export function makeInstanceSettings(
   return {
     main_vault_access: "write",
     main_vault_access_env_var: null,
+    main_vault_access_fallback: "write",
     activity_log: false,
     activity_retention_days: null,
     fields: {

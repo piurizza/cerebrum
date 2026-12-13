@@ -73,6 +73,8 @@ interface AccessData {
   /** Each served vault's own settings, by vault name; a vault that failed
    * to start has none, and its default is shown, not changed. */
   policies: Record<string, VaultPolicy>;
+  /** What clearing the main vault's saved default falls back to: the
+   * variable's value, else the built-in default. Not the saved default. */
   mainVaultAccess: AccessRole;
 }
 
@@ -145,7 +147,7 @@ export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] })
             rules,
             vaults: blocks,
             policies: await loadPolicies(blocks),
-            mainVaultAccess: settings.main_vault_access,
+            mainVaultAccess: settings.main_vault_access_fallback,
           },
         });
       })

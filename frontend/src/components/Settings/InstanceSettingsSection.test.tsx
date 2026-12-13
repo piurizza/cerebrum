@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeInstanceSettings } from "../../test/instanceSettings";
@@ -379,7 +379,7 @@ describe("InstanceSettingsSection", () => {
       const forever = within(section).getByRole("checkbox", { name: "Keep forever" });
       expect(forever).toBeChecked();
       expect(days).toBeDisabled();
-      expect(section).toHaveTextContent("Entries are kept for ever.");
+      expect(section).toHaveTextContent("Entries are kept forever.");
 
       mockUpdate.mockResolvedValueOnce(
         settingsWith({ activity_retention_days: stored(90, 0) }),
@@ -450,6 +450,25 @@ describe("InstanceSettingsSection", () => {
       expect(mockUpdate).toHaveBeenCalledWith({ activity_retention_days: 365 });
     });
 
+    it("caps the days at 36500 and says so for a larger number", async () => {
+      const section = await renderSection();
+      const days = within(section).getByRole("spinbutton", {
+        name: "Activity log retention",
+      });
+      expect(days).toHaveAttribute("max", "36500");
+
+      await userEvent.click(
+        within(section).getByRole("checkbox", { name: "Keep forever" }),
+      );
+      await userEvent.type(days, "36501");
+      await userEvent.click(within(section).getByRole("button", { name: "Save" }));
+
+      expect(await within(section).findByRole("alert")).toHaveTextContent(
+        "Enter a whole number of days from 1 to 36500, or keep entries forever.",
+      );
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
     it("refuses a missing number without calling the server", async () => {
       const section = await renderSection();
 
@@ -462,6 +481,69 @@ describe("InstanceSettingsSection", () => {
         "Enter a whole number of days",
       );
       expect(mockUpdate).not.toHaveBeenCalled();
+    });
+  });
+
+  it("keeps a save's result when an older reload answers after it", async () => {
+    mockUpdate
+      .mockRejectedValueOnce(new ApiError("activity_log is set on the server", 409))
+      .mockResolvedValueOnce(settingsWith({ activity_log: stored(true, false) }));
+    const section = await renderSection();
+    // The reload the 409 asks for is slow.
+    let answerReload: (value: InstanceSettings) => void = () => {};
+    mockGet.mockReturnValueOnce(
+      new Promise<InstanceSettings>((resolve) => {
+        answerReload = resolve;
+      }),
+    );
+
+    await userEvent.click(
+      within(section).getByRole("checkbox", { name: "Activity log" }),
+    );
+    await userEvent.click(within(section).getByRole("button", { name: "Save" }));
+    await within(section).findByRole("alert");
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    await userEvent.click(within(section).getByRole("button", { name: "Save" }));
+    await within(section).findByRole("status");
+    expect(
+      within(section).getByRole("button", { name: /^Reset to default \(Off\)/ }),
+    ).toBeInTheDocument();
+
+    // The old answer, from before the save, lands now.
+    await act(async () => {
+      answerReload(makeInstanceSettings());
+    });
+
+    expect(
+      within(section).getByRole("checkbox", { name: "Activity log" }),
+    ).toBeChecked();
+    expect(
+      within(section).getByRole("button", { name: /^Reset to default \(Off\)/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("sends a change once when Save is pressed twice at once", async () => {
+    let finish: (value: InstanceSettings) => void = () => {};
+    mockUpdate.mockReturnValue(
+      new Promise<InstanceSettings>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const section = await renderSection();
+    await userEvent.click(
+      within(section).getByRole("checkbox", { name: "Activity log" }),
+    );
+    const save = within(section).getByRole("button", { name: "Save" });
+
+    // Two submits before React has re-rendered the button as disabled.
+    await act(async () => {
+      save.click();
+      save.click();
+    });
+
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finish(settingsWith({ activity_log: stored(true, false) }));
     });
   });
 
@@ -498,9 +580,9 @@ describe("InstanceSettingsSection", () => {
 
       expect(
         within(section).getByRole("button", {
-          name: "Reset to default (Kept for ever): Activity log retention",
+          name: "Reset to default (Kept forever): Activity log retention",
         }),
-      ).toHaveTextContent("Reset to default (Kept for ever)");
+      ).toHaveTextContent("Reset to default (Kept forever)");
       expect(
         within(section).getByRole("button", {
           name: "Reset to default (Server's zone): Time zone",

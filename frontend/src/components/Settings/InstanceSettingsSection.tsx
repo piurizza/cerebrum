@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react";
 import {
@@ -30,11 +31,13 @@ const MAIN_VAULT_ACCESS_LABELS: Record<InstanceSettings["main_vault_access"], st
 
 /** Retention as the server stores it: 0 keeps every entry. */
 const KEEP_FOREVER = 0;
+/** The most days the server accepts: 100 years. */
+const MAX_RETENTION_DAYS = 36500;
 
 const logLabel = (on: boolean) => (on ? "On" : "Off");
 
 const retentionLabel = (days: number) =>
-  days === KEEP_FOREVER ? "Kept for ever" : `${days} days`;
+  days === KEEP_FOREVER ? "Kept forever" : `${days} days`;
 
 /** What the retention controls hold while being edited. */
 interface RetentionDraft {
@@ -58,15 +61,17 @@ function retentionDraftOf(stored: number): RetentionDraft {
 }
 
 /** The stored retention a draft means, or `null` when the days are not a
- * whole number of 1 or more. */
+ * whole number from 1 to `MAX_RETENTION_DAYS`. */
 function retentionOf(draft: RetentionDraft): number | null {
   if (draft.forever) return KEEP_FOREVER;
   const days = draft.days.trim();
-  return /^\d+$/.test(days) && Number(days) >= 1 ? Number(days) : null;
+  if (!/^\d+$/.test(days)) return null;
+  const count = Number(days);
+  return count >= 1 && count <= MAX_RETENTION_DAYS ? count : null;
 }
 
 /** Whether keeping entries for `next` days deletes some a retention of
- * `current` keeps (0 is for ever). */
+ * `current` keeps (0 is forever). */
 function shortens(current: number, next: number): boolean {
   if (next === KEEP_FOREVER) return false;
   return current === KEEP_FOREVER || next < current;
@@ -107,8 +112,7 @@ function plan(draft: Draft, settings: InstanceSettings): Planned {
     const days = retentionOf(retention);
     const current = fields.activity_retention_days.value;
     if (days === null) {
-      planned.invalid =
-        "Enter a whole number of days, 1 or more, or keep entries for ever.";
+      planned.invalid = `Enter a whole number of days from 1 to ${MAX_RETENTION_DAYS}, or keep entries forever.`;
     } else if (days !== current) {
       planned.change.activity_retention_days = days;
       if (shortens(current, days)) {
@@ -139,14 +143,28 @@ export function InstanceSettingsSection() {
     status: "loading",
   });
 
+  // The newest request's number: an answer to an older one (a slow reload
+  // that a save has overtaken) is dropped, so it can't show stale data.
+  const latest = useRef(0);
+
   const load = useCallback(() => {
+    const request = ++latest.current;
     getInstanceSettings()
-      .then((value) => setSettings({ status: "ready", value }))
-      .catch((err: unknown) =>
+      .then((value) => {
+        if (request === latest.current) setSettings({ status: "ready", value });
+      })
+      .catch((err: unknown) => {
+        if (request !== latest.current) return;
         setSettings((current) =>
           current.status === "ready" ? current : adminLoadFailure(err),
-        ),
-      );
+        );
+      });
+  }, []);
+
+  /** A save's answer is newer than any load still in flight. */
+  const saved = useCallback((value: InstanceSettings) => {
+    latest.current += 1;
+    setSettings({ status: "ready", value });
   }, []);
 
   useEffect(() => {
@@ -169,11 +187,7 @@ export function InstanceSettingsSection() {
     );
   } else {
     body = (
-      <InstanceSettingsBody
-        settings={settings.value}
-        onSaved={(value) => setSettings({ status: "ready", value })}
-        onStale={load}
-      />
+      <InstanceSettingsBody settings={settings.value} onSaved={saved} onStale={load} />
     );
   }
 
@@ -205,6 +219,9 @@ function InstanceSettingsBody({
   const environmentId = useId();
   const [draft, setDraft] = useState<Draft>({});
   const [saving, setSaving] = useState(false);
+  // Set at once, where `saving` only changes after a render: a second submit
+  // before then must not send the change twice.
+  const sending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Planned | null>(null);
@@ -231,6 +248,8 @@ function InstanceSettingsBody({
     done: string,
     settled: FieldName[],
   ) {
+    if (sending.current) return;
+    sending.current = true;
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -249,6 +268,7 @@ function InstanceSettingsBody({
       // the server has it now. Edits to a locked field are no longer sent.
       if (err instanceof ApiError && err.status === 409) onStale();
     } finally {
+      sending.current = false;
       setSaving(false);
     }
   }
@@ -289,7 +309,7 @@ function InstanceSettingsBody({
           Editable here
         </h3>
         {editable ? (
-          <form onSubmit={handleSubmit} className="settings-section">
+          <form onSubmit={handleSubmit} className="settings-section" noValidate>
             <ul className="settings-list">
               {!fields.activity_log.locked && (
                 <SettingRow
@@ -324,7 +344,7 @@ function InstanceSettingsBody({
                   display={retentionLabel}
                   help={
                     retention.forever
-                      ? "Entries are kept for ever."
+                      ? "Entries are kept forever."
                       : retentionDays === null
                         ? "Entries older than this many days are deleted at the next prune."
                         : `Entries older than ${retentionDays} days are deleted at the next prune.`
@@ -341,6 +361,7 @@ function InstanceSettingsBody({
                       <input
                         type="number"
                         min={1}
+                        max={MAX_RETENTION_DAYS}
                         step={1}
                         inputMode="numeric"
                         {...aria}

@@ -63,9 +63,12 @@ beforeEach(() => {
       makeVaultInfo("sales"),
       makeVaultInfo("hr"),
     ]);
-  mockGetInstanceSettings
-    .mockReset()
-    .mockResolvedValue(makeInstanceSettings({ main_vault_access: "read" }));
+  mockGetInstanceSettings.mockReset().mockResolvedValue(
+    makeInstanceSettings({
+      main_vault_access: "read",
+      main_vault_access_fallback: "read",
+    }),
+  );
   mockSetVaultRule.mockReset();
   mockDeleteVaultRule.mockReset().mockResolvedValue(undefined);
   mockGetVaultPolicy.mockReset().mockResolvedValue(makeVaultPolicy());
@@ -106,6 +109,33 @@ describe("VaultAccessSection", () => {
       "read",
     );
     expect(within(sales).queryByLabelText("Role for admin on sales")).toBeNull();
+  });
+
+  it("names what clearing the saved default falls back to, not the saved default itself", async () => {
+    // The main vault's own saved default is Read, so Read applies now; clearing
+    // it goes back to the built-in Write.
+    mockGetInstanceSettings.mockResolvedValue(
+      makeInstanceSettings({
+        main_vault_access: "read",
+        main_vault_access_fallback: "write",
+      }),
+    );
+    mockListVaultRules.mockResolvedValue([]);
+    mockGetVaultPolicy.mockResolvedValue(
+      makeVaultPolicy({ access_without_rule: "read" }),
+    );
+
+    render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+    const main = await vaultBlock("notes");
+    const mainDefault = within(main).getByLabelText("Access without a rule on notes");
+    expect(mainDefault).toHaveValue("read");
+    expect(
+      within(mainDefault).getByRole("option", { name: "Instance default (Write)" }),
+    ).toBeInTheDocument();
+    expect(
+      within(mainDefault).queryByRole("option", { name: "Instance default (Read)" }),
+    ).toBeNull();
   });
 
   it("offers a person every rung and an agent none above write", async () => {

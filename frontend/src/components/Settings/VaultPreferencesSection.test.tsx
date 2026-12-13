@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeVaultInfo } from "../../test/renderWithVault";
@@ -481,6 +481,125 @@ describe("VaultPreferencesSection", () => {
     expect(
       within(await block("notes")).getByRole("textbox", { name: "Daily note folder" }),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a save's result when an older reload answers after it", async () => {
+    mockUpdate
+      .mockRejectedValueOnce(
+        new ApiError("link_format is set on the server by CEREBRUM_LINK_FORMAT", 409),
+      )
+      .mockResolvedValueOnce(
+        makeVaultPreferences({ templates_folder: stored("meta/tpl", "templates") }),
+      );
+    render(<VaultPreferencesSection vaults={[HR]} />);
+    const hr = await block("hr");
+    // The reload the 409 asks for is slow, and carries the old data.
+    let answerReload: (value: VaultPreferences) => void = () => {};
+    mockGet.mockReturnValueOnce(
+      new Promise<VaultPreferences>((resolve) => {
+        answerReload = resolve;
+      }),
+    );
+
+    const templates = within(hr).getByRole("textbox", { name: "Templates folder" });
+    await userEvent.clear(templates);
+    await userEvent.type(templates, "meta/tpl");
+    await userEvent.click(
+      within(hr).getByRole("button", { name: "Save preferences of hr" }),
+    );
+    await within(hr).findByRole("alert");
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    await userEvent.click(
+      within(hr).getByRole("button", { name: "Save preferences of hr" }),
+    );
+    await within(hr).findByRole("status");
+
+    await act(async () => {
+      answerReload(makeVaultPreferences());
+    });
+
+    expect(within(hr).getByRole("textbox", { name: "Templates folder" })).toHaveValue(
+      "meta/tpl",
+    );
+    expect(
+      within(hr).getByRole("button", {
+        name: "Reset to default (templates): Templates folder",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("drops an answer that a newer load has replaced", async () => {
+    let answerFirst: (value: VaultPreferences) => void = () => {};
+    mockGet.mockReturnValueOnce(
+      new Promise<VaultPreferences>((resolve) => {
+        answerFirst = resolve;
+      }),
+    );
+    const { rerender } = render(<VaultPreferencesSection vaults={[HR]} />);
+    // A vault appeared in the list: the section loads again.
+    rerender(<VaultPreferencesSection vaults={[HR, NOTES]} />);
+    const notes = await block("notes");
+
+    await act(async () => {
+      answerFirst(makeVaultPreferences({ daily_note_folder: stored("old", "daily") }));
+    });
+
+    expect(
+      within(await block("hr")).getByRole("textbox", { name: "Daily note folder" }),
+    ).toHaveValue("daily");
+    expect(
+      within(notes).getByRole("textbox", { name: "Daily note folder" }),
+    ).toHaveValue("daily");
+  });
+
+  it("shows Loading... for a vault that has no answer yet, not 'not served'", async () => {
+    const view = render(<VaultPreferencesSection vaults={[HR]} />);
+    await block("hr");
+    const pending: Array<(value: VaultPreferences) => void> = [];
+    mockGet.mockImplementation(
+      () =>
+        new Promise<VaultPreferences>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+
+    // A new vault joins the list while the section already shows data.
+    view.rerender(<VaultPreferencesSection vaults={[HR, NOTES]} />);
+
+    const notes = await block("notes");
+    expect(notes).toHaveTextContent("Loading...");
+    expect(notes).not.toHaveTextContent("isn't served");
+    await act(async () => {
+      for (const resolve of pending) resolve(makeVaultPreferences());
+    });
+    expect(
+      await within(await block("notes")).findByRole("textbox", {
+        name: "Daily note folder",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("sends a change once when Save is pressed twice at once", async () => {
+    let finish: (value: VaultPreferences) => void = () => {};
+    mockUpdate.mockReturnValue(
+      new Promise<VaultPreferences>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(<VaultPreferencesSection vaults={[HR]} />);
+    const hr = await block("hr");
+    await userEvent.type(within(hr).getByRole("textbox", { name: "Home note" }), "x");
+    const save = within(hr).getByRole("button", { name: "Save preferences of hr" });
+
+    await act(async () => {
+      save.click();
+      save.click();
+    });
+
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finish(makeVaultPreferences({ home_note: stored("x.md", "") }));
+    });
   });
 
   it("disables saving and resetting while offline, and says why", async () => {

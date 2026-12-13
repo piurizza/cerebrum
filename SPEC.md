@@ -269,14 +269,17 @@ SQLite, schema at `backend/src/cerebrum/index/schema.sql`:
 
 ```sql
 CREATE TABLE notes (
-    path         TEXT PRIMARY KEY,  -- relative path from vault root
+    id           INTEGER PRIMARY KEY,  -- stable: VACUUM never renumbers it
+    path         TEXT NOT NULL UNIQUE, -- relative path from vault root
     title        TEXT NOT NULL,
     tags         TEXT NOT NULL DEFAULT '[]',  -- JSON array
     created      TEXT,
     updated      TEXT,
+    description  TEXT,              -- frontmatter `description`
     content_hash TEXT NOT NULL,     -- sha256 of file bytes
     mtime        REAL NOT NULL
 );
+CREATE INDEX idx_notes_mtime ON notes(mtime);
 
 CREATE TABLE links (
     source_path TEXT NOT NULL,
@@ -285,7 +288,6 @@ CREATE TABLE links (
     PRIMARY KEY (source_path, target_path, link_text)
 );
 CREATE INDEX idx_links_target ON links(target_path);
-CREATE INDEX idx_links_source ON links(source_path);
 
 CREATE TABLE wikilinks (
     source_path TEXT NOT NULL,
@@ -296,8 +298,9 @@ CREATE TABLE wikilinks (
 CREATE INDEX idx_wikilinks_name ON wikilinks(name_key);
 CREATE INDEX idx_wikilinks_source ON wikilinks(source_path);
 
+-- Each row's rowid is its note's `notes.id`; join to `notes` for the path.
 CREATE VIRTUAL TABLE notes_fts USING fts5(
-    path UNINDEXED, title, body, tokenize='porter'
+    title, body, tokenize='porter'      -- title holds title + description
 );
 
 CREATE TABLE tasks (
@@ -307,12 +310,21 @@ CREATE TABLE tasks (
     text        TEXT NOT NULL,      -- after the checkbox, done marker included
     PRIMARY KEY (source_path, line)
 );
-CREATE INDEX idx_tasks_source ON tasks(source_path);
+
+CREATE TABLE note_vectors (
+    path         TEXT PRIMARY KEY,
+    content_hash TEXT NOT NULL,     -- the note's hash the vector was made from
+    model        TEXT NOT NULL,
+    vector       BLOB               -- NULL marks a failed embedding
+);
 ```
 
 - `target_path` has **no foreign key** — broken links are valid data,
   validated in application code, not the schema.
-- `notes_fts` is scaffolded now; the search endpoint itself is future work.
+- `notes_fts` is keyed by `notes.id` (index version 5), so a save or delete
+  reaches a note's search row by rowid instead of scanning the table. An
+  index made without `notes.id` (0.7.x and earlier) is dropped when it is
+  opened and rebuilt from the notes by the next scan.
 - `tasks.line` counts lines of the file as it is on disk, frontmatter
   included, so it is the line a task write names. It used to count from the
   body after the frontmatter; the indexer's schema backfill version (3)

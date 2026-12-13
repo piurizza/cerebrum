@@ -1,5 +1,9 @@
+-- `id` is the note's rowid, made explicit so it is what the search table is
+-- keyed by: an implicit rowid (a table with a TEXT primary key) may be
+-- renumbered by VACUUM, an INTEGER PRIMARY KEY never is.
 CREATE TABLE IF NOT EXISTS notes (
-    path         TEXT PRIMARY KEY,
+    id           INTEGER PRIMARY KEY,
+    path         TEXT NOT NULL UNIQUE,
     title        TEXT NOT NULL,
     tags         TEXT NOT NULL DEFAULT '[]',
     created      TEXT,
@@ -9,6 +13,9 @@ CREATE TABLE IF NOT EXISTS notes (
     mtime        REAL NOT NULL
 );
 
+-- The embedding worker lists the newest notes first (search/worker.py).
+CREATE INDEX IF NOT EXISTS idx_notes_mtime ON notes(mtime);
+
 CREATE TABLE IF NOT EXISTS links (
     source_path TEXT NOT NULL,
     target_path TEXT NOT NULL,
@@ -17,7 +24,6 @@ CREATE TABLE IF NOT EXISTS links (
 );
 
 CREATE INDEX IF NOT EXISTS idx_links_target ON links(target_path);
-CREATE INDEX IF NOT EXISTS idx_links_source ON links(source_path);
 
 -- `[[wikilinks]]` as written. Unlike `links`, a row has no target path:
 -- what a wikilink points at depends on every other note in the vault, so
@@ -33,13 +39,11 @@ CREATE TABLE IF NOT EXISTS wikilinks (
 CREATE INDEX IF NOT EXISTS idx_wikilinks_name ON wikilinks(name_key);
 CREATE INDEX IF NOT EXISTS idx_wikilinks_source ON wikilinks(source_path);
 
--- Each row has its note's rowid (index version 5): a save or delete reaches
--- its search row by rowid, where FTS5 can only find a `path` by scanning the
--- whole table. `path` stays so the table keeps the shape older versions made.
--- The rowids are implicit, and VACUUM may renumber them: never VACUUM this
--- index (rebuild it from the notes instead).
+-- Each row's rowid is its note's `notes.id` (index version 5): a save or
+-- delete reaches its search row by rowid, where FTS5 can only find a path by
+-- scanning the whole table, and the note is found by the same number. There
+-- is no path column: join to `notes` for it.
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
-    path UNINDEXED,
     title,
     body,
     tokenize='porter'
@@ -52,8 +56,6 @@ CREATE TABLE IF NOT EXISTS tasks (
     text        TEXT NOT NULL,
     PRIMARY KEY (source_path, line)
 );
-
-CREATE INDEX IF NOT EXISTS idx_tasks_source ON tasks(source_path);
 
 -- One embedding per note. `content_hash` is the note's hash the vector was
 -- made from, `model` names the model id, revision and dimension. A NULL

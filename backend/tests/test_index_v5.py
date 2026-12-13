@@ -1,5 +1,5 @@
-"""Index version 5: search rows share the note's rowid, a rescan commits in
-batches, and the vector table exists (U2, KTD8)."""
+"""Index version 5: search rows are keyed by the note's `id`, a rescan commits
+in batches, and the vector table exists (U2, KTD8)."""
 
 from __future__ import annotations
 
@@ -12,9 +12,15 @@ from typing import Any
 import pytest
 
 from cerebrum.index import indexer
-from cerebrum.index.db import list_notes, search_notes
-from cerebrum.index.indexer import rebuild_index, remove_note, upsert_note
-from cerebrum.notes.service import write_note
+from cerebrum.index.db import connect, list_notes, search_notes
+from cerebrum.index.indexer import (
+    index_is_current,
+    rebuild_index,
+    remove_note,
+    upsert_note,
+)
+from cerebrum.notes.service import move_note, write_note
+from tests.legacy_index import make_legacy_index
 
 
 def _write_notes(vault: Path, count: int) -> None:
@@ -27,27 +33,25 @@ def _version(db: sqlite3.Connection) -> int:
 
 
 def _rowids_match(db: sqlite3.Connection) -> bool:
-    """Every note has exactly one search row, and that row has the note's
-    rowid."""
-    notes = {row[0]: row[1] for row in db.execute("SELECT rowid, path FROM notes")}
-    fts = [(row[0], row[1]) for row in db.execute("SELECT rowid, path FROM notes_fts")]
-    return sorted(fts) == sorted(notes.items())
+    """Every note has exactly one search row, and that row's rowid is the
+    note's id."""
+    ids = sorted(row[0] for row in db.execute("SELECT id FROM notes"))
+    rowids = sorted(row[0] for row in db.execute("SELECT rowid FROM notes_fts"))
+    return ids == rowids
 
 
-def _make_version_4(db: sqlite3.Connection) -> None:
-    """The index the way 0.7.1 left it: version 4, search rows keyed by
-    path, their rowids unrelated to the notes'."""
-    with db:
-        rows = db.execute(
-            "SELECT notes_fts.path, title, body FROM notes_fts"
-        ).fetchall()
-        db.execute("DELETE FROM notes_fts")
-        for offset, row in enumerate(rows):
-            db.execute(
-                "INSERT INTO notes_fts (rowid, path, title, body) VALUES (?, ?, ?, ?)",
-                (1000 + offset, row[0], row[1], row[2]),
-            )
+def _ids(db: sqlite3.Connection) -> dict[str, int]:
+    return {row[0]: row[1] for row in db.execute("SELECT path, id FROM notes")}
+
+
+def _make_backfill_due(db: sqlite3.Connection) -> None:
+    """The index as a scan leaves it before it finishes: every note is
+    written again on the next one."""
     db.execute("PRAGMA user_version = 4")
+
+
+def _hits(db: sqlite3.Connection, query: str) -> list[str]:
+    return [hit.path for hit in search_notes(db, query)]
 
 
 def _count_parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -62,29 +66,115 @@ def _count_parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
-def test_a_version_4_index_is_rescanned_once_to_version_5(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+_OLD_BODIES = {f"n{number}.md": f"word{number} shared body text" for number in range(5)}
+
+
+@pytest.mark.parametrize("version", [4, 5])
+def test_an_index_made_without_note_ids_is_rebuilt_once(
+    vault: Path, monkeypatch: pytest.MonkeyPatch, version: int
 ) -> None:
-    """Covers AE6."""
+    """Covers AE6. Version 4 is the 0.7.1 index; version 5 with no `id` is
+    the unreleased build before the column existed, which `user_version`
+    alone cannot tell from a finished version 5."""
     _write_notes(vault, 5)
-    rebuild_index(db, vault)
-    _make_version_4(db)
+    index_path = vault / ".cerebrum" / "index.sqlite3"
+    make_legacy_index(index_path, version=version, notes=_OLD_BODIES, vectors=True)
 
-    rebuild_index(db, vault)
-
-    assert _version(db) == 5
-    assert _rowids_match(db)
-    for number in range(5):
-        assert [hit.path for hit in search_notes(db, f"word{number}")] == [
-            f"n{number}.md"
+    db = connect(index_path)
+    try:
+        columns = [row[1] for row in db.execute("PRAGMA table_info(notes)")]
+        assert columns[0] == "id"
+        assert [row[1] for row in db.execute("PRAGMA table_info(notes_fts)")] == [
+            "title",
+            "body",
         ]
+        assert _version(db) == 0
+        assert not index_is_current(db)
+        for table in ("notes", "notes_fts", "links", "tasks", "note_vectors"):
+            assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
 
-    parses = _count_parses(monkeypatch)
+        rebuild_index(db, vault)
+
+        assert _version(db) == 5
+        assert index_is_current(db)
+        assert _rowids_match(db)
+        for number in range(5):
+            assert _hits(db, f"word{number}") == [f"n{number}.md"]
+        # What the old index held about the notes is gone with it.
+        assert (
+            db.execute(
+                "SELECT COUNT(*) FROM links WHERE link_text = 'stale'"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            db.execute("SELECT COUNT(*) FROM tasks WHERE text = 'stale'").fetchone()[0]
+            == 0
+        )
+
+        parses = _count_parses(monkeypatch)
+        rebuild_index(db, vault)
+        assert not parses
+    finally:
+        db.close()
+
+
+def test_an_old_index_loses_its_redundant_indexes_and_its_search_path_column(
+    vault: Path,
+) -> None:
+    index_path = vault / ".cerebrum" / "index.sqlite3"
+    make_legacy_index(index_path, version=5, notes=_OLD_BODIES)
+
+    db = connect(index_path)
+    try:
+        names = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
+        assert {"idx_links_source", "idx_tasks_source"}.isdisjoint(names)
+        assert "idx_notes_mtime" in names
+    finally:
+        db.close()
+
+
+def test_a_note_in_an_old_index_deleted_meanwhile_is_not_kept(vault: Path) -> None:
+    """The old index knew notes the vault no longer has: the rebuilt one
+    must not, and neither may the vectors table."""
+    write_note(vault, "kept.md", "kept words")
+    index_path = vault / ".cerebrum" / "index.sqlite3"
+    make_legacy_index(
+        index_path,
+        version=5,
+        notes={"kept.md": "kept words", "gone.md": "gone words"},
+        vectors=True,
+    )
+
+    db = connect(index_path)
+    try:
+        rebuild_index(db, vault)
+        assert [note.path for note in list_notes(db)] == ["kept.md"]
+        assert not search_notes(db, "gone")
+        assert db.execute("SELECT COUNT(*) FROM note_vectors").fetchone()[0] == 0
+    finally:
+        db.close()
+
+
+def test_a_finished_index_is_not_dropped_when_opened_again(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    _write_notes(vault, 3)
     rebuild_index(db, vault)
-    assert not parses
+    ids = _ids(db)
+    path = vault / ".cerebrum" / "index.sqlite3"
+    db.close()
+
+    reopened = connect(path)
+    try:
+        assert _ids(reopened) == ids
+        assert index_is_current(reopened)
+        assert _rowids_match(reopened)
+    finally:
+        reopened.close()
 
 
-def test_a_note_saved_twice_keeps_one_search_row_with_its_rowid(
+def test_a_note_saved_twice_keeps_one_search_row_with_its_id(
     vault: Path, db: sqlite3.Connection
 ) -> None:
     write_note(vault, "other.md", "unrelated")
@@ -94,9 +184,7 @@ def test_a_note_saved_twice_keeps_one_search_row_with_its_rowid(
     write_note(vault, "a.md", "second version")
     upsert_note(db, vault, "a.md")
 
-    rowid = db.execute("SELECT rowid FROM notes WHERE path = 'a.md'").fetchone()[0]
-    rows = db.execute("SELECT rowid FROM notes_fts WHERE path = 'a.md'").fetchall()
-    assert [row[0] for row in rows] == [rowid]
+    assert db.execute("SELECT COUNT(*) FROM notes_fts").fetchone()[0] == 2
     assert _rowids_match(db)
     assert [hit.path for hit in search_notes(db, "second")] == ["a.md"]
     assert not search_notes(db, "first")
@@ -114,9 +202,9 @@ def test_a_save_does_not_scan_the_search_table_by_path(
     finally:
         db.set_trace_callback(None)
 
-    fts_writes = [s for s in statements if "notes_fts" in s]
-    assert fts_writes
-    assert not [s for s in fts_writes if "WHERE path" in s]
+    fts_deletes = [s for s in statements if "DELETE FROM notes_fts" in s]
+    assert fts_deletes
+    assert all("WHERE rowid" in s for s in fts_deletes)
 
 
 def test_deleting_a_note_removes_its_search_row_and_vector(
@@ -135,7 +223,8 @@ def test_deleting_a_note_removes_its_search_row_and_vector(
 
     remove_note(db, "a.md")
 
-    assert [row[0] for row in db.execute("SELECT path FROM notes_fts")] == ["b.md"]
+    assert _hits(db, "words") == ["b.md"]
+    assert db.execute("SELECT COUNT(*) FROM notes_fts").fetchone()[0] == 1
     assert [row[0] for row in db.execute("SELECT path FROM note_vectors")] == ["b.md"]
 
 
@@ -162,7 +251,7 @@ def test_a_stopped_backfill_leaves_a_valid_index_at_the_old_version(
 ) -> None:
     _write_notes(vault, 450)
     rebuild_index(db, vault)
-    _make_version_4(db)
+    _make_backfill_due(db)
     stop = threading.Event()
     real_parse = indexer.parse_note
     parsed: list[str] = []
@@ -179,10 +268,10 @@ def test_a_stopped_backfill_leaves_a_valid_index_at_the_old_version(
     assert _version(db) == 4
     assert len(parsed) < 450
     db.execute("INSERT INTO notes_fts (notes_fts) VALUES ('integrity-check')")
-    # Every search row left belongs to its note by rowid.
+    # Every search row left belongs to a note by rowid.
     orphans = db.execute(
-        "SELECT COUNT(*) FROM notes_fts f LEFT JOIN notes n ON n.rowid = f.rowid "
-        "WHERE n.path IS NOT f.path"
+        "SELECT COUNT(*) FROM notes_fts f LEFT JOIN notes n ON n.id = f.rowid "
+        "WHERE n.id IS NULL"
     ).fetchone()[0]
     assert orphans == 0
     assert len(list_notes(db)) == 450
@@ -215,7 +304,7 @@ def test_a_note_saved_by_another_thread_mid_rescan_is_not_lost(
     note created mid-scan keeps its row (the fresh-row guard)."""
     _write_notes(vault, 30)
     rebuild_index(db, vault)
-    _make_version_4(db)
+    _make_backfill_due(db)
     real_parse = indexer.parse_note
     parsed: list[str] = []
     saved: list[str] = []
@@ -252,134 +341,119 @@ def test_a_note_saved_by_another_thread_mid_rescan_is_not_lost(
     assert _version(db) == 5
 
 
-def _save_like_0_7_1(db: sqlite3.Connection, path: str) -> None:
-    """A save the way 0.7.1 writes it into a version 5 index it accepts:
-    the search row is dropped by path and added again on a new rowid.
+def test_note_ids_survive_a_delete_and_a_vacuum(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    """The reason `notes.id` is explicit: with a TEXT primary key the rowid
+    is implicit and VACUUM may renumber it, which would point every search
+    row at another note."""
+    _write_notes(vault, 6)
+    rebuild_index(db, vault)
+    remove_note(db, "n1.md")
+    remove_note(db, "n3.md")
+    before = _ids(db)
 
-    The new rowid is set past every note's so the rows go out of step
-    whatever order the folder walk indexed the notes in (0.7.1 lets
-    SQLite pick it, which reuses the old one only for the newest row)."""
-    with db:
-        row = db.execute(
-            "SELECT title, body FROM notes_fts WHERE path = ?", (path,)
-        ).fetchone()
-        db.execute("DELETE FROM notes_fts WHERE path = ?", (path,))
-        db.execute(
-            "INSERT INTO notes_fts (rowid, path, title, body) VALUES "
-            "((SELECT MAX(rowid) FROM notes) + 1, ?, ?, ?)",
-            (path, row[0], row[1]),
-        )
+    db.execute("VACUUM")
+
+    assert _ids(db) == before
+    assert _rowids_match(db)
+    for number in (0, 2, 4, 5):
+        assert _hits(db, f"word{number}") == [f"n{number}.md"]
+    assert not search_notes(db, "word1")
 
 
-def test_one_malformed_note_does_not_wipe_search_at_every_rescan(
+def test_a_note_deleted_and_saved_again_has_one_current_search_row(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    write_note(vault, "a.md", "alpha words")
+    write_note(vault, "b.md", "bravo words")
+    upsert_note(db, vault, "a.md")
+    upsert_note(db, vault, "b.md")
+
+    # `b.md` held the highest id: its number may be handed to the next note.
+    remove_note(db, "b.md")
+    write_note(vault, "c.md", "charlie words")
+    upsert_note(db, vault, "c.md")
+    write_note(vault, "b.md", "bravo again")
+    upsert_note(db, vault, "b.md")
+
+    assert _rowids_match(db)
+    assert _hits(db, "charlie") == ["c.md"]
+    assert _hits(db, "again") == ["b.md"]
+    assert _hits(db, "bravo") == ["b.md"]
+    assert sorted(_hits(db, "words")) == ["a.md", "c.md"]
+
+
+def test_search_follows_a_rename_and_a_delete(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    write_note(vault, "old.md", "unique rename words")
+    write_note(vault, "other.md", "unrelated words")
+    rebuild_index(db, vault)
+
+    move_note(vault, "old.md", "new.md")
+    remove_note(db, "old.md")
+    upsert_note(db, vault, "new.md")
+
+    assert _rowids_match(db)
+    assert _hits(db, "rename") == ["new.md"]
+
+    (vault / "new.md").unlink()
+    remove_note(db, "new.md")
+
+    assert _rowids_match(db)
+    assert not search_notes(db, "rename")
+    assert _hits(db, "unrelated") == ["other.md"]
+
+
+def test_links_and_tasks_are_found_by_their_primary_key(db: sqlite3.Connection) -> None:
+    """With no separate index on `source_path`, a delete by source still
+    searches an index rather than scanning the table."""
+    for sql in (
+        "DELETE FROM links WHERE source_path = 'a.md'",
+        "DELETE FROM tasks WHERE source_path = 'a.md'",
+    ):
+        plan = " ".join(row[3] for row in db.execute(f"EXPLAIN QUERY PLAN {sql}"))
+        assert "SEARCH" in plan
+        assert "sqlite_autoindex" in plan
+
+
+def test_one_malformed_note_does_not_hold_the_backfill_back(
     vault: Path, db: sqlite3.Connection
 ) -> None:
     """A note that can't be parsed doesn't hold the backfill back: the
-    version is bumped once, the search table is emptied only that once,
-    and the other notes stay searchable on every later rescan."""
+    version is bumped once, and later rescans write none of the other
+    notes again while the broken one is still read each time."""
     _write_notes(vault, 3)
     (vault / "broken.md").write_text("---\ntitle: [unclosed\n---\nx\n", "utf-8")
     rebuild_index(db, vault)
-    _make_version_4(db)
+    _make_backfill_due(db)
+    rebuild_index(db, vault)
+    assert _version(db) == 5
+    assert indexer.index_is_current(db)
 
     statements: list[str] = []
     db.set_trace_callback(statements.append)
     try:
         rebuild_index(db, vault)
         rebuild_index(db, vault)
-        rebuild_index(db, vault)
     finally:
         db.set_trace_callback(None)
 
-    wipes = [s for s in statements if s.strip() == "DELETE FROM notes_fts"]
-    assert len(wipes) == 1
-    assert _version(db) == 5
-    assert indexer.index_is_current(db)
-    assert [hit.path for hit in search_notes(db, "word1")] == ["n1.md"]
-
-
-def test_an_index_saved_into_by_0_7_1_is_rewritten_by_the_next_rescan(
-    vault: Path, db: sqlite3.Connection
-) -> None:
-    """A downgrade to 0.7.1 and back: 0.7.1's saves put search rows on new
-    rowids at version 5. The index is not current, and the next rescan
-    rewrites every note, so search finds them all again."""
-    _write_notes(vault, 5)
-    rebuild_index(db, vault)
-    _save_like_0_7_1(db, "n2.md")
-    assert _version(db) == 5
-
-    assert not indexer.index_is_current(db)
-    rebuild_index(db, vault)
-
-    assert indexer.index_is_current(db)
-    assert _rowids_match(db)
-    for number in range(5):
-        assert [hit.path for hit in search_notes(db, f"word{number}")] == [
-            f"n{number}.md"
-        ]
-
-
-def test_a_stopped_rewrite_of_an_out_of_step_index_finishes_next_time(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The rewrite runs as a backfill from version 4, so a scan stopped
-    partway doesn't leave notes without a search row behind version 5."""
-    _write_notes(vault, 10)
-    rebuild_index(db, vault)
-    _save_like_0_7_1(db, "n2.md")
-    stop = threading.Event()
-    real_parse = indexer.parse_note
-    parsed: list[str] = []
-
-    def stop_midway(path: str, raw: str) -> Any:
-        parsed.append(path)
-        if len(parsed) == 3:
-            stop.set()
-        return real_parse(path, raw)
-
-    monkeypatch.setattr(indexer, "parse_note", stop_midway)
-    rebuild_index(db, vault, stop=stop)
-    assert _version(db) == 4
-
-    monkeypatch.setattr(indexer, "parse_note", real_parse)
-    rebuild_index(db, vault)
-    assert _version(db) == 5
-    assert _rowids_match(db)
-
-
-def test_a_note_created_during_the_backfill_walk_keeps_its_search_row(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The search table is emptied before the folder walk, so a note
-    saved while the walk runs keeps the row its save wrote."""
-    _write_notes(vault, 3)
-    rebuild_index(db, vault)
-    _make_version_4(db)
-    real_walk = indexer.iter_note_paths
-
-    def walk_then_save(root: Path) -> Any:
-        paths = list(real_walk(root))
-        write_note(vault, "late.md", "latecomer prose")
-        upsert_note(db, vault, "late.md")
-        return iter(paths)
-
-    monkeypatch.setattr(indexer, "iter_note_paths", walk_then_save)
-    rebuild_index(db, vault)
-
-    assert [hit.path for hit in search_notes(db, "latecomer")] == ["late.md"]
-    assert _rowids_match(db)
+    assert not [s for s in statements if "INSERT INTO notes_fts" in s]
+    assert _hits(db, "word1") == ["n1.md"]
 
 
 def test_a_failed_batch_is_written_again_one_note_at_a_time(
     vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One note whose rows can't be written fails its batch; the batch is
-    written again note by note, so only that note is left out, marked for
-    the next rescan, and the backfill still completes."""
+    written again note by note, so only that note is left as it was (its
+    earlier rows kept), marked for the next rescan, and the backfill still
+    completes."""
     _write_notes(vault, 5)
     rebuild_index(db, vault)
-    _make_version_4(db)
+    _make_backfill_due(db)
     real_write = indexer._write_note_rows  # pylint: disable=protected-access
 
     def failing_write(conn: sqlite3.Connection, note: Any) -> None:
@@ -394,7 +468,7 @@ def test_a_failed_batch_is_written_again_one_note_at_a_time(
         assert [hit.path for hit in search_notes(db, f"word{number}")] == [
             f"n{number}.md"
         ]
-    assert not search_notes(db, "word3")
+    assert _hits(db, "word3") == ["n3.md"]
     mtime = db.execute("SELECT mtime FROM notes WHERE path = 'n3.md'").fetchone()[0]
     assert mtime == -1
     assert _version(db) == 5

@@ -33,10 +33,10 @@ logger = logging.getLogger(__name__)
 # file, frontmatter included, where earlier versions counted from the
 # body python-frontmatter returns. Version 4 adds each note's
 # frontmatter `description`, stored on `notes` and searched with the title.
-# Version 5 gives each `notes_fts` row its note's rowid (KTD8): the backfill
-# empties `notes_fts` first, then writes every note again
-# (`_search_rows_misaligned` re-runs that for an index whose search rows
-# went out of step later).
+# Version 5 keys each `notes_fts` row by its note's `notes.id` (KTD8) and
+# adds the vector table. An index made without `notes.id` (version 4, or an
+# earlier build of version 5) is emptied when it is opened (`index/db.py`),
+# then the backfill writes every note again.
 _SCHEMA_BACKFILL_VERSION = 5
 
 # How many notes a rescan writes per transaction (KTD8).
@@ -44,42 +44,15 @@ _REBUILD_BATCH_SIZE = 200
 
 
 def index_is_current(conn: sqlite3.Connection) -> bool:
-    """Whether a full scan already built this index at the current schema,
-    with every search row on its note's rowid. `rebuild_index` is the only
-    writer of the index's `PRAGMA user_version` and sets it to
-    `_SCHEMA_BACKFILL_VERSION` only at the end of a backfill that was not
-    stopped, so the version says "indexed before": a new index reads 0,
-    and an older one needs a backfill. An empty vault indexed before
-    counts. An index whose search rows went out of step since (a
-    downgrade's saves, a VACUUM) is rewritten by the next rescan, so it
-    is not current either."""
+    """Whether a full scan already built this index at the current schema.
+    `rebuild_index` is the only writer of the index's `PRAGMA user_version`
+    and sets it to `_SCHEMA_BACKFILL_VERSION` only at the end of a backfill
+    that was not stopped, so the version says "indexed before": a new
+    index reads 0, and an older one needs a backfill. An empty vault
+    indexed before counts."""
     with write_lock:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        return bool(
-            version == _SCHEMA_BACKFILL_VERSION and not _search_rows_misaligned(conn)
-        )
-
-
-def _search_rows_misaligned(conn: sqlite3.Connection) -> bool:
-    """Whether a search row sits on a rowid that isn't its note's. Version
-    5 writes each row on its note's rowid (KTD8), but an index can go out
-    of step after that: 0.7.1 accepts a version 5 index and re-adds a
-    saved note's row on a new rowid, and a VACUUM may renumber the notes.
-    A save then replaces its row by the note's rowid and could drop
-    another note's row instead, so such an index is rewritten whole
-    (`rebuild_index`). A note with no search row (one that failed to
-    parse) is not out of step. The caller holds `write_lock`."""
-    row = conn.execute(
-        """
-        SELECT EXISTS (
-            SELECT 1 FROM notes_fts f
-            WHERE NOT EXISTS (
-                SELECT 1 FROM notes n WHERE n.rowid = f.rowid AND n.path = f.path
-            )
-        )
-        """
-    ).fetchone()
-    return bool(row[0])
+    return bool(version == _SCHEMA_BACKFILL_VERSION)
 
 
 @dataclass
@@ -256,12 +229,12 @@ def _read_note(
 
 def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
     """The SQL of indexing a note. The caller holds `write_lock` and the
-    transaction. The search row takes the note's rowid (KTD8), so it is
-    replaced by rowid: FTS5 can only find a `path` by scanning every row.
-    `RETURNING` gives the rowid on the update path too, where
+    transaction. The search row's rowid is the note's `id` (KTD8), so it is
+    replaced by rowid: FTS5 can only find a path by scanning every row.
+    `RETURNING` gives the id on the update path too, where
     `cursor.lastrowid` is not set."""
     path, parsed = note.path, note.parsed
-    rowid = conn.execute(
+    note_id = conn.execute(
         """
         INSERT INTO notes (
             path, title, tags, created, updated, description, content_hash, mtime
@@ -278,7 +251,7 @@ def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
             description = excluded.description,
             content_hash = excluded.content_hash,
             mtime = excluded.mtime
-        RETURNING rowid
+        RETURNING id
         """,
         {
             "path": path,
@@ -294,7 +267,7 @@ def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
 
     conn.execute("DELETE FROM links WHERE source_path = ?", (path,))
     conn.execute("DELETE FROM wikilinks WHERE source_path = ?", (path,))
-    conn.execute("DELETE FROM notes_fts WHERE rowid = ?", (rowid,))
+    conn.execute("DELETE FROM notes_fts WHERE rowid = ?", (note_id,))
     conn.execute("DELETE FROM tasks WHERE source_path = ?", (path,))
     conn.executemany(
         "INSERT INTO links (source_path, target_path, link_text) VALUES (?, ?, ?)",
@@ -312,10 +285,9 @@ def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
         ],
     )
     conn.execute(
-        "INSERT INTO notes_fts (rowid, path, title, body) VALUES (?, ?, ?, ?)",
+        "INSERT INTO notes_fts (rowid, title, body) VALUES (?, ?, ?)",
         (
-            rowid,
-            path,
+            note_id,
             _searchable_title(parsed.title, parsed.description),
             parsed.body,
         ),
@@ -334,13 +306,13 @@ def _searchable_title(title: str, description: str | None) -> str:
 
 def remove_note(conn: sqlite3.Connection, path: str) -> None:
     """Drops every row of `path`: its note, links, search row (by the
-    note's rowid), tasks and vector."""
+    note's id), tasks and vector."""
     with write_lock, conn:
-        rowids = conn.execute(
-            "DELETE FROM notes WHERE path = ? RETURNING rowid", (path,)
+        ids = conn.execute(
+            "DELETE FROM notes WHERE path = ? RETURNING id", (path,)
         ).fetchall()
         conn.executemany(
-            "DELETE FROM notes_fts WHERE rowid = ?", [(row[0],) for row in rowids]
+            "DELETE FROM notes_fts WHERE rowid = ?", [(row[0],) for row in ids]
         )
         conn.execute("DELETE FROM links WHERE source_path = ?", (path,))
         conn.execute("DELETE FROM wikilinks WHERE source_path = ?", (path,))
@@ -416,33 +388,17 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     valid state, and the schema version is not bumped.
     """
     scan_began = time.time()
-    # Before the walk, so a note saved while the scan walks the folders
-    # writes its search row after the table was emptied, and keeps it.
     with write_lock, conn:
         schema_version = conn.execute("PRAGMA user_version").fetchone()[0]
-        # A database at a version older than _SCHEMA_BACKFILL_VERSION may be
-        # missing rows a newer schema derives (the `tasks` table is the
-        # first case) for any note whose mtime hasn't changed since it was
-        # last indexed -- normally the signal that a note's derived rows are
-        # already current, but not true across a schema change that adds a
-        # new kind of derived row. Every note is written once to backfill,
-        # then the version is bumped so this is a one-time cost.
-        needs_schema_backfill = schema_version < _SCHEMA_BACKFILL_VERSION
-        # An index whose search rows went out of step after version 5
-        # (`_search_rows_misaligned`) is taken back to version 4, in this
-        # transaction, so it gets the backfill below; one stopped partway
-        # keeps the lower version and finishes at the next rescan, instead
-        # of the mtime check skipping the notes not yet written again.
-        if not needs_schema_backfill and _search_rows_misaligned(conn):
-            conn.execute(f"PRAGMA user_version = {_SCHEMA_BACKFILL_VERSION - 1}")
-            needs_schema_backfill = True
-        # An older index numbered its search rows unlike its notes. Once a
-        # save replaces a search row by the note's rowid (KTD8) it could
-        # delete another note's row instead, so the backfill empties the
-        # table and every note is written again, each with its own rowid.
-        if needs_schema_backfill:
-            conn.execute("DELETE FROM notes_fts")
         existing_rows = conn.execute("SELECT path, mtime FROM notes").fetchall()
+    # A database at a version older than _SCHEMA_BACKFILL_VERSION may be
+    # missing rows a newer schema derives (the `tasks` table is the first
+    # case) for any note whose mtime hasn't changed since it was last
+    # indexed -- normally the signal that a note's derived rows are already
+    # current, but not true across a schema change that adds a new kind of
+    # derived row. Every note is written once to backfill, then the version
+    # is bumped so this is a one-time cost.
+    needs_schema_backfill = schema_version < _SCHEMA_BACKFILL_VERSION
     existing_mtimes = {row["path"]: row["mtime"] for row in existing_rows}
 
     current_paths = set(iter_note_paths(vault_root))

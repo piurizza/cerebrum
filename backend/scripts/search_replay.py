@@ -33,7 +33,8 @@ def _sql_rule(joiner: str, order: str) -> Rule:
         if not terms:
             return []
         rows = conn.execute(
-            "SELECT path FROM notes_fts WHERE notes_fts MATCH ? ORDER BY " + order,
+            "SELECT n.path FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid "
+            "WHERE notes_fts MATCH ? ORDER BY " + order,
             (joiner.join(f"{t}*" for t in terms),),
         )
         return [row["path"] for row in rows]

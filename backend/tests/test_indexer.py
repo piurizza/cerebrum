@@ -23,6 +23,7 @@ from cerebrum.index.indexer import (
 from cerebrum.notes.models import ParsedNote
 from cerebrum.notes.service import InvalidNotePathError, write_note
 from cerebrum.tasks.service import list_open_tasks
+from tests.legacy_index import make_legacy_index
 
 
 def test_rebuild_index_populates_notes_and_links(
@@ -215,24 +216,28 @@ def test_rebuild_index_force_backfills_tasks_after_schema_version_reset(
 
 
 def test_an_index_from_before_descriptions_gains_them_after_one_rescan(
-    vault: Path, db: sqlite3.Connection
+    vault: Path,
 ) -> None:
     write_note(vault, "a.md", "---\ntitle: A\ndescription: Supplier contacts\n---\nx\n")
-    rebuild_index(db, vault)
-    # Put the index back the way the previous release left it: no column,
-    # the old version, and a title without the description.
-    db.execute("ALTER TABLE notes DROP COLUMN description")
-    db.execute("DELETE FROM notes_fts")
-    db.execute("INSERT INTO notes_fts (path, title, body) VALUES ('a.md', 'A', 'x')")
-    db.execute("PRAGMA user_version = 3")
-    db.commit()
+    # The index the way a release before descriptions left it: no column,
+    # an old version, and a title without the description.
+    index_path = vault / ".cerebrum" / "index.sqlite3"
+    make_legacy_index(
+        index_path,
+        version=3,
+        notes={"a.md": "x"},
+        description_column=False,
+    )
 
-    reopened = _reopen(db)
-    rebuild_index(reopened, vault)
+    reopened = connect(index_path)
+    try:
+        rebuild_index(reopened, vault)
 
-    assert [h.path for h in search_notes(reopened, "supplier")] == ["a.md"]
-    row = reopened.execute("SELECT description FROM notes").fetchone()
-    assert row["description"] == "Supplier contacts"
+        assert [h.path for h in search_notes(reopened, "supplier")] == ["a.md"]
+        row = reopened.execute("SELECT description FROM notes").fetchone()
+        assert row["description"] == "Supplier contacts"
+    finally:
+        reopened.close()
 
 
 def test_a_note_is_found_by_its_description_alone(
@@ -762,8 +767,8 @@ def _index_row_from_before_hidden_folders_were_skipped(
             (path,),
         )
         db.execute(
-            "INSERT INTO notes_fts (rowid, path, title, body) "
-            "SELECT rowid, path, 'Old', 'stale' FROM notes WHERE path = ?",
+            "INSERT INTO notes_fts (rowid, title, body) "
+            "SELECT id, 'Old', 'stale' FROM notes WHERE path = ?",
             (path,),
         )
 
@@ -868,11 +873,3 @@ def test_watch_batch_never_reads_symlinks_out_of_the_vault(
         vault, {*paths, "real.md"}
     )
     assert set(hashes) == {"real.md"}
-
-
-def _reopen(conn: sqlite3.Connection) -> sqlite3.Connection:
-    """The same database through a new connection, so `_prepare` runs again
-    the way it does at startup."""
-    path = conn.execute("PRAGMA database_list").fetchone()["file"]
-    conn.close()
-    return connect(Path(path))

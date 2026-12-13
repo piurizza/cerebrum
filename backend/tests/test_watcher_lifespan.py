@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from cerebrum import main as main_module
+from cerebrum import runtime_vaults
 from cerebrum.index.db import connect, list_notes
 from cerebrum.main import _run_backstop_rescan, create_app
 from cerebrum.settings import Settings, get_settings
@@ -302,8 +303,9 @@ def test_read_only_mode_starts_on_a_vault_it_cannot_write(
             response = client.get("/api/notes", headers=headers)
             assert [note["path"] for note in response.json()] == ["a.md"]
             state = client.app.state  # type: ignore[attr-defined]
-            assert not state.watcher_task.done()
-            assert not state.backstop_task.done()
+            main = state.vaults[state.default_vault]
+            assert not main.watcher_task.done()
+            assert not main.backstop_task.done()
     finally:
         vault.chmod(0o755)
 
@@ -550,10 +552,11 @@ def test_vaults_nested_on_the_host_refuse_to_start(
 def test_a_vault_nested_on_the_host_in_an_unavailable_vault_refuses_to_start(
     vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
-    """An extra vault whose index failed to start is never scanned, but
-    its folder is still on disk, so another vault inside it would still
-    show its notes twice: startup walks its folders all the same. A
-    hidden folder is left out, as the scan leaves it out."""
+    """An extra vault whose index failed to open is never scanned, and one
+    whose build fails only fails after the check, but either way its
+    folder is still on disk, so another vault inside it would still show
+    its notes twice: startup walks its folders all the same. A hidden
+    folder is left out, as the scan leaves it out."""
     work = tmp_path / "work"
     (work / "sub" / "team").mkdir(parents=True)
     (work / ".hidden" / "team").mkdir(parents=True)
@@ -573,14 +576,14 @@ def test_a_vault_nested_on_the_host_in_an_unavailable_vault_refuses_to_start(
 
         monkeypatch.setattr(main_module, "_open_index", open_index)
     else:
-        real_rebuild = main_module.rebuild_index
+        real_rebuild = runtime_vaults.rebuild_index
 
-        def rebuild(conn, root, **kwargs):  # type: ignore[no-untyped-def]
+        def rebuild(conn, root, *args, **kwargs):  # type: ignore[no-untyped-def]
             if root.resolve() == work_root:
                 raise sqlite3.DatabaseError("database disk image is malformed")
-            real_rebuild(conn, root, **kwargs)
+            real_rebuild(conn, root, *args, **kwargs)
 
-        monkeypatch.setattr(main_module, "rebuild_index", rebuild)
+        monkeypatch.setattr(runtime_vaults, "rebuild_index", rebuild)
 
     def start(target: str) -> list[str]:
         """The nesting refusals startup raised with `team` -> `work/target`."""

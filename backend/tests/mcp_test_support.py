@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi import FastAPI
@@ -57,14 +58,40 @@ def mcp_test_client(
     """Build a `create_app()` instance pointed at `vault`, wrapped in a
     `TestClient`, with `get_settings()`'s cache cleared on both sides --
     shared by `test_mcp_mount.py` and `test_mcp_auth.py`, which otherwise
-    repeat this same setup for each of the app-level MCP request tests."""
+    repeat this same setup for each of the app-level MCP request tests.
+    Yields once every vault's startup indexing has ended (KTD12)."""
     set_test_app_env(vault, monkeypatch)
     try:
         app = create_app()
         with TestClient(app) as client:
+            wait_for_indexing(client)
             yield client
     finally:
         get_settings.cache_clear()
+
+
+async def indexing_settled(app: FastAPI) -> None:
+    """Return once no vault's index build is running (KTD12): every vault
+    has left `indexing`, and a vault that started `ready` has finished its
+    background rescan and started its watcher. Startup indexes in the
+    background, so tests that expect the index to reflect the folder await
+    this rather than sleep."""
+    while True:
+        running = [
+            runtime.index_task
+            for runtime in app.state.vaults.values()
+            if runtime.index_task is not None and not runtime.index_task.done()
+        ]
+        if not running:
+            return
+        await asyncio.gather(*running, return_exceptions=True)
+
+
+def wait_for_indexing(client: TestClient) -> None:
+    """`indexing_settled` for an app a started `TestClient` runs, awaited
+    on the app's own event loop."""
+    assert client.portal is not None, "the TestClient is not started"
+    client.portal.call(indexing_settled, cast(FastAPI, client.app))
 
 
 def issue_test_access_token(

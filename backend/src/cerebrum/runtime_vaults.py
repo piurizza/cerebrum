@@ -160,11 +160,22 @@ def _delete_index_files(index_path: Path) -> None:
 # Starting a vault.
 
 
+def start_indexing(app: FastAPI, runtime: VaultRuntime) -> None:
+    """Build `runtime`'s index in the background, then start its watcher
+    and backstop. The one path every vault takes -- the settings' vaults
+    and restored runtime vaults at startup (KTD9), and a vault created or
+    restored while the server runs (KTD13) -- so `stop_all_vault_tasks`
+    stops every scan in flight at shutdown."""
+    runtime.index_task = asyncio.create_task(_index_then_watch(app, runtime))
+
+
 async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
     """Build the vault's index off the event loop, then start its watcher
     and backstop (KTD13). A removed vault, or a shutdown, ends it early
     without starting them. A failed build leaves the vault `unavailable`
-    and refusing writes, like an env vault whose index failed at startup."""
+    and refusing writes -- the main vault included (KTD9) -- unless its
+    index was already current and the vault `ready`: it keeps serving that
+    index, and its backstop's next rescan tries again."""
     try:
         await asyncio.to_thread(
             rebuild_index,
@@ -174,6 +185,15 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
             stop=runtime.rebuild_stop,
         )
     except Exception as exc:  # noqa: BLE001 -- a failed index must not crash the app
+        if not runtime.indexing:
+            logger.error(
+                "vault %r: its index rescan failed (%s); it keeps serving "
+                "the index it had, and the next rescan tries again",
+                runtime.config.name,
+                exc,
+            )
+            _start_tasks_unless_stopped(app, runtime)
+            return
         logger.error(
             "vault %r: could not build its index at %s (%s); it is served "
             "empty and refuses writes until Cerebrum restarts with this fixed",
@@ -186,11 +206,17 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
         runtime.available = False
         runtime.indexing = False
         return
-    # No await between this check and starting the tasks, so a removal
-    # (which sets `removed` before it stops anything) can't slip between.
+    runtime.indexing = False
+    _start_tasks_unless_stopped(app, runtime)
+
+
+def _start_tasks_unless_stopped(app: FastAPI, runtime: VaultRuntime) -> None:
+    """Starts `runtime`'s watcher and backstop, unless it was removed or
+    the server is shutting down. No await between the check and starting
+    the tasks, so a removal (which sets `removed` before it stops
+    anything) can't slip between."""
     if runtime.removed or runtime.rebuild_stop.is_set():
         return
-    runtime.indexing = False
     app.state.start_vault_tasks(runtime)
 
 
@@ -229,7 +255,7 @@ def _publish(app: FastAPI, runtime: VaultRuntime) -> None:
     """Add `runtime` to the registry in one assignment and start indexing it."""
     app.state.vaults = {**app.state.vaults, runtime.config.name: runtime}
     if runtime.available:
-        runtime.index_task = asyncio.create_task(_index_then_watch(app, runtime))
+        start_indexing(app, runtime)
 
 
 def _prepare_folder(

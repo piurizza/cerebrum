@@ -39,7 +39,10 @@ from cerebrum.index.db import connect  # noqa: E402
 from cerebrum.index.indexer import PendingRenameCache  # noqa: E402
 from cerebrum.main import create_app  # noqa: E402
 from cerebrum.settings import get_settings  # noqa: E402
-from tests.mcp_test_support import issue_test_access_token  # noqa: E402
+from tests.mcp_test_support import (  # noqa: E402
+    issue_test_access_token,
+    wait_for_indexing,
+)
 from tests.oidc_fake import (  # noqa: E402
     FakeProvider,
     configure_oidc_env,
@@ -137,6 +140,9 @@ def client(vault: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]
     get_settings.cache_clear()
     app = create_app()
     with TestClient(app) as test_client:
+        # Startup indexes in the background (KTD9); tests expect the index
+        # to reflect the vault from the start (KTD12).
+        wait_for_indexing(test_client)
         yield test_client
     get_settings.cache_clear()
 

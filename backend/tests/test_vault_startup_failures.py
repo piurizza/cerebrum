@@ -1,5 +1,4 @@
-"""An extra vault that fails to start is served unavailable; the main
-vault failing still stops the server."""
+"""An extra vault that fails to start is served unavailable."""
 
 from __future__ import annotations
 
@@ -13,7 +12,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-import cerebrum.main as main_module
+from cerebrum import runtime_vaults
 from tests.mcp_test_support import (
     call_tool_over_http,
     issue_test_access_token,
@@ -126,37 +125,29 @@ def test_an_extra_vault_whose_index_cannot_open_is_served_unavailable(
     assert _logged_error_for_work(caplog, "")
 
 
-@pytest.mark.parametrize("failing", ["work", "default"])
-def test_a_failed_index_build_makes_an_extra_vault_unavailable_and_the_main_fatal(
+def test_a_failed_index_build_makes_an_extra_vault_unavailable(
     vault: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    failing: str,
 ) -> None:
+    """The main vault's failed build is `test_background_startup.py`'s."""
     work = tmp_path / "work"
     work.mkdir()
     (work / "plan.md").write_text(_WORK_PLAN, encoding="utf-8")
     monkeypatch.setenv(
         "CEREBRUM_VAULTS", json.dumps([{"name": "work", "path": str(work)}])
     )
-    failing_root = (work if failing == "work" else vault).resolve()
-    real_rebuild = main_module.rebuild_index
+    work_root = work.resolve()
+    real_rebuild = runtime_vaults.rebuild_index
 
-    def rebuild(conn: sqlite3.Connection, root: Path, **kwargs: object) -> None:
-        if root.resolve() == failing_root:
+    def rebuild(conn: sqlite3.Connection, root: Path, *args: Any, **kw: Any) -> None:
+        if root.resolve() == work_root:
             raise sqlite3.DatabaseError("database disk image is malformed")
-        real_rebuild(conn, root, **kwargs)  # type: ignore[arg-type]
+        real_rebuild(conn, root, *args, **kw)
 
-    monkeypatch.setattr(main_module, "rebuild_index", rebuild)
+    monkeypatch.setattr(runtime_vaults, "rebuild_index", rebuild)
 
-    if failing == "default":
-        with (
-            pytest.raises((sqlite3.DatabaseError, ExceptionGroup)),
-            mcp_test_client(vault, monkeypatch),
-        ):
-            pass
-        return
     with (
         caplog.at_level(logging.ERROR, logger="cerebrum"),
         mcp_test_client(vault, monkeypatch) as client,

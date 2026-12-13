@@ -20,8 +20,10 @@ from cerebrum.index.indexer import (
     remove_note,
     upsert_note,
 )
+from cerebrum.notes.models import ParsedNote
 from cerebrum.notes.service import InvalidNotePathError, write_note
 from cerebrum.tasks.service import list_open_tasks
+from tests.legacy_index import make_legacy_index
 
 
 def test_rebuild_index_populates_notes_and_links(
@@ -109,6 +111,20 @@ def test_remove_note_drops_its_outgoing_links(
 
     assert get_backlinks(db, "b.md") == []
     assert {note.path for note in list_notes(db)} == {"b.md"}
+
+
+def _spy_parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Records every note a rescan reads and parses (`rebuild_index` writes
+    in batches, not through `upsert_note`)."""
+    calls: list[str] = []
+    original_parse = indexer.parse_note
+
+    def spy_parse(path: str, raw_content: str) -> ParsedNote:
+        calls.append(path)
+        return original_parse(path, raw_content)
+
+    monkeypatch.setattr(indexer, "parse_note", spy_parse)
+    return calls
 
 
 def _task_rows(db: sqlite3.Connection, path: str) -> list[sqlite3.Row]:
@@ -200,24 +216,28 @@ def test_rebuild_index_force_backfills_tasks_after_schema_version_reset(
 
 
 def test_an_index_from_before_descriptions_gains_them_after_one_rescan(
-    vault: Path, db: sqlite3.Connection
+    vault: Path,
 ) -> None:
     write_note(vault, "a.md", "---\ntitle: A\ndescription: Supplier contacts\n---\nx\n")
-    rebuild_index(db, vault)
-    # Put the index back the way the previous release left it: no column,
-    # the old version, and a title without the description.
-    db.execute("ALTER TABLE notes DROP COLUMN description")
-    db.execute("DELETE FROM notes_fts")
-    db.execute("INSERT INTO notes_fts (path, title, body) VALUES ('a.md', 'A', 'x')")
-    db.execute("PRAGMA user_version = 3")
-    db.commit()
+    # The index the way a release before descriptions left it: no column,
+    # an old version, and a title without the description.
+    index_path = vault / ".cerebrum" / "index.sqlite3"
+    make_legacy_index(
+        index_path,
+        version=3,
+        notes={"a.md": "x"},
+        description_column=False,
+    )
 
-    reopened = _reopen(db)
-    rebuild_index(reopened, vault)
+    reopened = connect(index_path)
+    try:
+        rebuild_index(reopened, vault)
 
-    assert [h.path for h in search_notes(reopened, "supplier")] == ["a.md"]
-    row = reopened.execute("SELECT description FROM notes").fetchone()
-    assert row["description"] == "Supplier contacts"
+        assert [h.path for h in search_notes(reopened, "supplier")] == ["a.md"]
+        row = reopened.execute("SELECT description FROM notes").fetchone()
+        assert row["description"] == "Supplier contacts"
+    finally:
+        reopened.close()
 
 
 def test_a_note_is_found_by_its_description_alone(
@@ -231,15 +251,15 @@ def test_a_note_is_found_by_its_description_alone(
     assert [h.path for h in search_notes(db, "supplier")] == ["a.md"]
 
 
-def test_rebuild_index_skips_version_bump_when_backfill_has_a_failure(
+def test_rebuild_index_retries_a_note_that_failed_during_the_backfill(
     vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A note that fails during the one-shot backfill pass must not be
-    silently orphaned: its mtime never changes again on its own, so if
-    the version were bumped anyway, the ordinary mtime-skip path would
-    never retry it on any later rescan. Leaving the version un-bumped
-    means the next rebuild_index call retries the whole backfill instead
-    of permanently losing that one note's tasks."""
+    silently orphaned: its mtime never changes again on its own, so the
+    ordinary mtime-skip path would never retry it. Its row is marked for
+    a retry instead (`_retry_later`), and the version is bumped all the
+    same, so one bad note doesn't rewrite the whole vault at every
+    rescan."""
     write_note(vault, "a.md", "- [ ] Task A\n")
     write_note(vault, "b.md", "- [ ] Task B\n")
     rebuild_index(db, vault)  # user_version -> current, both notes indexed
@@ -248,28 +268,55 @@ def test_rebuild_index_skips_version_bump_when_backfill_has_a_failure(
     db.execute("DELETE FROM tasks")
     db.commit()
 
-    original_upsert = indexer.upsert_note
+    original_parse = indexer.parse_note
 
-    def failing_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
+    def failing_parse(path: str, raw_content: str) -> ParsedNote:
         if path == "b.md":
             raise RuntimeError("simulated transient failure")
-        original_upsert(conn, vault_root, path)
+        return original_parse(path, raw_content)
 
-    monkeypatch.setattr(indexer, "upsert_note", failing_upsert)
+    monkeypatch.setattr(indexer, "parse_note", failing_parse)
 
     rebuild_index(db, vault)
 
-    # a.md's backfill succeeded; the version was NOT bumped because b.md
-    # failed -- otherwise b.md's tasks would be lost forever.
     assert [row["text"] for row in _task_rows(db, "a.md")] == ["Task A"]
     assert _task_rows(db, "b.md") == []
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 0
+    assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
+    # b.md keeps its row, marked so the mtime check reads it again.
+    mtime = db.execute("SELECT mtime FROM notes WHERE path = 'b.md'").fetchone()[0]
+    assert mtime == -1
 
-    monkeypatch.setattr(indexer, "upsert_note", original_upsert)
+    monkeypatch.setattr(indexer, "parse_note", original_parse)
     rebuild_index(db, vault)  # retried on the next pass, now succeeds
 
     assert [row["text"] for row in _task_rows(db, "b.md")] == ["Task B"]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
+
+
+def test_rebuild_index_skips_version_bump_when_a_failed_note_cant_be_marked(
+    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a failed note can't be marked for a retry either, the version
+    stays where it was, so the next rescan runs the whole backfill again
+    rather than losing that note behind an unchanged mtime."""
+    write_note(vault, "a.md", "- [ ] Task A\n")
+    write_note(vault, "b.md", "- [ ] Task B\n")
+    rebuild_index(db, vault)
+    db.execute("PRAGMA user_version = 0")
+    db.commit()
+
+    original_parse = indexer.parse_note
+
+    def failing_parse(path: str, raw_content: str) -> ParsedNote:
+        if path == "b.md":
+            raise RuntimeError("simulated transient failure")
+        return original_parse(path, raw_content)
+
+    monkeypatch.setattr(indexer, "parse_note", failing_parse)
+    monkeypatch.setattr(indexer, "_retry_later", lambda conn, path: False)
+
+    rebuild_index(db, vault)
+
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 0
 
 
 def test_rebuild_index_resumes_mtime_skip_after_schema_backfill(
@@ -281,14 +328,7 @@ def test_rebuild_index_resumes_mtime_skip_after_schema_backfill(
     write_note(vault, "a.md", "content")
     rebuild_index(db, vault)  # user_version -> current
 
-    calls: list[str] = []
-    original_upsert = indexer.upsert_note
-
-    def spy_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
-        calls.append(path)
-        original_upsert(conn, vault_root, path)
-
-    monkeypatch.setattr(indexer, "upsert_note", spy_upsert)
+    calls = _spy_parses(monkeypatch)
 
     rebuild_index(db, vault)
 
@@ -355,14 +395,7 @@ def test_rebuild_index_skips_unchanged_note(
     write_note(vault, "a.md", "content")
     rebuild_index(db, vault)
 
-    calls: list[str] = []
-    original_upsert = indexer.upsert_note
-
-    def spy_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
-        calls.append(path)
-        original_upsert(conn, vault_root, path)
-
-    monkeypatch.setattr(indexer, "upsert_note", spy_upsert)
+    calls = _spy_parses(monkeypatch)
 
     rebuild_index(db, vault)
 
@@ -715,14 +748,7 @@ def test_rebuild_index_reindexes_every_note_from_a_version_2_index(
     db.execute("PRAGMA user_version = 2")
     db.commit()
 
-    calls: list[str] = []
-    original_upsert = indexer.upsert_note
-
-    def spy_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
-        calls.append(path)
-        original_upsert(conn, vault_root, path)
-
-    monkeypatch.setattr(indexer, "upsert_note", spy_upsert)
+    calls = _spy_parses(monkeypatch)
 
     rebuild_index(db, vault)
 
@@ -741,7 +767,8 @@ def _index_row_from_before_hidden_folders_were_skipped(
             (path,),
         )
         db.execute(
-            "INSERT INTO notes_fts (path, title, body) VALUES (?, 'Old', 'stale')",
+            "INSERT INTO notes_fts (rowid, title, body) "
+            "SELECT id, 'Old', 'stale' FROM notes WHERE path = ?",
             (path,),
         )
 
@@ -846,11 +873,3 @@ def test_watch_batch_never_reads_symlinks_out_of_the_vault(
         vault, {*paths, "real.md"}
     )
     assert set(hashes) == {"real.md"}
-
-
-def _reopen(conn: sqlite3.Connection) -> sqlite3.Connection:
-    """The same database through a new connection, so `_prepare` runs again
-    the way it does at startup."""
-    path = conn.execute("PRAGMA database_list").fetchone()["file"]
-    conn.close()
-    return connect(Path(path))

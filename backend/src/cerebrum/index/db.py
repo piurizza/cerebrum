@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import threading
@@ -11,6 +12,8 @@ from cerebrum.index.search_query import parse_query
 from cerebrum.notes.models import NoteMeta, SearchHit
 
 _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+
+logger = logging.getLogger(__name__)
 
 # The app holds a single sqlite3.Connection for its lifetime, shared across
 # every request handler (some run in Starlette's threadpool, one runs on
@@ -58,14 +61,43 @@ def _prepare(conn: sqlite3.Connection) -> sqlite3.Connection:
     # notes (the index is derived data). FULL fsyncs every commit, and each
     # saved note is its own commit.
     conn.execute("PRAGMA synchronous = NORMAL")
+    _drop_index_without_note_ids(conn)
     conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
-    # `CREATE TABLE IF NOT EXISTS` does not add a column to an index made by
-    # an older version, so add `description` here. The schema version bump
-    # in `indexer.py` makes the next scan fill it.
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(notes)")}
-    if "description" not in columns:
-        conn.execute("ALTER TABLE notes ADD COLUMN description TEXT")
     return conn
+
+
+# Every table that holds a note's rows. `notes.id` (index version 5) changes
+# the primary key of `notes` and the columns of `notes_fts`, which
+# `CREATE TABLE IF NOT EXISTS` cannot do to a table that exists, so an index
+# made without the column is emptied instead: it is derived data, and its
+# next scan (the version reset below) fills it again. `note_vectors` goes
+# too, as its notes are no longer known to the scan that follows, which would
+# leave a vector for every note deleted meanwhile. The old `idx_links_source`
+# and `idx_tasks_source` go with their tables.
+_NOTE_TABLES = ("notes_fts", "notes", "links", "wikilinks", "tasks", "note_vectors")
+
+
+def _drop_index_without_note_ids(conn: sqlite3.Connection) -> None:
+    """Empties an index whose `notes` table has no `id` column: one made by
+    index version 4 or by version 5 before it had the column (the file's
+    `user_version` cannot tell the second from the finished version 5, the
+    column can). It is left at `user_version` 0, so a scan rebuilds it."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(notes)")}
+    if not columns or "id" in columns:
+        return
+    logger.info("Index has no note ids; dropping it to be rebuilt from the notes")
+    # One transaction (sqlite3 opens none for DDL by itself): a crash midway
+    # must not leave `notes` gone and the other note tables, or a version
+    # that calls the index current, behind.
+    conn.execute("BEGIN")
+    try:
+        for table in _NOTE_TABLES:
+            conn.execute(f"DROP TABLE IF EXISTS {table}")
+        conn.execute("PRAGMA user_version = 0")
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
 
 
 def row_to_note_meta(row: sqlite3.Row) -> NoteMeta:
@@ -86,18 +118,19 @@ def list_notes(conn: sqlite3.Connection) -> list[NoteMeta]:
     return [row_to_note_meta(row) for row in rows]
 
 
-# Title-plus-description counts five times as much as the body (KTD4); the
-# path column is unindexed. The score is not rounded: `bm25` values are
-# small, and rounding them to a few decimals made unlike notes tie. Notes
-# with exactly equal scores (the same words, as in two copies of a note) go
-# to the most recently updated, then the file's mtime, then the path. SQLite
-# sorts a missing date last under DESC.
+# Title-plus-description counts five times as much as the body (KTD4). The
+# score is not rounded: `bm25` values are small, and rounding them to a few
+# decimals made unlike notes tie. Notes with exactly equal scores (the same
+# words, as in two copies of a note) go to the most recently updated, then
+# the file's mtime, then the path. SQLite sorts a missing date last under
+# DESC. A search row's rowid is its note's
+# `id` (index version 5, see schema.sql), which is what the join goes by.
 _RANKED_SEARCH = """
     SELECT n.path, n.title, n.tags, n.created, n.updated, n.description
     FROM notes_fts
-    JOIN notes n ON n.path = notes_fts.path
+    JOIN notes n ON n.id = notes_fts.rowid
     WHERE notes_fts MATCH ?
-    ORDER BY bm25(notes_fts, 0.0, 5.0, 1.0),
+    ORDER BY bm25(notes_fts, 5.0, 1.0),
              n.updated DESC, n.mtime DESC, n.path
 """
 

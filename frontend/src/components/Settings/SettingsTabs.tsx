@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 
 export type SettingsTab = { id: string; label: string };
 
@@ -18,6 +18,13 @@ export function SettingsTabList({
   onSelect: (id: string) => void;
 }) {
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  // The row scrolls sideways on a narrow screen: keep the selected tab in
+  // view, also when a link such as `#server` opened it. jsdom has no
+  // `scrollIntoView`.
+  useEffect(() => {
+    refs.current[active]?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [active]);
 
   function handleKey(event: KeyboardEvent, index: number) {
     const last = tabs.length - 1;

@@ -80,6 +80,9 @@ describe("InstanceSettingsSection", () => {
     expect(
       within(section).getByRole("checkbox", { name: "Activity log" }),
     ).toBeChecked();
+    // The box says what ticking does; its state is the tick itself.
+    expect(within(section).getByText("Record activity")).toBeInTheDocument();
+    expect(within(section).queryByText("Off", { selector: "label" })).toBeNull();
     expect(
       within(section).getByRole("spinbutton", { name: "Activity log retention" }),
     ).toHaveValue(30);

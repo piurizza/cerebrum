@@ -183,7 +183,8 @@ describe("ActivitySection", () => {
 
     const notice = await screen.findByRole("status");
     expect(notice).toHaveTextContent("Activity log is off");
-    expect(notice).toHaveTextContent("CEREBRUM_ACTIVITY_LOG");
+    expect(notice).toHaveTextContent("turned on in Instance settings above");
+    expect(notice).not.toHaveTextContent("CEREBRUM_ACTIVITY_LOG");
     const table = screen.getByRole("table");
     expect(
       notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING,

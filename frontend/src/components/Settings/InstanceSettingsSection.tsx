@@ -332,7 +332,7 @@ function InstanceSettingsBody({
                           edit({ activity_log: event.target.checked })
                         }
                       />
-                      {log ? "On" : "Off"}
+                      Record activity
                     </label>
                   )}
                 />

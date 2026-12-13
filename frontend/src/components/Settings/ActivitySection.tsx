@@ -158,8 +158,8 @@ export function ActivitySection({ accounts }: { accounts: AccountSummary[] }) {
       <>
         {!page.enabled && (
           <p className="activity-off-notice" role="status">
-            <strong>Activity log is off.</strong> Nothing new is recorded until{" "}
-            <code>CEREBRUM_ACTIVITY_LOG</code> is turned on. Earlier entries stay below.
+            <strong>Activity log is off.</strong> Nothing new is recorded until it is
+            turned on in Instance settings above. Earlier entries stay below.
           </p>
         )}
         {page.entries.length === 0 ? (

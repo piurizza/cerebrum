@@ -303,6 +303,12 @@ class Settings(BaseSettings):
     # Seconds one embeddings request may take before search carries on
     # without it.
     cerebrum_embeddings_timeout_seconds: float = 20.0
+    # Off keeps the MCP search-notes tool keyword-only while the web app's
+    # search (`/api/search`) still matches by meaning. On recall tests,
+    # agents searching for themselves found less with meaning on, while a
+    # hook that searches the REST API for them found more. Nothing changes
+    # while search by meaning is off.
+    cerebrum_mcp_search_by_meaning: bool = True
 
     # No defaults, deliberately: unlike the rest of this class, these two
     # gate real authentication (JWT signing, the initial-admin setup flow)
@@ -737,6 +743,14 @@ class Settings(BaseSettings):
                 "otherwise nobody but admins could sign in"
             )
         return self
+
+    @property
+    def mcp_search_by_meaning(self) -> bool:
+        """Whether the MCP search-notes tool matches by meaning too."""
+        return (
+            self.cerebrum_embeddings_url is not None
+            and self.cerebrum_mcp_search_by_meaning
+        )
 
     @property
     def oidc_enabled(self) -> bool:

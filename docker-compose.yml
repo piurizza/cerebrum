@@ -101,6 +101,9 @@ services:
       CEREBRUM_EMBEDDINGS_QUERY_PREFIX: "${CEREBRUM_EMBEDDINGS_QUERY_PREFIX-query: }"
       CEREBRUM_EMBEDDINGS_PASSAGE_PREFIX: "${CEREBRUM_EMBEDDINGS_PASSAGE_PREFIX-passage: }"
       CEREBRUM_EMBEDDINGS_TIMEOUT_SECONDS: ${CEREBRUM_EMBEDDINGS_TIMEOUT_SECONDS:-20.0}
+      # false keeps the MCP search-notes tool keyword-only; the web app and
+      # /api/search still match by meaning.
+      CEREBRUM_MCP_SEARCH_BY_MEANING: ${CEREBRUM_MCP_SEARCH_BY_MEANING:-true}
       # Largest pasted image, in bytes.
       MAX_ATTACHMENT_SIZE_BYTES: ${MAX_ATTACHMENT_SIZE_BYTES:-10000000}
       # How the server notices notes changed outside it (an editor, a sync

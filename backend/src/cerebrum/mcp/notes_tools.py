@@ -10,6 +10,7 @@ from fastmcp.exceptions import ToolError
 
 from cerebrum.accounts.vault_access import at_least
 from cerebrum.index.db import list_notes as list_notes_in_index
+from cerebrum.index.db import search_notes as search_notes_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
 from cerebrum.mcp.context import (
@@ -35,7 +36,7 @@ from cerebrum.notes.service import (
     write_note,
 )
 from cerebrum.search import hybrid
-from cerebrum.settings import VaultConfig
+from cerebrum.settings import VaultConfig, get_settings
 from cerebrum.vaults import VaultRuntime
 
 logger = logging.getLogger(__name__)
@@ -109,12 +110,42 @@ def register_notes_tools(
     reach each call's vault (`resolve_vault`) the way REST routes reach
     theirs. The write tools are offered only when some vault in `configs`
     can be written (`offers_writes`)."""
-    _register_notes_read_tools(mcp, app)
+    _register_notes_read_tools(mcp, app, get_settings().mcp_search_by_meaning)
     if offers_writes(configs):
         _register_notes_write_tools(mcp, app, link_guidance(configs))
 
 
-def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
+def _search_description(by_meaning: bool) -> str:
+    """search-notes' description: with `by_meaning`, the tool also matches
+    notes worded otherwise and always returns the closest ones."""
+    matches = (
+        "A note matches if it has any of the query's words (or words starting "
+        "with them) or says the same in other words or another language; all "
+        "the words and close meaning rank first"
+        if by_meaning
+        else "A note matches if it has any of the query's words (or words "
+        "starting with them); notes with all of them rank first"
+    )
+    no_match = (
+        "The closest notes come back even when none is about the query, so "
+        "check titles before relying on a hit."
+        if by_meaning
+        else "No match returns an empty list."
+    )
+    return (
+        "Call this to find notes about a topic, then read one with get-note. "
+        f"{matches}, title and description above body. Returns at most 10 "
+        "hits (path, title, tags, updated, description), best first, no "
+        "content. '#tag' keeps notes with that tag or one nested under it "
+        "('#work' matches 'work/clientA'), '-#tag' drops them, "
+        "'#\"two words\"' quotes a tag with a space; several tags must all "
+        "match, case ignored, '#42' stays a word. Only tags lists the first "
+        f"10 notes with them, by path; use list-notes for all. {no_match} "
+        f"{INDEX_LAG_WARNING}"
+    )
+
+
+def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> None:
     @mcp.tool(
         name="list-notes",
         description=(
@@ -150,31 +181,15 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
 
     @mcp.tool(
         name="search-notes",
-        description=(
-            "Call this to find notes about a topic, then read one with "
-            "get-note. A note matches if it has any of the query's words (or "
-            "words starting with them) or, when search by meaning is on, if "
-            "it says the same in other words or another language; all the "
-            "words and close meaning rank first, title and description above "
-            "body. Returns at most 10 hits (path, title, "
-            "tags, updated, description), best first, no content. "
-            "'#tag' keeps notes with that tag or one nested under it ('#work' "
-            "matches 'work/clientA'), '-#tag' drops them, '#\"two words\"' "
-            "quotes a tag with a space; several tags must all match, case "
-            "ignored, '#42' stays a word. Only tags lists the first 10 notes "
-            "with them, by path; use list-notes for all. No keyword match "
-            "returns an empty list; with search by meaning on, the closest "
-            "notes come back even when none is about the query, so check "
-            "titles before relying on a hit. "
-            f"{INDEX_LAG_WARNING}"
-        ),
+        description=_search_description(by_meaning),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
     def search_notes(query: str = "", vault: VaultArg = None) -> list[dict[str, Any]]:
-        hits = hybrid.search(
-            resolve_vault(app, vault, "read", indexed=True).conn,
-            query,
-            limit=SEARCH_LIMIT,
+        conn = resolve_vault(app, vault, "read", indexed=True).conn
+        hits = (
+            hybrid.search(conn, query, limit=SEARCH_LIMIT)
+            if by_meaning
+            else search_notes_in_index(conn, query, limit=SEARCH_LIMIT)
         )
         return [_lean_hit(hit) for hit in hits]
 

@@ -292,7 +292,7 @@ jobs:
       # x86_64 image.
       - name: Lint the installer
         if: matrix.arch == 'x86_64'
-        run: shellcheck --shell=sh deploy/install.sh
+        run: shellcheck --shell=sh deploy/*.sh frontend/docker-entrypoint.sh
 
       - name: Build the images from this commit
         run: |
@@ -382,6 +382,25 @@ jobs:
             echo "the rerun printed the invite token"; exit 1
           fi
           curl -fsS http://127.0.0.1:7811/api/health
+
+      # The documented way to turn search by meaning on in an existing install:
+      # two lines in .env and `up -d`, which recreates the backend. No other
+      # step may be needed for the app to answer again.
+      - name: Turn on semantic search in the running install
+        run: |
+          cd "$CEREBRUM_INSTALL_DIR"
+          before=$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q frontend)")
+          printf '%s\n' COMPOSE_PROFILES=semantic \
+            CEREBRUM_EMBEDDINGS_URL=http://embedder:8000 >> .env
+          docker compose up -d
+          curl -fsS --retry 5 --retry-delay 2 --retry-all-errors \
+            http://127.0.0.1:7811/api/health
+          # Compose restarted the frontend with the backend.
+          test "$before" != "$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q frontend)")"
+
+      # A change of address Compose didn't make: nginx has to follow it.
+      - name: The proxy follows a moved backend
+        run: sh deploy/check_backend_move.sh "$CEREBRUM_INSTALL_DIR"
 
       # A second install in its own folder (so its own Compose project) and
       # on other ports, with the opt-in set.

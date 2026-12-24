@@ -24,6 +24,13 @@ COPY nginx-headers.conf /etc/nginx/cerebrum-headers.template
 COPY docker-entrypoint.sh /docker-entrypoint.d/../cerebrum-entrypoint.sh
 RUN chmod +x /cerebrum-entrypoint.sh \
     && echo "client_max_body_size 11m;" > /etc/nginx/cerebrum-upload.conf \
+    && printf '%s\n' \
+        "resolver 127.0.0.11 valid=5s;" \
+        "upstream cerebrum_backend {" \
+        "    zone cerebrum_backend 64k;" \
+        "    server backend:8000 resolve;" \
+        "    keepalive 0;" \
+        "}" > /etc/nginx/cerebrum-backend.conf \
     && sed "s|__REMOTE_IMAGES__||" /etc/nginx/cerebrum-headers.template \
         > /etc/nginx/cerebrum-headers.conf
 

@@ -16,9 +16,9 @@ start to finish.
 
 ## Requirements
 
-**To run Cerebrum:** Docker with the Compose v2 plugin (`docker compose`), on
-x86_64 or arm64 (including Apple Silicon Macs and other ARM machines). The
-images are prebuilt, so nothing is compiled.
+**To run Cerebrum:** Docker with the Compose plugin 2.17 or newer
+(`docker compose version`), on x86_64 or arm64 (including Apple Silicon Macs
+and other ARM machines). The images are prebuilt, so nothing is compiled.
 
 | Resource | Needed | Measured |
 |---|---|---|

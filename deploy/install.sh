@@ -31,6 +31,10 @@ set -eu
 RELEASE_TAG="__CEREBRUM_RELEASE_TAG__"
 REPO="piurizza/cerebrum"
 HEALTH_TIMEOUT_SECS=120
+# The oldest Docker Compose that accepts docker-compose.yml (`restart: true`
+# under depends_on).
+MIN_COMPOSE_MAJOR=2
+MIN_COMPOSE_MINOR=17
 # Same defaults as docker-compose.yml.
 DEFAULT_PORT=7811
 DEFAULT_HTTPS_PORT=7812
@@ -49,6 +53,20 @@ check_not_root() {
 	fi
 }
 
+# Whether a Compose version ("2.27.0", "v2.3.3", "2.24.6-desktop.1") is new
+# enough. One it can't read passes: Compose then judges the file itself.
+compose_is_recent() {
+	version=${1#v}
+	major=${version%%.*}
+	rest=${version#*.}
+	minor=${rest%%.*}
+	case "$major:$minor" in
+	:* | *: | *[!0-9:]*) return 0 ;;
+	esac
+	[ "$major" -gt "$MIN_COMPOSE_MAJOR" ] ||
+		{ [ "$major" -eq "$MIN_COMPOSE_MAJOR" ] && [ "$minor" -ge "$MIN_COMPOSE_MINOR" ]; }
+}
+
 check_tools() {
 	command -v docker >/dev/null 2>&1 || fail "Docker isn't installed. Install Docker Desktop (macOS, Windows) or Docker Engine (Linux): https://docs.docker.com/get-docker/"
 	if ! docker_info=$(docker info 2>&1); then
@@ -64,6 +82,9 @@ Being in that group is equivalent to root access on this machine; see https://do
 		esac
 	fi
 	docker compose version >/dev/null 2>&1 || fail "the Docker Compose v2 plugin (docker compose) is missing: https://docs.docker.com/compose/install/"
+	compose_version=$(docker compose version --short 2>/dev/null || true)
+	compose_is_recent "$compose_version" ||
+		fail "Docker Compose $compose_version is too old: Cerebrum needs $MIN_COMPOSE_MAJOR.$MIN_COMPOSE_MINOR or newer. Nothing was changed. Update Docker, then run the installer again: https://docs.docker.com/compose/install/"
 	if command -v curl >/dev/null 2>&1; then
 		HTTP_GET="curl -fsSL"
 	elif command -v wget >/dev/null 2>&1; then

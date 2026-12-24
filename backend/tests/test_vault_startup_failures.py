@@ -47,7 +47,7 @@ def _probe_work(client: TestClient) -> dict[str, Any]:
             client,
             token,
             "update-note",
-            {"path": "plan.md", "content": "x", "vault": "work"},
+            {"path": "plan.md", "content": "x", "base_version": "*", "vault": "work"},
         ),
         "health": client.get("/api/health"),
         "main_notes": client.get("/api/notes"),

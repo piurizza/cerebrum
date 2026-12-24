@@ -210,7 +210,10 @@ def test_an_mcp_update_note_records_the_agent_its_token_and_the_mcp_channel(
     token_id = admin.get("/api/tokens").json()[0]["id"]
 
     result = call_tool_over_http(
-        admin, token, "update-note", {"path": "a.md", "content": "new"}
+        admin,
+        token,
+        "update-note",
+        {"path": "a.md", "content": "new", "base_version": "*"},
     )
 
     assert not result["isError"], result
@@ -250,7 +253,10 @@ def test_a_refused_mcp_write_records_nothing(admin: TestClient) -> None:
     before = len(_rows(admin))
 
     result = call_tool_over_http(
-        admin, token, "update-note", {"path": "missing.md", "content": "x"}
+        admin,
+        token,
+        "update-note",
+        {"path": "missing.md", "content": "x", "base_version": "*"},
     )
 
     assert result["isError"]

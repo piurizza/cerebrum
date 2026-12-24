@@ -85,8 +85,8 @@ _BaseVersion = Annotated[
     str,
     Field(
         description=(
-            "The version get-note or your last write to this note gave; '*' "
-            "only if told to overwrite whatever is there"
+            "The version get-note, create-note or update-note gave for this "
+            "note; '*' only if told to overwrite whatever is there"
         )
     ),
 ]
@@ -139,9 +139,16 @@ def _expected_version(base_version: str | None) -> str | None:
 
 
 def _saved(note: Note) -> str:
-    """A write tool's answer: one line, with the version the next
-    `base_version` can use without reading the note again."""
+    """The answer of a tool that wrote the whole note: one line, with the
+    version the next `base_version` can use without reading the note again."""
     return f"Saved '{note.path}' (version {note.version})"
+
+
+def _saved_in_part(note: Note) -> str:
+    """The answer of a tool that changed part of a note. No version: the rest
+    may hold someone else's change the caller never read, and with a version
+    that covers it `update-note` would erase it."""
+    return f"Saved '{note.path}'"
 
 
 def register_notes_tools(
@@ -313,7 +320,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
 
         note = _modify_and_sync_index(runtime, path, append)
         record_mcp_activity(app, runtime, "edit", path)
-        return _saved(note)
+        return _saved_in_part(note)
 
     @mcp.tool(
         name="edit-note",
@@ -351,7 +358,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
 
         note = _modify_and_sync_index(runtime, path, edit)
         record_mcp_activity(app, runtime, "edit", path)
-        return _saved(note)
+        return _saved_in_part(note)
 
     @mcp.tool(
         name="delete-note",

@@ -21,6 +21,7 @@ from cerebrum.notes.file_lock import file_lock
 from cerebrum.notes.service import (
     NoteAlreadyExistsError,
     NoteNotFoundError,
+    NoteVersionConflictError,
     delete_note,
     move_note,
     read_note,
@@ -183,6 +184,43 @@ def test_delete_note_blocks_until_in_progress_write_finishes(vault: Path) -> Non
 
     assert events == ["writer-enter", "writer-exit", "delete-done"]
     assert not file_path.exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda vault, version: delete_note(vault, "a.md", expected_version=version),
+        lambda vault, version: write_note(
+            vault, "a.md", "mine", expected_version=version
+        ),
+    ],
+    ids=["delete", "write"],
+)
+def test_the_expected_version_is_checked_under_the_lock(
+    vault: Path, change: Callable[[Path, str], object]
+) -> None:
+    """Checked before taking the lock, the version would still match here,
+    and the other holder's change would be lost."""
+    version = write_note(vault, "a.md", "one").version
+    path = resolve_note_path(vault, "a.md")
+    conflicts: list[NoteVersionConflictError] = []
+
+    def run() -> None:
+        try:
+            change(vault, version)
+        except NoteVersionConflictError as exc:
+            conflicts.append(exc)
+
+    thread = threading.Thread(target=run)
+    with file_lock(path):
+        thread.start()
+        time.sleep(0.1)
+        path.write_text("other change", encoding="utf-8")
+    thread.join(timeout=5)
+
+    assert not thread.is_alive()
+    assert len(conflicts) == 1
+    assert path.read_text(encoding="utf-8") == "other change"
 
 
 def test_move_note_disjoint_moves_do_not_block_each_other(

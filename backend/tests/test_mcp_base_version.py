@@ -204,6 +204,13 @@ def test_delete_note_refuses_a_stale_version_and_keeps_the_note(
     assert not (vault / "a.md").exists()
 
 
+def test_a_star_deletes_whatever_is_there(vault: Path, mcp: FastMCP) -> None:
+    _write_note(vault, "a.md", _NOTE)
+
+    assert not _call(mcp, "delete-note", path="a.md", base_version="*").is_error
+    assert not (vault / "a.md").exists()
+
+
 def test_the_delete_service_checks_the_version(vault: Path) -> None:
     _write_note(vault, "a.md", _NOTE)
 

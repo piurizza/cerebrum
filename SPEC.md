@@ -414,7 +414,7 @@ The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated wi
 |---|---|
 | `list-notes` | Every note's metadata from the index |
 | `get-note` | The note's raw markdown as stored (frontmatter included), as plain text, then `version: <version>` in a second text block |
-| `search-notes` | Full-text search, same matching as `/api/search`, `#tag` / `-#tag` included, cut to 10 hits after the tag filter. Each hit is `path`, `title` and, when set, `tags`, `updated` (a date) and `description` |
+| `search-notes` | Full-text search, same matching as `/api/search` (keyword-only when `CEREBRUM_MCP_SEARCH_BY_MEANING` is `false`), `#tag` / `-#tag` included, cut to 10 hits after the tag filter. Each hit is `path`, `title` and, when set, `tags`, `updated` (a date) and `description` |
 | `get-graph` | The whole link graph, including unresolved links |
 | `get-backlinks` | Notes that link to a note |
 | `create-note` | Create a note; fails if one exists at the path |

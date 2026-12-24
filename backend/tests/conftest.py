@@ -78,6 +78,7 @@ def _state_paths_inside_test_vault(monkeypatch: pytest.MonkeyPatch) -> None:
     # Search by meaning stays off, so no test reaches an embeddings endpoint
     # a developer's shell or backend/.env names.
     monkeypatch.setenv("CEREBRUM_EMBEDDINGS_URL", "")
+    monkeypatch.setenv("CEREBRUM_MCP_SEARCH_BY_MEANING", "true")
     pin_oidc_env_off(monkeypatch)
 
 

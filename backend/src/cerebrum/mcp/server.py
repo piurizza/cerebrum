@@ -49,7 +49,7 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
     verifier = SharedFunctionTokenVerifier(app=app)
     instructions = (
         MEANING_SEARCH_INSTRUCTIONS
-        if settings.cerebrum_embeddings_url is not None
+        if settings.mcp_search_by_meaning
         else SEARCH_INSTRUCTIONS
     )
     mcp = FastMCP(name=settings.app_name, auth=verifier, instructions=instructions)

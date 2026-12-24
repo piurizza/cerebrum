@@ -79,7 +79,7 @@ def test_create_note_in_a_read_only_vault_fails_and_without_vault_writes_main(
 
     assert "read-only" in _error(refused)
     assert not (vaults.dirs["archive"] / "new.md").exists()
-    assert created.content[0].text == "Saved 'new.md'"
+    assert created.content[0].text.startswith("Saved 'new.md' (version ")
     assert (vaults.dirs["default"] / "new.md").read_text().endswith("hello\n")
     assert (vaults.dirs["default"] / "new.md").exists()
     assert not (vaults.dirs["work"] / "new.md").exists()
@@ -362,7 +362,7 @@ def test_a_single_vault_server_says_the_account_has_no_access(
 
 _MCP_WRITES: dict[str, dict[str, object]] = {
     "create-note": {"path": "b.md", "content": "x"},
-    "update-note": {"path": "a.md", "content": "x"},
+    "update-note": {"path": "a.md", "content": "x", "base_version": "*"},
     "append-to-note": {"path": "a.md", "content": "x"},
     "edit-note": {"path": "a.md", "old_text": "body", "new_text": "x"},
     "delete-note": {"path": "a.md"},
@@ -413,7 +413,7 @@ def test_a_write_to_the_main_vault_recreates_its_missing_folder(
 
     created = _call(vaults.mcp, "create-note", {"path": "new.md", "content": "hi"})
 
-    assert created.content[0].text == "Saved 'new.md'"
+    assert created.content[0].text.startswith("Saved 'new.md' (version ")
     assert (main / "new.md").read_text().endswith("hi\n")
     assert (main / "new.md").exists()
 

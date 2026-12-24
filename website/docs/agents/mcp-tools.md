@@ -38,7 +38,7 @@ level. See [0.8.0](../upgrade/0.8.0.md).
 | Tool | Arguments | What it does |
 |---|---|---|
 | `list-notes` | none | Every note's path, title, tags and last update. |
-| `get-note` | `path` | The note's markdown as stored, frontmatter included. |
+| `get-note` | `path` | The note's markdown as stored, frontmatter included. A second text block, `version: ...`, gives the note's version; it is not part of the note. |
 | `search-notes` | `query` | Full-text search, and search by meaning when it is on, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out). |
 | `get-graph` | none | The whole link graph, including links to notes that don't exist yet. |
 | `get-backlinks` | `path` | The notes that link to a note. |
@@ -59,20 +59,29 @@ account may only read.
 | Tool | Arguments | What it does |
 |---|---|---|
 | `create-note` | `path`, `content` | Creates a note. Fails if one already exists at that path. |
-| `update-note` | `path`, `content` | Replaces an existing note's whole content. |
+| `update-note` | `path`, `content`, `base_version` | Replaces an existing note's whole content, if it hasn't changed since `base_version`; see below. |
 | `append-to-note` | `path`, `content` | Adds text at the end of an existing note, keeping the rest. |
 | `edit-note` | `path`, `old_text`, `new_text` | Replaces one passage. `old_text` must appear exactly once, frontmatter included. |
-| `delete-note` | `path` | Deletes a note and its images. Links to it stay, as unresolved links. |
+| `delete-note` | `path`, `base_version` (optional) | Deletes a note and its images. With `base_version`, only if the note hasn't changed since. Links to it stay, as unresolved links. |
 | `add-task` | `text`, `date` (optional) | Adds a task at the end of that day's daily note, creating the note if needed. |
 | `set-task-done` | `path`, `line`, `text`, `done`, `date` (optional) | Ticks a task, adding its done date, or unticks it. Changes only that line. |
 
-The four tools that change a note's content answer with a short
-confirmation, not the note: the assistant just wrote it, so repeating it
-would only cost tokens. Read it back with `get-note` if needed.
+The four tools that change a note's content answer with a short confirmation,
+not the note: the assistant just wrote it, so repeating it would only cost
+tokens. Read it back with `get-note` if needed. `create-note` and `update-note`
+add the note's new version. `append-to-note` and `edit-note` don't, because the
+rest of the note may have changed since the assistant read it.
 
 `append-to-note` and `edit-note` read and write the note in one step, so they
-can't lose a change someone else saves at the same moment. Reading with
-`get-note` and then writing with `update-note` has no such guarantee.
+can't lose a change someone else saves at the same moment.
+
+`update-note` replaces everything, so it needs `base_version`: the version
+`get-note` returned, or the one `create-note` or `update-note` answered with.
+After an append or an edit, the assistant reads the note again first. If the
+note changed since, in Cerebrum or on disk, the call fails and writes nothing,
+and the assistant is told to read the note again and reapply its change. `*` as `base_version` replaces whatever is there. It is
+meant for an assistant told to overwrite, and for a note whose frontmatter is
+broken, which `get-note` can't read.
 
 ## Tasks
 

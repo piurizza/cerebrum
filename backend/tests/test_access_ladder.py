@@ -590,7 +590,10 @@ def _run_mcp_tools(mcp: FastMCP) -> tuple[str, ...]:
     calls: dict[str, tuple[str, dict[str, object]]] = {
         "read": ("get-note", {"path": "a.md"}),
         "create": ("create-note", {"path": "new.md", "content": "new"}),
-        "update": ("update-note", {"path": "a.md", "content": "edit"}),
+        "update": (
+            "update-note",
+            {"path": "a.md", "content": "edit", "base_version": "*"},
+        ),
         "append": ("append-to-note", {"path": "a.md", "content": "more"}),
         "edit": (
             "edit-note",

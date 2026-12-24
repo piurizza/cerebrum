@@ -7,7 +7,7 @@ and the one you're moving to. How to upgrade is in
 
 | Release | Action needed |
 |---|---|
-| [0.9.0](0.9.0.md) | Check `.env` for settings that now lock their app fields, and `CEREBRUM_MAIN_VAULT_ACCESS`, which now beats the default saved in the app. |
+| [0.9.0](0.9.0.md) | Check `.env` for settings that now lock their app fields, and `CEREBRUM_MAIN_VAULT_ACCESS`, which now beats the default saved in the app. Running the frontend image outside Compose: check `CEREBRUM_BACKEND_ADDRESS`. Scripts that call the MCP `update-note` tool must pass `base_version`. Check scripts that read what the note tools answer. |
 | [0.8.0](0.8.0.md) | Back up the accounts database. Check agents and any client that reads `role`. Search indexes rebuild once, in the background. |
 | [0.7.1](0.7.1.md) | Only if your notes show images from other sites. |
 | [0.7.0](0.7.0.md) | None. Read it before going back to 0.6.0. |

@@ -413,15 +413,15 @@ The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated wi
 | Tool | Purpose |
 |---|---|
 | `list-notes` | Every note's metadata from the index |
-| `get-note` | The note's raw markdown as stored (frontmatter included), as plain text |
+| `get-note` | The note's raw markdown as stored (frontmatter included), as plain text, then `version: <version>` in a second text block |
 | `search-notes` | Full-text search, same matching as `/api/search`, `#tag` / `-#tag` included, cut to 10 hits after the tag filter. Each hit is `path`, `title` and, when set, `tags`, `updated` (a date) and `description` |
 | `get-graph` | The whole link graph, including unresolved links |
 | `get-backlinks` | Notes that link to a note |
 | `create-note` | Create a note; fails if one exists at the path |
-| `update-note` | Replace a whole existing note |
+| `update-note` | Replace a whole existing note, if it is still the version in the required `base_version`; `*` replaces whatever is there |
 | `append-to-note` | Add markdown at the end of an existing note, keeping the rest |
 | `edit-note` | Replace one passage (`old_text` must match exactly once, frontmatter included) |
-| `delete-note` | Delete a note and its attachments folder; links to it stay, as unresolved links |
+| `delete-note` | Delete a note and its attachments folder, only if still at `base_version` when given; links to it stay, as unresolved links |
 | `list-tasks` | Open tasks, or (`status: "done"`) tasks ticked in the last `days` days (default 14); filtered by `tags` (`-tag` excludes, nested tags match), `folder` (subfolders included) and `text` (all words), cut to `limit`, with the `total` before the cut. Each task carries its `path`, `line`, `text` and `done_date` |
 | `add-task` | Append a task to the daily note for `date` (optional), creating the note with an English heading (`# Monday, 26 October 2026`) if missing |
 | `set-task-done` | Tick (`done: true`, done marker for `date`) or untick the task at `path` + `line` whose text is `text`, as `list-tasks` returned them; fails without writing if the line changed |
@@ -430,9 +430,11 @@ The task tools take an optional strict `date` (`YYYY-MM-DD`). Without it they us
 
 When every vault is read-only, only the read tools (`list-notes`, `get-note`, `search-notes`, `get-graph`, `get-backlinks`, `list-tasks`, and `list-vaults` with several vaults) are registered, so `tools/list` shows exactly those. With at least one writable vault the write tools are registered and refused per call for a read-only one. A client holding a tool list from before the switch gets "Unknown tool" for the others.
 
-`create-note`, `update-note`, `append-to-note` and `edit-note` answer `Saved '<path>'`, not the note. The server also sends short `instructions` on connecting (search with a few distinctive keywords, read the best hit, retry with other words), and a test caps the size of the tool list.
+`create-note` and `update-note` answer `Saved '<path>' (version <version>)`, not the note; that version is the next `base_version`, so whole-note writes chain without a read. `append-to-note` and `edit-note` answer `Saved '<path>'` with no version: the rest of the note may hold a change the caller never read, and a version that covers it would let `update-note` erase it. The server also sends short `instructions` on connecting (search with a few distinctive keywords, read the best hit, retry with other words), and a test caps the size of the tool list.
 
-`append-to-note` and `edit-note` read and write under the same per-file lock (`modify_note` in `notes/service.py`), so a concurrent write to the same note can't be lost between the read and the write; a client calling `get-note` and then `update-note` has no such guarantee.
+`append-to-note` and `edit-note` read and write under the same per-file lock (`modify_note` in `notes/service.py`), so a concurrent write to the same note can't be lost between the read and the write; neither needs a version.
+
+`update-note` gets the same guarantee from `base_version`, the version REST's `X-Base-Version` takes, checked under the file lock. It is required because an optional check is skipped by the callers that need it; `*` makes overwriting an explicit choice. A stale version is refused with nothing written, and the refusal names neither the current version nor `*`: with either, a caller could retry without reading and lose the other change anyway. `delete-note` takes it as an option. A note `get-note` can't read (frontmatter that doesn't parse) gives no version, so replacing it takes `*`.
 
 `{path:path}` uses FastAPI's path converter since relative vault paths
 contain `/`. Clients must URL-encode path segments appropriately — this is
@@ -555,7 +557,16 @@ API calls.
   base, `uv sync --frozen --no-dev`, runs `uvicorn cerebrum.main:app`.
 - `frontend/Dockerfile`: multi-stage — `node:22-alpine` builds the static
   bundle, `nginx:alpine` serves it and reverse-proxies `/api/` to the
-  `backend` service on the compose network.
+  `backend` service on the compose network (`CEREBRUM_BACKEND_ADDRESS`).
+  The backend can come back on another address, and its old one can go to
+  another container, the embedder included, which would then receive API
+  calls and their tokens. So nginx resolves the name again every 5 seconds
+  (an upstream with `resolve`; a name in `/etc/hosts` is read once, at
+  start). For those few seconds requests still go to the old address; that
+  is accepted, since every container on the network is the operator's own.
+  Compose's `restart: true` under `depends_on` is left out: it stops the
+  frontend first and starts it last, so an interrupted or failed `up` would
+  leave the whole app down after the backend has recovered.
 - Root `docker-compose.yml` wires `backend` + `frontend` from the
   published images only (`linux/amd64` and `linux/arm64`); building from
   source adds `docker-compose.build.yml` (`make up`). The same file is

@@ -47,6 +47,10 @@ from cerebrum.vaults import VaultRuntime, caller_role
 router = APIRouter()
 
 _VAULT_NOT_FOUND = "Vault not found"
+# The longest file name common file systems hold, and a path length that leaves
+# room for the vault's own folder and the note's name.
+MAX_NAME_BYTES = 255
+MAX_PATH_BYTES = 1024
 MAINTAINER_REQUIRED = "Only a maintainer of this vault can change its preferences"
 
 
@@ -127,9 +131,27 @@ def _clean_path(name: str, value: str) -> str:
         )
     clean = clean_home_note if name == "home_note" else clean_vault_folder
     try:
-        return clean(value, name)
+        cleaned = clean(value, name)
+        _refuse_too_long(name, cleaned)
+    except UnicodeEncodeError as exc:
+        # A lone surrogate, which JSON can carry and no file name can.
+        raise HTTPException(
+            status_code=422, detail=f"{name} has a character no file name can hold"
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return cleaned
+
+
+def _refuse_too_long(name: str, path: str) -> None:
+    """A path the file system can't hold would be saved, and then fail every
+    daily note or template made under it. Counted in bytes, as it does."""
+    if len(path.encode()) > MAX_PATH_BYTES:
+        raise ValueError(f"{name} can be at most {MAX_PATH_BYTES} bytes long")
+    if any(len(part.encode()) > MAX_NAME_BYTES for part in path.split("/")):
+        raise ValueError(
+            f"each folder or file name in {name} can be at most {MAX_NAME_BYTES} bytes"
+        )
 
 
 def _store(

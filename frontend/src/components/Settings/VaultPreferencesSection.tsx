@@ -66,6 +66,8 @@ function loadFailure(err: unknown): AdminLoad<PreferencesData> {
 export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
   const headingId = useId();
   const [data, setData] = useState<AdminLoad<PreferencesData>>({ status: "loading" });
+  // Why the last reload failed, shown above the preferences already loaded.
+  const [reloadError, setReloadError] = useState<string | null>(null);
   const names = [...vaults]
     .sort((a, b) => Number(b.is_default) - Number(a.is_default))
     .map((v) => v.name)
@@ -112,10 +114,12 @@ export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
           }
           return { status: "ready", value: { preferences, missing } };
         });
+        setReloadError(null);
       })
       .catch((err: unknown) => {
         if (request !== newestLoad.current) return;
         setData((current) => (current.status === "ready" ? current : loadFailure(err)));
+        setReloadError(errorMessage(err));
       });
   }, [names]);
 
@@ -156,7 +160,7 @@ export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
     );
   } else {
     const { preferences, missing } = data.value;
-    body = [...vaults]
+    const panels = [...vaults]
       .sort((a, b) => Number(b.is_default) - Number(a.is_default))
       .map((vault) => (
         <VaultPreferencesPanel
@@ -168,6 +172,21 @@ export function VaultPreferencesSection({ vaults }: { vaults: VaultInfo[] }) {
           onStale={load}
         />
       ));
+    body = (
+      <>
+        {reloadError !== null && (
+          <div className="settings-load-error">
+            <p className="error-text" role="alert">
+              Could not load vault preferences again: {reloadError}
+            </p>
+            <button type="button" className="btn btn-sm" onClick={load}>
+              Retry
+            </button>
+          </div>
+        )}
+        {panels}
+      </>
+    );
   }
 
   return (

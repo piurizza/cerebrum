@@ -669,6 +669,10 @@ export function SettingsPage() {
   // Bumped when a vault is created, removed or restored, so the access
   // section (which loads the vault list once) shows the change.
   const [vaultsVersion, setVaultsVersion] = useState(0);
+  // Bumped when the instance settings are saved, so the activity log below
+  // them shows the change.
+  const [settingsVersion, setSettingsVersion] = useState(0);
+  const settingsSaved = useCallback(() => setSettingsVersion((n) => n + 1), []);
 
   // The admin tabs appear once the accounts list has answered with anything
   // but a member's 403 (`hidden`): until then nothing says this account is
@@ -764,9 +768,12 @@ export function SettingsPage() {
             <VaultsSection onChanged={() => setVaultsVersion((n) => n + 1)} />
           </SettingsTabPanel>
           <SettingsTabPanel id="server" active={active === "server"}>
-            <InstanceSettingsSection />
+            <InstanceSettingsSection onSaved={settingsSaved} />
             {accounts.status === "ready" && (
-              <ActivitySection accounts={accounts.value} />
+              <ActivitySection
+                accounts={accounts.value}
+                settingsVersion={settingsVersion}
+              />
             )}
           </SettingsTabPanel>
         </>

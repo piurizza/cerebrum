@@ -324,6 +324,15 @@ describe("InstanceSettingsSection", () => {
       expect(
         within(section).queryByRole("checkbox", { name: "Activity log" }),
       ).toBeNull();
+
+      // The edit of the field now locked is not sent with a later save.
+      mockUpdate.mockClear();
+      await userEvent.selectOptions(
+        within(section).getByRole("combobox", { name: "Time zone" }),
+        "UTC",
+      );
+      await userEvent.click(within(section).getByRole("button", { name: "Save" }));
+      expect(mockUpdate).toHaveBeenCalledWith({ timezone: "UTC" });
     });
 
     it("resets a saved field by sending null", async () => {
@@ -566,6 +575,26 @@ describe("InstanceSettingsSection", () => {
     expect(mockUpdate).not.toHaveBeenCalled();
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(mockUpdate).toHaveBeenCalledWith({ activity_log: false });
+  });
+
+  it("asks before a Reset that switches the activity log off", async () => {
+    mockGet.mockResolvedValue(settingsWith({ activity_log: stored(true, false) }));
+    mockUpdate.mockResolvedValue(makeInstanceSettings());
+    const section = await renderSection();
+
+    await userEvent.click(
+      within(section).getByRole("button", { name: /^Reset to default \(Off\)/ }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Switch the activity log off",
+    });
+    expect(mockUpdate).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(mockUpdate).toHaveBeenCalledWith({ activity_log: null });
+    expect(await within(section).findByRole("status")).toHaveTextContent(
+      "Reset to default.",
+    );
   });
 
   describe("what a Reset goes back to", () => {

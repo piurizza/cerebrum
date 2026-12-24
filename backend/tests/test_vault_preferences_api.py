@@ -353,6 +353,24 @@ def test_changes_are_recorded_whatever_the_activity_log_says(admin: TestClient) 
     assert len(_changes(admin, "support")) == 1
 
 
+def test_a_path_no_file_name_can_hold_is_a_422(admin: TestClient) -> None:
+    response = admin.put(
+        _url("support"),
+        content=b'{"daily_note_folder": "a\\ud800"}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 422, response.text
+    assert "daily_note_folder" in response.json()["detail"]
+    assert _changes(admin) == []
+
+
+def test_the_longest_name_a_file_system_holds_is_accepted(admin: TestClient) -> None:
+    response = admin.put(_url("support"), json={"daily_note_folder": "x" * 255})
+
+    assert response.status_code == 200, response.text
+
+
 def test_an_unknown_link_format_is_a_422(admin: TestClient) -> None:
     response = admin.put(_url("support"), json={"link_format": "html"})
 
@@ -375,6 +393,11 @@ def test_an_unknown_link_format_is_a_422(admin: TestClient) -> None:
         ("templates_folder", "a\tb"),
         ("home_note", "index\x07.md"),
         ("home_note", "x\x00"),
+        # Longer than a file system holds: every daily note would then fail.
+        ("daily_note_folder", "x" * 256),
+        ("templates_folder", "é" * 128),
+        ("home_note", "x" * 253),  # 256 bytes once ".md" is added
+        ("templates_folder", "/".join(["x" * 200] * 6)),
     ],
 )
 def test_a_bad_path_is_a_422_and_nothing_is_written(

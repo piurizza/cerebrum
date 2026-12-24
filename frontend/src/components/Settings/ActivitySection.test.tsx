@@ -176,6 +176,20 @@ describe("ActivitySection", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("loads again with the same filters when the settings were saved", async () => {
+    mockGetActivity.mockResolvedValue(page([entry(1)], { enabled: false }));
+    const { rerender } = render(<ActivitySection accounts={ACCOUNTS} />);
+    await screen.findByRole("status");
+    const filters = mockGetActivity.mock.lastCall?.[0];
+
+    mockGetActivity.mockResolvedValue(page([entry(1)]));
+    rerender(<ActivitySection accounts={ACCOUNTS} settingsVersion={1} />);
+
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(mockGetActivity).toHaveBeenCalledTimes(2);
+    expect(mockGetActivity.mock.lastCall?.[0]).toEqual(filters);
+  });
+
   it("says the log is off above earlier entries, which stay downloadable", async () => {
     mockGetActivity.mockResolvedValue(page([entry(1)], { enabled: false }));
     const user = userEvent.setup();

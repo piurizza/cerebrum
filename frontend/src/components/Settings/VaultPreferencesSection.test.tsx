@@ -356,6 +356,17 @@ describe("VaultPreferencesSection", () => {
         await within(notes).findByRole("group", { name: "Templates folder" }),
       ).toHaveTextContent("meta");
       expect(mockGet).toHaveBeenCalledTimes(2);
+
+      // The edit of the field now locked is not sent with a later save.
+      mockUpdate.mockClear();
+      await userEvent.type(
+        within(notes).getByRole("textbox", { name: "Home note" }),
+        "index.md",
+      );
+      await userEvent.click(
+        within(notes).getByRole("button", { name: "Save preferences of notes" }),
+      );
+      expect(mockUpdate).toHaveBeenCalledWith("notes", { home_note: "index.md" });
     });
   });
 
@@ -526,6 +537,27 @@ describe("VaultPreferencesSection", () => {
         name: "Reset to default (templates): Templates folder",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("says a reload failed, keeps what it had, and retries", async () => {
+    const { rerender } = render(<VaultPreferencesSection vaults={[HR]} />);
+    await block("hr");
+    mockGet.mockRejectedValue(new ApiError("Server error", 500));
+
+    // A vault appeared in the list, and loading its preferences fails.
+    rerender(<VaultPreferencesSection vaults={[HR, NOTES]} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Server error");
+    expect(
+      within(await block("hr")).getByRole("textbox", { name: "Home note" }),
+    ).toBeInTheDocument();
+
+    mockGet.mockResolvedValue(makeVaultPreferences());
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await within(await block("notes")).findByRole("textbox", { name: "Home note" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("drops an answer that a newer load has replaced", async () => {

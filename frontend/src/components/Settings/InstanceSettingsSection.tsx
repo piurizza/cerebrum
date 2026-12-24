@@ -84,7 +84,16 @@ interface Planned {
   /** What the change deletes or stops: asked about before saving. */
   warnings: string[];
   titles: string[];
+  /** What to say once saved, when not "Saved.". */
+  done?: string;
 }
+
+const LOG_OFF = {
+  titles: ["Switch the activity log off"],
+  warnings: [
+    "Cerebrum stops recording note and other activity. Changes to these settings and to vault preferences are still recorded.",
+  ],
+};
 
 /** What saving `draft` sends: the fields whose edit differs from what
  * applies now, never one a variable locks. */
@@ -100,10 +109,8 @@ function plan(draft: Draft, settings: InstanceSettings): Planned {
   ) {
     planned.change.activity_log = log;
     if (!log) {
-      planned.titles.push("Switch the activity log off");
-      planned.warnings.push(
-        "Cerebrum stops recording note and other activity. Changes to settings are still recorded.",
-      );
+      planned.titles.push(...LOG_OFF.titles);
+      planned.warnings.push(...LOG_OFF.warnings);
     }
   }
 
@@ -136,8 +143,9 @@ function plan(draft: Draft, settings: InstanceSettings): Planned {
  * what only the server's environment sets, read-only. A field a variable
  * sets is locked: it shows its value and the variable, and the value saved
  * in the app under it, which applies if the variable is removed. Hidden for
- * a member (403) and while loading; a failed load says so with a retry. */
-export function InstanceSettingsSection() {
+ * a member (403) and while loading; a failed load says so with a retry.
+ * `onSaved` runs after each saved change. */
+export function InstanceSettingsSection({ onSaved }: { onSaved?: () => void }) {
   const headingId = useId();
   const [settings, setSettings] = useState<AdminLoad<InstanceSettings>>({
     status: "loading",
@@ -162,10 +170,14 @@ export function InstanceSettingsSection() {
   }, []);
 
   /** A save's answer is newer than any load still in flight. */
-  const saved = useCallback((value: InstanceSettings) => {
-    latest.current += 1;
-    setSettings({ status: "ready", value });
-  }, []);
+  const saved = useCallback(
+    (value: InstanceSettings) => {
+      latest.current += 1;
+      setSettings({ status: "ready", value });
+      onSaved?.();
+    },
+    [onSaved],
+  );
 
   useEffect(() => {
     load();
@@ -292,6 +304,16 @@ function InstanceSettingsBody({
   }
 
   function resetField(field: FieldName, done: string) {
+    const { locked, value, fallback_value } = fields.activity_log;
+    if (field === "activity_log" && !locked && value && !fallback_value) {
+      setConfirming({
+        change: { activity_log: null },
+        invalid: null,
+        ...LOG_OFF,
+        done,
+      });
+      return;
+    }
     void send({ [field]: null }, done, [field]);
   }
 
@@ -514,9 +536,9 @@ function InstanceSettingsBody({
           message={confirming.warnings.join(" ")}
           confirmLabel="Save"
           onConfirm={() => {
-            const change = confirming.change;
+            const { change, done = "Saved." } = confirming;
             setConfirming(null);
-            void send(change, "Saved.", settledBy(change));
+            void send(change, done, settledBy(change));
           }}
           onCancel={() => setConfirming(null)}
         />

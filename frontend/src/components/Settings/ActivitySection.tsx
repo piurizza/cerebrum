@@ -65,7 +65,15 @@ function saveBlob(blob: Blob, filename: string) {
  * and day, and downloadable as CSV. Admins only: it hides itself on a 403
  * like the other admin sections. Times show in this browser's time zone;
  * the CSV carries UTC. While the log is off, earlier entries stay here. */
-export function ActivitySection({ accounts }: { accounts: AccountSummary[] }) {
+export function ActivitySection({
+  accounts,
+  settingsVersion = 0,
+}: {
+  accounts: AccountSummary[];
+  /** Changes when the instance settings were saved: that adds an entry and
+   * may switch the log on or off, so the list loads again. */
+  settingsVersion?: number;
+}) {
   const headingId = useId();
   const [vaults, setVaults] = useState<VaultInfo[]>([]);
   const [vault, setVault] = useState("");
@@ -83,7 +91,7 @@ export function ActivitySection({ accounts }: { accounts: AccountSummary[] }) {
   const requestId = useRef(0);
 
   const filters = toFilters(vault, userId, from, to);
-  const filterKey = JSON.stringify(filters);
+  const loadKey = JSON.stringify({ filters, settingsVersion });
 
   useEffect(() => {
     listVaults()
@@ -95,14 +103,14 @@ export function ActivitySection({ accounts }: { accounts: AccountSummary[] }) {
     const id = ++requestId.current;
     setData({ status: "loading" });
     setMoreError(null);
-    getActivity(JSON.parse(filterKey) as ActivityFilters)
+    getActivity((JSON.parse(loadKey) as { filters: ActivityFilters }).filters)
       .then((page) => {
         if (id === requestId.current) setData({ status: "ready", value: page });
       })
       .catch((err: unknown) => {
         if (id === requestId.current) setData(adminLoadFailure(err));
       });
-  }, [filterKey]);
+  }, [loadKey]);
 
   useEffect(() => {
     load();

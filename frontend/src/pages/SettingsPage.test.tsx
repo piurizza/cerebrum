@@ -8,6 +8,7 @@ import { makeInstanceSettings } from "../test/instanceSettings";
 import { makeVaultInfo } from "../test/renderWithVault";
 import type {
   AccountSummary,
+  ActivityPage,
   ApiTokenMeta,
   AuthMethods,
   CreateApiTokenResult,
@@ -39,6 +40,8 @@ const mockListRulesOfVault = vi.fn<(vault: string) => Promise<VaultRule[]>>();
 const mockGetVaultPolicy = vi.fn<(vault: string) => Promise<VaultPolicy>>();
 const mockGetInstanceSettings = vi.fn<() => Promise<InstanceSettings>>();
 const mockGetVaultPreferences = vi.fn<(vault: string) => Promise<VaultPreferences>>();
+const mockUpdateInstanceSettings = vi.fn<() => Promise<InstanceSettings>>();
+const mockGetActivity = vi.fn<() => Promise<ActivityPage>>();
 vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
   return {
@@ -60,6 +63,8 @@ vi.mock("../api/client", async () => {
     getVaultPolicy: (vault: string) => mockGetVaultPolicy(vault),
     listVaults: async () => [],
     getInstanceSettings: () => mockGetInstanceSettings(),
+    updateInstanceSettings: () => mockUpdateInstanceSettings(),
+    getActivity: () => mockGetActivity(),
     getVaultPreferences: (vault: string) => mockGetVaultPreferences(vault),
   };
 });
@@ -83,6 +88,7 @@ vi.mock("../context/VaultContext", async () => {
 beforeEach(() => {
   mockVaultList.mockReset().mockReturnValue([]);
   mockListAccountDirectory.mockReset();
+  mockGetActivity.mockReset().mockRejectedValue(new Error("not under test"));
   mockGetVaultPreferences.mockReset().mockResolvedValue(makeVaultPreferences());
 });
 
@@ -669,6 +675,32 @@ describe("SettingsPage tokens and admin sections", () => {
     const instance = screen.getByRole("region", { name: "Instance settings (admin)" });
     expect(within(instance).getByText(/Access tab/)).toBeInTheDocument();
     expect(within(instance).getByText("No access")).toBeInTheDocument();
+  });
+
+  it("loads the activity log again after the instance settings are saved", async () => {
+    mockListAccounts.mockResolvedValue([makeAccount(1, "admin", { is_admin: true })]);
+    mockListVaultRules.mockResolvedValue([]);
+    mockGetInstanceSettings.mockResolvedValue(makeInstanceSettings());
+    mockUpdateInstanceSettings.mockResolvedValue(makeInstanceSettings());
+    mockGetActivity.mockResolvedValue({
+      entries: [],
+      next_cursor: null,
+      enabled: false,
+      retention_days: null,
+    });
+    renderSettings("/settings#server");
+    const instance = await screen.findByRole("region", {
+      name: "Instance settings (admin)",
+    });
+    await screen.findByText("Activity log is off.");
+    const loads = mockGetActivity.mock.calls.length;
+
+    await userEvent.click(
+      within(instance).getByRole("checkbox", { name: "Activity log" }),
+    );
+    await userEvent.click(within(instance).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(mockGetActivity).toHaveBeenCalledTimes(loads + 1));
   });
 
   it("lists a person's tokens for an admin with revoke only", async () => {

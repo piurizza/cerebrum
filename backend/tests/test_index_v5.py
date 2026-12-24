@@ -15,6 +15,7 @@ from cerebrum.index import db as db_module
 from cerebrum.index import indexer
 from cerebrum.index.db import connect, list_notes, search_notes
 from cerebrum.index.indexer import (
+    _SCHEMA_BACKFILL_VERSION,
     index_is_current,
     rebuild_index,
     remove_note,
@@ -96,7 +97,7 @@ def test_an_index_made_without_note_ids_is_rebuilt_once(
 
         rebuild_index(db, vault)
 
-        assert _version(db) == 5
+        assert _version(db) == _SCHEMA_BACKFILL_VERSION
         assert index_is_current(db)
         assert _rowids_match(db)
         for number in range(5):
@@ -301,7 +302,7 @@ def test_a_stopped_backfill_leaves_a_valid_index_at_the_old_version(
 
     monkeypatch.setattr(indexer, "parse_note", real_parse)
     rebuild_index(db, vault)
-    assert _version(db) == 5
+    assert _version(db) == _SCHEMA_BACKFILL_VERSION
     assert _rowids_match(db)
 
 
@@ -361,7 +362,7 @@ def test_a_note_saved_by_another_thread_mid_rescan_is_not_lost(
     assert target not in [hit.path for hit in search_notes(db, stale_word)]
     assert [hit.path for hit in search_notes(db, "created")] == ["created.md"]
     assert _rowids_match(db)
-    assert _version(db) == 5
+    assert _version(db) == _SCHEMA_BACKFILL_VERSION
 
 
 def test_note_ids_survive_a_delete_and_a_vacuum(
@@ -452,7 +453,7 @@ def test_one_malformed_note_does_not_hold_the_backfill_back(
     rebuild_index(db, vault)
     _make_backfill_due(db)
     rebuild_index(db, vault)
-    assert _version(db) == 5
+    assert _version(db) == _SCHEMA_BACKFILL_VERSION
     assert indexer.index_is_current(db)
 
     statements: list[str] = []
@@ -494,7 +495,7 @@ def test_a_failed_batch_is_written_again_one_note_at_a_time(
     assert _hits(db, "word3") == ["n3.md"]
     mtime = db.execute("SELECT mtime FROM notes WHERE path = 'n3.md'").fetchone()[0]
     assert mtime == -1
-    assert _version(db) == 5
+    assert _version(db) == _SCHEMA_BACKFILL_VERSION
 
     monkeypatch.setattr(indexer, "_write_note_rows", real_write)
     rebuild_index(db, vault)
@@ -514,3 +515,19 @@ def test_a_save_with_the_same_mtime_but_another_size_counts_as_changed(
     os.utime(vault / "a.md", (mtime, mtime))
 
     assert indexer._changed_since_read(vault, note)  # pylint: disable=protected-access
+
+
+def test_an_upgrade_reads_the_frontmatter_after_a_byte_order_mark(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    """Earlier versions indexed such a file with the frontmatter as text. Its
+    mtime hasn't changed, so only the backfill reads it again."""
+    (vault / "marked.md").write_bytes(b"\xef\xbb\xbf---\ntitle: Real\n---\nBody\n")
+    rebuild_index(db, vault)
+    db.execute("UPDATE notes SET title = 'marked'")
+    db.execute("PRAGMA user_version = 5")
+    db.commit()
+
+    rebuild_index(db, vault)
+
+    assert [note.title for note in list_notes(db)] == ["Real"]

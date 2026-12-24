@@ -90,15 +90,15 @@ def test_rebuild_index_cache_miss_reads_new_file_only_once(
 
     (vault / "new.md").write_text("brand new content", encoding="utf-8")
 
-    real_read_text = Path.read_text
+    real_read_bytes = Path.read_bytes
     read_counts: dict[str, int] = {}
 
-    def counting_read_text(self: Path, *args: object, **kwargs: object) -> str:
+    def counting_read_bytes(self: Path) -> bytes:
         if self.name == "new.md":
             read_counts["new.md"] = read_counts.get("new.md", 0) + 1
-        return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+        return real_read_bytes(self)
 
-    monkeypatch.setattr(Path, "read_text", counting_read_text)
+    monkeypatch.setattr(Path, "read_bytes", counting_read_bytes)
 
     # pending_renames is non-empty (holds "unrelated.md"'s hash) but
     # doesn't match "new.md"'s content -- this exercises the miss path.
@@ -772,10 +772,10 @@ def test_hash_new_arrivals_transient_read_failure_does_not_crash_batch(
 
     (vault / "old.md").unlink()  # a deletion is required to trigger hashing at all
 
-    real_read_text = Path.read_text
+    real_read_bytes = Path.read_bytes
     flaky_read_attempted = False
 
-    def flaky_read_text(self: Path, *args: object, **kwargs: object) -> str:
+    def flaky_read_bytes(self: Path) -> bytes:
         nonlocal flaky_read_attempted
         if self.name == "flaky.md" and not flaky_read_attempted:
             # Fail only the first read (the hashing attempt inside
@@ -784,9 +784,9 @@ def test_hash_new_arrivals_transient_read_failure_does_not_crash_batch(
             # reads it.
             flaky_read_attempted = True
             raise FileNotFoundError(str(self))
-        return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+        return real_read_bytes(self)
 
-    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    monkeypatch.setattr(Path, "read_bytes", flaky_read_bytes)
 
     apply_watch_batch(db, vault, {"old.md", "flaky.md", "fine.md"}, pending_renames)
 

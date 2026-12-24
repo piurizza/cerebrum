@@ -17,6 +17,7 @@ from cerebrum.attachments.service import (
 from cerebrum.notes.file_lock import file_lock
 from cerebrum.notes.models import Note
 from cerebrum.notes.parser import (
+    BYTE_ORDER_MARK,
     InvalidNoteContentError,
     format_link_target,
     parse_note,
@@ -86,7 +87,14 @@ def normalize_newlines(text: str) -> str:
 
 
 def _decode(raw_bytes: bytes) -> str:
-    return normalize_newlines(raw_bytes.decode("utf-8"))
+    text = raw_bytes.decode("utf-8").removeprefix(BYTE_ORDER_MARK)
+    return normalize_newlines(text)
+
+
+def read_note_text(file_path: Path) -> str:
+    """A note file's text the way every reader sees it: LF line endings and
+    no byte order mark."""
+    return _decode(file_path.read_bytes())
 
 
 def _write_raw(file_path: Path, raw_content: str) -> str:
@@ -256,7 +264,7 @@ def modify_note(vault_root: Path, path: str, change: Callable[[str], str]) -> No
     file_path = resolve_note_path(vault_root, path)
     with file_lock(file_path):
         try:
-            raw_content = file_path.read_text(encoding="utf-8")
+            raw_content = read_note_text(file_path)
         except FileNotFoundError as exc:
             raise NoteNotFoundError(path) from exc
         return _render_and_write(vault_root, file_path, path, change(raw_content))
@@ -296,10 +304,12 @@ def edit_note_text(
             text = raw_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise InvalidNoteContentError(f"invalid UTF-8 at byte {exc.start}") from exc
-        new_text = change(text)
+        # `change` sees the text without a byte order mark, as readers do.
+        mark = BYTE_ORDER_MARK if text.startswith(BYTE_ORDER_MARK) else ""
+        new_text = change(text.removeprefix(BYTE_ORDER_MARK))
         if new_text is None:
             return note_from_bytes(path, raw_bytes)
-        new_bytes = new_text.encode("utf-8")
+        new_bytes = f"{mark}{new_text}".encode()
         # Parsed before the write, so a note whose frontmatter can't be
         # read fails without being changed.
         note = note_from_bytes(path, new_bytes)
@@ -310,13 +320,14 @@ def edit_note_text(
 def _render_and_write(
     vault_root: Path, file_path: Path, path: str, raw_content: str
 ) -> Note:
-    """Parse, stamp `created`/`updated` and save. Callers hold `file_path`'s lock."""
+    """Parse, stamp `created`/`updated` and save. Text without a `created`
+    keeps the date of the note it replaces. Callers hold `file_path`'s lock."""
     ensure_vault_writable(vault_root)
     parsed = parse_note(path, raw_content)
 
     now = datetime.now(UTC)
     if parsed.created is None:
-        parsed.created = now
+        parsed.created = _stored_created(file_path, path) or now
     parsed.updated = now
 
     rendered = render_note(parsed)
@@ -332,6 +343,17 @@ def _render_and_write(
         content=rendered,
         version=version,
     )
+
+
+def _stored_created(file_path: Path, path: str) -> datetime | None:
+    """The `created` of the note now at `file_path`, None when there is no
+    note or it can't be read: a save must still be able to repair one. Some
+    frontmatter fails with a plain ValueError or TypeError (`due: 2026-02-30`,
+    a key that is a number)."""
+    try:
+        return parse_note(path, read_note_text(file_path)).created
+    except (FileNotFoundError, ValueError, TypeError, InvalidNoteContentError):
+        return None
 
 
 def delete_note(
@@ -404,7 +426,7 @@ def _retarget_other_notes(
             # remaining note in the vault.
             lock_path = resolve_note_path(vault_root_resolved, other_path)
             with file_lock(lock_path):
-                other_raw = other_file.read_text(encoding="utf-8")
+                other_raw = read_note_text(other_file)
                 other_parsed = parse_note(other_path, other_raw)
 
                 # A note moved into a hidden folder (`.trash/`) is no longer

@@ -182,8 +182,11 @@ See [Related Note](../other-folder/related-note.md) for more.
 ```
 
 - `title` — defaults to the filename (without `.md`) if absent.
-- `tags` — list of strings, defaults to `[]`.
-- `created` — ISO-8601 UTC, set once on first write if absent.
+- `tags` — list of strings, defaults to `[]`. A value that is not a list
+  counts as no tags. Saves never write this key: it stays as the note has
+  it, and a note without it gets none.
+- `created` — ISO-8601 UTC, set once on first write if absent. A save whose
+  text has none keeps the date of the note it replaces.
 - `updated` — ISO-8601 UTC, **always set by the backend** on every `PUT`,
   overriding any client-supplied value (server-authoritative, to avoid
   clock skew across devices).
@@ -194,6 +197,12 @@ See [Related Note](../other-folder/related-note.md) for more.
   properties) is kept as it is on every save, move and link rewrite. A
   note without a `title` key keeps having none, so its title keeps
   following the file name.
+- A save keeps the keys in the note's own order (a managed key it lacked
+  goes last) and never folds a long value over two lines. The block is still
+  written by a YAML dumper, so comments are dropped, quoting can change and
+  `[a, b]` becomes one item per line.
+- A byte order mark at the start of a file is ignored by every reader, and
+  dropped by the next save.
 
 ### Link resolution rule
 

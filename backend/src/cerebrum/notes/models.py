@@ -54,14 +54,16 @@ class ParsedNote(BaseModel):
     updated: datetime | None
     body: str
     # The frontmatter `description`, when it is a string. Read for search;
-    # the key stays in `extra_metadata`, so a save writes it back as it was.
+    # the key stays in `metadata`, so a save writes it back as it was.
     description: str | None = None
     links: list[ParsedLink]
     tasks: list[ParsedTask]
     wikilinks: list[ParsedWikilink] = Field(default_factory=list)
-    # Frontmatter keys Cerebrum doesn't manage (e.g. Obsidian's `aliases`,
-    # `cssclasses`, custom properties), written back unchanged on save.
-    extra_metadata: dict[str, object] = Field(default_factory=dict)
+    # The whole frontmatter as it was read, in the file's order. A save
+    # writes it back and changes only what Cerebrum manages (`render_note`),
+    # so `tags` in another shape than a list, and any key Cerebrum doesn't
+    # know (Obsidian's `aliases`, custom properties), stay as they were.
+    metadata: dict[str, object] = Field(default_factory=dict)
     # Whether `title` came from the file's frontmatter rather than the
     # file-name fallback. A note without a `title` key keeps having none,
     # so its displayed title keeps following the file name.

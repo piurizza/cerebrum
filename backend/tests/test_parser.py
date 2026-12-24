@@ -122,12 +122,56 @@ def test_render_note_keeps_frontmatter_keys_it_does_not_manage() -> None:
 
     reparsed = parse_note("note.md", render_note(parse_note("note.md", raw)))
 
-    assert reparsed.extra_metadata == {
+    assert reparsed.metadata == {
+        "title": "Imported",
         "aliases": ["First name", "Second name"],
         "cssclasses": ["wide"],
         "rating": 4,
     }
     assert reparsed.title == "Imported"
+
+
+def test_render_note_keeps_key_order_long_values_and_what_it_does_not_own() -> None:
+    raw = (
+        "---\n"
+        "zeta: 1\n"
+        "title: 2024\n"
+        f"description: {'long words ' * 20}end\n"
+        "created: 2026-12-01\n"
+        "alpha: 2\n"
+        "---\n\n"
+        "Body.\n"
+    )
+
+    assert render_note(parse_note("note.md", raw)) == raw
+
+
+@pytest.mark.parametrize(
+    "tags", ["", "tags: project\n", "tags: 2024\n", "tags:\n- 7\n"]
+)
+def test_render_note_writes_tags_as_the_note_had_them(tags: str) -> None:
+    raw = f"---\ntitle: T\n{tags}---\n\nBody.\n"
+
+    assert render_note(parse_note("note.md", raw)) == raw
+
+
+def test_a_time_yaml_reads_is_written_in_iso_form_and_then_stays() -> None:
+    raw = "---\ncreated: 2026-12-01T10:00:00Z\n---\n\nBody.\n"
+
+    once = render_note(parse_note("note.md", raw))
+
+    assert "created: '2026-12-01T10:00:00+00:00'\n" in once
+    assert render_note(parse_note("note.md", once)) == once
+
+
+def test_a_byte_order_mark_does_not_hide_the_frontmatter() -> None:
+    raw = "\ufeff---\ntitle: Marked\ntags: [a]\n---\n- [ ] Do it\n"
+
+    parsed = parse_note("note.md", raw)
+
+    assert (parsed.title, parsed.tags) == ("Marked", ["a"])
+    assert [task.line for task in parsed.tasks] == [5]
+    assert render_note(parsed).count("---\n") == 2
 
 
 def test_render_note_does_not_add_a_title_the_file_did_not_have() -> None:

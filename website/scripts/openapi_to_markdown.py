@@ -88,7 +88,10 @@ def _ref_name(ref: str) -> str:
     return ref.rsplit("/", 1)[-1]
 
 
-def _type(schema: dict[str, Any], link: bool = False) -> str:
+def _type(schema: dict[str, Any] | bool, link: bool = False) -> str:
+    # `additionalProperties: true` (a `dict[str, object]`) is a bare boolean.
+    if isinstance(schema, bool):
+        return "any"
     if "$ref" in schema:
         name = _ref_name(schema["$ref"])
         return f"[`{name}`](#{name.lower()})" if link else f"`{name}`"

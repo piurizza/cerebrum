@@ -1979,6 +1979,11 @@ a {
   margin-left: auto;
 }
 
+/* A button after a row's value or field, which already sit at the right. */
+.settings-list-item > .btn.btn-after-value {
+  margin-left: 0;
+}
+
 .one-time-secret {
   display: flex;
   flex-direction: column;
@@ -2005,7 +2010,8 @@ a {
 
 .settings-inline-form select,
 .settings-stacked-form select,
-.settings-row-field select {
+.settings-row-field select,
+.settings-row-field input:not([type="checkbox"]) {
   padding: 0.4rem 0.5rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -2017,7 +2023,8 @@ a {
 
 .settings-inline-form select:focus-visible,
 .settings-stacked-form select:focus-visible,
-.settings-row-field select:focus-visible {
+.settings-row-field select:focus-visible,
+.settings-row-field input:not([type="checkbox"]):focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
@@ -2061,6 +2068,14 @@ a {
   gap: 0.4rem;
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+
+.settings-row-field {
+  flex-wrap: wrap;
+}
+
+.settings-row-field input[type="number"] {
+  width: 6rem;
 }
 
 .settings-row-field + .btn {
@@ -2166,6 +2181,12 @@ a {
 }
 
 .activity-path {
+  word-break: break-word;
+}
+
+.activity-change {
+  display: block;
+  color: var(--text-muted);
   word-break: break-word;
 }
 
@@ -2422,20 +2443,23 @@ a {
     flex: 1 1 100%;
   }
 
-  .settings-row-field select {
+  .settings-row-field select,
+  .settings-row-field input:not([type="checkbox"], [type="number"]) {
     flex: 1;
   }
 
   .settings-inline-form select,
   .settings-stacked-form select,
   .settings-row-field select,
+  .settings-row-field input:not([type="checkbox"]),
   .settings-checkbox {
     min-height: 44px;
   }
 
   .settings-inline-form select,
   .settings-stacked-form select,
-  .settings-row-field select {
+  .settings-row-field select,
+  .settings-row-field input:not([type="checkbox"]) {
     font-size: 16px;
   }
 

@@ -10,6 +10,7 @@ from cerebrum.settings import (
     ROLE_LADDER,
     AccessRole,
     VaultConfig,
+    get_settings,
 )
 
 # What an account may do in a vault, when it may do anything: the ladder
@@ -41,10 +42,21 @@ def lower_of(level: AccessRole, cap: AccessRole) -> AccessRole:
     return level if ROLE_LADDER.index(level) <= ROLE_LADDER.index(cap) else cap
 
 
+def main_access_lock() -> str | None:
+    """The variable that sets the main vault's default access
+    (`CEREBRUM_MAIN_VAULT_ACCESS`) when it is non-blank, `None` when blank or
+    unset. A set variable wins over what an owner stored in the app, and
+    locks it (KTD6)."""
+    return get_settings().env_var_for("cerebrum_main_vault_access")
+
+
 def default_level(vault: VaultConfig, stored: str | None) -> AccessRole:
-    """What `vault` gives a person without a rule: the default stored in its
-    `vault_policy` row (`stored`) when it has one, else the vault's
-    configured default, never above `write`."""
+    """What `vault` gives a person without a rule, never above `write`. In
+    this order: the main vault's variable when it is non-blank, the default
+    stored in the vault's `vault_policy` row (`stored`), then the vault's
+    configured default."""
+    if vault.is_default and main_access_lock() is not None:
+        stored = None
     return lower_of(
         cast(AccessRole, stored) if stored else vault.access_without_rule,
         DEFAULT_ACCESS_CAP,
@@ -66,8 +78,10 @@ def vault_role(
     3. Otherwise, for a person, the vault's default applies: the
        `access_without_rule` in its `vault_policy` row when it has one,
        else `CEREBRUM_MAIN_VAULT_ACCESS` on the main vault and nothing
-       elsewhere. A default is never above `write`. An agent account (kind
-       `agent`) has no default: without a rule it gets nothing.
+       elsewhere. On the main vault a non-blank `CEREBRUM_MAIN_VAULT_ACCESS`
+       comes first and the stored default only shows if it is removed. A
+       default is never above `write`. An agent account (kind `agent`) has
+       no default: without a rule it gets nothing.
     4. An agent account is capped at `write` (R28), whatever the rule or
        an admin flag says.
     5. A read-only vault caps the answer at `read`.

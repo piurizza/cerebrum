@@ -91,9 +91,17 @@ export type _PinVaultRule = Expect<EqualKeys<VaultRule, "user_id" | "vault" | "r
  * where it keeps the account out whatever the vault's default allows. */
 export type AccessRole = VaultRule["role"];
 
-export type VaultPolicy = components["schemas"]["VaultPolicy"];
+/** A vault's policy as the app shows it. `locked` is true for the main
+ * vault's default access while `CEREBRUM_MAIN_VAULT_ACCESS` is set: then
+ * `access_without_rule` is the variable's value, `env_var` names it and
+ * `shadowed` is the default saved in the app, which applies if the variable
+ * is removed. */
+export type VaultPolicy = components["schemas"]["EffectiveVaultPolicy"];
 export type _PinVaultPolicy = Expect<
-  EqualKeys<VaultPolicy, "access_without_rule" | "review_period_days">
+  EqualKeys<
+    VaultPolicy,
+    "access_without_rule" | "review_period_days" | "locked" | "env_var" | "shadowed"
+  >
 >;
 
 /** What a vault gives an account without a rule: never above write. */
@@ -135,8 +143,12 @@ export type _PinInstanceSettings = Expect<
   EqualKeys<
     InstanceSettings,
     | "main_vault_access"
+    | "main_vault_access_env_var"
+    | "main_vault_access_fallback"
     | "activity_log"
     | "activity_retention_days"
+    | "fields"
+    | "server_timezone"
     | "vaults_dir"
     | "vaults_dir_not_mounted"
   >
@@ -158,6 +170,7 @@ export type _PinActivityEntry = Expect<
     | "vault"
     | "action"
     | "path"
+    | "detail"
   >
 >;
 

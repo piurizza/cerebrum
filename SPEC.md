@@ -24,7 +24,8 @@ with three non-negotiable properties:
   verbose linking. Obsidian's `[[wikilinks]]` are understood everywhere
   links matter (graph, backlinks, preview, renames), so an imported
   Obsidian vault arrives linked, and a vault can opt into *writing* them
-  (`CEREBRUM_LINK_FORMAT=wikilink`). Existing links are never converted
+  (`CEREBRUM_LINK_FORMAT=wikilink`, or the vault's Link format preference
+  in Settings). Existing links are never converted
   between the two forms.
 - **The graph of links between notes is visualized and traversable**, like
   Obsidian's graph view — nodes are notes, edges are links.
@@ -88,8 +89,11 @@ uses none of it behaves as before, with nothing new to configure.
 - **Several vaults.** The main vault (`CEREBRUM_VAULT_PATH`) can be joined
   by extra vaults listed in `CEREBRUM_VAULTS`, a JSON list of
   `{name, path, read_only?, index_path?, daily_note_folder?,
-  templates_folder?, link_format?, home_note?}` (unknown keys are refused). An omitted
-  optional key inherits the main vault's setting, except `home_note`, which
+  templates_folder?, link_format?, home_note?}` (unknown keys are refused). A key set
+  here locks that field for that vault in the app. An omitted
+  optional key follows the main vault's environment value unless a value is
+  stored for the vault in the app (see
+  [Settings in the app](#settings-in-the-app)), except `home_note`, which
   is never inherited (a note path means nothing in another vault); `index_path` defaults to
   `<path>/.cerebrum/index.sqlite3`, the main vault's own rule. The main vault
   is named by `CEREBRUM_VAULT_NAME` (default `default`) and keeps
@@ -138,7 +142,8 @@ uses none of it behaves as before, with nothing new to configure.
   `"env"`; `runtime_vaults.py`, `vault_registry.py`). Its folder is
   `<base>/<name>`, created empty or, when it exists, adopted as it is; its
   index is `<base>/<name>/.cerebrum/index.sqlite3`; it is always writable and
-  uses the main vault's link, daily-note and templates settings. The folder
+  follows the main vault's link, daily-note and templates variables until
+  preferences are stored for it. The folder
   must be its own: not a symlink, directly inside the resolved base folder,
   and neither the same as, nested with, nor sharing a bind-mounted tree with
   another vault's folder or index or the accounts database. A failed check
@@ -382,7 +387,7 @@ recreates its missing folder.
 | GET | `/api/tasks/done?since=YYYY-MM-DD` | Ticked tasks whose done marker is dated `since` or later, newest date first, then by path and line; same item shape. A task ticked without a marker isn't listed. Templates are left out |
 | POST | `/api/tasks` | `{ text, date, heading? }` → 201 `{ note, task }`: appends `- [ ] <text>` to the daily note for `date` (the client's today), creating it with `# <heading>` (an English long date when omitted) if missing. The rest of the file is left byte for byte. Text is put on one line; empty text is 422, and a note ending inside an open code block is 409 |
 | POST | `/api/tasks/done` | `{ path, line, text, done, date? }` → `{ note, task }`: ticks the task on that file line with `✅ <date>` (`date` required to tick) or unticks it, removing the marker. Only that line changes; frontmatter and `updated` are left alone. 409 if the line no longer holds a task with that text (the task is never searched for elsewhere), 404 if the note is gone; either way nothing is written and the note's index rows are refreshed. A task already in the asked-for state is left as it is |
-| GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, home_note, read_only }` -- the server's vault conventions (see `CEREBRUM_DAILY_NOTE_FOLDER` / `CEREBRUM_TEMPLATES_FOLDER` / `CEREBRUM_LINK_FORMAT` below); the web app loads it on start and on login and keeps the last copy for offline use |
+| GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, home_note, read_only }` -- the effective vault conventions (environment, then stored in the app, then inherited or default; see [Settings in the app](#settings-in-the-app)); the web app loads it on start and on login and keeps the last copy for offline use |
 | POST | `/api/attachments?note_path=...` | Upload a pasted image (raw bytes) into the note's `<stem>.attachments/` folder |
 | GET | `/api/attachments/{path:path}` | Serve a file inside a `*.attachments/` folder, or an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) anywhere in the vault outside hidden folders. Checked after symlinks are resolved, so nothing under `.cerebrum/` (the accounts database, the index) or any other hidden folder, and no non-image file outside `*.attachments/`, is ever served |
 | GET | `/api/attachments/find?name=...&from=...` | Where the image an embed like `![[cat.png]]` in note `from` refers to is: `{ path }`, chosen like a wikilink among same-named images; 404 if none |
@@ -401,9 +406,9 @@ In a read-only vault (`CEREBRUM_VAULT_READ_ONLY`, or `read_only` for an extra va
 
 A read-only API token (see [Access](#access)) is refused with 403 at four layers, so no route added later can miss it: the whole authenticated router refuses it on any method but `GET`/`HEAD` (`refuse_read_only_writes`), `require_admin` refuses it on every admin route whatever the method, and the owner token routes and the whole `/api/account` router depend on `require_full_caller`, so even `GET /api/tokens` and `GET /api/account/identity` are refused. What is left is `GET /api/vaults` and a vault's `GET` routes, where `access_vault` caps its role at `read`.
 
-The admin routes that manage access (`/api/vault-rules`, `POST /api/accounts/agents`, `/api/accounts/{account_id}/tokens`, `GET /api/instance-settings`, `GET /api/activity`, `GET /api/activity.csv`) are listed in the docs' generated REST API reference. The rules API names every vault by its current name, the main vault included, and translates the main vault's to and from the stored `@main`.
+The admin routes that manage access (`/api/vault-rules`, `POST /api/accounts/agents`, `/api/accounts/{account_id}/tokens`, `GET` and `PUT /api/instance-settings`, `GET /api/activity`, `GET /api/activity.csv`) and a vault's `GET`/`PUT /api/vaults/{vault}/preferences` are listed in the docs' generated REST API reference. The rules API names every vault by its current name, the main vault included, and translates the main vault's to and from the stored `@main`.
 
-The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated with a personal API token. A read-only token's `token_id` and `read_only` travel in the MCP access token's claims; the tool list is the same for every caller, and each write tool refuses a read-only token per call, after the access check, so the refusal never confirms a vault the account can't use. Every vault-scoped tool takes an optional `vault` (a name); without it the tool uses the main vault. Each call resolves the vault through `vault_role`, as REST does: an unknown vault and one the caller may not use fail with the same message, and a write to a vault the caller may only read fails without writing. With more than one vault, or with `CEREBRUM_VAULTS_DIR` set (tools are registered for the vaults that can exist, not the current ones), a `list-vaults` tool returns what `GET /api/vaults` returns, and the `vault` argument and the unknown-vault error point to it; otherwise it isn't registered, so a single-vault server's tool list is unchanged, and the argument and the error say to leave `vault` out. While a vault is `indexing`, the tools that depend on its index (search, listing, graph, backlinks, tasks) fail with an error asking the caller to retry; reading a note by path and the write tools work.
+The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated with a personal API token. A read-only token's `token_id` and `read_only` travel in the MCP access token's claims; the tool list is the same for every caller, and each write tool refuses a read-only token per call, after the access check, so the refusal never confirms a vault the account can't use. Every vault-scoped tool takes an optional `vault` (a name); without it the tool uses the main vault. Each call resolves the vault through `vault_role`, as REST does: an unknown vault and one the caller may not use fail with the same message, and a write to a vault the caller may only read fails without writing. With more than one vault, or with `CEREBRUM_VAULTS_DIR` set (tools are registered for the vaults that can exist, not the current ones), a `list-vaults` tool returns what `GET /api/vaults` returns (with each vault's live `link_format`), and the `vault` argument and the unknown-vault error point to it; otherwise it isn't registered, so a single-vault server's tool list is unchanged, the argument and the error say to leave `vault` out, and the note-writing tools name the vault's live link format themselves, put in each time the tools are listed. While a vault is `indexing`, the tools that depend on its index (search, listing, graph, backlinks, tasks) fail with an error asking the caller to retry; reading a note by path and the write tools work.
 
 | Tool | Purpose |
 |---|---|
@@ -421,7 +426,7 @@ The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated wi
 | `add-task` | Append a task to the daily note for `date` (optional), creating the note with an English heading (`# Monday, 26 October 2026`) if missing |
 | `set-task-done` | Tick (`done: true`, done marker for `date`) or untick the task at `path` + `line` whose text is `text`, as `list-tasks` returned them; fails without writing if the line changed |
 
-The task tools take an optional strict `date` (`YYYY-MM-DD`). Without it they use today in `CEREBRUM_TIMEZONE` (an IANA name validated with `zoneinfo` at startup; blank means the server's zone, UTC in the Docker image), and results echo the `date_used`. The web app never relies on this: it sends the device's local date.
+The task tools take an optional strict `date` (`YYYY-MM-DD`). Without it they use today in the effective time zone (`CEREBRUM_TIMEZONE`, else the one stored in the app, validated with `zoneinfo`; neither means the server's zone, UTC in the Docker image), and results echo the `date_used`. The web app never relies on this: it sends the device's local date.
 
 When every vault is read-only, only the read tools (`list-notes`, `get-note`, `search-notes`, `get-graph`, `get-backlinks`, `list-tasks`, and `list-vaults` with several vaults) are registered, so `tools/list` shows exactly those. With at least one writable vault the write tools are registered and refused per call for a read-only one. A client holding a tool list from before the switch gets "Unknown tool" for the others.
 
@@ -710,7 +715,7 @@ reason.
       number of tags and pushed the filtered tree off-screen.
 - browse by tag on the front page (`/`, `pages/HomePage.tsx`; at `/tags` too,
       reached from the sidebar's **Tags** link once a vault sets a start note:
-      when `CEREBRUM_HOME_NOTE` / a vault's `home_note` names a note that exists,
+      when `CEREBRUM_HOME_NOTE` / a vault's `home_note` preference names a note that exists,
       `/` redirects to it (`pages/StartPage.tsx`) and falls back to this page
       otherwise): every
       tag with its note count, nested tags on a line under their parent
@@ -738,8 +743,8 @@ reason.
       autocomplete/picker triggered while typing. The trigger UX is
       Obsidian-flavored (`[[`, refined by whatever's typed after). It
       inserts a standard markdown link (`[title](path.md)`) by default,
-      or `[[name]]` / `[[name|title]]` when the server's
-      `CEREBRUM_LINK_FORMAT` is `wikilink` (see
+      or `[[name]]` / `[[name|title]]` when the vault's
+      link format (`CEREBRUM_LINK_FORMAT` or the stored preference) is `wikilink` (see
       [Product vision](#1-product-vision)); the name gets a folder only
       when another note shares it.
       Backed by the already-loaded `notes` list (title/path substring
@@ -800,9 +805,10 @@ reason.
       order: an admin gets `write` and rules on admins are ignored; the
       account's rule on the vault (`vault_rules(vault_id, user_id, role)`,
       role `read`, `write` or `none`) gives its role, `none` giving nothing;
-      without a rule the vault's `access_without_rule` applies, which is
-      `CEREBRUM_MAIN_VAULT_ACCESS` (`write` by default, `read` or `none`)
-      on the main vault and nothing elsewhere; a read-only vault caps the
+      without a rule the vault's `access_without_rule` applies, which on
+      the main vault is `CEREBRUM_MAIN_VAULT_ACCESS` when set (`write`,
+      `read` or `none`), else the default stored in the app, else `write`,
+      and on other vaults the stored default or nothing; a read-only vault caps the
       answer at `read`. Rules hang off a vault's identity, a row
       of `vaults(id, key, source, ...)`: the key is the vault's name, or the
       reserved `@main` (`rule_key`, which no vault name can be) for the main
@@ -830,12 +836,14 @@ reason.
       page, once a vault list arrives; offline sync deletes the main
       vault's copy only after a successful list that lacks it.
 - Colour themes: six, chosen in Settings > Account > Appearance and kept per device in localStorage (`cerebrum-theme`, plus the last light and dark pick for the Light/Dark button). Each is a `:root[data-theme=<id>]` block in `index.css`; `lib/themes.ts` repeats its background, text and accent for the swatches and the phone status bar, and a test keeps them equal. `theme` in `ThemeContext` stays light or dark for the editor, diagrams and graph.
-- Settings is four tabs kept in the URL hash: Account (password, sign-in provider, personal tokens), and, for admins only, Access (accounts, vault access, agents), Vaults and Server (instance settings, activity log). Every panel stays mounted and inactive ones are hidden; the admin tabs appear once the accounts list loads, and a member never sees them or loads their data.
+- Settings is up to five tabs kept in the URL hash: Account (password, sign-in provider, personal tokens), and, for admins, Access (accounts, vault access, agents), Preferences, Vaults and Server (instance settings, activity log). A vault owner who isn't an admin sees Access for their vaults, and a maintainer or owner sees Preferences for theirs. Every panel stays mounted and inactive ones are hidden; the admin tabs appear once the accounts list loads, and a member never sees them or loads their data.
+- <a id="settings-in-the-app"></a>Settings in the app. Some settings are editable in Settings with no restart: instance settings (`activity_log`, `activity_retention_days` with 0 meaning keep forever, `timezone` with `server` meaning the server's zone) on the Server tab, for admins, and a vault's preferences (`daily_note_folder`, `templates_folder`, `link_format`, `home_note`) on the Preferences tab, for admins and the vault's maintainers and owners (a person, never an agent or a read-only token). They are stored in `instance_settings` (one row) and `vault_preferences` (a row per vault identity) in the accounts database. `settings_store.py` resolves each field in order: a non-blank environment variable (the field is locked: a value in a PUT is a 409 naming the variable, `null` clears the stored value, which is kept as `shadowed`); the stored value; for a vault other than the main vault, the main vault's *environment* value (never its stored one; `home_note` is never inherited); the built-in default. A key in a `CEREBRUM_VAULTS` entry locks that field for that vault only. Blank variables count as unset. `CEREBRUM_MAIN_VAULT_ACCESS`, when non-blank, wins over the main vault's stored default access and locks it in both Access panels (`locked`, `env_var`, `shadowed` on the policy routes). The result is an immutable snapshot rebuilt, with every vault's config updated, after each write, so a change applies at once; this assumes one backend worker (the shipped image). Each changed field writes a `settings.changed` or `vault.preferences_changed` activity row (`{field, old, new}`) in the same locked transaction, whether or not the log is on.
 - (admin) set access per account and per vault in Settings (Vault
       access), shown one block per vault with the default for everyone
-      else, the admins, and a row per rule. The instance-wide
-      `CEREBRUM_MAIN_VAULT_ACCESS` is an environment setting, shown
-      read-only under Instance settings with its variable name
+      else, the admins, and a row per rule. The main vault's default is
+      `CEREBRUM_MAIN_VAULT_ACCESS` when it is set (read-only in the Access
+      panels, with its variable name), else the default saved in the app,
+      else `write`. Instance settings shows the value in use
       (`GET /api/instance-settings`).
 - (admin) create an agent account for one vault in one step (Agents):
       an ordinary account with the no-password marker and no linked
@@ -867,8 +875,8 @@ reason.
       so only admins see it (rules default to `none` outside the main vault).
       Settings warns when the base folder isn't a mount. Offline sync skips a
       vault that isn't `ready`.
-- (admin) keep an activity log, off unless `CEREBRUM_ACTIVITY_LOG` is on.
-      While on, `activity.py`'s `record_activity` adds one row to the
+- (admin) keep an activity log, off unless `CEREBRUM_ACTIVITY_LOG` or the
+      stored setting turns it on. While on, `activity.py`'s `record_activity` adds one row to the
       accounts database's `activity` table after each change has
       succeeded: note create, edit, move, delete, attachment and task
       changes over REST (`web` for a session, `api` for a token) and the
@@ -881,13 +889,15 @@ reason.
       Rows are never rewritten, and tokens and accounts are never
       deleted, so every row resolves to a named token and account, shown
       as "(revoked <date>)" or "(deactivated)". A daily task, running
-      whether or not the file watcher does, deletes rows older than
-      `CEREBRUM_ACTIVITY_RETENTION_DAYS` in batches of 1,000 (blank keeps
-      everything). `GET /api/activity` (filters, cursor) and
+      whether or not the file watcher does or the log is on, deletes rows
+      older than the live retention (`CEREBRUM_ACTIVITY_RETENTION_DAYS` or
+      the stored days; blank or 0 keeps everything) in batches of 1,000,
+      reading it on each pass. Changes to settings are recorded
+      whatever the switch says. `GET /api/activity` (filters, cursor) and
       `GET /api/activity.csv` (streamed in pages of 500, formula-like
       cells prefixed with `'`) are admin-only and refused to a read-only
       token; Settings shows them under Activity log, and the two
-      variables read-only under Instance settings.
+      settings under Instance settings.
 - sign in with one OpenID Connect provider (Keycloak, Authentik, Pocket
       ID, Google, ...) configured by `OIDC_*` variables. The provider only
       proves identity: Cerebrum still issues its own sessions, and API
@@ -975,14 +985,14 @@ how consistently each was cited as high-value across that research.
       `# <full date>` heading if it doesn't exist yet -- never overwrites
       an existing one. Path is `<folder>/<YYYY-MM-DD>.md`; `<folder>`
       defaults to `daily` and is configurable on the server via
-      `CEREBRUM_DAILY_NOTE_FOLDER` (see
+      `CEREBRUM_DAILY_NOTE_FOLDER` or the vault's stored preference (see
       [configuration reference](website/docs/reference/configuration.md)). The date is always the *browser's* local calendar
       day, never the server's or UTC -- a self-hosted server can run in a
       different timezone than the browser opening it, so using the
       server's clock could silently pick the wrong day near midnight.
 - note templates -- a template is an ordinary note under a
       configurable vault folder (default `templates`,
-      `CEREBRUM_TEMPLATES_FOLDER` -- see
+      `CEREBRUM_TEMPLATES_FOLDER` or the vault's stored preference -- see
       [configuration reference](website/docs/reference/configuration.md)). A template directly under
       that folder is *global* (offered for any new note); one in a
       subfolder is *scoped* to that subfolder's name and is prioritized

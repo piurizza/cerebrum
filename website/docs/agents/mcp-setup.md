@@ -98,9 +98,13 @@ them.
 
 ## Which link style assistants write
 
-The tools that write notes tell the assistant which link style your vault
-uses: standard markdown links, or `[[wikilinks]]` when
-`CEREBRUM_LINK_FORMAT=wikilink`. See [Links](../features/links.md).
+A vault's link style can change in **Settings** while an assistant is
+connected, so the tools that write notes don't name it. Where the assistant
+has `list-vaults`, they point it there: it reports each vault's current link
+format, standard markdown links or `[[wikilinks]]`. On a server with one vault
+and no way to add more, there is no `list-vaults`, and the tools describe both
+forms and ask the assistant to follow the vault's other notes. Either form
+works in every vault. See [Links](../features/links.md).
 
 ## Revoking access
 

@@ -1,13 +1,22 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
 from typing import get_args
 
 from pydantic import BaseModel
 
+from cerebrum.accounts.vault_access import (
+    at_least,
+    default_level,
+    main_access_lock,
+    rule_key,
+)
 from cerebrum.accounts.vault_identity import require_vault_id, vault_id_for_key
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import AccessRole, DefaultAccessRole
+from cerebrum.settings import AccessRole, DefaultAccessRole, VaultConfig
+
+logger = logging.getLogger(__name__)
 
 
 class VaultPolicy(BaseModel):
@@ -124,3 +133,29 @@ def set_review_period(
         )
         _store_locked(auth_db, key, policy)
     return policy
+
+
+def warn_if_variable_shadows_main_default(
+    auth_db: sqlite3.Connection, main: VaultConfig
+) -> None:
+    """Log one warning when `CEREBRUM_MAIN_VAULT_ACCESS` gives the main vault
+    a wider default than the one an owner saved in the app. Before the
+    variable won over a saved default, the saved one applied, so an upgrade
+    widens access for accounts without a rule until the variable is removed
+    or lowered. Run at startup, once the vault's row exists."""
+    variable = main_access_lock()
+    stored = get_vault_policy(auth_db, rule_key(main)).access_without_rule
+    if variable is None or stored is None:
+        return
+    in_force = default_level(main, stored)
+    if at_least(in_force, stored) and in_force != stored:
+        logger.warning(
+            "%s is set to %r, which is wider than the %r default saved for "
+            "the main vault in the app: the variable wins, so the saved "
+            "default is shadowed and accounts without a rule get %r until "
+            "the variable is removed or lowered",
+            variable,
+            in_force,
+            stored,
+            in_force,
+        )

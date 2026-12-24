@@ -16,12 +16,14 @@ from fastapi.responses import JSONResponse
 from fastmcp.server.http import StarletteWithLifespan
 
 from cerebrum.accounts.vault_identity import reconcile_vaults
+from cerebrum.accounts.vault_policy import warn_if_variable_shadows_main_default
 from cerebrum.accounts.vault_rules import backfill_agent_rules
 from cerebrum.activity import run_activity_prune
 from cerebrum.api import health
 from cerebrum.api.auth import unauthenticated_router
 from cerebrum.api.oidc import oidc_router
 from cerebrum.api.router import api_router
+from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, index_is_current, rebuild_index
@@ -39,6 +41,7 @@ from cerebrum.runtime_vaults import (
 )
 from cerebrum.search.worker import start_embedding_worker
 from cerebrum.settings import Settings, VaultConfig, get_settings
+from cerebrum.settings_store import clear_settings, rebuild_effective_settings
 from cerebrum.vault_registry import (
     check_vaults_dir_at_startup,
     refuse_names_of_runtime_vaults,
@@ -355,6 +358,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Each configured vault's identity, before anything reads a rule or
         # a runtime vault is loaded.
         reconcile_vaults(app.state.auth_db, configs)
+        # A variable wider than a saved default widens access on upgrade.
+        warn_if_variable_shadows_main_default(app.state.auth_db, configs[0])
 
         # One runtime per served vault (KTD3), each with its own index:
         # the settings' vaults, then the runtime vaults.
@@ -374,6 +379,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.auth_db, [runtime.config for runtime in vaults.values()]
         )
         app.state.vaults = vaults
+        # What admins changed in the app, laid over the environment: every
+        # vault's config follows it from here on, and it is rebuilt at each
+        # change (`settings_store.py`). Cleared at shutdown.
+        with auth_write_lock:
+            rebuild_effective_settings(app, app.state.auth_db)
+        stack.callback(clear_settings, app)
         # `vault_configs()` lists the main vault first.
         app.state.default_vault = configs[0].name
         # The registry is replaced, never mutated, under this lock
@@ -430,7 +441,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         # Independent of the watcher: the log can be on with it off. Started
         # after the accounts database opens and stopped before it closes.
-        _start_activity_prune(app, settings, stack)
+        _start_activity_prune(app, stack)
 
         yield
 
@@ -439,11 +450,10 @@ def _no_background_tasks(_runtime: VaultRuntime) -> None:
     """What `app.state.start_vault_tasks` is while the watcher is off."""
 
 
-def _start_activity_prune(
-    app: FastAPI, settings: Settings, stack: AsyncExitStack
-) -> None:
-    if not settings.cerebrum_activity_log:
-        return
+def _start_activity_prune(app: FastAPI, stack: AsyncExitStack) -> None:
+    """Always started: each pass reads the retention in force then, so
+    retention set in the app later applies without a restart, and entries
+    are pruned while the log is off."""
     task = asyncio.create_task(run_activity_prune(app))
     app.state.activity_prune_task = task
     stack.push_async_callback(_stop_task, task)

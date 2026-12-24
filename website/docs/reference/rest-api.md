@@ -276,6 +276,14 @@ Get instance settings
 
 Returns: [`InstanceSettings`](#instancesettings)
 
+### `PUT /api/instance-settings`
+
+Put instance settings
+
+Request body: `application/json` ([`InstanceSettingsUpdate`](#instancesettingsupdate))
+
+Returns: [`InstanceSettings`](#instancesettings)
+
 ## Invites
 
 Invite tokens for new accounts. Admins only.
@@ -545,7 +553,7 @@ Set default access
 
 Request body: `application/json` ([`SetDefaultAccessRequest`](#setdefaultaccessrequest))
 
-Returns: [`VaultPolicy`](#vaultpolicy)
+Returns: [`EffectiveVaultPolicy`](#effectivevaultpolicy)
 
 ### `GET /api/vaults/{vault}/policy`
 
@@ -555,7 +563,29 @@ Get policy
 |---|---|---|---|
 | `vault` | path | yes | string |
 
-Returns: [`VaultPolicy`](#vaultpolicy)
+Returns: [`EffectiveVaultPolicy`](#effectivevaultpolicy)
+
+### `GET /api/vaults/{vault}/preferences`
+
+Get vault preferences
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Returns: [`VaultPreferencesView`](#vaultpreferencesview)
+
+### `PUT /api/vaults/{vault}/preferences`
+
+Put vault preferences
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`VaultPreferencesUpdate`](#vaultpreferencesupdate))
+
+Returns: [`VaultPreferencesView`](#vaultpreferencesview)
 
 ### `PUT /api/vaults/{vault}/review-period`
 
@@ -567,7 +597,7 @@ Set review period
 
 Request body: `application/json` ([`SetReviewPeriodRequest`](#setreviewperiodrequest))
 
-Returns: [`VaultPolicy`](#vaultpolicy)
+Returns: [`EffectiveVaultPolicy`](#effectivevaultpolicy)
 
 ### `GET /api/vaults/{vault}/rules`
 
@@ -647,6 +677,7 @@ Delete rule
 | `vault` | string or null | yes |
 | `action` | string | yes |
 | `path` | string or null | yes |
+| `detail` | map of any or null | yes |
 
 ### ActivityPage
 
@@ -696,6 +727,18 @@ Delete rule
 | `password_login` | boolean | yes |
 | `oidc` | [`OidcMethod`](#oidcmethod) or null | yes |
 | `setup_required` | boolean | yes |
+
+### BoolSetting
+
+| Field | Type | Required |
+|---|---|---|
+| `source` | `env` or `stored` or `inherited` or `default` | yes |
+| `env_var` | string or null | yes |
+| `locked` | boolean | yes |
+| `fallback_source` | `env` or `inherited` or `default` | yes |
+| `value` | boolean | yes |
+| `fallback_value` | boolean | yes |
+| `shadowed` | boolean or null | yes |
 
 ### ChangePasswordRequest
 
@@ -767,6 +810,16 @@ Delete rule
 | `vault` | [`VaultInfo`](#vaultinfo) | yes |
 | `adopted` | boolean | yes |
 
+### EffectiveVaultPolicy
+
+| Field | Type | Required |
+|---|---|---|
+| `access_without_rule` | `none` or `read` or `propose` or `write` or null | no |
+| `review_period_days` | integer or null | no |
+| `locked` | boolean | yes |
+| `env_var` | string or null | yes |
+| `shadowed` | `none` or `read` or `propose` or `write` or null | yes |
+
 ### GraphEdge
 
 | Field | Type | Required |
@@ -795,15 +848,59 @@ Delete rule
 |---|---|---|
 | `detail` | array of [`ValidationError`](#validationerror) | no |
 
+### InstanceFields
+
+| Field | Type | Required |
+|---|---|---|
+| `activity_log` | [`BoolSetting`](#boolsetting) | yes |
+| `activity_retention_days` | [`IntSetting`](#intsetting) | yes |
+| `timezone` | [`StringSetting`](#stringsetting) | yes |
+
 ### InstanceSettings
 
 | Field | Type | Required |
 |---|---|---|
-| `main_vault_access` | `write` or `read` or `none` | yes |
+| `main_vault_access` | `none` or `read` or `propose` or `write` | yes |
+| `main_vault_access_env_var` | string or null | yes |
+| `main_vault_access_fallback` | `none` or `read` or `propose` or `write` | yes |
 | `activity_log` | boolean | yes |
 | `activity_retention_days` | integer or null | yes |
+| `fields` | [`InstanceFields`](#instancefields) | yes |
+| `server_timezone` | string | yes |
 | `vaults_dir` | string | yes |
 | `vaults_dir_not_mounted` | boolean | yes |
+
+### InstanceSettingsUpdate
+
+| Field | Type | Required |
+|---|---|---|
+| `activity_log` | boolean or null | no |
+| `activity_retention_days` | integer or null | no |
+| `timezone` | string or null | no |
+
+### IntSetting
+
+| Field | Type | Required |
+|---|---|---|
+| `source` | `env` or `stored` or `inherited` or `default` | yes |
+| `env_var` | string or null | yes |
+| `locked` | boolean | yes |
+| `fallback_source` | `env` or `inherited` or `default` | yes |
+| `value` | integer | yes |
+| `fallback_value` | integer | yes |
+| `shadowed` | integer or null | yes |
+
+### LinkFormatSetting
+
+| Field | Type | Required |
+|---|---|---|
+| `source` | `env` or `stored` or `inherited` or `default` | yes |
+| `env_var` | string or null | yes |
+| `locked` | boolean | yes |
+| `fallback_source` | `env` or `inherited` or `default` | yes |
+| `value` | `markdown` or `wikilink` | yes |
+| `fallback_value` | `markdown` or `wikilink` | yes |
+| `shadowed` | `markdown` or `wikilink` or null | yes |
 
 ### LoginRequest
 
@@ -934,6 +1031,18 @@ Delete rule
 |---|---|---|
 | `role` | `none` or `read` or `propose` or `write` or `maintainer` or `owner` | yes |
 
+### StringSetting
+
+| Field | Type | Required |
+|---|---|---|
+| `source` | `env` or `stored` or `inherited` or `default` | yes |
+| `env_var` | string or null | yes |
+| `locked` | boolean | yes |
+| `fallback_source` | `env` or `inherited` or `default` | yes |
+| `value` | string | yes |
+| `fallback_value` | string | yes |
+| `shadowed` | string or null | yes |
+
 ### TaskItem
 
 | Field | Type | Required |
@@ -988,12 +1097,23 @@ Delete rule
 | `source` | `env` or `runtime` | yes |
 | `unavailable_reason` | string or null | no |
 
-### VaultPolicy
+### VaultPreferencesUpdate
 
 | Field | Type | Required |
 |---|---|---|
-| `access_without_rule` | `none` or `read` or `propose` or `write` or null | no |
-| `review_period_days` | integer or null | no |
+| `daily_note_folder` | string or null | no |
+| `templates_folder` | string or null | no |
+| `link_format` | `markdown` or `wikilink` or null | no |
+| `home_note` | string or null | no |
+
+### VaultPreferencesView
+
+| Field | Type | Required |
+|---|---|---|
+| `daily_note_folder` | [`StringSetting`](#stringsetting) | yes |
+| `templates_folder` | [`StringSetting`](#stringsetting) | yes |
+| `link_format` | [`LinkFormatSetting`](#linkformatsetting) | yes |
+| `home_note` | [`StringSetting`](#stringsetting) | yes |
 
 ### VaultRule
 

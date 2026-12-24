@@ -22,7 +22,8 @@ from cerebrum.mcp.context import (
 )
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import InvalidNotePathError, NoteNotFoundError
-from cerebrum.settings import VaultConfig, get_settings
+from cerebrum.settings import VaultConfig
+from cerebrum.settings_store import current_settings
 from cerebrum.tasks.models import TaskItem, parse_iso_day
 from cerebrum.tasks.service import (
     EmptyTaskTextError,
@@ -76,7 +77,7 @@ def _now() -> datetime:
 def _day(raw: str | None) -> date:
     """The day an assistant gave, or today in the vault's time zone."""
     if raw is None:
-        return get_settings().vault_date(_now())
+        return current_settings().vault_date(_now())
     try:
         return parse_iso_day(raw)
     except ValueError as exc:

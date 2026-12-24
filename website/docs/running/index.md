@@ -10,6 +10,7 @@ Everything about operating a Cerebrum server once it's installed.
 | [Sign in with an identity provider](identity-provider.md) | Keycloak, Authentik, Pocket ID, Google and other OpenID Connect providers. |
 | [Read-only vault and a second instance](read-only-and-second-instance.md) | Serving a vault another tool owns; keeping Cerebrum's state out of the vault. |
 | [Several vaults](several-vaults.md) | Serving extra vaults next to the main one, behind one login. |
+| [Change settings in the app](settings-in-the-app.md) | Instance settings and each vault's preferences, and how a variable in `.env` locks them. |
 | [Vault access and agents](agents-and-access.md) | Who may read or write each vault, agent accounts and read-only tokens. |
 | [Security](security.md) | The settings that affect who can reach Cerebrum and how sessions work. |
 

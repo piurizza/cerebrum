@@ -19,5 +19,10 @@ when you reload.
 On a phone, the first pick folds the tag list away to make room for the
 results; **Show all tags** brings it back.
 
+A vault can open on a note instead. Set its **Home note** in **Settings**, on
+the **Preferences** tab, and the front page moves to **Tags** in the sidebar,
+at `/tags`. If the note doesn't exist, the tag front page opens as before. See
+[Change settings in the app](../running/settings-in-the-app.md).
+
 To leave a tag out (`-#tag`) or combine tags with words, use the
 [search box](tags-and-search.md#filtering-by-tag).

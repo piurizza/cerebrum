@@ -5,7 +5,7 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -881,33 +881,35 @@ def test_concurrent_appends_to_the_same_note_are_never_lost(
         assert not missing, f"attempt {attempt}: lost appends {missing}"
 
 
-@pytest.mark.parametrize(
-    ("link_format", "preferred", "also"),
-    [
-        ("markdown", "[Text](other-note.md)", "[[wikilinks]] also work"),
-        ("wikilink", "[[file-name|Text]]", "Markdown links to a .md path"),
-    ],
-)
-def test_note_writing_tools_say_which_link_form_to_write(
+def test_a_one_vault_server_names_its_link_format_as_it_is_now(
     db: sqlite3.Connection,
-    monkeypatch: pytest.MonkeyPatch,
-    link_format: str,
-    preferred: str,
-    also: str,
 ) -> None:
-    monkeypatch.setenv("CEREBRUM_LINK_FORMAT", link_format)
-    get_settings.cache_clear()
-    mcp = _mcp_server(db)
+    """There is no list-vaults to ask, and the format can change in the app
+    while the server runs, so each listing of the tools names the current one."""
+    main = vault_runtime(0, db)
+    app = FastAPI()
+    app.state.vaults = {main.config.name: main}
+    app.state.default_vault = main.config.name
+    app.state.auth_db = member_accounts_db()
+    mcp = create_mcp_server(app)
 
-    async def run() -> None:
+    async def descriptions() -> list[str]:
         async with Client(mcp) as client:
             tools = {tool.name: tool for tool in await client.list_tools()}
-            for name in ("create-note", "update-note", "append-to-note", "edit-note"):
-                description = tools[name].description or ""
-                assert preferred in description
-                assert also in description
+        writers = ("create-note", "update-note", "append-to-note", "edit-note")
+        return [tools[name].description or "" for name in writers]
 
-    asyncio.run(run())
+    for link_format, asked, other in (
+        ("markdown", "Link notes with markdown links", "Link notes with wikilinks"),
+        ("wikilink", "Link notes with wikilinks", "Link notes with markdown links"),
+    ):
+        # What saving the preference in the app does to a served vault.
+        main.config = replace(main.config, link_format=link_format)
+        for description in asyncio.run(descriptions()):
+            assert asked in description
+            assert other not in description
+            assert "list-vaults" not in description
+            assert "{" not in description
 
 
 def test_read_only_vault_offers_only_the_read_tools(

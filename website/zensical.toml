@@ -70,6 +70,7 @@ nav = [
     "running/identity-provider.md",
     "running/read-only-and-second-instance.md",
     "running/several-vaults.md",
+    "running/settings-in-the-app.md",
     "running/agents-and-access.md",
     "running/activity-log.md",
     "running/security.md",

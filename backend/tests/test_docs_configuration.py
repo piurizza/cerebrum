@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 from cerebrum.settings import Settings
+from tests.settings_support import APP_EDITABLE_VARIABLES
 
 _ROOT = Path(__file__).parents[2]
 _PAGE = _ROOT / "website" / "docs" / "reference" / "configuration.md"
@@ -121,3 +122,49 @@ def test_compose_defaults_match_the_backend() -> None:
         and default != _as_env_text(field.default)
     ]
     assert not wrong, wrong
+
+
+# The settings an admin can also change in the app: compose must hand them
+# to the backend blank when `.env` leaves them out, or a default would count
+# as set on the server and lock the field for everyone.
+def test_compose_passes_every_app_editable_setting_through_blank() -> None:
+    compose = (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    wrong = [
+        name
+        for name in APP_EDITABLE_VARIABLES
+        if not re.search(
+            rf"^\s+{name}: \$\{{{name}:-\}}\s*$", compose, flags=re.MULTILINE
+        )
+    ]
+    assert not wrong, f"pass these through as ${{NAME:-}}, with no default: {wrong}"
+
+
+def test_the_installer_unsets_every_app_editable_variable_and_the_vaults_list() -> None:
+    # Compose prefers a shell variable over `.env`, so one left in the shell
+    # would lock a field in the app that `.env` does not set.
+    install = (_ROOT / "deploy" / "install.sh").read_text(encoding="utf-8")
+    block = re.search(r"^\s*unset (?:[^\n]*\\\n)*[^\n]*$", install, flags=re.MULTILINE)
+    assert block is not None, "install.sh has no `unset` block"
+    unset = set(re.findall(r"[A-Z][A-Z0-9_]+", block.group(0)))
+    missing = sorted({*APP_EDITABLE_VARIABLES, "CEREBRUM_VAULTS"} - unset)
+    assert not missing, f"add these to the `unset` list in install.sh: {missing}"
+
+
+def test_env_example_leaves_the_app_editable_settings_commented_out() -> None:
+    # Copied as it is, the file must leave these editable in the app.
+    text = (_ROOT / ".env.example").read_text(encoding="utf-8")
+    set_lines = [
+        line
+        for line in text.splitlines()
+        if (match := re.match(r"([A-Z][A-Z0-9_]*)=(.*)$", line))
+        and match.group(1) in APP_EDITABLE_VARIABLES
+        and match.group(2).strip()
+    ]
+    assert not set_lines, set_lines
+    for name in (
+        "CEREBRUM_DAILY_NOTE_FOLDER",
+        "CEREBRUM_TEMPLATES_FOLDER",
+        "CEREBRUM_LINK_FORMAT",
+        "CEREBRUM_HOME_NOTE",
+    ):
+        assert re.search(rf"^# {name}=", text, flags=re.MULTILINE), name

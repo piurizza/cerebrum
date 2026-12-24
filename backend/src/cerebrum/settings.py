@@ -7,13 +7,15 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
     BaseModel,
     ConfigDict,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
     SecretStr,
     ValidationInfo,
     field_validator,
@@ -30,8 +32,8 @@ _MIN_AUTH_SECRET_BYTES = 32
 
 # Defaults for the vault folder settings below, also what a blank value
 # falls back to.
-_DEFAULT_DAILY_NOTE_FOLDER = "daily"
-_DEFAULT_TEMPLATES_FOLDER = "templates"
+DEFAULT_DAILY_NOTE_FOLDER = "daily"
+DEFAULT_TEMPLATES_FOLDER = "templates"
 
 # A vault's name goes into addresses (`/v/<name>/`) and MCP arguments, so
 # it is kept to characters that need no escaping in either.
@@ -43,6 +45,7 @@ _VAULT_NAME_RULE = (
 _DEFAULT_VAULT_NAME = "default"
 
 LinkFormat = Literal["markdown", "wikilink"]
+DEFAULT_LINK_FORMAT: LinkFormat = "markdown"
 # What an account may do in a vault: the role of an access rule, and the
 # main vault's default for accounts without one. `none` means nothing.
 AccessLevel = Literal["write", "read", "none"]
@@ -89,10 +92,39 @@ _EMBEDDINGS_DEFAULTS = {
 # a provider on the same machine, where nothing crosses a network.
 _LOOPBACK_ISSUER_HOSTS = ("localhost", "127.0.0.1")
 
+# The settings an admin can also change in the app. Each is "set on the
+# server" only when its variable is non-blank (`Settings.env_var_for`), so a
+# blank one -- what a compose `${VAR:-}` passthrough gives -- leaves the
+# field editable and the built-in default in force.
+_APP_EDITABLE_FIELDS = (
+    "cerebrum_daily_note_folder",
+    "cerebrum_templates_folder",
+    "cerebrum_link_format",
+    "cerebrum_home_note",
+    "cerebrum_activity_log",
+    "cerebrum_activity_retention_days",
+    "cerebrum_timezone",
+    "cerebrum_main_vault_access",
+)
+# The names the two folders had when they were baked into the frontend
+# build; still read when the `CEREBRUM_*` variable is blank.
+_LEGACY_FOLDER_FIELDS = {
+    "cerebrum_daily_note_folder": "vite_daily_note_folder",
+    "cerebrum_templates_folder": "vite_templates_folder",
+}
+
 logger = logging.getLogger(__name__)
 
 
-def _clean_vault_folder(
+def _is_set(raw: object) -> bool:
+    """Whether a raw setting counts as given: anything but missing, `None`
+    or a blank string."""
+    if isinstance(raw, str):
+        return bool(raw.strip())
+    return raw is not None
+
+
+def clean_vault_folder(
     value: str,
     setting: str,
     *,
@@ -105,6 +137,8 @@ def _clean_vault_folder(
     folder = value.strip().strip("/")
     if not folder:
         return ""
+    if any(ord(char) < 32 or ord(char) == 127 for char in folder):
+        raise ValueError(f"{setting} can't contain control characters, got {value!r}")
     if any(segment in ("", ".", "..") for segment in folder.split("/")):
         raise ValueError(f"{setting} must be {example}, got {value!r}")
     # Same rule as `notes/wikilinks.py`'s `is_hidden_path`.
@@ -116,10 +150,10 @@ def _clean_vault_folder(
     return folder
 
 
-def _clean_home_note(value: str, setting: str) -> str:
+def clean_home_note(value: str, setting: str) -> str:
     """A vault-relative note path for the start page, `.md` added when
     missing; empty means no start note. Same path rules as a folder."""
-    note = _clean_vault_folder(
+    note = clean_vault_folder(
         value,
         setting,
         example="a plain vault-relative note path like 'index.md' or 'notes/home.md'",
@@ -134,9 +168,12 @@ def _default_index_path(vault: Path) -> Path:
 
 
 class ExtraVault(BaseModel):
-    """One entry of `CEREBRUM_VAULTS`. An omitted or blank optional key
-    means the main vault's setting, except `index_path`, which means
-    `<path>/.cerebrum/index.sqlite3` -- the main vault's own rule."""
+    """One entry of `CEREBRUM_VAULTS`. An omitted or blank optional key is
+    kept as `None`, "not set here": it does not lock that setting for the
+    vault, and `settings_store.py` resolves it (the app's stored value, then
+    the main vault's server setting, then the default). `index_path` is the
+    exception: blank means `<path>/.cerebrum/index.sqlite3`, the main
+    vault's own rule."""
 
     # `forbid`: a misspelt key such as `readonly` must fail startup, not
     # quietly serve a vault writable.
@@ -190,7 +227,7 @@ class ExtraVault(BaseModel):
         if value is None:
             return None
         setting = f"{cls._label(info)} {info.field_name}"
-        return _clean_vault_folder(value, setting) or None
+        return clean_vault_folder(value, setting) or None
 
     @field_validator("home_note")
     @classmethod
@@ -199,7 +236,7 @@ class ExtraVault(BaseModel):
     ) -> str | None:
         if value is None:
             return None
-        return _clean_home_note(value, f"{cls._label(info)} home_note") or None
+        return clean_home_note(value, f"{cls._label(info)} home_note") or None
 
     @field_validator("link_format", mode="before")
     @classmethod
@@ -214,7 +251,9 @@ class ExtraVault(BaseModel):
 @dataclass(frozen=True)
 class VaultConfig:  # pylint: disable=too-many-instance-attributes
     """One vault as the server runs it, with every inherited setting
-    filled in. `Settings.vault_configs()` builds these."""
+    filled in from the server's environment only. `Settings.vault_configs()`
+    builds these; the app's stored preferences are applied on top of them
+    while the server runs (`settings_store.py`)."""
 
     name: str
     root: Path
@@ -333,13 +372,18 @@ class Settings(BaseSettings):
     # runtime, not baked into the frontend build, so prebuilt images and
     # the desktop app (which bundles its own copy of the frontend) follow
     # whatever the server is configured with.
-    cerebrum_daily_note_folder: str = _DEFAULT_DAILY_NOTE_FOLDER
-    cerebrum_templates_folder: str = _DEFAULT_TEMPLATES_FOLDER
+    cerebrum_daily_note_folder: str = DEFAULT_DAILY_NOTE_FOLDER
+    cerebrum_templates_folder: str = DEFAULT_TEMPLATES_FOLDER
+    # The older names of those two (`VITE_DAILY_NOTE_FOLDER`,
+    # `VITE_TEMPLATES_FOLDER`), used when the `CEREBRUM_*` one is blank.
+    # Read only through `_record_what_the_environment_set`.
+    vite_daily_note_folder: str = ""
+    vite_templates_folder: str = ""
 
     # How this vault's notes link to each other: the form the editor's `[[`
     # picker inserts and MCP tools ask agents to write. Both forms are
     # always read; this only picks which one gets written.
-    cerebrum_link_format: LinkFormat = "markdown"
+    cerebrum_link_format: LinkFormat = DEFAULT_LINK_FORMAT
 
     # Vault-relative path of the note the web app opens when the vault is
     # opened (`index.md`); blank keeps the tag browser as the front page.
@@ -382,21 +426,49 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", hide_input_in_errors=True
     )
 
+    # Which variable set each app-editable field, by field name; a field
+    # that is missing here was blank or absent. Filled in by
+    # `_record_what_the_environment_set`.
+    _set_by: dict[str, str] = PrivateAttr(default_factory=dict)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _record_what_the_environment_set(
+        cls, data: Any, handler: ModelWrapValidatorHandler[Settings]
+    ) -> Settings:
+        """Note which of the app-editable fields were given a non-blank
+        value, by the process environment, the `.env` file or a constructor
+        argument alike, and which variable gave it. A blank folder falls back
+        to its legacy `VITE_*` name here, before the field validators run."""
+        set_by: dict[str, str] = {}
+        if isinstance(data, dict):
+            data = dict(data)
+            for name in _APP_EDITABLE_FIELDS:
+                legacy = _LEGACY_FOLDER_FIELDS.get(name)
+                if _is_set(data.get(name)):
+                    set_by[name] = name.upper()
+                elif legacy is not None and _is_set(data.get(legacy)):
+                    set_by[name] = legacy.upper()
+                    data[name] = data[legacy]
+        settings = handler(data)
+        settings._set_by = set_by  # pylint: disable=protected-access
+        return settings
+
     @field_validator("cerebrum_daily_note_folder", "cerebrum_templates_folder")
     @classmethod
     def _normalize_vault_folder(cls, value: str, info: ValidationInfo) -> str:
-        """See `_clean_vault_folder`; nothing left means the default."""
+        """See `clean_vault_folder`; nothing left means the default."""
         assert info.field_name is not None
-        return _clean_vault_folder(value, info.field_name) or (
-            _DEFAULT_DAILY_NOTE_FOLDER
+        return clean_vault_folder(value, info.field_name) or (
+            DEFAULT_DAILY_NOTE_FOLDER
             if info.field_name == "cerebrum_daily_note_folder"
-            else _DEFAULT_TEMPLATES_FOLDER
+            else DEFAULT_TEMPLATES_FOLDER
         )
 
     @field_validator("cerebrum_home_note")
     @classmethod
     def _normalize_home_note(cls, value: str) -> str:
-        return _clean_home_note(value, "CEREBRUM_HOME_NOTE")
+        return clean_home_note(value, "CEREBRUM_HOME_NOTE")
 
     @field_validator("cerebrum_vault_name")
     @classmethod
@@ -456,7 +528,16 @@ class Settings(BaseSettings):
         """Ignore case and surrounding spaces; blank means the default.
         Anything else that isn't `markdown` or `wikilink` fails startup."""
         if isinstance(value, str):
-            return value.strip().lower() or "markdown"
+            return value.strip().lower() or DEFAULT_LINK_FORMAT
+        return value
+
+    @field_validator("cerebrum_activity_log", mode="before")
+    @classmethod
+    def _blank_activity_log_means_off(cls, value: object) -> object:
+        """A blank value (compose passes one when the variable is unset)
+        means the default, off."""
+        if isinstance(value, str) and not value.strip():
+            return False
         return value
 
     @field_validator("cerebrum_main_vault_access", mode="before")
@@ -759,6 +840,13 @@ class Settings(BaseSettings):
             and self.oidc_client_id is not None
             and self.oidc_client_secret is not None
         )
+
+    def env_var_for(self, field_name: str) -> str | None:
+        """The variable that set the app-editable field `field_name` to a
+        non-blank value (`CEREBRUM_*`, or the legacy `VITE_*` name of a
+        folder), or `None` when it is blank or absent and the field is free
+        to be edited in the app."""
+        return self._set_by.get(field_name)
 
     def vault_date(self, moment: datetime) -> date:
         """The day `moment` falls on in the vault's time zone."""

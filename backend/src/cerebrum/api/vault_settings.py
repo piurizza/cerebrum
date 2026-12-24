@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from cerebrum.accounts.vault_access import at_least
 from cerebrum.api.deps import get_vault_access
+from cerebrum.settings_store import current_settings
 from cerebrum.vaults import VaultAccess
 
 router = APIRouter()
@@ -31,14 +32,16 @@ def get_vault_settings(
     access: VaultAccess = Depends(get_vault_access),
 ) -> VaultSettings:
     """Server-side vault conventions the web app needs, already normalized
-    by `Settings` (no leading/trailing slashes, never empty), and the link
-    form the editor's `[[` picker inserts, and whether the caller may only
-    read the vault."""
-    config = access.runtime.config
+    (no leading/trailing slashes, never empty), and the link form the
+    editor's `[[` picker inserts, and whether the caller may only read the
+    vault. They are the vault's effective preferences: what an admin or
+    maintainer saved in the app, laid under the server's environment
+    (`settings_store.py`), served from memory."""
+    prefs = current_settings().for_name(access.runtime.config.name)
     return VaultSettings(
-        daily_note_folder=config.daily_note_folder,
-        templates_folder=config.templates_folder,
-        link_format=config.link_format,
-        home_note=config.home_note,
+        daily_note_folder=prefs.daily_note_folder.value,
+        templates_folder=prefs.templates_folder.value,
+        link_format=prefs.link_format.value,
+        home_note=prefs.home_note.value,
         read_only=not at_least(access.role, "propose"),
     )

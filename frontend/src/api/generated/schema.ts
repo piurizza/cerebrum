@@ -222,9 +222,11 @@ export interface paths {
         /**
          * Get Vault Settings
          * @description Server-side vault conventions the web app needs, already normalized
-         *     by `Settings` (no leading/trailing slashes, never empty), and the link
-         *     form the editor's `[[` picker inserts, and whether the caller may only
-         *     read the vault.
+         *     (no leading/trailing slashes, never empty), and the link form the
+         *     editor's `[[` picker inserts, and whether the caller may only read the
+         *     vault. They are the vault's effective preferences: what an admin or
+         *     maintainer saved in the app, laid under the server's environment
+         *     (`settings_store.py`), served from memory.
          */
         get: operations["get_vault_settings_api_v__vault__vault_settings_get"];
         put?: never;
@@ -593,7 +595,13 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Set Default Access Route */
+        /**
+         * Set Default Access Route
+         * @description Set the default access. An admin counts as an owner, so this is the
+         *     one route both Access panels use. A variable that sets the main vault's
+         *     default refuses a value (409); `null` still clears the value stored
+         *     under it.
+         */
         put: operations["set_default_access_route_api_vaults__vault__access_default_put"];
         post?: never;
         delete?: never;
@@ -640,6 +648,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vaults/{vault}/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Vault Preferences */
+        get: operations["get_vault_preferences_api_vaults__vault__preferences_get"];
+        /**
+         * Put Vault Preferences
+         * @description Change a vault's preferences. Everything is checked before anything
+         *     is written. The row, one activity entry per changed field (always,
+         *     whatever the log's switch says) are committed in one locked block, and
+         *     the new live snapshot is published after the commit under the same lock,
+         *     so two changes at once cannot publish a stale snapshot and the snapshot
+         *     is never ahead of the database.
+         */
+        put: operations["put_vault_preferences_api_vaults__vault__preferences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instance-settings": {
         parameters: {
             query?: never;
@@ -649,7 +683,15 @@ export interface paths {
         };
         /** Get Instance Settings */
         get: operations["get_instance_settings_api_instance_settings_get"];
-        put?: never;
+        /**
+         * Put Instance Settings
+         * @description Change instance settings. The row, one activity entry per changed
+         *     field (always, whatever the log's switch says) are committed in one
+         *     locked block, and the new live snapshot is published after the commit
+         *     under the same lock, so two changes at once cannot leave a stale
+         *     snapshot and the snapshot is never ahead of the database.
+         */
+        put: operations["put_instance_settings_api_instance_settings_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -961,6 +1003,10 @@ export interface components {
             action: string;
             /** Path */
             path: string | null;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ActivityPage */
         ActivityPage: {
@@ -1032,6 +1078,29 @@ export interface components {
             oidc: components["schemas"]["OidcMethod"] | null;
             /** Setup Required */
             setup_required: boolean;
+        };
+        /** BoolSetting */
+        BoolSetting: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "env" | "stored" | "inherited" | "default";
+            /** Env Var */
+            env_var: string | null;
+            /** Locked */
+            locked: boolean;
+            /**
+             * Fallback Source
+             * @enum {string}
+             */
+            fallback_source: "env" | "inherited" | "default";
+            /** Value */
+            value: boolean;
+            /** Fallback Value */
+            fallback_value: boolean;
+            /** Shadowed */
+            shadowed: boolean | null;
         };
         /** ChangePasswordRequest */
         ChangePasswordRequest: {
@@ -1138,6 +1207,27 @@ export interface components {
             /** Adopted */
             adopted: boolean;
         };
+        /**
+         * EffectiveVaultPolicy
+         * @description A vault's policy as the app shows it. For the main vault, a non-blank
+         *     `CEREBRUM_MAIN_VAULT_ACCESS` locks the default access (KTD6): then
+         *     `access_without_rule` is the variable's value, `locked` is true,
+         *     `env_var` names it and `shadowed` is what an owner stored in the app,
+         *     which applies if the variable is removed (`null` when nothing is
+         *     stored). Otherwise `locked` is false and the other two are `null`.
+         */
+        EffectiveVaultPolicy: {
+            /** Access Without Rule */
+            access_without_rule?: ("none" | "read" | "propose" | "write") | null;
+            /** Review Period Days */
+            review_period_days?: number | null;
+            /** Locked */
+            locked: boolean;
+            /** Env Var */
+            env_var: string | null;
+            /** Shadowed */
+            shadowed: ("none" | "read" | "propose" | "write") | null;
+        };
         /** GraphEdge */
         GraphEdge: {
             /** Source */
@@ -1167,25 +1257,112 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * InstanceFields
+         * @description The settings an admin can change here, each with where it came from.
+         *     Retention 0 is "keep forever" and the timezone `server` is the server's
+         *     own zone, as in a PUT.
+         */
+        InstanceFields: {
+            activity_log: components["schemas"]["BoolSetting"];
+            activity_retention_days: components["schemas"]["IntSetting"];
+            timezone: components["schemas"]["StringSetting"];
+        };
+        /**
          * InstanceSettings
-         * @description The effective values of the instance-wide switches (KTD8). They are
-         *     environment settings: Settings shows them read-only, with the variable
-         *     to change. Each setting added later adds its field here.
+         * @description The instance-wide switches. `fields` holds the ones editable in the
+         *     app; the flat values beside it are what applies now, kept for existing
+         *     readers.
          */
         InstanceSettings: {
             /**
              * Main Vault Access
              * @enum {string}
              */
-            main_vault_access: "write" | "read" | "none";
+            main_vault_access: "none" | "read" | "propose" | "write";
+            /** Main Vault Access Env Var */
+            main_vault_access_env_var: string | null;
+            /**
+             * Main Vault Access Fallback
+             * @enum {string}
+             */
+            main_vault_access_fallback: "none" | "read" | "propose" | "write";
             /** Activity Log */
             activity_log: boolean;
             /** Activity Retention Days */
             activity_retention_days: number | null;
+            fields: components["schemas"]["InstanceFields"];
+            /** Server Timezone */
+            server_timezone: string;
             /** Vaults Dir */
             vaults_dir: string;
             /** Vaults Dir Not Mounted */
             vaults_dir_not_mounted: boolean;
+        };
+        /**
+         * InstanceSettingsUpdate
+         * @description A partial change. A field left out is not touched; `null` clears the
+         *     value stored in the app, so the default applies (allowed on a field a
+         *     variable locks).
+         */
+        InstanceSettingsUpdate: {
+            /** Activity Log */
+            activity_log?: boolean | null;
+            /** Activity Retention Days */
+            activity_retention_days?: number | null;
+            /** Timezone */
+            timezone?: string | null;
+        };
+        /** IntSetting */
+        IntSetting: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "env" | "stored" | "inherited" | "default";
+            /** Env Var */
+            env_var: string | null;
+            /** Locked */
+            locked: boolean;
+            /**
+             * Fallback Source
+             * @enum {string}
+             */
+            fallback_source: "env" | "inherited" | "default";
+            /** Value */
+            value: number;
+            /** Fallback Value */
+            fallback_value: number;
+            /** Shadowed */
+            shadowed: number | null;
+        };
+        /** LinkFormatSetting */
+        LinkFormatSetting: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "env" | "stored" | "inherited" | "default";
+            /** Env Var */
+            env_var: string | null;
+            /** Locked */
+            locked: boolean;
+            /**
+             * Fallback Source
+             * @enum {string}
+             */
+            fallback_source: "env" | "inherited" | "default";
+            /**
+             * Value
+             * @enum {string}
+             */
+            value: "markdown" | "wikilink";
+            /**
+             * Fallback Value
+             * @enum {string}
+             */
+            fallback_value: "markdown" | "wikilink";
+            /** Shadowed */
+            shadowed: ("markdown" | "wikilink") | null;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -1339,6 +1516,29 @@ export interface components {
              */
             role: "none" | "read" | "propose" | "write" | "maintainer" | "owner";
         };
+        /** StringSetting */
+        StringSetting: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "env" | "stored" | "inherited" | "default";
+            /** Env Var */
+            env_var: string | null;
+            /** Locked */
+            locked: boolean;
+            /**
+             * Fallback Source
+             * @enum {string}
+             */
+            fallback_source: "env" | "inherited" | "default";
+            /** Value */
+            value: string;
+            /** Fallback Value */
+            fallback_value: string;
+            /** Shadowed */
+            shadowed: string | null;
+        };
         /** TaskItem */
         TaskItem: {
             /** Path */
@@ -1426,21 +1626,33 @@ export interface components {
             unavailable_reason?: string | null;
         };
         /**
-         * VaultPolicy
-         * @description The policy of one vault, stored in `vault_policy` under the vault's
-         *     id (looked up by its `rule_key`, KTD18) and set by its owner, its
-         *     maintainer or an admin. A field left `None` falls back to the instance
-         *     default.
-         *
-         *     `access_without_rule` is what an account without a rule may do in the
-         *     vault. It stops at `write` (R5): a vault never hands out maintainer or
-         *     owner by default.
+         * VaultPreferencesUpdate
+         * @description A partial change. A field left out is not touched. `null` clears the
+         *     value stored in the app, so the inherited value or the default applies
+         *     again (allowed on a field a variable locks). A blank folder or home note
+         *     clears it too. A folder or note path is vault-relative: no `..`, no
+         *     leading slash and no hidden folder such as `.cerebrum`.
          */
-        VaultPolicy: {
-            /** Access Without Rule */
-            access_without_rule?: ("none" | "read" | "propose" | "write") | null;
-            /** Review Period Days */
-            review_period_days?: number | null;
+        VaultPreferencesUpdate: {
+            /** Daily Note Folder */
+            daily_note_folder?: string | null;
+            /** Templates Folder */
+            templates_folder?: string | null;
+            /** Link Format */
+            link_format?: ("markdown" | "wikilink") | null;
+            /** Home Note */
+            home_note?: string | null;
+        };
+        /**
+         * VaultPreferencesView
+         * @description What applies in one vault now, each field with where it came from.
+         *     `home_note` is `""` when the vault opens on the tag browser.
+         */
+        VaultPreferencesView: {
+            daily_note_folder: components["schemas"]["StringSetting"];
+            templates_folder: components["schemas"]["StringSetting"];
+            link_format: components["schemas"]["LinkFormatSetting"];
+            home_note: components["schemas"]["StringSetting"];
         };
         /**
          * VaultRule
@@ -2660,7 +2872,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VaultPolicy"];
+                    "application/json": components["schemas"]["EffectiveVaultPolicy"];
                 };
             };
             /** @description Validation Error */
@@ -2695,7 +2907,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VaultPolicy"];
+                    "application/json": components["schemas"]["EffectiveVaultPolicy"];
                 };
             };
             /** @description Validation Error */
@@ -2730,7 +2942,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VaultPolicy"];
+                    "application/json": components["schemas"]["EffectiveVaultPolicy"];
                 };
             };
             /** @description Validation Error */
@@ -2764,6 +2976,72 @@ export interface operations {
             };
         };
     };
+    get_vault_preferences_api_vaults__vault__preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultPreferencesView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_vault_preferences_api_vaults__vault__preferences_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultPreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultPreferencesView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_instance_settings_api_instance_settings_get: {
         parameters: {
             query?: never;
@@ -2780,6 +3058,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceSettings"];
+                };
+            };
+        };
+    };
+    put_instance_settings_api_instance_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstanceSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

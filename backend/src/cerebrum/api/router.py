@@ -14,6 +14,7 @@ from cerebrum.api import (
     tasks,
     tokens,
     vault_access_owner,
+    vault_preferences,
     vault_settings,
     vaults,
 )
@@ -83,6 +84,9 @@ api_router.include_router(admin.router)
 # the vault it names (owner, or maintainer for the review period), admins
 # counting as owners of all.
 api_router.include_router(vault_access_owner.router)
+# Readable by anyone who may use the vault, changed by its maintainers, owners
+# and admins; the routes check each themselves.
+api_router.include_router(vault_preferences.router)
 api_router.include_router(instance_settings.router)
 api_router.include_router(activity.router)
 api_router.include_router(account.router)

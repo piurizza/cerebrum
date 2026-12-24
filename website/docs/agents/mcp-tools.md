@@ -11,7 +11,7 @@ way as one that doesn't exist.
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, the account's role in it (`read`, `propose`, `write`, `maintainer` or `owner`), whether it is read-only, its link format, and whether its folder is there. A vault without its folder refuses writes. |
+| `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, the account's role in it (`read`, `propose`, `write`, `maintainer` or `owner`), whether it is read-only, its link format as it is now, and whether its folder is there. A vault without its folder refuses writes. |
 
 `list-vaults` appears only when the server has more than one vault, or when
 `CEREBRUM_VAULTS_DIR` is set, so that vaults created later are found. With
@@ -91,8 +91,9 @@ returned them. If the note changed and that line no longer holds the task,
 nothing is written and the assistant is told to list the tasks again.
 
 `date` is a day written as `YYYY-MM-DD`. Without it, the tools use today in
-the time zone set by `CEREBRUM_TIMEZONE`, or the server's when it's unset (UTC
-in Docker); see the [configuration reference](../reference/configuration.md).
+the **Time zone** set in **Settings** (or by `CEREBRUM_TIMEZONE`), or in the
+server's own zone when none is set (UTC in Docker); see
+[Change settings in the app](../running/settings-in-the-app.md).
 Set it so an assistant adding a task late in the evening doesn't file it under
 tomorrow. A daily note created this way gets an English date heading, such as
 "Monday, 26 October 2026".

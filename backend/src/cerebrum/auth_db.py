@@ -80,6 +80,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
             "INSERT OR IGNORE INTO instance (id, audience) VALUES (1, ?)",
             (f"cerebrum:{secrets.token_hex(16)}",),
         )
+        conn.execute("INSERT OR IGNORE INTO instance_settings (id) VALUES (1)")
     _migrate(conn)
     return conn
 

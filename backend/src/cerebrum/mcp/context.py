@@ -35,7 +35,7 @@ from cerebrum.vaults import (
 INDEX_LAG_WARNING = "Reads the index, which can lag a just-made write."
 
 # The `vault` argument every vault-scoped tool takes, described for a
-# server with several vaults. With one, `OneVaultArgument` swaps the
+# server with several vaults. With one, `OneVaultServer` swaps the
 # description: there is no list-vaults to point to.
 VaultArg = Annotated[
     str | None,
@@ -43,6 +43,21 @@ VaultArg = Annotated[
 ]
 _ONE_VAULT_ARG = "Leave it out; this server has one vault."
 
+# What the note-writing tools tell an assistant about links. The link format
+# can be changed in the app while the server runs, but a tool's description is
+# fixed when it is registered, so it never names a format there: with several
+# vaults it points to list-vaults, which reports each vault's live one, and
+# with one vault `OneVaultServer` puts in the live one when the tools are
+# listed.
+_MIXED_LINK_GUIDANCE = (
+    "Link notes in the form the vault prefers (link_format in list-vaults). "
+    "'markdown': a path relative to this note, e.g. [Text](other-note.md), "
+    "a space as %20. 'wikilink': [[file-name]] or [[file-name|Text]], by "
+    "file name, not title. Either works in every vault."
+)
+# A server with one vault and no way to add more offers no list-vaults: its
+# descriptions hold this mark, swapped for the vault's format on each listing.
+_LIVE_LINK_GUIDANCE = "{link guidance}"
 _LINK_GUIDANCE: dict[LinkFormat, str] = {
     "markdown": (
         "Link notes with markdown links relative to this note, e.g. "
@@ -54,12 +69,6 @@ _LINK_GUIDANCE: dict[LinkFormat, str] = {
         "name). Markdown links to a .md path also work."
     ),
 }
-_MIXED_LINK_GUIDANCE = (
-    "Link notes in the form the vault prefers (link_format in list-vaults). "
-    "'markdown': a path relative to this note, e.g. [Text](other-note.md), "
-    "a space as %20. 'wikilink': [[file-name]] or [[file-name|Text]], by "
-    "file name, not title. Either works in every vault."
-)
 
 
 def get_auth_db(app: FastAPI) -> sqlite3.Connection:
@@ -243,18 +252,33 @@ def folder_refusals_as_tool_errors(runtime: VaultRuntime) -> Iterator[None]:
         raise _folder_missing(runtime.config.name) from exc
 
 
-class OneVaultArgument(Middleware):
-    """On a server with one vault, describe every tool's `vault` argument
-    as one to leave out: `VaultArg`'s description points to list-vaults,
-    which only a server with several vaults offers. Rewrites the listed
-    tools only; calls never read the description."""
+class OneVaultServer(Middleware):
+    """On a server with one vault, which offers no list-vaults, say in the
+    listed tools what list-vaults would: every tool's `vault` argument is one
+    to leave out, and the note-writing tools name the vault's link format as
+    it is now. Rewrites the listed tools only; calls never read them."""
+
+    def __init__(self, app: FastAPI) -> None:
+        self._app = app
 
     async def on_list_tools(
         self,
         context: MiddlewareContext[mt.ListToolsRequest],
         call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
-        return [_describe_vault_argument(tool) for tool in await call_next(context)]
+        state = self._app.state
+        guidance = _LINK_GUIDANCE[state.vaults[state.default_vault].config.link_format]
+        return [
+            _describe_vault_argument(_name_link_format(tool, guidance))
+            for tool in await call_next(context)
+        ]
+
+
+def _name_link_format(tool: Tool, guidance: str) -> Tool:
+    if _LIVE_LINK_GUIDANCE not in (tool.description or ""):
+        return tool
+    description = (tool.description or "").replace(_LIVE_LINK_GUIDANCE, guidance)
+    return tool.model_copy(update={"description": description})
 
 
 def _describe_vault_argument(tool: Tool) -> Tool:
@@ -275,11 +299,11 @@ def offers_writes(configs: list[VaultConfig]) -> bool:
 
 
 def link_guidance(configs: list[VaultConfig]) -> str:
-    """How the note-writing tools tell an assistant to write links: the
-    vaults' link format when they all agree and no vault can appear later,
-    otherwise a pointer to
-    list-vaults, which gives each vault's."""
-    formats = {config.link_format for config in configs}
-    if len(formats) == 1 and not vault_set_can_change():
-        return _LINK_GUIDANCE[formats.pop()]
+    """How the note-writing tools tell an assistant to write links. Never the
+    vaults' format itself, which can change in the app after the tools are
+    registered (KTD11): a pointer to list-vaults, which gives each vault's
+    live `link_format`. Where list-vaults is not offered (one vault, no way to
+    add more), a mark that `OneVaultServer` replaces with the live format."""
+    if len(configs) < 2 and not vault_set_can_change():
+        return _LIVE_LINK_GUIDANCE
     return _MIXED_LINK_GUIDANCE

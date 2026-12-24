@@ -221,6 +221,32 @@ def test_vaults_with_different_link_formats_point_to_list_vaults(
         get_settings.cache_clear()
 
 
+def test_vaults_that_agree_on_a_link_format_still_point_to_list_vaults(
+    vault: Path,
+    db: sqlite3.Connection,
+    auth_db: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The format can change in the app after the tools are registered, so
+    the description never names it, even while every vault shares one."""
+    monkeypatch.setenv("CEREBRUM_LINK_FORMAT", "wikilink")
+    extra_vaults_env(vault, monkeypatch)
+    get_settings.cache_clear()
+
+    async def run() -> None:
+        async with Client(mcp) as client:
+            tools = {tool.name: tool for tool in await client.list_tools()}
+            for name in ("create-note", "update-note", "append-to-note", "edit-note"):
+                description = tools[name].description or ""
+                assert "link_format in list-vaults" in description
+
+    try:
+        with multi_vault_mcp(db, auth_db) as mcp:
+            asyncio.run(run())
+    finally:
+        get_settings.cache_clear()
+
+
 def test_a_single_vault_offers_no_list_vaults(db: sqlite3.Connection) -> None:
     """With one vault there is nothing to choose between, so the tool
     list stays what a single-vault install has always offered."""

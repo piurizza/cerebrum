@@ -66,19 +66,20 @@ account may only read.
 | `add-task` | `text`, `date` (optional) | Adds a task at the end of that day's daily note, creating the note if needed. |
 | `set-task-done` | `path`, `line`, `text`, `done`, `date` (optional) | Ticks a task, adding its done date, or unticks it. Changes only that line. |
 
-The four tools that change a note's content answer with a short
-confirmation and the note's new version, not the note: the assistant just
-wrote it, so repeating it would only cost tokens. Read it back with `get-note`
-if needed.
+The four tools that change a note's content answer with a short confirmation,
+not the note: the assistant just wrote it, so repeating it would only cost
+tokens. Read it back with `get-note` if needed. `create-note` and `update-note`
+add the note's new version. `append-to-note` and `edit-note` don't, because the
+rest of the note may have changed since the assistant read it.
 
 `append-to-note` and `edit-note` read and write the note in one step, so they
 can't lose a change someone else saves at the same moment.
 
 `update-note` replaces everything, so it needs `base_version`: the version
-`get-note` returned, or the one the assistant's last write to that note
-answered with. If the note changed since, in Cerebrum or on disk, the call
-fails and writes nothing, and the assistant is told to read the note again and
-reapply its change. `*` as `base_version` replaces whatever is there. It is
+`get-note` returned, or the one `create-note` or `update-note` answered with.
+After an append or an edit, the assistant reads the note again first. If the
+note changed since, in Cerebrum or on disk, the call fails and writes nothing,
+and the assistant is told to read the note again and reapply its change. `*` as `base_version` replaces whatever is there. It is
 meant for an assistant told to overwrite, and for a note whose frontmatter is
 broken, which `get-note` can't read.
 

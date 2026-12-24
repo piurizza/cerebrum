@@ -425,7 +425,7 @@ The task tools take an optional strict `date` (`YYYY-MM-DD`). Without it they us
 
 When every vault is read-only, only the read tools (`list-notes`, `get-note`, `search-notes`, `get-graph`, `get-backlinks`, `list-tasks`, and `list-vaults` with several vaults) are registered, so `tools/list` shows exactly those. With at least one writable vault the write tools are registered and refused per call for a read-only one. A client holding a tool list from before the switch gets "Unknown tool" for the others.
 
-`create-note`, `update-note`, `append-to-note` and `edit-note` answer `Saved '<path>' (version <version>)`, not the note; that version is the next `base_version`, so writes chain without a read. The server also sends short `instructions` on connecting (search with a few distinctive keywords, read the best hit, retry with other words), and a test caps the size of the tool list.
+`create-note` and `update-note` answer `Saved '<path>' (version <version>)`, not the note; that version is the next `base_version`, so whole-note writes chain without a read. `append-to-note` and `edit-note` answer `Saved '<path>'` with no version: the rest of the note may hold a change the caller never read, and a version that covers it would let `update-note` erase it. The server also sends short `instructions` on connecting (search with a few distinctive keywords, read the best hit, retry with other words), and a test caps the size of the tool list.
 
 `append-to-note` and `edit-note` read and write under the same per-file lock (`modify_note` in `notes/service.py`), so a concurrent write to the same note can't be lost between the read and the write; neither needs a version.
 

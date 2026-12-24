@@ -17,8 +17,8 @@ setups are covered in [Install](install/index.md) and
 ## 1. Check what you need
 
 - A Linux or macOS machine that stays on, with **Docker** and the
-  **Compose** plugin, 2.17 or newer (`docker compose version` prints it). On
-  Linux, Docker Engine works better than Docker Desktop.
+  **Compose v2** plugin (`docker compose version` prints a version). On Linux,
+  Docker Engine works better than Docker Desktop.
 - About **500 MB of disk** for the images, plus room for your notes.
 - A free **Tailscale account**, and your phone.
 

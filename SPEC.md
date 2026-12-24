@@ -555,12 +555,13 @@ API calls.
   `backend` service on the compose network (`CEREBRUM_BACKEND_ADDRESS`).
   The backend can come back on another address, and its old one can go to
   another container, the embedder included, which would then receive API
-  calls and their tokens. Two things follow it: Compose restarts the
-  frontend when it recreates the backend (`depends_on` with
-  `restart: true`, Compose 2.17 or newer), and nginx resolves the name again
-  every 5 seconds (an upstream with `resolve`) for a change Compose didn't
-  make. For those few seconds requests still go to the old address; that is
-  accepted, since every container on the network is the operator's own.
+  calls and their tokens. So nginx resolves the name again every 5 seconds
+  (an upstream with `resolve`; a name in `/etc/hosts` is read once, at
+  start). For those few seconds requests still go to the old address; that
+  is accepted, since every container on the network is the operator's own.
+  Compose's `restart: true` under `depends_on` is left out: it stops the
+  frontend first and starts it last, so an interrupted or failed `up` would
+  leave the whole app down after the backend has recovered.
 - Root `docker-compose.yml` wires `backend` + `frontend` from the
   published images only (`linux/amd64` and `linux/arm64`); building from
   source adds `docker-compose.build.yml` (`make up`). The same file is

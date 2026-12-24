@@ -50,6 +50,8 @@ echo "client_max_body_size $((MAX_BYTES + 1048576));" > /etc/nginx/cerebrum-uplo
 # every 5 seconds, so it needs the container's DNS servers spelled out:
 # those of /etc/resolv.conf, or Docker's own when there are none. An IPv6
 # address goes in brackets; one with a zone (fe80::1%eth0) nginx can't use.
+# A name in /etc/hosts (extra_hosts, localhost) isn't in DNS, where alone
+# `resolve` looks, and its address doesn't change: nginx reads it at start.
 # keepalive 0: a new connection per request. nginx otherwise reuses them, and
 # one the backend has just closed as idle (uvicorn: 5 s) can fail a POST.
 BACKEND_ADDRESS="${CEREBRUM_BACKEND_ADDRESS:-backend:8000}"
@@ -61,11 +63,18 @@ fi
 RESOLVERS=$(awk '$1 == "nameserver" && $2 !~ /%/ {
   printf "%s ", ($2 ~ /:/ ? "[" $2 "]" : $2)
 }' /etc/resolv.conf)
+RESOLVE=" resolve"
+if awk -v host="${BACKEND_ADDRESS%:*}" '
+  { sub(/#.*/, "") }
+  { for (i = 2; i <= NF; i++) if ($i == host) found = 1 }
+  END { exit !found }' /etc/hosts; then
+  RESOLVE=""
+fi
 cat > /etc/nginx/cerebrum-backend.conf <<EOF
 resolver ${RESOLVERS:-127.0.0.11 }valid=5s;
 upstream cerebrum_backend {
     zone cerebrum_backend 64k;
-    server $BACKEND_ADDRESS resolve;
+    server $BACKEND_ADDRESS$RESOLVE;
     keepalive 0;
 }
 EOF

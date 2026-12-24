@@ -389,14 +389,11 @@ jobs:
       - name: Turn on semantic search in the running install
         run: |
           cd "$CEREBRUM_INSTALL_DIR"
-          before=$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q frontend)")
           printf '%s\n' COMPOSE_PROFILES=semantic \
             CEREBRUM_EMBEDDINGS_URL=http://embedder:8000 >> .env
           docker compose up -d
           curl -fsS --retry 5 --retry-delay 2 --retry-all-errors \
             http://127.0.0.1:7811/api/health
-          # Compose restarted the frontend with the backend.
-          test "$before" != "$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q frontend)")"
 
       # A change of address Compose didn't make: nginx has to follow it.
       - name: The proxy follows a moved backend

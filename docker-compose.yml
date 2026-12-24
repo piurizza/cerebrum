@@ -163,11 +163,9 @@ services:
       - cerebrum_tls_certs:/etc/nginx/certs
     depends_on:
       backend:
+        # No `restart: true`: nginx follows a recreated backend by itself, and
+        # with it an interrupted `up` leaves the frontend stopped.
         condition: service_healthy
-        # Compose restarts the frontend when it recreates the backend, which
-        # can come back on another address. Needs Compose 2.17; an older one
-        # rejects this file, so the installer checks the version.
-        restart: true
 
   # Optional: the model that finds notes by meaning. Not started unless the
   # `semantic` profile is on (COMPOSE_PROFILES=semantic in .env, which the

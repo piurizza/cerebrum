@@ -59,8 +59,10 @@ generated from the backend's OpenAPI schema.
 - TypeScript types for the API are generated from the backend's schema
   (`make generate-api-types`); CI fails when they're out of date.
 
-In Docker, nginx serves the built app and forwards `/api/` to the backend. It
-also serves HTTPS with a self-signed certificate made on first start.
+In Docker, nginx serves the built app and forwards `/api/` to the backend,
+looking its address up again every 5 seconds so a recreated backend is found
+without a restart. It also serves HTTPS with a self-signed certificate made on
+first start.
 
 ## Desktop app
 

@@ -46,6 +46,39 @@ case "$MAX_BYTES" in
 esac
 echo "client_max_body_size $((MAX_BYTES + 1048576));" > /etc/nginx/cerebrum-upload.conf
 
+# Where nginx forwards /api/ (see nginx.conf). It looks the name up again
+# every 5 seconds, so it needs the container's DNS servers spelled out:
+# those of /etc/resolv.conf, or Docker's own when there are none. An IPv6
+# address goes in brackets; one with a zone (fe80::1%eth0) nginx can't use.
+# A name in /etc/hosts (extra_hosts, localhost) isn't in DNS, where alone
+# `resolve` looks, and its address doesn't change: nginx reads it at start.
+# keepalive 0: a new connection per request. nginx otherwise reuses them, and
+# one the backend has just closed as idle (uvicorn: 5 s) can fail a POST.
+BACKEND_ADDRESS="${CEREBRUM_BACKEND_ADDRESS:-backend:8000}"
+if ! printf '%s\n' "$BACKEND_ADDRESS" |
+  grep -Eqx '([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\]):[0-9]{1,5}'; then
+  echo "CEREBRUM_BACKEND_ADDRESS must be host:port, got '$BACKEND_ADDRESS'" >&2
+  exit 1
+fi
+RESOLVERS=$(awk '$1 == "nameserver" && $2 !~ /%/ {
+  printf "%s ", ($2 ~ /:/ ? "[" $2 "]" : $2)
+}' /etc/resolv.conf)
+RESOLVE=" resolve"
+if awk -v host="${BACKEND_ADDRESS%:*}" '
+  { sub(/#.*/, "") }
+  { for (i = 2; i <= NF; i++) if ($i == host) found = 1 }
+  END { exit !found }' /etc/hosts; then
+  RESOLVE=""
+fi
+cat > /etc/nginx/cerebrum-backend.conf <<EOF
+resolver ${RESOLVERS:-127.0.0.11 }valid=5s;
+upstream cerebrum_backend {
+    zone cerebrum_backend 64k;
+    server $BACKEND_ADDRESS$RESOLVE;
+    keepalive 0;
+}
+EOF
+
 # Images from other sites (see nginx-headers.conf): blocked unless
 # CEREBRUM_ALLOW_REMOTE_IMAGES is true.
 case "${CEREBRUM_ALLOW_REMOTE_IMAGES:-false}" in

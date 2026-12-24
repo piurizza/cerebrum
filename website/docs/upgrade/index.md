@@ -7,7 +7,7 @@ and the one you're moving to. How to upgrade is in
 
 | Release | Action needed |
 |---|---|
-| [0.9.0](0.9.0.md) | Check that Docker Compose is 2.17 or newer. |
+| [0.9.0](0.9.0.md) | Check that Docker Compose is 2.17 or newer. Scripts that call the MCP `update-note` tool must pass `base_version`. |
 | [0.8.0](0.8.0.md) | Back up the accounts database. Check agents and any client that reads `role`. Search indexes rebuild once, in the background. |
 | [0.7.1](0.7.1.md) | Only if your notes show images from other sites. |
 | [0.7.0](0.7.0.md) | None. Read it before going back to 0.6.0. |

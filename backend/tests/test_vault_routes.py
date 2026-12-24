@@ -856,7 +856,10 @@ def test_no_vault_scoped_module_reads_main_vault_settings(package: str) -> None:
 
 _MCP_WORK_WRITES: dict[str, tuple[str, dict[str, object]]] = {
     "create": ("create-note", {"path": "b.md", "content": "new in work"}),
-    "update": ("update-note", {"path": "a.md", "content": "replaced in work"}),
+    "update": (
+        "update-note",
+        {"path": "a.md", "content": "replaced in work", "base_version": "*"},
+    ),
     "append": ("append-to-note", {"path": "a.md", "content": "more"}),
     "edit": (
         "edit-note",

@@ -16,6 +16,7 @@ from fastmcp.exceptions import ToolError
 
 from cerebrum.index.indexer import upsert_note
 from cerebrum.mcp.server import create_mcp_server
+from cerebrum.notes.service import note_version
 from cerebrum.settings import get_settings
 from tests.mcp_test_support import member_accounts_db, vault_runtime
 
@@ -210,7 +211,7 @@ def test_create_note_on_fresh_path_is_immediately_visible(
             create_result = await client.call_tool(
                 "create-note", {"path": "new.md", "content": "hello"}
             )
-            assert create_result.content[0].text == "Saved 'new.md'"
+            assert create_result.content[0].text.startswith("Saved 'new.md' (version ")
             assert "hello" in (vault / "new.md").read_text(encoding="utf-8")
 
             # Exercises the index-sync call, not just the filesystem write.
@@ -287,9 +288,10 @@ def test_update_note_on_existing_path_replaces_content_and_is_visible(
     async def run() -> None:
         async with Client(mcp) as client:
             update_result = await client.call_tool(
-                "update-note", {"path": "a.md", "content": "replaced"}
+                "update-note",
+                {"path": "a.md", "content": "replaced", "base_version": "*"},
             )
-            assert update_result.content[0].text == "Saved 'a.md'"
+            assert update_result.content[0].text.startswith("Saved 'a.md' (version ")
             saved = (vault / "a.md").read_text(encoding="utf-8")
             assert "replaced" in saved
             assert "original" not in saved
@@ -318,7 +320,7 @@ def test_update_note_on_missing_path_fails_without_creating_a_file(
         async with Client(mcp) as client:
             result = await client.call_tool(
                 "update-note",
-                {"path": "missing.md", "content": "x"},
+                {"path": "missing.md", "content": "x", "base_version": "*"},
                 raise_on_error=False,
             )
             assert result.is_error
@@ -342,9 +344,14 @@ def test_update_note_on_malformed_existing_note_succeeds(
     async def run() -> None:
         async with Client(mcp) as client:
             result = await client.call_tool(
-                "update-note", {"path": "a.md", "content": "---\ntitle: A\n---\nfixed"}
+                "update-note",
+                {
+                    "path": "a.md",
+                    "content": "---\ntitle: A\n---\nfixed",
+                    "base_version": "*",
+                },
             )
-            assert result.content[0].text == "Saved 'a.md'"
+            assert result.content[0].text.startswith("Saved 'a.md' (version ")
             assert "fixed" in (vault / "a.md").read_text(encoding="utf-8")
 
     try:
@@ -365,9 +372,10 @@ def test_update_note_full_document_replace_round_trips_frontmatter(
     async def run() -> None:
         async with Client(mcp) as client:
             result = await client.call_tool(
-                "update-note", {"path": "a.md", "content": new_content}
+                "update-note",
+                {"path": "a.md", "content": new_content, "base_version": "*"},
             )
-            assert result.content[0].text == "Saved 'a.md'"
+            assert result.content[0].text.startswith("Saved 'a.md' (version ")
             saved = (vault / "a.md").read_text(encoding="utf-8")
             assert "title: Renamed" in saved
             assert "- kept" in saved
@@ -435,7 +443,7 @@ def test_update_note_on_invalid_path_returns_clear_tool_error(
         async with Client(mcp) as client:
             result = await client.call_tool(
                 "update-note",
-                {"path": "not-markdown.txt", "content": "x"},
+                {"path": "not-markdown.txt", "content": "x", "base_version": "*"},
                 raise_on_error=False,
             )
             assert result.is_error
@@ -626,7 +634,7 @@ def test_append_to_note_adds_text_at_the_end_and_keeps_frontmatter(
     )
 
     saved = (vault / "a.md").read_text(encoding="utf-8")
-    assert result.content[0].text == "Saved 'a.md'"
+    assert result.content[0].text.startswith("Saved 'a.md' (version ")
     assert "title: A" in saved and "- kept" in saved
     assert saved.endswith("first\n\n## Log\nsecond\n")
 
@@ -639,16 +647,21 @@ def test_note_tools_answer_briefly_and_get_note_returns_the_file_as_it_is(
     parsed fields repeated beside it."""
     writes: list[tuple[str, dict[str, object]]] = [
         ("create-note", {"path": "a.md", "content": "first"}),
-        ("update-note", {"path": "a.md", "content": "second"}),
+        ("update-note", {"path": "a.md", "content": "second", "base_version": "*"}),
         ("append-to-note", {"path": "a.md", "content": "third"}),
         ("edit-note", {"path": "a.md", "old_text": "third", "new_text": "fourth"}),
     ]
     for tool, args in writes:
-        assert _call(mcp_with_vault, tool, args).content[0].text == "Saved 'a.md'", tool
+        saved = _call(mcp_with_vault, tool, args)
+        version = note_version((vault / "a.md").read_bytes())
+        assert [block.text for block in saved.content] == [
+            f"Saved 'a.md' (version {version})"
+        ], tool
         read = _call(mcp_with_vault, "get-note", {"path": "a.md"})
-        assert read.content[0].text == (vault / "a.md").read_text(encoding="utf-8"), (
-            tool
-        )
+        assert [block.text for block in read.content] == [
+            (vault / "a.md").read_text(encoding="utf-8"),
+            f"version: {version}",
+        ], tool
 
 
 def test_append_to_note_on_missing_note_fails_without_creating_it(
@@ -695,7 +708,7 @@ def test_edit_note_replaces_a_unique_passage(
     )
 
     saved = (vault / "a.md").read_text(encoding="utf-8")
-    assert result.content[0].text == "Saved 'a.md'"
+    assert result.content[0].text.startswith("Saved 'a.md' (version ")
     assert "## One\nnew text\n## Two\nkeep\n" in saved
     assert "old text" not in saved
 
@@ -716,7 +729,7 @@ def test_edit_note_can_insert_before_an_anchor(
     )
 
     saved = (vault / "a.md").read_text(encoding="utf-8")
-    assert result.content[0].text == "Saved 'a.md'"
+    assert result.content[0].text.startswith("Saved 'a.md' (version ")
     assert "## Intro\n\n## Notes\nadded\n\n## Sources\nlink\n" in saved
 
 

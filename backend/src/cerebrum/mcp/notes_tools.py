@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import ToolResult
+from mcp.types import TextContent
+from pydantic import Field
 
 from cerebrum.accounts.vault_access import at_least
 from cerebrum.index.db import list_notes as list_notes_in_index
@@ -29,6 +32,7 @@ from cerebrum.notes.service import (
     InvalidNotePathError,
     NoteAlreadyExistsError,
     NoteNotFoundError,
+    NoteVersionConflictError,
     delete_note,
     modify_note,
     read_note,
@@ -69,9 +73,27 @@ _DELETE_ANNOTATIONS = {
     "idempotentHint": False,
 }
 _WHOLE_DOCUMENT_WARNING = (
-    "Replaces the whole note, frontmatter included: not a patch. Call "
-    "get-note first unless you hold its full content, or you lose it."
+    "Replaces the whole note, frontmatter included: not a patch. Refused if "
+    "the note changed since base_version."
 )
+
+# The explicit way to skip the version check: replace or delete whatever is
+# there. Named only in the argument's description, never in a refusal, or a
+# refused caller would take it instead of reading the note again.
+_ANY_VERSION = "*"
+_BaseVersion = Annotated[
+    str,
+    Field(
+        description=(
+            "The version get-note or your last write to this note gave; '*' "
+            "only if told to overwrite whatever is there"
+        )
+    ),
+]
+_DeleteBaseVersion = Annotated[
+    str | None,
+    Field(description="Refuse if the note changed since this version"),
+]
 
 
 # A description longer than this is cut in a search hit: it is only there to
@@ -100,6 +122,26 @@ def _lean_hit(hit: SearchHit) -> dict[str, Any]:
 
 def _invalid_path_error(path: str) -> ToolError:
     return ToolError(f"'{path}' is not a valid note path")
+
+
+def _stale_version_error(path: str) -> ToolError:
+    # Carries no version: a caller could retry with it without reading, and
+    # lose the other change anyway.
+    return ToolError(
+        f"'{path}' changed since that version, so nothing was written; call "
+        "get-note again, reapply your change to what it returns, and retry"
+    )
+
+
+def _expected_version(base_version: str | None) -> str | None:
+    """The version the service must find on disk; None checks nothing."""
+    return None if base_version == _ANY_VERSION else base_version
+
+
+def _saved(note: Note) -> str:
+    """A write tool's answer: one line, with the version the next
+    `base_version` can use without reading the note again."""
+    return f"Saved '{note.path}' (version {note.version})"
 
 
 def register_notes_tools(
@@ -133,20 +175,27 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         description=(
             "Call this to read a note by vault-relative path (e.g. "
             "'projects/cerebrum.md'). Returns the markdown as stored, "
-            "frontmatter included."
+            "frontmatter included, then its version (for base_version) in a "
+            "separate block that is not part of the note."
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def get_note(path: str, vault: VaultArg = None) -> str:
+    def get_note(path: str, vault: VaultArg = None) -> ToolResult:
         root = resolve_vault(app, vault, "read").config.root
         try:
-            return read_note(root, path).content
+            note = read_note(root, path)
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
             raise _invalid_path_error(path) from exc
         except InvalidNoteContentError as exc:
             raise ToolError(str(exc)) from exc
+        return ToolResult(
+            content=[
+                TextContent(type="text", text=note.content),
+                TextContent(type="text", text=f"version: {note.version}"),
+            ]
+        )
 
     @mcp.tool(
         name="search-notes",
@@ -209,11 +258,11 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
     def create_note(path: str, content: str, vault: VaultArg = None) -> str:
         runtime = _resolve_for_change(app, vault)
         try:
-            _write_and_sync_index(runtime, path, content, must_not_exist=True)
+            note = _write_and_sync_index(runtime, path, content, must_not_exist=True)
         except NoteAlreadyExistsError as exc:
             raise ToolError(f"A note already exists at '{path}'") from exc
         record_mcp_activity(app, runtime, "create", path)
-        return f"Saved '{path}'"
+        return _saved(note)
 
     @mcp.tool(
         name="update-note",
@@ -225,14 +274,22 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         ),
         annotations=_UPDATE_ANNOTATIONS,
     )
-    def update_note(path: str, content: str, vault: VaultArg = None) -> str:
+    def update_note(
+        path: str, content: str, base_version: _BaseVersion, vault: VaultArg = None
+    ) -> str:
         runtime = _resolve_for_change(app, vault)
         try:
-            _write_and_sync_index(runtime, path, content, must_exist=True)
+            note = _write_and_sync_index(
+                runtime,
+                path,
+                content,
+                must_exist=True,
+                expected_version=_expected_version(base_version),
+            )
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         record_mcp_activity(app, runtime, "edit", path)
-        return f"Saved '{path}'"
+        return _saved(note)
 
     @mcp.tool(
         name="append-to-note",
@@ -254,9 +311,9 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         def append(raw: str) -> str:
             return f"{raw.rstrip()}\n\n{addition}\n"
 
-        _modify_and_sync_index(runtime, path, append)
+        note = _modify_and_sync_index(runtime, path, append)
         record_mcp_activity(app, runtime, "edit", path)
-        return f"Saved '{path}'"
+        return _saved(note)
 
     @mcp.tool(
         name="edit-note",
@@ -292,9 +349,9 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
                 )
             return raw.replace(old_text, new_text, 1)
 
-        _modify_and_sync_index(runtime, path, edit)
+        note = _modify_and_sync_index(runtime, path, edit)
         record_mcp_activity(app, runtime, "edit", path)
-        return f"Saved '{path}'"
+        return _saved(note)
 
     @mcp.tool(
         name="delete-note",
@@ -306,11 +363,21 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         ),
         annotations=_DELETE_ANNOTATIONS,
     )
-    def delete_note_tool(path: str, vault: VaultArg = None) -> str:
+    def delete_note_tool(
+        path: str,
+        base_version: _DeleteBaseVersion = None,
+        vault: VaultArg = None,
+    ) -> str:
         runtime = _resolve_for_change(app, vault)
         try:
             with folder_refusals_as_tool_errors(runtime):
-                delete_note(runtime.config.root, path)
+                delete_note(
+                    runtime.config.root,
+                    path,
+                    expected_version=_expected_version(base_version),
+                )
+        except NoteVersionConflictError as exc:
+            raise _stale_version_error(path) from exc
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
@@ -327,13 +394,14 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         return f"Deleted '{path}'"
 
 
-def _write_and_sync_index(
+def _write_and_sync_index(  # pylint: disable=too-many-arguments
     runtime: VaultRuntime,
     path: str,
     content: str,
     *,
     must_not_exist: bool = False,
     must_exist: bool = False,
+    expected_version: str | None = None,
 ) -> Note:
     # create-note/update-note widen write_note()'s caller population from
     # the trusted local frontend to remote third-party LLM clients. Verified
@@ -356,7 +424,10 @@ def _write_and_sync_index(
                 content,
                 must_not_exist=must_not_exist,
                 must_exist=must_exist,
+                expected_version=expected_version,
             )
+    except NoteVersionConflictError as exc:
+        raise _stale_version_error(path) from exc
     except InvalidNotePathError as exc:
         raise _invalid_path_error(path) from exc
     except InvalidNoteContentError as exc:

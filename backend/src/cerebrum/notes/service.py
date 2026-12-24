@@ -334,12 +334,22 @@ def _render_and_write(
     )
 
 
-def delete_note(vault_root: Path, path: str) -> None:
+def delete_note(
+    vault_root: Path, path: str, *, expected_version: str | None = None
+) -> None:
+    """Delete a note and its attachments. `expected_version` is checked
+    under the same lock as the delete, as in `write_note`; a missing note
+    is NoteNotFoundError with or without it."""
     ensure_vault_writable(vault_root)
     file_path = resolve_note_path(vault_root, path)
     with file_lock(file_path):
         if not file_path.is_file():
             raise NoteNotFoundError(path)
+        if (
+            expected_version is not None
+            and note_version(file_path.read_bytes()) != expected_version
+        ):
+            raise NoteVersionConflictError(path)
         file_path.unlink()
         # Attachment-dir cleanup stays INSIDE this lock, not after it:
         # `move_note` moves a *different* note's attachments into this same

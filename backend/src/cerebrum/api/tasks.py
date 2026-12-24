@@ -132,7 +132,9 @@ def _refusals_as_http_errors() -> Iterator[None]:
     except EmptyTaskTextError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except InvalidNotePathError as exc:
-        raise HTTPException(status_code=400, detail="Invalid note path") from exc
+        raise HTTPException(
+            status_code=400, detail=exc.reason or "Invalid note path"
+        ) from exc
     except NoteNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Note not found") from exc
     except InvalidNoteContentError as exc:

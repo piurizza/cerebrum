@@ -51,9 +51,16 @@ uses none of it behaves as before, with nothing new to configure.
 - **Hidden files and folders are not notes.** Anything whose path has a
   dot-prefixed segment (`.git/`, `.obsidian/`, `.trash/`, `.hidden.md`) is
   never indexed, listed, searched, graphed or offered over MCP, the same
-  rule wikilinks already follow. A note can still be read by its explicit
-  path, and moving a note into `.trash/` takes it out of every list at
-  once. A `.md` symlink that resolves outside the vault is ignored; one
+  rule wikilinks already follow. A note can still be read and deleted by its
+  explicit path, and moving a note into `.trash/` takes it out of every list at
+  once. Nothing else puts a note in a hidden path: a save, append, edit, upload
+  or any other move there is refused with the reason, since the note would
+  vanish from every list. Files put there by another program are left alone.
+  Under `.cerebrum/`, which holds the server's own files, no note can be read
+  either.
+- A new note's path can't hold a backslash or a control character. A file that
+  already has one in its name can still be edited, and renamed.
+- A `.md` symlink that resolves outside the vault is ignored; one
   that resolves inside it works like the file it points at.
 - A note's pasted images live in a sibling folder named
   `<note-stem>.attachments/` (dot-suffixed to avoid colliding with a
@@ -395,7 +402,7 @@ recreates its missing folder.
 | GET | `/api/notes/{path:path}` | Fetch one note: raw markdown + parsed metadata + `version` (sha256 of the file's bytes on disk) |
 | PUT | `/api/notes/{path:path}` | Create or update a note (body = raw markdown). Optional conditions, checked under the same per-file lock as the write: `X-Base-Version: <version>` refuses with 412 if the file changed or was deleted since that version was loaded; `X-Create-Only: 1` refuses with 412 if a note already exists. Custom headers rather than `If-Match`/`If-None-Match`, which nginx's not-modified filter evaluates itself. Without them, the save is unconditional as before |
 | DELETE | `/api/notes/{path:path}` | Delete a note file + its index rows |
-| POST | `/api/notes/{path:path}/move` | Relocate a note and/or rename its title (`{"new_path": "...", "title": "..."}` body, `title` optional) and rewrite every note's links that pointed at it (markdown links always, wikilinks only where they would stop resolving to it -- see [Wikilinks](#wikilinks); a move into a hidden folder such as `.trash/` leaves both kinds as written, so they work again once the note is restored); `new_path` may equal the current path for a title-only rename; 404 if source missing, 409 if destination exists |
+| POST | `/api/notes/{path:path}/move` | Relocate a note and/or rename its title (`{"new_path": "...", "title": "..."}` body, `title` optional) and rewrite every note's links that pointed at it (markdown links always, wikilinks only where they would stop resolving to it -- see [Wikilinks](#wikilinks); a move into `.trash/`, the only hidden folder it accepts, leaves both kinds as written, so they work again once the note is restored); `new_path` may equal the current path for a title-only rename; 404 if source missing, 409 if destination exists |
 | GET | `/api/graph` | `{ nodes: [{path, title}], edges: [{source, target}] }` |
 | GET | `/api/notes/{path:path}/backlinks` | Notes that link to this note |
 | GET | `/api/search?q=...` | Full-text search over title, frontmatter `description` and body via `notes_fts`; each word in `q` is a prefix term and a note matches when it has any of them. Ranked by `bm25` with title+description weighted 5:1 over the body, ties broken by `updated`, then file mtime, then path. Each hit is a note's metadata plus its `description` (null when it has none); REST returns every match. `#tag` keeps notes carrying that tag or one nested under it (`#work` matches `work/clientA`, not `workshop`), `-#tag` drops them, `#"two words"` quotes a tag with a space; tags ignore case and must all match. A `#` only starts a tag at the start of `q` or after a space, and a tag needs more than digits (`issue #42` stays words, as in Obsidian). With tags but no words, every note carrying them is listed by path. Empty/whitespace `q` returns `[]` |
@@ -405,7 +412,7 @@ recreates its missing folder.
 | POST | `/api/tasks/done` | `{ path, line, text, done, date? }` → `{ note, task }`: ticks the task on that file line with `✅ <date>` (`date` required to tick) or unticks it, removing the marker. Only that line changes; frontmatter and `updated` are left alone. 409 if the line no longer holds a task with that text (the task is never searched for elsewhere), 404 if the note is gone; either way nothing is written and the note's index rows are refreshed. A task already in the asked-for state is left as it is |
 | GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, home_note, read_only }` -- the effective vault conventions (environment, then stored in the app, then inherited or default; see [Settings in the app](#settings-in-the-app)); the web app loads it on start and on login and keeps the last copy for offline use |
 | POST | `/api/attachments?note_path=...` | Upload a pasted image (raw bytes) into the note's `<stem>.attachments/` folder |
-| GET | `/api/attachments/{path:path}` | Serve a file inside a `*.attachments/` folder, or an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) anywhere in the vault outside hidden folders. Checked after symlinks are resolved, so nothing under `.cerebrum/` (the accounts database, the index) or any other hidden folder, and no non-image file outside `*.attachments/`, is ever served |
+| GET | `/api/attachments/{path:path}` | Serve a file inside a `*.attachments/` folder, or an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) anywhere in the vault; neither from a hidden folder. Checked after symlinks are resolved, so nothing under `.cerebrum/` (the accounts database, the index) or any other hidden folder, and no non-image file outside `*.attachments/`, is ever served |
 | GET | `/api/attachments/find?name=...&from=...` | Where the image an embed like `![[cat.png]]` in note `from` refers to is: `{ path }`, chosen like a wikilink among same-named images; 404 if none |
 
 Sign-in routes live outside the authenticated API (no bearer token needed unless noted):

@@ -84,9 +84,9 @@ def resolve_attachment_path(vault_root: Path, attachment_path: str) -> Path:
     path.
 
     Mirrors `notes/service.py`'s `resolve_note_path` traversal-safety
-    logic exactly, except the suffix check is replaced with: the file is
-    in a folder whose name ends in `.attachments`, or it is an image
-    (`_VAULT_IMAGE_EXTENSIONS`) outside any hidden (dot-prefixed) folder.
+    logic, except the suffix check is replaced with: the file is in a
+    folder whose name ends in `.attachments`, or it is an image
+    (`_VAULT_IMAGE_EXTENSIONS`); neither in a hidden (dot-prefixed) folder.
     Both checks run on the path *after* symlinks are resolved, so a link
     named `cat.png` that points at `.cerebrum/auth.sqlite3` is refused.
     This is the validation boundary for untrusted input (e.g. the GET
@@ -97,9 +97,9 @@ def resolve_attachment_path(vault_root: Path, attachment_path: str) -> Path:
     candidate = (vault_resolved / attachment_path).resolve()
     if candidate == vault_resolved or vault_resolved not in candidate.parents:
         raise InvalidAttachmentPathError(attachment_path)
-    if candidate.parent.name.endswith(".attachments"):
-        return candidate
     relative = candidate.relative_to(vault_resolved).as_posix()
+    if candidate.parent.name.endswith(".attachments") and not is_hidden_path(relative):
+        return candidate
     if _is_vault_image(relative):
         return candidate
     raise InvalidAttachmentPathError(attachment_path)

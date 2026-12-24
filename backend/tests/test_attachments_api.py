@@ -237,3 +237,23 @@ def test_find_picks_the_image_next_to_the_linking_note(
     )
 
     assert response.json() == {"path": "b/cat.png"}
+
+
+def test_a_hidden_note_takes_and_serves_no_attachments(
+    authenticated_client: TestClient, vault: Path
+) -> None:
+    _create_note(authenticated_client)
+    uploaded = _upload(authenticated_client, "idea.md").json()["path"]
+    assert (
+        authenticated_client.post(
+            "/api/notes/idea.md/move", json={"new_path": ".trash/idea.md"}
+        ).status_code
+        == 200
+    )
+
+    assert _upload(authenticated_client, ".trash/idea.md").status_code == 400
+    (vault / "seen.md").symlink_to(vault / ".trash" / "idea.md")
+    assert _upload(authenticated_client, "seen.md").status_code == 400
+    hidden = f".trash/{uploaded}"
+    assert (vault / hidden).is_file()
+    assert authenticated_client.get(f"/api/attachments/{hidden}").status_code == 404

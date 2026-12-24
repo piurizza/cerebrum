@@ -252,7 +252,7 @@ def _refusals_as_tool_errors(path: str) -> Iterator[None]:
     except (TaskConflictError, EmptyTaskTextError) as exc:
         raise ToolError(str(exc)) from exc
     except InvalidNotePathError as exc:
-        raise ToolError(f"'{path}' is not a valid note path") from exc
+        raise ToolError(exc.reason or f"'{path}' is not a valid note path") from exc
     except InvalidNoteContentError as exc:
         raise ToolError(str(exc)) from exc
 

@@ -39,7 +39,7 @@ level. See [0.8.0](../upgrade/0.8.0.md).
 |---|---|---|
 | `list-notes` | none | Every note's path, title, tags and last update. |
 | `get-note` | `path` | The note's markdown as stored, frontmatter included. A second text block, `version: ...`, gives the note's version; it is not part of the note. |
-| `search-notes` | `query` | Full-text search, and search by meaning when it is on, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out). |
+| `search-notes` | `query` | Full-text search, and search by meaning when it is on for agents, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out). |
 | `get-graph` | none | The whole link graph, including links to notes that don't exist yet. |
 | `get-backlinks` | `path` | The notes that link to a note. |
 | `list-tasks` | `status`, `days`, `tags`, `folder`, `text`, `limit`, all optional | Open tasks, or with `status` `done` the tasks ticked in the last `days` days (default 14). Each comes with its note's path, the task's line and its done date. |
@@ -116,6 +116,11 @@ words if the hits look off. With [search by meaning](../features/tags-and-search
 on, it is told that a short phrase in any language works too. A search by
 meaning always returns the closest notes, even when none is about the query,
 so the tool tells the agent to check the titles before relying on a hit.
+`CEREBRUM_MCP_SEARCH_BY_MEANING=false` keeps `search-notes` keyword-only, with
+the keyword instructions, while the web app and `/api/search` still match by
+meaning: on recall tests, agents searching for themselves did better with
+keywords, and a hook searching `/api/search` for them did better with meaning
+([configuration](../reference/configuration.md#search-by-meaning)).
 
 More in [Tags and search](../features/tags-and-search.md).
 

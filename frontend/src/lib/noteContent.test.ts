@@ -77,6 +77,28 @@ describe("stripFrontmatter", () => {
   });
 });
 
+describe("frontmatter blocks as the backend finds them", () => {
+  it.each([
+    ["a blank line first", "\n---\ntitle: X\n---\n", 4],
+    ["spaces after the dashes", "---  \ntitle: X\n--- \n", 3],
+    ["longer dashes", "-----\ntitle: X\n-----\n", 3],
+    ["CRLF", "---\r\ntitle: X\r\n---\r\n", 3],
+    ["nothing in it", "---\n---\n", 2],
+  ])("strips and counts one with %s", (_, block, lines) => {
+    const raw = `${block}# Body\n\n---\n\nMore`;
+    expect(stripFrontmatter(raw)).toBe("# Body\n\n---\n\nMore");
+    expect(frontmatterLineCount(raw)).toBe(lines);
+  });
+
+  it.each(["---\nno end\n", "text\n---\na\n---\n", "---\na: 1\n---b\n"])(
+    "finds none in %j",
+    (raw) => {
+      expect(stripFrontmatter(raw)).toBe(raw);
+      expect(frontmatterLineCount(raw)).toBe(0);
+    },
+  );
+});
+
 describe("frontmatterLineCount", () => {
   it("counts the lines stripFrontmatter removes, so body line N is file line N + count", () => {
     const raw = "---\ntitle: Hello\ntags: [a, b]\n---\n# Body\n- [ ] Task";
@@ -123,16 +145,22 @@ describe("stripTemplateIdentityFields", () => {
     expect(stripTemplateIdentityFields(raw)).toBe("---\ntags: [work]\n---\nBody.");
   });
 
-  it("leaves a multi-line title untouched instead of corrupting the frontmatter that follows it", () => {
-    // This is PyYAML's actual default rendering for a string containing an
-    // embedded newline (verified against the real backend renderer):
-    // `yaml.dump({"title": "Line one\nLine two"})` produces exactly this
-    // three-physical-line single-quoted scalar. A naive line-level strip
-    // would delete only the first line, leaving " Line two'" and the blank
-    // line orphaned right before `tags:` -- which a real YAML parser
-    // silently folds into the unrelated `tags` list (verified against the
-    // real backend parser). Leaving it untouched is the safe fallback.
-    const raw = "---\ntitle: 'Line one\n\n  Line two'\ntags:\n- work\n---\nBody.";
+  it.each([
+    ["a trailing comment", 'title: "Mine"  # shown in the picker'],
+    ["a comment and no value", "title:  # to fill in"],
+    ["a quoted value over lines", "title: 'Line one\n\n  Line two'"],
+    ["a folded value", "title: >-\n  Weekly\n\n  meeting"],
+    ["a plain value over lines", "title: Weekly\n  meeting"],
+    ["a quoted key", '"title": Weekly'],
+  ])("strips a title with %s and nothing after it", (_, title) => {
+    const kept = "project: shed\n";
+    const after = "\n# about the tags\ntags:\n  - work\n";
+    const raw = `---\n${kept}${title}\n${after}---\nBody.`;
+    expect(stripTemplateIdentityFields(raw)).toBe(`---\n${kept}${after}---\nBody.`);
+  });
+
+  it("keeps keys that only start alike or sit inside another", () => {
+    const raw = "---\ntitles: a\ncreated-by: b\nmeta:\n  title: c\n---\nBody.";
     expect(stripTemplateIdentityFields(raw)).toBe(raw);
   });
 });

@@ -82,7 +82,7 @@ def test_tasks_carry_tags_and_done_fields(authenticated_client: TestClient) -> N
         {
             "path": "a.md",
             "title": "a",
-            "line": 8,  # after the rendered frontmatter and a blank line
+            "line": 6,  # after the frontmatter, `created` and `updated` included
             "text": "Water",
             "tags": ["garden"],
             "done": False,

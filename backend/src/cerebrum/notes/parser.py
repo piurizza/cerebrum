@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import bisect
+import logging
 import posixpath
 import re
 from collections.abc import Callable
@@ -12,6 +13,7 @@ import frontmatter
 import yaml
 
 from cerebrum.notes.code_regions import code_ranges, fence_states
+from cerebrum.notes.frontmatter_edit import NEVER_FOLD, edit_note_source
 from cerebrum.notes.models import (
     ParsedLink,
     ParsedNote,
@@ -24,6 +26,8 @@ from cerebrum.notes.wikilinks import (
     is_hidden_path,
     is_writable_target,
 )
+
+logger = logging.getLogger(__name__)
 
 # A markdown link: `[text](destination "optional title")`. As in CommonMark,
 # the destination is either wrapped in angle brackets, where it may hold
@@ -44,10 +48,6 @@ _TASK_LINE_PATTERN = re.compile(r"^[ \t]*[-*+] \[([ xX])\] (.*)$")
 # Some editors start a UTF-8 file with this mark. Left in place it hides the
 # frontmatter, since the text no longer starts with `---`.
 BYTE_ORDER_MARK = "\ufeff"
-
-# Wider than any line, so the YAML dumper never folds a long value in two.
-# An int, not infinity: a C dumper takes nothing else.
-_NEVER_FOLD = 2**31 - 1
 
 
 class InvalidNoteContentError(Exception):
@@ -404,6 +404,8 @@ def parse_note(path: str, raw_content: str) -> ParsedNote:
     tags = [str(tag) for tag in raw_tags] if isinstance(raw_tags, list) else []
 
     return ParsedNote(
+        path=path,
+        source=raw_content.replace("\r\n", "\n"),
         title=title,
         tags=tags,
         created=_parse_datetime(metadata.get("created")),
@@ -419,9 +421,33 @@ def parse_note(path: str, raw_content: str) -> ParsedNote:
 
 
 def render_note(parsed: ParsedNote) -> str:
-    """The note's file text: the frontmatter as it was read, in its own
-    order, with the managed keys set (a key it didn't have goes last), then
-    the body. `tags` is only ever read, never written."""
+    """The note's file text: the text it was parsed from, with only the
+    managed keys that changed set (a key it didn't have goes last) and the
+    body replaced. `tags` is only ever read, never written. A block that
+    can't be edited in place is written anew: a save never fails, and
+    `updated` is always right."""
+    changes: dict[str, str] = {}
+    # Compared as text, so a title YAML reads as a number isn't quoted.
+    if (
+        parsed.title_in_frontmatter
+        and str(parsed.metadata.get("title")) != parsed.title
+    ):
+        changes["title"] = parsed.title
+    for key, value in (("created", parsed.created), ("updated", parsed.updated)):
+        if value is not None and value != _parse_datetime(parsed.metadata.get(key)):
+            changes[key] = value.isoformat()
+    edited = edit_note_source(parsed.source, parsed.metadata, changes, parsed.body)
+    if edited is not None:
+        return edited
+    logger.warning(
+        "The frontmatter of %s can't be edited in place; writing it anew", parsed.path
+    )
+    return _render_anew(parsed)
+
+
+def _render_anew(parsed: ParsedNote) -> str:
+    """The note written by the YAML dumper: same keys, order and values, but
+    comments, quoting and list style are not kept."""
     metadata: dict[str, object] = dict(parsed.metadata)
     # Compared as text, so a title YAML reads as a number isn't quoted.
     if parsed.title_in_frontmatter and str(metadata.get("title")) != parsed.title:
@@ -444,5 +470,5 @@ def render_note(parsed: ParsedNote) -> str:
     # later edit appending text right at the end of the file merges into
     # the delimiter line and breaks frontmatter detection on the next
     # parse. Always end with exactly one newline instead.
-    text = frontmatter.dumps(post, sort_keys=False, width=_NEVER_FOLD)
+    text = frontmatter.dumps(post, sort_keys=False, width=NEVER_FOLD)
     return f"{text}\n"

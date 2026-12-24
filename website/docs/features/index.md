@@ -34,8 +34,9 @@ Plans for the shed. See [Tomatoes](../garden/tomatoes.md).
 - `title` defaults to the file name.
 - `tags` is a list; nested tags use `/`, as in `project/garden`.
 - `created` and `updated` are filled in by Cerebrum.
-- Any other key you add, for example `aliases`, is kept, in the order you wrote
-  it. Comments in the frontmatter are lost when Cerebrum saves the note.
+- Any other key you add, for example `aliases`, is kept as you wrote it, and so
+  are comments. A few unusual layouts, such as a block written on one line as
+  `{title: Shed}`, are rewritten in the standard form, which drops comments.
 
 A note's identity is its path in the vault, such as `projects/garden-shed.md`.
 Cerebrum notices files you change outside it, with an editor or a sync tool,

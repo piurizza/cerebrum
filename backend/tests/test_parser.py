@@ -155,13 +155,10 @@ def test_render_note_writes_tags_as_the_note_had_them(tags: str) -> None:
     assert render_note(parse_note("note.md", raw)) == raw
 
 
-def test_a_time_yaml_reads_is_written_in_iso_form_and_then_stays() -> None:
+def test_a_time_yaml_reads_stays_as_it_was_written() -> None:
     raw = "---\ncreated: 2026-12-01T10:00:00Z\n---\n\nBody.\n"
 
-    once = render_note(parse_note("note.md", raw))
-
-    assert "created: '2026-12-01T10:00:00+00:00'\n" in once
-    assert render_note(parse_note("note.md", once)) == once
+    assert render_note(parse_note("note.md", raw)) == raw
 
 
 def test_a_byte_order_mark_does_not_hide_the_frontmatter() -> None:
@@ -193,7 +190,8 @@ def test_render_note_separates_frontmatter_from_empty_body() -> None:
 
     rendered = render_note(parsed)
 
-    assert rendered.endswith("---\n")
+    assert rendered.endswith("---\n\n")
+    assert render_note(parse_note("note.md", "---\na: 1\n---")).endswith("---\n")
     appended = f"{rendered}New content."
     reparsed = parse_note("note.md", appended)
     assert reparsed.title == "Empty"

@@ -263,8 +263,8 @@ def test_saves_moves_and_retargets_keep_unmanaged_frontmatter(vault: Path) -> No
 
     for path in ("linker.md", "folder/b.md"):
         content = read_note(vault, path).content
-        assert "aliases:\n- Bee" in content
-        assert "cssclasses:\n- wide" in content
+        assert "aliases: [Bee]" in content
+        assert "cssclasses: [wide]" in content
         assert "title:" not in content
     assert "[B](folder/b.md)" in read_note(vault, "linker.md").content
 
@@ -275,7 +275,7 @@ def test_move_note_with_new_title_writes_the_title(vault: Path) -> None:
     note, _ = move_note(vault, "b.md", "b.md", title="Renamed")
 
     assert "title: Renamed" in note.content
-    assert "aliases:\n- Bee" in note.content
+    assert "aliases: [Bee]" in note.content
 
 
 def test_move_note_preserves_link_fragment(vault: Path) -> None:
@@ -513,14 +513,14 @@ def test_retarget_note_links_write_failure_keeps_already_written_linkers(
     write_note(vault, "linker-b.md", "See [B](target.md).")
     (vault / "target.md").rename(vault / "renamed.md")
 
-    real_write_text = Path.write_text
+    real_write_bytes = Path.write_bytes
 
-    def flaky_write_text(self: Path, *args: object, **kwargs: object) -> int:
+    def flaky_write_bytes(self: Path, data: bytes) -> int:
         if self.name == "linker-b.md":
             raise OSError("simulated write failure")
-        return real_write_text(self, *args, **kwargs)  # type: ignore[arg-type]
+        return real_write_bytes(self, data)
 
-    monkeypatch.setattr(Path, "write_text", flaky_write_text)
+    monkeypatch.setattr(Path, "write_bytes", flaky_write_bytes)
 
     _, retargeted = retarget_note_links(vault, "target.md", "renamed.md")
 
@@ -886,9 +886,10 @@ def test_a_file_with_a_byte_order_mark_keeps_one_frontmatter_block(
         (vault / "old.md").write_text("# Old\n", encoding="utf-8")
         move_note(vault, "old.md", "new.md")
 
-    saved = file_path.read_text(encoding="utf-8")
-    assert saved.startswith("---\ntitle: Marked\n")
-    assert saved.count("---\n") == 2
+    saved = file_path.read_bytes()
+    assert saved.startswith(b"\xef\xbb\xbf---\r\ntitle: Marked\r\n")
+    assert saved.count(b"---\r\n") == 2
+    assert saved.count(b"\n") == saved.count(b"\r\n")
 
 
 def test_text_without_created_keeps_the_date_of_the_note_it_replaces(

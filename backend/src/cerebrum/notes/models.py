@@ -48,6 +48,10 @@ class ParsedTask(BaseModel):
 
 
 class ParsedNote(BaseModel):
+    path: str
+    # The text this was parsed from, with LF line endings and no byte order
+    # mark: a save edits it rather than writing the note anew.
+    source: str
     title: str
     tags: list[str]
     created: datetime | None

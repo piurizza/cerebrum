@@ -284,11 +284,7 @@ def test_add_creates_the_daily_note_like_the_today_button(vault: Path) -> None:
     written = (vault / "daily" / "2026-10-26.md").read_text()
     frontmatter, body = written.split("\n---\n", 1)
     button_frontmatter, button_body = today_button.content.split("\n---\n", 1)
-    assert (
-        _keys(frontmatter)
-        == _keys(button_frontmatter)
-        == ["created", "tags", "updated"]
-    )
+    assert _keys(frontmatter) == _keys(button_frontmatter) == ["created", "updated"]
     assert body == button_body + "\n- [ ] Order timber\n"
     assert note.created is not None
     assert note.version == note_version(

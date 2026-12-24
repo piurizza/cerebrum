@@ -133,9 +133,9 @@ def test_done_list_has_dated_ticks_since_the_day_newest_first(
         (task["path"], task["line"], task["text"], task["done"], task["done_date"])
         for task in response.json()
     ] == [
-        ("a.md", 9, "Newest ^id", True, "2026-10-26"),
-        ("b.md", 7, "Middle", True, "2026-10-20"),
-        ("a.md", 8, "Oldest kept", True, "2026-10-13"),
+        ("a.md", 8, "Newest ^id", True, "2026-10-26"),
+        ("b.md", 6, "Middle", True, "2026-10-20"),
+        ("a.md", 7, "Oldest kept", True, "2026-10-13"),
     ]
 
 
@@ -159,7 +159,7 @@ def test_tick_writes_the_line_and_updates_both_lists(
         "/api/tasks/done",
         json={
             "path": "a.md",
-            "line": 7,
+            "line": 6,
             "text": "Water the herbs",
             "done": True,
             "date": "2026-10-26",
@@ -171,7 +171,7 @@ def test_tick_writes_the_line_and_updates_both_lists(
     assert body["task"] == {
         "path": "a.md",
         "title": "a",
-        "line": 7,
+        "line": 6,
         "text": "Water the herbs",
         "tags": [],
         "done": True,

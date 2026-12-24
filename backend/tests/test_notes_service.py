@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from cerebrum.notes.service import (
     NoteNotFoundError,
     NoteVersionConflictError,
     delete_note,
+    edit_note_text,
     iter_note_paths,
     modify_note,
     move_note,
@@ -862,3 +864,74 @@ def test_write_note_with_a_version_for_a_missing_note_raises_without_creating(
         write_note(vault, "note.md", "mine", expected_version=loaded.version)
 
     assert not (vault / "note.md").exists()
+
+
+@pytest.mark.parametrize("how", ["write", "modify", "relink"])
+def test_a_file_with_a_byte_order_mark_keeps_one_frontmatter_block(
+    vault: Path, how: str
+) -> None:
+    file_path = vault / "marked.md"
+    file_path.write_bytes(
+        b"\xef\xbb\xbf---\r\ntitle: Marked\r\n---\r\n\r\n[x](old.md)\r\n"
+    )
+
+    before = read_note(vault, "marked.md")
+    assert before.title == "Marked"
+    assert before.content.startswith("---\n")
+    if how == "write":
+        write_note(vault, "marked.md", f"\ufeff{before.content}")
+    elif how == "modify":
+        modify_note(vault, "marked.md", lambda text: f"{text}more\n")
+    else:
+        (vault / "old.md").write_text("# Old\n", encoding="utf-8")
+        move_note(vault, "old.md", "new.md")
+
+    saved = file_path.read_text(encoding="utf-8")
+    assert saved.startswith("---\ntitle: Marked\n")
+    assert saved.count("---\n") == 2
+
+
+def test_text_without_created_keeps_the_date_of_the_note_it_replaces(
+    vault: Path,
+) -> None:
+    (vault / "a.md").write_text(
+        "---\ncreated: '2020-01-02T03:04:05+00:00'\n---\n\nOld\n", encoding="utf-8"
+    )
+
+    note = write_note(vault, "a.md", "New text\n")
+
+    assert note.created == datetime(2020, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert "created: '2020-01-02T03:04:05+00:00'" in note.content
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "---\ntitle: a: b\n---\n",
+        "---\ndue: 2026-02-30\n---\n",
+        "---\n2024: x\n---\n",
+        "---\ncontent: x\n---\n",
+        '{\n"title": \n}\n',
+    ],
+)
+def test_a_note_whose_frontmatter_is_broken_can_still_be_replaced(
+    vault: Path, block: str
+) -> None:
+    (vault / "a.md").write_text(f"{block}\nOld\n", encoding="utf-8")
+
+    assert write_note(vault, "a.md", "New text\n").created is not None
+
+
+def test_a_line_edit_hides_a_byte_order_mark_and_keeps_it(vault: Path) -> None:
+    file_path = vault / "a.md"
+    file_path.write_bytes(b"\xef\xbb\xbf- [ ] Do it\r\n")
+    seen: list[str] = []
+
+    def tick(text: str) -> str:
+        seen.append(text)
+        return text.replace("[ ]", "[x]")
+
+    edit_note_text(vault, "a.md", tick)
+
+    assert seen == ["- [ ] Do it\r\n"]
+    assert file_path.read_bytes() == b"\xef\xbb\xbf- [x] Do it\r\n"

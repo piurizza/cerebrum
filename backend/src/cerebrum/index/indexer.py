@@ -15,6 +15,7 @@ from cerebrum.notes.models import ParsedLink, ParsedNote, ParsedWikilink
 from cerebrum.notes.parser import parse_note
 from cerebrum.notes.service import (
     iter_note_paths,
+    read_note_text,
     resolve_note_path,
     retarget_note_links,
 )
@@ -36,8 +37,9 @@ logger = logging.getLogger(__name__)
 # Version 5 keys each `notes_fts` row by its note's `notes.id` (KTD8) and
 # adds the vector table. An index made without `notes.id` (version 4, or an
 # earlier build of version 5) is emptied when it is opened (`index/db.py`),
-# then the backfill writes every note again.
-_SCHEMA_BACKFILL_VERSION = 5
+# then the backfill writes every note again. Version 6 reads the frontmatter
+# of a file that starts with a byte order mark, indexed as body text before.
+_SCHEMA_BACKFILL_VERSION = 6
 
 # How many notes a rescan writes per transaction (KTD8).
 _REBUILD_BATCH_SIZE = 200
@@ -217,7 +219,7 @@ def _read_note(
     file_path = resolve_note_path(vault_root, path)
     stat = file_path.stat()
     if raw_content is None:
-        raw_content = file_path.read_text(encoding="utf-8")
+        raw_content = read_note_text(file_path)
     return _ReadNote(
         path=path,
         parsed=parse_note(path, raw_content),
@@ -447,9 +449,7 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
                 # Read once, reuse for both the match attempt and the
                 # eventual upsert on a miss -- avoids reading and
                 # SHA-256-hashing the same file twice.
-                raw_content = resolve_note_path(vault_root, path).read_text(
-                    encoding="utf-8"
-                )
+                raw_content = read_note_text(resolve_note_path(vault_root, path))
                 if _maybe_cross_window_pair(
                     conn,
                     vault_root,
@@ -637,7 +637,7 @@ def _hash_new_arrivals(vault_root: Path, new_arrivals: set[str]) -> dict[str, st
     for path in new_arrivals:
         try:
             new_hashes[path] = _hash_content(
-                resolve_note_path(vault_root, path).read_text(encoding="utf-8")
+                read_note_text(resolve_note_path(vault_root, path))
             )
         except Exception:  # noqa: BLE001 -- one bad file must not abort the batch
             logger.exception("skipping rename-hash read for %s", path)

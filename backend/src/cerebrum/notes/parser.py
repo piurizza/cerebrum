@@ -41,7 +41,13 @@ _EXTERNAL_PREFIXES = ("http://", "https://", "mailto:", "#")
 # in fixtures/markdown-link-targets.json.
 _ENCODED_IN_TARGETS = frozenset(' #%()<>[]\\"')
 _TASK_LINE_PATTERN = re.compile(r"^[ \t]*[-*+] \[([ xX])\] (.*)$")
-_MANAGED_METADATA_KEYS = frozenset({"title", "tags", "created", "updated"})
+# Some editors start a UTF-8 file with this mark. Left in place it hides the
+# frontmatter, since the text no longer starts with `---`.
+BYTE_ORDER_MARK = "\ufeff"
+
+# Wider than any line, so the YAML dumper never folds a long value in two.
+# An int, not infinity: a C dumper takes nothing else.
+_NEVER_FOLD = 2**31 - 1
 
 
 class InvalidNoteContentError(Exception):
@@ -385,6 +391,7 @@ def _description(value: object) -> str | None:
 
 
 def parse_note(path: str, raw_content: str) -> ParsedNote:
+    raw_content = raw_content.removeprefix(BYTE_ORDER_MARK)
     try:
         post = frontmatter.loads(raw_content)
     except yaml.YAMLError as exc:
@@ -406,21 +413,25 @@ def parse_note(path: str, raw_content: str) -> ParsedNote:
         links=extract_links(path, post.content),
         tasks=extract_tasks(raw_content),
         wikilinks=extract_note_wikilinks(post.content),
-        extra_metadata={
-            key: value
-            for key, value in metadata.items()
-            if key not in _MANAGED_METADATA_KEYS
-        },
+        metadata=dict(metadata),
         title_in_frontmatter="title" in metadata,
     )
 
 
 def render_note(parsed: ParsedNote) -> str:
-    metadata: dict[str, object] = dict(parsed.extra_metadata)
-    if parsed.title_in_frontmatter:
+    """The note's file text: the frontmatter as it was read, in its own
+    order, with the managed keys set (a key it didn't have goes last), then
+    the body. `tags` is only ever read, never written."""
+    metadata: dict[str, object] = dict(parsed.metadata)
+    # Compared as text, so a title YAML reads as a number isn't quoted.
+    if parsed.title_in_frontmatter and str(metadata.get("title")) != parsed.title:
         metadata["title"] = parsed.title
-    metadata["tags"] = parsed.tags
-    if parsed.created is not None:
+    # A date the note has as text or as a plain day stays as it was written.
+    # YAML would drop the `T` of one it reads as a time, so that is spelled out.
+    written = metadata.get("created")
+    if parsed.created is not None and (
+        written is None or isinstance(written, datetime)
+    ):
         metadata["created"] = parsed.created.isoformat()
     if parsed.updated is not None:
         metadata["updated"] = parsed.updated.isoformat()
@@ -433,4 +444,5 @@ def render_note(parsed: ParsedNote) -> str:
     # later edit appending text right at the end of the file merges into
     # the delimiter line and breaks frontmatter detection on the next
     # parse. Always end with exactly one newline instead.
-    return f"{frontmatter.dumps(post)}\n"
+    text = frontmatter.dumps(post, sort_keys=False, width=_NEVER_FOLD)
+    return f"{text}\n"

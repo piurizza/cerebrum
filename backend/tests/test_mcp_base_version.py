@@ -137,13 +137,11 @@ def test_a_star_replaces_whatever_is_there_but_needs_a_note(
     assert not (vault / "b.md").exists()
 
 
-def test_each_write_answers_with_the_next_base_version(
+def test_each_whole_write_answers_with_the_next_base_version(
     vault: Path, mcp: FastMCP
 ) -> None:
     writes: list[tuple[str, dict[str, object]]] = [
         ("create-note", {"content": "one"}),
-        ("append-to-note", {"content": "two"}),
-        ("edit-note", {"old_text": "after append", "new_text": "edited"}),
         ("update-note", {"content": "four", "base_version": "*"}),
     ]
     for tool, args in writes:
@@ -158,6 +156,32 @@ def test_each_write_answers_with_the_next_base_version(
             )
         )
         assert f"after {tool}" in (vault / "a.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("append-to-note", {"content": "mine"}),
+        ("edit-note", {"old_text": "body", "new_text": "mine"}),
+    ],
+)
+def test_a_partial_write_gives_no_version_that_hides_an_unseen_change(
+    vault: Path, mcp: FastMCP, tool: str, args: dict[str, object]
+) -> None:
+    _write_note(vault, "a.md", _NOTE)
+    text, version = _read(mcp, "a.md")
+    _write_note(vault, "a.md", f"{_NOTE}edited outside\n")
+
+    answer = _text(_call(mcp, tool, path="a.md", **args))
+    replaced = _call(
+        mcp, "update-note", path="a.md", content=text, base_version=version
+    )
+
+    # The caller never read the outside edit, so nothing it holds may pass.
+    assert answer == "Saved 'a.md'"
+    assert replaced.is_error
+    saved = (vault / "a.md").read_text(encoding="utf-8")
+    assert "edited outside" in saved and "mine" in saved
 
 
 def test_delete_note_refuses_a_stale_version_and_keeps_the_note(

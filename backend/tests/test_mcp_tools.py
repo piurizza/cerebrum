@@ -634,7 +634,7 @@ def test_append_to_note_adds_text_at_the_end_and_keeps_frontmatter(
     )
 
     saved = (vault / "a.md").read_text(encoding="utf-8")
-    assert result.content[0].text.startswith("Saved 'a.md' (version ")
+    assert result.content[0].text == "Saved 'a.md'"
     assert "title: A" in saved and "- kept" in saved
     assert saved.endswith("first\n\n## Log\nsecond\n")
 
@@ -654,8 +654,9 @@ def test_note_tools_answer_briefly_and_get_note_returns_the_file_as_it_is(
     for tool, args in writes:
         saved = _call(mcp_with_vault, tool, args)
         version = note_version((vault / "a.md").read_bytes())
+        whole = tool in ("create-note", "update-note")
         assert [block.text for block in saved.content] == [
-            f"Saved 'a.md' (version {version})"
+            f"Saved 'a.md' (version {version})" if whole else "Saved 'a.md'"
         ], tool
         read = _call(mcp_with_vault, "get-note", {"path": "a.md"})
         assert [block.text for block in read.content] == [
@@ -708,7 +709,7 @@ def test_edit_note_replaces_a_unique_passage(
     )
 
     saved = (vault / "a.md").read_text(encoding="utf-8")
-    assert result.content[0].text.startswith("Saved 'a.md' (version ")
+    assert result.content[0].text == "Saved 'a.md'"
     assert "## One\nnew text\n## Two\nkeep\n" in saved
     assert "old text" not in saved
 
@@ -729,7 +730,7 @@ def test_edit_note_can_insert_before_an_anchor(
     )
 
     saved = (vault / "a.md").read_text(encoding="utf-8")
-    assert result.content[0].text.startswith("Saved 'a.md' (version ")
+    assert result.content[0].text == "Saved 'a.md'"
     assert "## Intro\n\n## Notes\nadded\n\n## Sources\nlink\n" in saved
 
 

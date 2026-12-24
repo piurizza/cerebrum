@@ -26,7 +26,7 @@ from cerebrum.mcp.server import create_mcp_server
 from cerebrum.notes.service import write_note
 from cerebrum.search import embeddings, hybrid
 from cerebrum.search.worker import EmbeddingWorker
-from cerebrum.settings import get_settings
+from cerebrum.settings import Settings, get_settings
 from cerebrum.vaults import VaultRuntime
 from tests.mcp_test_support import (
     INITIALIZE_PAYLOAD,
@@ -362,6 +362,17 @@ def test_mcp_search_finds_by_meaning_with_the_same_hit_shape(
     assert set(hits[0]) <= {"path", "title", "tags", "updated", "description"}
 
 
+def _search_tool_description(client: TestClient) -> str:
+    mcp = create_mcp_server(client.app)  # type: ignore[arg-type]
+
+    async def read() -> str:
+        async with Client(mcp) as mcp_client:
+            tools = {tool.name: tool for tool in await mcp_client.list_tools()}
+            return tools["search-notes"].description or ""
+
+    return asyncio.run(read())
+
+
 def test_an_agent_is_told_it_can_search_in_its_own_words(
     semantic_client: TestClient,
 ) -> None:
@@ -375,6 +386,10 @@ def test_an_agent_is_told_it_can_search_in_its_own_words(
     assert response.status_code == 200
     assert "matches by meaning" in response.text
     assert "not a full sentence" not in response.text
+    description = _search_tool_description(semantic_client)
+    assert "another language" in description
+    assert "closest notes come back" in description
+    assert "No match returns an empty list" not in description
 
 
 # --- agents keep keyword search (CEREBRUM_MCP_SEARCH_BY_MEANING) ----------
@@ -404,8 +419,9 @@ def test_with_mcp_meaning_off_rest_search_still_finds_by_meaning(
 
 
 def test_with_mcp_meaning_off_the_agent_search_is_keyword_only(
-    keyword_mcp_client: TestClient,
+    endpoint: TopicEndpoint, keyword_mcp_client: TestClient
 ) -> None:
+    before = endpoint.query_requests
     token = issue_test_access_token(keyword_mcp_client)
     paraphrase = call_tool_over_http(
         keyword_mcp_client, token, "search-notes", {"query": "deploy fails"}
@@ -414,6 +430,7 @@ def test_with_mcp_meaning_off_the_agent_search_is_keyword_only(
         keyword_mcp_client, token, "search-notes", {"query": "budget"}
     )
 
+    assert endpoint.query_requests == before
     # The release note shares no word with the query: only meaning finds it.
     assert "rilascio.md" not in {
         hit["path"] for hit in paraphrase["structuredContent"]["result"]
@@ -433,14 +450,7 @@ def test_with_mcp_meaning_off_the_agent_is_told_to_use_keywords(
         json=INITIALIZE_PAYLOAD,
         headers={**MCP_HEADERS, "Authorization": f"Bearer {token}"},
     )
-    mcp = create_mcp_server(keyword_mcp_client.app)  # type: ignore[arg-type]
-
-    async def search_description() -> str:
-        async with Client(mcp) as client:
-            tools = {tool.name: tool for tool in await client.list_tools()}
-            return tools["search-notes"].description or ""
-
-    description = asyncio.run(search_description())
+    description = _search_tool_description(keyword_mcp_client)
     assert "not a full sentence" in response.text
     assert "matches by meaning" not in response.text
     assert "another language" not in description
@@ -451,7 +461,7 @@ def test_mcp_meaning_is_on_by_default_and_needs_an_endpoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     get_settings.cache_clear()
-    assert get_settings().cerebrum_mcp_search_by_meaning is True
+    assert dict(Settings.model_fields)["cerebrum_mcp_search_by_meaning"].default
     assert get_settings().mcp_search_by_meaning is False  # no endpoint here
     _enable(monkeypatch)
     get_settings.cache_clear()

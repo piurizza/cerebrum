@@ -77,4 +77,6 @@ export type _PinAddTaskRequest = Expect<
 >;
 
 export type TaskWriteResult = components["schemas"]["TaskWriteResponse"];
-export type _PinTaskWriteResult = Expect<EqualKeys<TaskWriteResult, "note" | "task">>;
+export type _PinTaskWriteResult = Expect<
+  EqualKeys<TaskWriteResult, "note" | "task" | "changed">
+>;

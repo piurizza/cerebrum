@@ -70,3 +70,5 @@ class TaskWriteResponse(BaseModel):
 
     note: Note
     task: TaskItem
+    # False when a tick or untick found the task as asked already.
+    changed: bool

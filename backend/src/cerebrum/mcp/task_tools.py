@@ -70,6 +70,10 @@ class TaskWrite(BaseModel):
     date_used: date | None
 
 
+class TaskTick(TaskWrite):
+    changed: bool
+
+
 def _now() -> datetime:
     # Its own function so tests can stand in a fixed moment.
     return datetime.now(UTC)
@@ -199,7 +203,8 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
         description=(
             "Call this to tick (`done` true) or untick a task. Pass `path`, "
             "`line` and `text` exactly as list-tasks gave them; nothing else "
-            f"changes. A tick adds a done date. {_DATE_GUIDANCE} Fails if the "
+            f"changes. A tick adds a done date. `changed` is false if it was "
+            f"so already. {_DATE_GUIDANCE} Fails if the "
             "note changed since listing: call list-tasks again. Refused while "
             "your access is propose."
         ),
@@ -213,12 +218,12 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
         done: bool,
         date: str | None = None,
         vault: VaultArg = None,
-    ) -> TaskWrite:
+    ) -> TaskTick:
         runtime = resolve_vault(app, vault, "write")
         day = _day(date) if done else None
         with folder_refusals_as_tool_errors(runtime), _refusals_as_tool_errors(path):
             try:
-                _, task = set_task_done(
+                _, task, changed = set_task_done(
                     runtime.config.root,
                     path,
                     line,
@@ -241,8 +246,10 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
                     f"No note exists at '{path}' any more; call list-tasks again"
                 ) from exc
         _sync_index(runtime, path)
-        record_mcp_activity(app, runtime, "task-done" if done else "task-undone", path)
-        return TaskWrite(task=task, date_used=day)
+        if changed:
+            action = "task-done" if done else "task-undone"
+            record_mcp_activity(app, runtime, action, path)
+        return TaskTick(task=task, date_used=day, changed=changed)
 
 
 @contextmanager

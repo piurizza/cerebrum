@@ -42,7 +42,7 @@ import {
   taskKey,
 } from "../lib/taskList";
 import { isTaskChangedError, TASK_CHANGED_MESSAGE } from "../lib/tasks";
-import type { TaskItem } from "../types/note";
+import type { TaskItem, TaskWriteResult } from "../types/note";
 
 type Tab = "open" | "done";
 
@@ -66,8 +66,8 @@ interface PendingToggle {
   shown: TaskItem;
   /** Set once Undo is pressed: the write's own outcome no longer counts. */
   token: { undone: boolean };
-  /** Settles with the task as written, or null when nothing was written. */
-  write: Promise<TaskItem | null>;
+  /** Settles with the server's answer, or null when the write failed. */
+  write: Promise<TaskWriteResult | null>;
 }
 
 interface NoteGroup {
@@ -317,7 +317,11 @@ export function TasksPage() {
       try {
         task = await queueWrite(key, async () => {
           // Nothing to take back when the write itself failed.
-          if ((await entry.write) === null) return null;
+          const written = await entry.write;
+          if (written === null) return null;
+          // Someone else had ticked it already: their tick stays. A server
+          // before 0.9 doesn't say.
+          if (written.changed === false) return written.task;
           const result = await setTaskDone(vault, {
             path: before.path,
             line: before.line,
@@ -362,8 +366,8 @@ export function TasksPage() {
           date,
         }),
       )
-        .then(({ task: written }) => {
-          if (!token.undone) applyWritten(written);
+        .then((written) => {
+          if (!token.undone) applyWritten(written.task);
           return written;
         })
         .catch((err: unknown) => {

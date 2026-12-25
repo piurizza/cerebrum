@@ -112,7 +112,7 @@ def add_task_endpoint(
         "task-add",
         note.path,
     )
-    return TaskWriteResponse(note=note, task=task)
+    return TaskWriteResponse(note=note, task=task, changed=True)
 
 
 @router.post(
@@ -128,7 +128,7 @@ def set_task_done_endpoint(
 ) -> TaskWriteResponse:
     with _refusals_as_http_errors():
         try:
-            note, task = set_task_done(
+            note, task, changed = set_task_done(
                 vault.config.root,
                 body.path,
                 body.line,
@@ -143,14 +143,15 @@ def set_task_done_endpoint(
             sync_note_in_index(vault.conn, vault.config.root, body.path)
             raise
     sync_note_in_index(vault.conn, vault.config.root, body.path)
-    record_rest_activity(
-        auth_db,
-        caller,
-        vault.config.name,
-        "task-done" if body.done else "task-undone",
-        body.path,
-    )
-    return TaskWriteResponse(note=note, task=task)
+    if changed:
+        record_rest_activity(
+            auth_db,
+            caller,
+            vault.config.name,
+            "task-done" if body.done else "task-undone",
+            body.path,
+        )
+    return TaskWriteResponse(note=note, task=task, changed=changed)
 
 
 @contextmanager

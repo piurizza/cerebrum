@@ -284,7 +284,7 @@ def set_task_done(  # pylint: disable=too-many-arguments
     *,
     done: bool,
     day: date | None,
-) -> tuple[Note, TaskItem]:
+) -> tuple[Note, TaskItem, bool]:
     """Tick the task on `line` of `path` with a done marker for `day`, or
     untick it, changing that one line and nothing else in the file.
 
@@ -292,7 +292,9 @@ def set_task_done(  # pylint: disable=too-many-arguments
     a task whose text, without its done marker, is `text`, which may carry
     the marker too (the note preview sends the line as it is). Anything else
     raises TaskConflictError and writes nothing; the task is never looked
-    for elsewhere. A task already in the state asked for is left as it is.
+    for elsewhere. A task already in the state asked for is left as it is,
+    and the last value returned says whether this call changed it: of several
+    callers ticking one task at once, it is true for exactly one.
     """
     if done and day is None:
         raise ValueError("A tick needs the day it was done")
@@ -300,9 +302,10 @@ def set_task_done(  # pylint: disable=too-many-arguments
         day = None
     expected = split_done_marker(text)[0]
     written = ""
+    changed = False
 
     def change(content: str) -> str | None:
-        nonlocal written
+        nonlocal written, changed
         lines = content.split("\n")
         # The indexer reads files with universal newlines, so for it a `\r`
         # not followed by `\n` ends a line; split on `\n` alone, it doesn't.
@@ -323,13 +326,14 @@ def set_task_done(  # pylint: disable=too-many-arguments
             return None
         written = tick_line(written, day) if day is not None else untick_line(written)
         lines[line - 1] = written
+        changed = True
         return "\n".join(lines)
 
     note = edit_note_text(vault_root, path, change)
     task = parse_task_line(written)
     assert task is not None  # the line was checked to hold a task
     listed_text, marker_date = split_done_marker(task.text)
-    return note, _task_item(
+    item = _task_item(
         path=path,
         title=note.title,
         tags=note.tags,
@@ -338,3 +342,4 @@ def set_task_done(  # pylint: disable=too-many-arguments
         text=listed_text,
         marker_date=marker_date,
     )
+    return note, item, changed

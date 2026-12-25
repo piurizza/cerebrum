@@ -648,8 +648,13 @@ def test_shutdown_waits_for_background_work_before_closing_the_databases(
 
     monkeypatch.setattr(module, work, slow)
     with mcp_test_client(vault, monkeypatch):
-        (vault / "external.md").write_text("body", encoding="utf-8")
-        assert started.wait(5)
+        # Saved again and again: the watcher may not be watching yet, and
+        # doesn't see a change made before it is.
+        for save in range(100):
+            (vault / "external.md").write_text(f"body {save}", encoding="utf-8")
+            if started.wait(0.1):
+                break
+        assert started.is_set()
 
     assert finished == [1]
 

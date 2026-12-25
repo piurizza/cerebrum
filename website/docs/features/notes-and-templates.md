@@ -75,22 +75,32 @@ With [note history](../running/note-history.md) on, the text of a deleted note s
 in the history all the same, also after you delete it for good.
 Files that another program keeps in `.trash/` are left alone.
 
-## Images
+## Images and files
 
-Paste an image while editing and Cerebrum uploads it and inserts the link. The
-image is saved next to the note in a folder named `<note name>.attachments/`,
-so `garden-shed.md` keeps its images in `garden-shed.attachments/`. The folder
-moves with the note and is deleted with it.
+While editing, paste a file, drop it on the text, or choose **Attach a file**.
+Cerebrum uploads it and inserts the link:
 
-Images are limited to 10 MB each. To change the limit, set
+- An **image** (PNG, JPEG, GIF or WebP) shows in the note.
+- A **PDF, Word, Excel, PowerPoint or CSV file** is a link that downloads it. The
+  link's text is the file's name, and the download is saved under it.
+
+Nothing else can be attached, and the file has to be what its name says. Search and
+assistants don't read what is inside a file.
+
+The file is saved next to the note in a folder named `<note name>.attachments/`,
+so `garden-shed.md` keeps its files in `garden-shed.attachments/`. The folder
+moves with the note and is deleted with it. A file you put there yourself can be
+linked too.
+
+A file is limited to 10 MB. To change the limit, set
 `MAX_ATTACHMENT_SIZE_BYTES`; in Docker the bundled web server follows it.
 
 ## Renaming, moving and deleting
 
 - **Rename** changes a note's title, its file name, its folder, or all three.
-  Every link to it in other notes is updated, and its images move with it.
+  Every link to it in other notes is updated, and its attached files move with it.
 - **Copy path** copies the note's path, for linking from elsewhere.
-- **Delete** asks once, then removes the note and its images. Links to it in
+- **Delete** asks once, then removes the note and its attached files. Links to it in
   other notes stay, shown as unresolved.
 
 ## Templates

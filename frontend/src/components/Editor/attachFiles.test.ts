@@ -1,3 +1,4 @@
+import { history, undo } from "@codemirror/commands";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +15,7 @@ vi.mock("../../api/client", () => ({
 }));
 
 import { errorMessage, uploadAttachment } from "../../api/client";
-import { imagePasteExtension } from "./imagePaste";
+import { attachFilesExtension, attachFilesTo, hasPlaceholder } from "./attachFiles";
 
 const mockUploadAttachment = vi.mocked(uploadAttachment);
 const mockErrorMessage = vi.mocked(errorMessage);
@@ -53,7 +54,7 @@ function createView(extension: Extension): EditorView {
 }
 
 function fakeClipboardItem(type: string, file: File | null) {
-  return { type, getAsFile: () => file };
+  return { kind: file ? "file" : "string", type, getAsFile: () => file };
 }
 
 function fakePasteEvent(items: Array<{ type: string; getAsFile: () => File | null }>) {
@@ -63,14 +64,16 @@ function fakePasteEvent(items: Array<{ type: string; getAsFile: () => File | nul
   };
 }
 
-describe("imagePasteExtension", () => {
+describe("attachFilesExtension", () => {
   let onError: ReturnType<typeof vi.fn<(msg: string | null) => void>>;
   let handler: (event: unknown, view: EditorView) => boolean;
   let view: EditorView;
 
   beforeEach(() => {
     onError = vi.fn<(msg: string | null) => void>();
-    const extension = imagePasteExtension(MAIN_VAULT, "notes/a.md", onError);
+    const extension = attachFilesExtension(
+      attachFilesTo(MAIN_VAULT, "notes/a.md", onError),
+    );
     handler = extractPasteHandler(extension);
     view = createView(extension);
   });
@@ -90,7 +93,12 @@ describe("imagePasteExtension", () => {
     expect(result).toBe(true);
     expect(event.preventDefault).toHaveBeenCalled();
     expect(view.state.doc.toString()).toMatch(/^!\[Uploading\.\.\.\]\(uploading:.+\)$/);
-    expect(mockUploadAttachment).toHaveBeenCalledWith(MAIN_VAULT, "notes/a.md", file);
+    expect(mockUploadAttachment).toHaveBeenCalledWith(
+      MAIN_VAULT,
+      "notes/a.md",
+      file,
+      "image/png",
+    );
   });
 
   it("replaces the placeholder with the real markdown image syntax on successful upload", async () => {
@@ -141,6 +149,37 @@ describe("imagePasteExtension", () => {
     expect(onError).toHaveBeenLastCalledWith("mocked: Error: upload failed");
   });
 
+  it("takes every pasted file, but only the image of something copied", () => {
+    mockUploadAttachment.mockReturnValue(new Promise(() => {}));
+    const files = [
+      fakeClipboardItem("application/pdf", new File(["a"], "a.pdf")),
+      fakeClipboardItem("image/png", new File(["b"], "b.png", { type: "image/png" })),
+      fakeClipboardItem("image/png", new File(["c"], "c.png", { type: "image/png" })),
+    ];
+    handler(fakePasteEvent(files), view);
+    expect(mockUploadAttachment).toHaveBeenCalledTimes(3);
+    handler(fakePasteEvent([fakeClipboardItem("text/html", null), ...files]), view);
+    expect(mockUploadAttachment).toHaveBeenCalledTimes(4);
+  });
+
+  it("never brings the placeholder back with undo", async () => {
+    view.destroy();
+    const uploads = vi.fn();
+    const extension = attachFilesExtension(
+      attachFilesTo(MAIN_VAULT, "notes/a.md", onError, uploads),
+    );
+    view = new EditorView({ doc: "text", extensions: [history(), extension] });
+    mockUploadAttachment.mockResolvedValue({ path: "a.png" });
+    const file = new File(["b"], "b.png", { type: "image/png" });
+    handler = extractPasteHandler(extension);
+    handler(fakePasteEvent([fakeClipboardItem("image/png", file)]), view);
+    expect(hasPlaceholder(view.state.doc.toString())).toBe(true);
+    await vi.waitFor(() => expect(uploads.mock.calls).toEqual([[1], [-1]]));
+    expect(view.state.doc.toString()).toBe("![](a.png)text");
+    undo(view);
+    expect(view.state.doc.toString()).toBe("text");
+  });
+
   it("does not intercept a non-image paste", () => {
     const event = fakePasteEvent([fakeClipboardItem("text/plain", null)]);
 
@@ -179,5 +218,47 @@ describe("imagePasteExtension", () => {
     // exactly one pending `.then` continuation to let run.
     await Promise.resolve();
     expect(view.state.doc.toString()).toBe("something else entirely");
+  });
+
+  it("links a document under its name, and says which file it doesn't take", async () => {
+    mockUploadAttachment.mockResolvedValue({ path: "a.attachments/f00.csv" });
+    // Windows calls it an Excel file.
+    const csv = new File(["a,b"], "sales [2026].csv", {
+      type: "application/vnd.ms-excel",
+    });
+    const zip = new File(["PK"], "all.zip", { type: "application/zip" });
+    handler(
+      fakePasteEvent([
+        fakeClipboardItem(csv.type, csv),
+        fakeClipboardItem(zip.type, zip),
+      ]),
+      view,
+    );
+    await vi.waitFor(() => {
+      expect(view.state.doc.toString()).toBe(
+        "[sales \\[2026\\].csv](a.attachments/f00.csv)\n",
+      );
+    });
+    expect(mockUploadAttachment).toHaveBeenCalledTimes(1);
+    expect(mockUploadAttachment.mock.calls[0][3]).toBe("text/csv");
+    expect(onError).toHaveBeenLastCalledWith(
+      expect.stringContaining("all.zip can't be attached"),
+    );
+  });
+
+  it("takes only the image of a copied table", () => {
+    mockUploadAttachment.mockReturnValue(new Promise(() => {}));
+    const image = new File(["x"], "image.png", { type: "image/png" });
+    const other = new File(["x"], "table.csv", { type: "text/csv" });
+    handler(
+      fakePasteEvent([
+        fakeClipboardItem("text/html", null),
+        fakeClipboardItem("text/csv", other),
+        fakeClipboardItem("image/png", image),
+      ]),
+      view,
+    );
+    expect(mockUploadAttachment).toHaveBeenCalledTimes(1);
+    expect(mockUploadAttachment.mock.calls[0][2]).toBe(image);
   });
 });

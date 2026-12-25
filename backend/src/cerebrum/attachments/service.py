@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import io
 import os
 import shutil
+import zipfile
 from collections.abc import AsyncIterator
 from pathlib import Path, PurePosixPath
 
@@ -11,14 +14,32 @@ from cerebrum.read_only import ensure_vault_writable
 from cerebrum.settings import Settings
 from cerebrum.symlinks import resolve_links
 
+_OFFICE = "application/vnd.openxmlformats-officedocument."
+
 # content_type -> filename extension used when writing an attachment to
 # disk. jpg (not jpeg) matches common convention for file extensions even
 # though the MIME subtype itself is "jpeg".
-_EXTENSION_BY_CONTENT_TYPE = {
+_IMAGE_TYPES = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
     "image/gif": ".gif",
     "image/webp": ".webp",
+}
+# These are only ever downloaded, never shown by the browser on Cerebrum's own
+# address: see `served_as`.
+_DOCUMENT_TYPES = {
+    "application/pdf": ".pdf",
+    f"{_OFFICE}wordprocessingml.document": ".docx",
+    f"{_OFFICE}spreadsheetml.sheet": ".xlsx",
+    f"{_OFFICE}presentationml.presentation": ".pptx",
+    "text/csv": ".csv",
+}
+_EXTENSION_BY_CONTENT_TYPE = _IMAGE_TYPES | _DOCUMENT_TYPES
+# The part of the zip file that says which kind of Office file it is.
+_OFFICE_PART = {
+    ".docx": "word/document.xml",
+    ".xlsx": "xl/workbook.xml",
+    ".pptx": "ppt/presentation.xml",
 }
 
 
@@ -43,19 +64,51 @@ class UnsupportedAttachmentTypeError(Exception):
     pass
 
 
-def _magic_bytes_match(content_type: str, data: bytes) -> bool:
-    """Check `data`'s leading bytes against the signature expected for
-    `content_type`. Guards against a spoofed Content-Type header (client
-    declares `image/png` but sends arbitrary bytes)."""
-    if content_type == "image/png":
-        return data.startswith(b"\x89PNG\r\n\x1a\n")
-    if content_type == "image/jpeg":
-        return data.startswith(b"\xff\xd8\xff")
-    if content_type == "image/gif":
-        return data.startswith(b"GIF87a") or data.startswith(b"GIF89a")
+def served_as(path: Path) -> tuple[str, bool]:
+    """The content type to serve the file at `path` as, and whether the browser
+    may show it: only an image. Anything else in an attachments folder, an HTML
+    page someone put there too, is a download, so that it never runs on
+    Cerebrum's own address."""
+    suffix = path.suffix.lower()
+    if suffix in _VAULT_IMAGE_EXTENSIONS:
+        suffix = ".jpg" if suffix == ".jpeg" else suffix
+        return next(t for t, ext in _IMAGE_TYPES.items() if ext == suffix), True
+    for content_type, extension in _DOCUMENT_TYPES.items():
+        if extension == suffix:
+            return content_type, False
+    return "application/octet-stream", False
+
+
+def _is_office_file(data: bytes, extension: str) -> bool:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            # Only the list of its parts: nothing is unpacked.
+            return _OFFICE_PART[extension] in archive.namelist()
+    except (zipfile.BadZipFile, ValueError, NotImplementedError):
+        return False
+
+
+_SIGNATURES = {
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/gif": (b"GIF87a", b"GIF89a"),
+    "application/pdf": (b"%PDF-",),
+}
+
+
+def _content_matches(content_type: str, data: bytes) -> bool:
+    """Whether `data` is what `content_type` says, by its first bytes, the parts
+    of an Office file, or for CSV that it is text. Guards against a spoofed
+    Content-Type header (client declares `image/png` but sends arbitrary
+    bytes)."""
+    if content_type in _SIGNATURES:
+        return data.startswith(_SIGNATURES[content_type])
     if content_type == "image/webp":
         return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
-    return False
+    if content_type == "text/csv":
+        return b"\0" not in data
+    extension = _EXTENSION_BY_CONTENT_TYPE[content_type]
+    return extension in _OFFICE_PART and _is_office_file(data, extension)
 
 
 def attachment_dir_for_note(vault_root: Path, note_path: str) -> Path:
@@ -165,8 +218,8 @@ async def save_attachment(
     Rejects disallowed content types before consuming `chunks`, and
     rejects oversized uploads (per `settings.max_attachment_size_bytes`)
     as soon as the running total crosses the limit -- before anything is
-    written to disk. Once fully read, the accumulated bytes' magic-byte
-    signature is checked against `content_type` to catch a spoofed
+    written to disk. Once fully read, the accumulated bytes
+    are checked against `content_type` to catch a spoofed
     header. The destination filename is the SHA-256 hex digest of the
     content, so pasting byte-identical content twice is a no-op write
     (content-addressed dedup) rather than a race between two writers.
@@ -186,7 +239,8 @@ async def save_attachment(
             raise AttachmentTooLargeError(total)
         data.extend(chunk)
 
-    if not _magic_bytes_match(content_type, bytes(data)):
+    # In a thread: the list of a crafted Office file takes a while to read.
+    if not await asyncio.to_thread(_content_matches, content_type, bytes(data)):
         raise UnsupportedAttachmentTypeError(content_type)
 
     digest = hashlib.sha256(data).hexdigest()

@@ -114,6 +114,68 @@ function AttachmentImage({ attachmentPath, alt }: AttachmentImageProps) {
   return <img src={blobUrl} alt={alt} />;
 }
 
+// A file in the attachments folder of a note.
+const ATTACHED = /\.attachments\/[^/]+$/;
+
+/** A link that downloads an attached file: a plain one would carry no sign-in. The
+ * file is named after its content on the server, so it is saved under the link's
+ * text where that is a name for such a file. */
+function AttachmentLink({
+  attachmentPath,
+  label,
+  children,
+}: {
+  attachmentPath: string;
+  label: string;
+  children: ReactNode;
+}) {
+  const vault = useVault();
+  const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
+  const stored = attachmentPath.split("/").pop() ?? "";
+  const extension = stored.slice(stored.lastIndexOf("."));
+
+  async function download() {
+    setState("loading");
+    try {
+      const url = await fetchAttachmentBlobUrl(vault, attachmentPath);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = label.toLowerCase().endsWith(extension.toLowerCase())
+        ? label
+        : stored;
+      link.click();
+      // Not at once: Safari starts reading it later.
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setState("idle");
+    } catch (err) {
+      console.error(
+        `Failed to load attachment ${attachmentPath}: ${errorMessage(err)}`,
+      );
+      setState("failed");
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="markdown-preview__file"
+        title="Download"
+        disabled={state === "loading"}
+        onClick={() => void download()}
+      >
+        {children}
+      </button>
+      {state === "failed" && (
+        <span className="markdown-preview__image-error" role="alert">
+          {" "}
+          File unavailable
+        </span>
+      )}
+    </>
+  );
+}
+
 // An image from another site (`![](https://...)`). The server's content
 // security policy blocks these unless CEREBRUM_ALLOW_REMOTE_IMAGES is set,
 // so a note an assistant wrote cannot send what it read to another server by
@@ -229,6 +291,14 @@ export function useMarkdownComponents(currentPath: string): Components {
         const resolved = href ? resolveLinkTarget(currentPath, href) : null;
         if (resolved) {
           return <Link to={noteRoute(vault, resolved)}>{children}</Link>;
+        }
+        const file = href ? resolveAttachmentTarget(currentPath, href) : null;
+        if (file && ATTACHED.test(file)) {
+          return (
+            <AttachmentLink attachmentPath={file} label={node ? textContent(node) : ""}>
+              {children}
+            </AttachmentLink>
+          );
         }
         return (
           <a href={href} target="_blank" rel="noopener noreferrer" {...props}>

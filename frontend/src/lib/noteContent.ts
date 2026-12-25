@@ -110,7 +110,9 @@ export function resolveAttachmentTarget(
     return null;
   }
 
-  return normalizeRelativePath(sourcePath, decodeLinkPath(written));
+  // `#page=3` opens a PDF there in other apps; it is no part of the name.
+  const file = written.replace(/#page=\d+$/, "");
+  return normalizeRelativePath(sourcePath, decodeLinkPath(file));
 }
 
 /** A line that looks like `key: value`: not a comment, a list item or a

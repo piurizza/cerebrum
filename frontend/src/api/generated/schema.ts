@@ -272,7 +272,7 @@ export interface paths {
         put?: never;
         /**
          * Upload Attachment
-         * @description Accept a raw image body (no multipart/`UploadFile`) for an existing
+         * @description Accept a raw image or document body (no multipart/`UploadFile`) for an existing
          *     note and persist it via `attachments/service.py`'s `save_attachment`.
          *
          *     Deliberately reads the body as a raw stream rather than binding an

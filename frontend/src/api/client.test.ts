@@ -828,7 +828,7 @@ describe("vault-scoped URLs (KTD8)", () => {
     ["searchNotes", (c, v) => c.searchNotes(v, "q"), "/search?q=q"],
     [
       "uploadAttachment",
-      (c, v) => c.uploadAttachment(v, "a.md", file),
+      (c, v) => c.uploadAttachment(v, "a.md", file, "image/png"),
       "/attachments?note_path=a.md",
     ],
     [

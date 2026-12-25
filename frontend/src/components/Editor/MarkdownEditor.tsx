@@ -1,15 +1,16 @@
 import { autocompletion } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
+import type { EditorView } from "@codemirror/view";
 import CodeMirror from "@uiw/react-codemirror";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNotes } from "../../context/NotesContext";
 import { useTheme } from "../../context/ThemeContext";
 import type { VaultRef } from "../../lib/vaultRef";
-import { imagePasteExtension } from "./imagePaste";
+import { ACCEPTED_FILES, attachFilesExtension, attachFilesTo } from "./attachFiles";
 import { noteLinkCompletionSource } from "./noteLinkCompletion";
 
 interface MarkdownEditorProps {
-  /** The vault the note was opened in: pasted images upload there, and
+  /** The vault the note was opened in: attached files upload there, and
    * its link format applies. */
   vault: VaultRef;
   value: string;
@@ -21,10 +22,14 @@ interface MarkdownEditorProps {
    * stays visible and copyable instead of being discarded or navigated
    * away from. Defaults to `false`. */
   readOnly?: boolean;
-  /** Whether pasting an image uploads it. An image upload is a direct
+  /** Whether files can be attached. An upload is a direct
    * write, which an account that may only propose changes can't make, so
    * it passes `false` and a paste does nothing special. Defaults to `true`. */
   uploads?: boolean;
+  /** Called with 1 when a file starts to upload and -1 when that ends. Until
+   * then its place in the text is held by a placeholder (`hasPlaceholder`), which
+   * only this editor can replace. */
+  onUploads?: (change: 1 | -1) => void;
 }
 
 export function MarkdownEditor({
@@ -34,10 +39,19 @@ export function MarkdownEditor({
   currentPath,
   readOnly = false,
   uploads = true,
+  onUploads,
 }: MarkdownEditorProps) {
   const { theme } = useTheme();
   const { notes } = useNotes();
-  const [pasteError, setPasteError] = useState<string | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const canAttach = uploads && !readOnly;
+  const attach = useMemo(
+    () =>
+      canAttach ? attachFilesTo(vault, currentPath, setAttachError, onUploads) : null,
+    [vault, currentPath, canAttach, onUploads],
+  );
 
   const extensions = useMemo(
     () => [
@@ -53,18 +67,41 @@ export function MarkdownEditor({
       // `uploadAttachment()` POST and mutated the "preserved" draft via
       // placeholder insert/remove -- exactly what R3 says must not happen
       // while offline (review finding #2, 2026-08-31 code review).
-      ...(readOnly || !uploads
-        ? []
-        : [imagePasteExtension(vault, currentPath, setPasteError)]),
+      ...(attach ? [attachFilesExtension(attach)] : []),
     ],
-    [vault, notes, currentPath, readOnly, uploads],
+    [vault, notes, currentPath, attach],
   );
 
   return (
     <>
-      {pasteError && (
-        <p className="error-text image-paste-error" role="alert">
-          {pasteError}
+      {attach && (
+        <div className="editor-attach">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => inputRef.current?.click()}
+          >
+            Attach a file
+          </button>
+          <input
+            ref={inputRef}
+            type="file"
+            hidden
+            multiple
+            accept={ACCEPTED_FILES}
+            aria-label="Files to attach"
+            onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              // So that the same file can be chosen again.
+              event.target.value = "";
+              if (viewRef.current && files.length > 0) attach(viewRef.current, files);
+            }}
+          />
+        </div>
+      )}
+      {attachError && (
+        <p className="error-text" role="alert">
+          {attachError}
         </p>
       )}
       <CodeMirror
@@ -74,6 +111,9 @@ export function MarkdownEditor({
         height="100%"
         theme={theme}
         readOnly={readOnly}
+        onCreateEditor={(view) => {
+          viewRef.current = view;
+        }}
       />
     </>
   );

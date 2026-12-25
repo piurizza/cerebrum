@@ -1,4 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAIN_VAULT } from "../../lib/vaultRef";
 import { makeNoteMeta } from "../../test/factories";
@@ -30,14 +31,17 @@ vi.mock("../../context/ThemeContext", () => ({
   useTheme: () => mockUseTheme(),
 }));
 
-// `imagePasteExtension`/`noteLinkCompletionSource` have their own dedicated
-// test files (imagePaste.test.ts, noteLinkCompletion.test.ts) -- here they're
+// `attachFilesTo`/`noteLinkCompletionSource` have their own dedicated
+// test files (attachFiles.test.ts, noteLinkCompletion.test.ts) -- here they're
 // stubbed to sentinel values so this file can assert on *wiring* (are they
 // called with the right notes/path, does their result land in the
 // extensions array) without re-testing their internals.
-const mockImagePasteExtension = vi.fn((..._args: unknown[]) => "image-paste-extension");
-vi.mock("./imagePaste", () => ({
-  imagePasteExtension: (...args: unknown[]) => mockImagePasteExtension(...args),
+const mockAttach = vi.fn();
+const mockAttachFilesTo = vi.fn((..._args: unknown[]) => mockAttach);
+vi.mock("./attachFiles", () => ({
+  ACCEPTED_FILES: ".pdf",
+  attachFilesTo: (...args: unknown[]) => mockAttachFilesTo(...args),
+  attachFilesExtension: () => "attach-files-extension",
 }));
 
 const mockNoteLinkCompletionSource = vi.fn((..._args: unknown[]) => "note-link-source");
@@ -59,7 +63,7 @@ beforeEach(() => {
   mockUseNotes.mockReturnValue({ notes, error: null, refreshNotes: vi.fn() });
   mockUseTheme.mockReset();
   mockUseTheme.mockReturnValue({ theme: "light", toggleTheme: vi.fn() });
-  mockImagePasteExtension.mockClear();
+  mockAttachFilesTo.mockClear();
   mockNoteLinkCompletionSource.mockClear();
 });
 
@@ -105,7 +109,7 @@ describe("MarkdownEditor", () => {
     expect(capturedProps.readOnly).toBe(true);
   });
 
-  it("leaves out the image paste upload when uploads are off, keeping the editor writable", () => {
+  it("offers no attaching when uploads are off, keeping the editor writable", () => {
     render(
       <MarkdownEditor
         vault={MAIN_VAULT}
@@ -118,7 +122,8 @@ describe("MarkdownEditor", () => {
 
     expect(capturedProps.readOnly).toBe(false);
     expect(capturedProps.extensions).toHaveLength(2);
-    expect(mockImagePasteExtension).not.toHaveBeenCalled();
+    expect(mockAttachFilesTo).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Attach a file" })).toBeNull();
   });
 
   it("wires the extensions array from the current notes list and note path", () => {
@@ -132,17 +137,18 @@ describe("MarkdownEditor", () => {
     );
 
     // markdown(), autocompletion({ override: [noteLinkCompletionSource(...)] }),
-    // imagePasteExtension(...) -- three entries wired in.
+    // attachFilesExtension(...) -- three entries wired in.
     expect(capturedProps.extensions).toHaveLength(3);
     expect(mockNoteLinkCompletionSource).toHaveBeenCalledWith(
       MAIN_VAULT,
       notes,
       "notes/a.md",
     );
-    expect(mockImagePasteExtension).toHaveBeenCalledWith(
+    expect(mockAttachFilesTo).toHaveBeenCalledWith(
       MAIN_VAULT,
       "notes/a.md",
       expect.any(Function),
+      undefined,
     );
   });
 
@@ -157,14 +163,28 @@ describe("MarkdownEditor", () => {
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-    // `imagePasteExtension`'s third argument is the `onError` callback
+    // `attachFilesTo`'s third argument is the `onError` callback
     // `MarkdownEditor` wires to its own error state -- invoke it the same
     // way the real extension would on a failed upload.
-    const onError = mockImagePasteExtension.mock.calls[0][2] as (
-      msg: string | null,
-    ) => void;
+    const onError = mockAttachFilesTo.mock.calls[0][2] as (msg: string | null) => void;
     act(() => onError("upload failed: network error"));
 
     expect(screen.getByRole("alert")).toHaveTextContent("upload failed: network error");
+  });
+
+  it("attaches the files that are chosen, at the cursor", async () => {
+    render(
+      <MarkdownEditor
+        vault={MAIN_VAULT}
+        value=""
+        onChange={vi.fn()}
+        currentPath="notes/a.md"
+      />,
+    );
+    const view = { name: "the editor" };
+    capturedProps.onCreateEditor(view);
+    const file = new File(["%PDF-"], "report.pdf", { type: "application/pdf" });
+    await userEvent.upload(screen.getByLabelText("Files to attach"), file);
+    expect(mockAttach).toHaveBeenCalledWith(view, [file]);
   });
 });

@@ -227,7 +227,7 @@ export function NotePathHeader({
             {copied ? "Copied!" : "Copy path"}
           </button>
           {/* A rename is a move, which needs write access; a delete is one
-              of the changes an account that may only propose can make. */}
+              of the changes a proposal will cover, once proposing exists. */}
           {!noDirectWrite && (
             <button
               type="button"

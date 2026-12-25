@@ -9,6 +9,11 @@ The seams, one per path:
 - MCP: `mcp/notes_tools.py`'s create-note, update-note, append-to-note,
   edit-note and delete-note, at their `at_least(access.role, "write")`
   branch, call `mcp/context.py`'s `refuse_proposal`.
+
+What keeps the level out of sight until then, to undo with it: the refusal
+to give it (`accounts/vault_access.py`'s `check_can_be_given`), `read_only` in
+`api/vaults.py` and `api/vault_settings.py`, and in the web app
+`useVaultReadOnly` and the role lists of `VaultAccessSection.tsx`.
 """
 
 from __future__ import annotations

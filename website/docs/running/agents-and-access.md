@@ -17,7 +17,7 @@ For each account and each vault, Cerebrum asks in this order:
 1. **Admins** act as the owner of every vault. A rule can't be set on an
    admin's account (409), and one stored before it became an admin is ignored.
 2. **A rule** on the account and the vault gives its level: **No access**,
-   **Read**, **Propose**, **Write**, **Maintainer** or **Owner**.
+   **Read**, **Write**, **Maintainer** or **Owner**.
 3. **Without a rule,** a person gets the vault's default: on the main vault
    what `CEREBRUM_MAIN_VAULT_ACCESS` says (`write` unless you set it), and on
    every other vault nothing, unless the vault's owner set one. **An agent
@@ -27,11 +27,13 @@ For each account and each vault, Cerebrum asks in this order:
    admins too, only read.
 
 The levels are a ladder, each including the ones below it. **Read** reads
-notes. **Propose** reads, and is meant to suggest changes; until that exists,
-a propose account's saves, deletes and other changes are refused, with a
-message saying so. **Write** changes notes. **Maintainer** can also set the
+notes. **Write** changes notes. **Maintainer** can also set the
 vault's review period, and **Owner** manages who may use the vault (see
 [Vault owners](#vault-owners)). An agent never gets more than **Write**.
+
+A level between Read and Write, **Propose**, is meant for suggesting changes.
+That doesn't exist yet, so the level can't be given. An account that already
+has it reads and changes nothing, and can be moved to another level.
 
 A vault an account can't use looks like one that doesn't exist: the web app
 shows "Vault not found", the REST API answers 404, and an assistant gets the
@@ -152,8 +154,8 @@ level on a vault can, for that vault only:
 
 - give any account a rule, up to **Owner** for a person and **Write** for an
   agent, change it and remove it;
-- set what people without a rule get there (**No access**, **Read**,
-  **Propose** or **Write**, never more), which replaces the instance default
+- set what people without a rule get there (**No access**, **Read** or
+  **Write**, never more), which replaces the instance default
   for that vault. It never applies to agents, which need a rule;
 - set the vault's review period.
 
@@ -265,7 +267,7 @@ never shows more than `write`. `role` is a level on the ladder, so compare
 against the ladder, not for equality: "at least write" is `write`,
 `maintainer` or `owner`, and `role == "write"` misses the other two. Before
 0.8.0 it was `read` or `write` only; see [0.8.0](../upgrade/0.8.0.md).
-`read_only` is true when the account can't even propose. `manages` is `owner`
+`read_only` is true when the account can't change notes: below `write`. `manages` is `owner`
 or `maintainer` for a person who manages the vault's access, whatever
 `role` says, and `null` for an agent, a read-only token and anyone else.
 
@@ -275,7 +277,7 @@ for admins only, named by vault name, the main vault included:
 | Route | What it does |
 |---|---|
 | `GET /api/vault-rules` | Every rule. |
-| `PUT /api/vault-rules/{user_id}/{vault}` | Sets a rule, with `{"role": "write"}`, `read`, `propose`, `maintainer`, `owner` or `none`. |
+| `PUT /api/vault-rules/{user_id}/{vault}` | Sets a rule, with `{"role": "write"}`, `read`, `maintainer`, `owner` or `none`. |
 | `DELETE /api/vault-rules/{user_id}/{vault}` | Removes a rule. |
 | `POST /api/accounts/agents` | Creates an agent, its rule and its first token. |
 | `GET /api/accounts/{account_id}/tokens` | Lists any account's tokens. |
@@ -290,7 +292,7 @@ maintainers the review period:
 | Route | Who | What it does |
 |---|---|---|
 | `GET /api/vaults/{vault}/rules` | Owner | The vault's rules. |
-| `PUT /api/vaults/{vault}/rules/{user_id}` | Owner | Sets a rule, with `{"role": "propose"}` (any level of the ladder). |
+| `PUT /api/vaults/{vault}/rules/{user_id}` | Owner | Sets a rule, with `{"role": "read"}` (any level but `propose`). |
 | `DELETE /api/vaults/{vault}/rules/{user_id}` | Owner | Removes a rule. |
 | `GET /api/vaults/{vault}/policy` | Maintainer | The vault's default access and review period, with `locked`, `env_var` and `shadowed` for a default a variable sets. |
 | `PUT /api/vaults/{vault}/access-default` | Owner | Sets what people without a rule get (agents need a rule), with `{"access_without_rule": "read"}` or `null` for the instance default. A value on the main vault is refused with 409 while `CEREBRUM_MAIN_VAULT_ACCESS` is set; `null` still clears a saved one. |

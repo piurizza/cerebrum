@@ -623,7 +623,7 @@ export interface paths {
          * @description Set the default access. An admin counts as an owner, so this is the
          *     one route both Access panels use. A variable that sets the main vault's
          *     default refuses a value (409); `null` still clears the value stored
-         *     under it.
+         *     under it. `propose` is refused (422) until proposing changes exists.
          */
         put: operations["set_default_access_route_api_vaults__vault__access_default_put"];
         post?: never;

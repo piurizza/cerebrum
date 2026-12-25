@@ -331,7 +331,7 @@ def test_an_agent_is_refused_a_maintainer_or_owner_rule(
     assert auth_db.execute("SELECT COUNT(*) FROM vault_rules").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("role", ["none", "read", "propose", "write"])
+@pytest.mark.parametrize("role", ["none", "read", "write"])
 def test_an_agent_may_hold_any_rule_up_to_write(
     auth_db: sqlite3.Connection, role: str
 ) -> None:
@@ -343,8 +343,8 @@ def test_an_agent_may_hold_any_rule_up_to_write(
     assert stored["role"] == role
 
 
-@pytest.mark.parametrize("role", ["propose", "maintainer", "owner"])
-def test_a_person_may_hold_every_rung_of_the_ladder(
+@pytest.mark.parametrize("role", ["write", "maintainer", "owner"])
+def test_a_person_may_hold_the_rungs_from_write_up(
     auth_db: sqlite3.Connection, role: str
 ) -> None:
     with auth_db:
@@ -406,11 +406,11 @@ def test_creating_an_agent_as_a_maintainer_is_refused_and_creates_nothing(
 def test_the_rules_route_gives_an_agent_no_more_than_write(
     admin: TestClient,
 ) -> None:
-    """The ladder's rungs are all given out by the admin API, but an agent
+    """The ladder's rungs above write are given to people only: an agent
     stops at write (R28)."""
     agent_id, _token = _create_agent(admin)
 
-    for role, status in (("propose", 200), ("maintainer", 403), ("owner", 403)):
+    for role, status in (("write", 200), ("maintainer", 403), ("owner", 403)):
         response = admin.put(
             f"/api/vault-rules/{agent_id}/default", json={"role": role}
         )

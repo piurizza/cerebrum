@@ -42,18 +42,13 @@ export function vaultAccessAnchor(name: string): string {
 
 // What a person can be given, lowest first, and what an agent can: never
 // above write (R28). `none` keeps the account out whatever the default is.
-const PERSON_ROLES: AccessRole[] = [
-  "read",
-  "propose",
-  "write",
-  "maintainer",
-  "owner",
-  "none",
-];
-const AGENT_ROLES: AccessRole[] = ["read", "propose", "write", "none"];
+// `propose` is left out until proposing changes exists: the server refuses to
+// set it. A rule or default that already has it still shows it.
+const PERSON_ROLES: AccessRole[] = ["read", "write", "maintainer", "owner", "none"];
+const AGENT_ROLES: AccessRole[] = ["read", "write", "none"];
 
 // What a vault can give accounts without a rule: never above write (R5).
-const DEFAULT_CHOICES: DefaultAccess[] = ["none", "read", "propose", "write"];
+const DEFAULT_CHOICES: DefaultAccess[] = ["none", "read", "write"];
 
 function rolesOf(account: AccountSummary | undefined): AccessRole[] {
   return account && !account.can_sign_in ? AGENT_ROLES : PERSON_ROLES;
@@ -385,6 +380,13 @@ function rolesFor(current: AccessRole, account: AccountSummary | undefined) {
   return roles.includes(current) ? roles : [...roles, current];
 }
 
+/** The levels a default's selector offers, plus the one it has now. */
+function defaultChoices(own: DefaultAccess | null) {
+  return own === null || DEFAULT_CHOICES.includes(own)
+    ? DEFAULT_CHOICES
+    : [...DEFAULT_CHOICES, own];
+}
+
 /** What people without a rule get here: the vault's own setting, or the
  * instance's when it has none. A change saves as soon as it is made. On the
  * main vault, `CEREBRUM_MAIN_VAULT_ACCESS` can lock it (R5): then it is
@@ -471,7 +473,7 @@ function DefaultAccessRow({
             <option value="">
               Instance default{inherited === null ? "" : ` (${inherited})`}
             </option>
-            {DEFAULT_CHOICES.map((level) => (
+            {defaultChoices(own).map((level) => (
               <option key={level} value={level}>
                 {ROLE_LABELS[level]}
               </option>

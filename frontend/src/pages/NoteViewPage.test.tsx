@@ -1186,33 +1186,12 @@ describe("NoteViewPage by access level", () => {
 
   const checkbox = () => screen.getByRole("checkbox", { name: "Water the herbs" });
 
-  it("offers a propose account the edit control, not the write-only ones", async () => {
+  it("offers a propose account no control the server would refuse", async () => {
     vaultRole = "propose";
     await openNote();
 
-    expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(checkbox()).toBeDisabled();
-    expect(capturedHeaderProps.readOnly).toBe(false);
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await screen.findByTestId("markdown-editor");
-    expect(capturedEditorProps.readOnly).toBe(false);
-    // A pasted image is an upload, which needs write access.
-    expect(capturedEditorProps.uploads).toBe(false);
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-  });
-
-  it("lets a propose account save with Ctrl+S", async () => {
-    vaultRole = "propose";
-    mockGetNote.mockResolvedValue(makeNote());
-    mockPutNote.mockResolvedValue(makeNote({ content: "Hello again" }));
-
-    render(<NoteViewPage />);
-    await screen.findByTestId("markdown-preview");
-    await typeInEditor("Hello again");
-    pressCtrlS();
-
-    await waitFor(() => expect(mockPutNote).toHaveBeenCalled());
   });
 
   it.each<VaultRole>(["write", "maintainer", "owner"])(

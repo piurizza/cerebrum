@@ -12,6 +12,7 @@ from those files: links, backlinks, the graph, tags, search and the task list.
 | [Tag front page](tag-front-page.md) | Browse the vault by tag. |
 | [Graph](graph.md) | See how notes connect, and jump between them. |
 | [Tasks](tasks.md) | Add, tick and find the tasks in every note. |
+| [Board](board.md) | Move task notes between columns, such as to do, doing and done. |
 | [Review](review.md) | Find the notes to read again before they go out of date. |
 | [Proposals](proposals.md) | Let someone suggest changes that you accept or reject. |
 | [Offline use](offline.md) | Read your notes without a connection. |

@@ -350,6 +350,20 @@ Request body: `application/json` ([`ResetPasswordRequest`](#resetpasswordrequest
 
 Returns: [`ResetPasswordResponse`](#resetpasswordresponse)
 
+## Board
+
+### `GET /api/v/{vault}/board`
+
+Get board
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+| `path` | query | no | string or null |
+| `limit` | query | no | integer |
+
+Returns: [`Board`](#board)
+
 ## Changes
 
 ### `GET /api/v/{vault}/changes`
@@ -1216,6 +1230,49 @@ Returns: [`VersionInfo`](#versioninfo)
 | `password_login` | boolean | yes |
 | `oidc` | [`OidcMethod`](#oidcmethod) or null | yes |
 | `setup_required` | boolean | yes |
+
+### Board
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string or null | yes |
+| `title` | string | yes |
+| `query` | string | yes |
+| `group_by` | string | yes |
+| `columns` | array of [`BoardColumn`](#boardcolumn) | yes |
+| `hidden_columns` | integer | yes |
+| `card_properties` | map of string | yes |
+| `card_tags` | array of string | yes |
+| `you` | string | yes |
+| `boards` | array of [`BoardName`](#boardname) | yes |
+
+### BoardCard
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+| `title` | string | yes |
+| `version` | string | yes |
+| `assignee` | string or null | yes |
+| `due` | string or null | yes |
+| `priority` | string or null | yes |
+| `blocked_by` | array of string | yes |
+| `can_move` | boolean | yes |
+
+### BoardColumn
+
+| Field | Type | Required |
+|---|---|---|
+| `value` | string or null | yes |
+| `total` | integer | yes |
+| `cards` | array of [`BoardCard`](#boardcard) | yes |
+
+### BoardName
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+| `title` | string | yes |
 
 ### BoolSetting
 

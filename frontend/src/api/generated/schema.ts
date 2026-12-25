@@ -408,6 +408,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Board
+         * @description The notes with `type: task` in a column for each `status`, or the board a
+         *     note describes with `query`, `group_by` and `columns`. Move a card with
+         *     `PATCH /notes/{path}/properties` and the card's `version`.
+         */
+        get: operations["get_board_api_v__vault__board_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/proposals": {
         parameters: {
             query?: never;
@@ -1761,6 +1783,66 @@ export interface components {
             oidc: components["schemas"]["OidcMethod"] | null;
             /** Setup Required */
             setup_required: boolean;
+        };
+        /** Board */
+        Board: {
+            /** Path */
+            path: string | null;
+            /** Title */
+            title: string;
+            /** Query */
+            query: string;
+            /** Group By */
+            group_by: string;
+            /** Columns */
+            columns: components["schemas"]["BoardColumn"][];
+            /** Hidden Columns */
+            hidden_columns: number;
+            /** Card Properties */
+            card_properties: {
+                [key: string]: string;
+            };
+            /** Card Tags */
+            card_tags: string[];
+            /** You */
+            you: string;
+            /** Boards */
+            boards: components["schemas"]["BoardName"][];
+        };
+        /** BoardCard */
+        BoardCard: {
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
+            /** Version */
+            version: string;
+            /** Assignee */
+            assignee: string | null;
+            /** Due */
+            due: string | null;
+            /** Priority */
+            priority: string | null;
+            /** Blocked By */
+            blocked_by: string[];
+            /** Can Move */
+            can_move: boolean;
+        };
+        /** BoardColumn */
+        BoardColumn: {
+            /** Value */
+            value: string | null;
+            /** Total */
+            total: number;
+            /** Cards */
+            cards: components["schemas"]["BoardCard"][];
+        };
+        /** BoardName */
+        BoardName: {
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
         };
         /** BoolSetting */
         BoolSetting: {
@@ -3858,6 +3940,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewLists"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_board_api_v__vault__board_get: {
+        parameters: {
+            query?: {
+                /** @description A note with `type: board`. */
+                path?: string | null;
+                /** @description The most cards in a column. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Board"];
                 };
             };
             /** @description Validation Error */

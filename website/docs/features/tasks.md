@@ -76,7 +76,8 @@ AI assistants can list, add and tick tasks too; see
 
 ## Known limits
 
-- There are no due dates, priorities or repeating tasks.
+- There are no due dates, priorities or repeating tasks. For a task with a status,
+  an owner or a due date, use a note of its own on the [board](board.md).
 - Sub-tasks are listed one by one, not grouped under the task above them.
 - Adding and ticking need a connection to the server.
 - A task ticked by typing `[x]` in the editor has no date, so it isn't in

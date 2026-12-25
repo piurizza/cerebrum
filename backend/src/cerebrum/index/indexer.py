@@ -119,7 +119,7 @@ class PendingRenameCache:
             return not self._entries
 
 
-def _hash_content(content: str) -> str:
+def hash_content(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
@@ -221,7 +221,7 @@ def _read_note(
         path=path,
         parsed=parsed,
         problem=problem or parse_problem,
-        content_hash=_hash_content(raw_content),
+        content_hash=hash_content(raw_content),
         mtime=stat.st_mtime,
         size=stat.st_size,
     )
@@ -669,7 +669,7 @@ def _hash_new_arrivals(vault_root: Path, new_arrivals: set[str]) -> dict[str, st
     new_hashes: dict[str, str] = {}
     for path in new_arrivals:
         try:
-            new_hashes[path] = _hash_content(
+            new_hashes[path] = hash_content(
                 read_note_text(resolve_note_path(vault_root, path))
             )
         except (InvalidNoteContentError, PermissionError):

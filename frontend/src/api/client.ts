@@ -28,6 +28,7 @@ import type {
   AddTaskRequest,
   AttachmentLocation,
   AttachmentUploadResult,
+  Board,
   DeletedNotes,
   GraphResponse,
   Note,
@@ -547,6 +548,12 @@ export function setNoteProperties(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ set, base_version: baseVersion }),
   });
+}
+
+/** The board every vault has, or the one the note at `path` describes. */
+export function getBoard(vault: VaultRef, path: string | null): Promise<Board> {
+  const query = path === null ? "" : `?${new URLSearchParams({ path })}`;
+  return request<Board>(`${vaultApiBase(vault)}/board${query}`);
 }
 
 export function getReviews(vault: VaultRef): Promise<ReviewLists> {

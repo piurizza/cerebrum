@@ -7,6 +7,7 @@ from cerebrum.api import (
     activity,
     admin,
     attachments,
+    board,
     graph,
     history,
     instance_settings,
@@ -65,6 +66,7 @@ vault_router.include_router(notes.router)
 vault_router.include_router(attachments.router)
 vault_router.include_router(tasks.router)
 vault_router.include_router(reviews.router)
+vault_router.include_router(board.router)
 vault_router.include_router(proposals.router)
 vault_router.include_router(trash.router)
 vault_router.include_router(vault_settings.router)

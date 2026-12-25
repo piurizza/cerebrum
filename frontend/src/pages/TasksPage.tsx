@@ -27,7 +27,7 @@ import { useVault } from "../context/VaultContext";
 import { useCanWrite, useVaultNoDirectWrite } from "../hooks/useCanWrite";
 import { getDailyNoteHeading, localDateFromIso, localIsoDate } from "../lib/dailyNote";
 import { findDuplicateTitles } from "../lib/duplicateTitles";
-import { noteRoute } from "../lib/routes";
+import { noteRoute, vaultRoute } from "../lib/routes";
 import { normalizeTag } from "../lib/tagQuery";
 import {
   byDoneDateDesc,
@@ -608,7 +608,10 @@ export function TasksPage() {
 
   return (
     <div className="tasks-page">
-      <h1>Tasks</h1>
+      <div className="tasks-heading">
+        <h1>Tasks</h1>
+        <Link to={vaultRoute(vault, "/board")}>Board</Link>
+      </div>
       {!vaultReadOnly && <TaskAddBox onAdd={handleAdd} disabled={!canWrite} />}
       {chips.length > 0 && (
         <div className="tag-selected task-chips">

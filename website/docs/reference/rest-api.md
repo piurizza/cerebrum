@@ -523,6 +523,19 @@ Request body: `application/json` ([`MoveNoteRequest`](#movenoterequest))
 
 Returns: [`Note`](#note)
 
+### `PATCH /api/v/{vault}/notes/{path}/properties`
+
+Patch properties
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `path` | path | yes | string |
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`SetPropertiesRequest`](#setpropertiesrequest))
+
+Returns: [`Note`](#note)
+
 ## Properties
 
 ### `GET /api/v/{vault}/properties`
@@ -545,6 +558,19 @@ Recall notes
 Request body: `application/json` ([`RecallRequest`](#recallrequest))
 
 Returns: [`RecallAnswer`](#recallanswer)
+
+## Reviews
+
+### `GET /api/v/{vault}/reviews`
+
+List reviews
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+| `limit` | query | no | integer |
+
+Returns: [`ReviewLists`](#reviewlists)
 
 ## Search
 
@@ -1356,6 +1382,30 @@ Returns: [`VersionInfo`](#versioninfo)
 |---|---|---|
 | `path` | string | yes |
 
+### ReviewList
+
+| Field | Type | Required |
+|---|---|---|
+| `total` | integer | yes |
+| `notes` | array of [`ReviewNote`](#reviewnote) | yes |
+
+### ReviewLists
+
+| Field | Type | Required |
+|---|---|---|
+| `today` | string | yes |
+| `period_days` | integer or null | yes |
+| `due` | [`ReviewList`](#reviewlist) | yes |
+| `stale` | [`ReviewList`](#reviewlist) | yes |
+
+### ReviewNote
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+| `title` | string | yes |
+| `day` | string | yes |
+
 ### SearchHit
 
 | Field | Type | Required |
@@ -1384,6 +1434,13 @@ Returns: [`VersionInfo`](#versioninfo)
 | Field | Type | Required |
 |---|---|---|
 | `access_without_rule` | `none` or `read` or `propose` or `write` or null | yes |
+
+### SetPropertiesRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `set` | object | yes |
+| `base_version` | string | yes |
 
 ### SetResponsiblePersonRequest
 

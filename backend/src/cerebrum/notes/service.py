@@ -17,6 +17,7 @@ from cerebrum.attachments.service import (
 )
 from cerebrum.history import recorder as history
 from cerebrum.notes.file_lock import file_lock
+from cerebrum.notes.frontmatter_edit import Scalar
 from cerebrum.notes.models import Note, ParsedNote
 from cerebrum.notes.parser import (
     BYTE_ORDER_MARK,
@@ -27,6 +28,7 @@ from cerebrum.notes.parser import (
     render_note,
     retarget_links,
     retarget_wikilinks,
+    with_properties,
 )
 from cerebrum.notes.wikilinks import NoteMove, is_hidden_path
 from cerebrum.read_only import ensure_vault_writable
@@ -399,6 +401,34 @@ def modify_note(vault_root: Path, path: str, change: Callable[[str], str]) -> No
         except FileNotFoundError as exc:
             raise NoteNotFoundError(path) from exc
         return _render_and_write(vault_root, file_path, path, change(raw_content))
+
+
+def set_note_properties(
+    vault_root: Path,
+    path: str,
+    changes: Mapping[str, Scalar | None],
+    *,
+    expected_version: str,
+) -> Note:
+    """Set frontmatter keys of the note the caller loaded as
+    `expected_version`; None takes a key out. Of several callers with one
+    version, one gets through and the others a conflict, so a task can be
+    claimed this way."""
+
+    def change(raw_content: str) -> str:
+        return with_properties(parse_note(path, raw_content), changes)
+
+    file_path = resolve_written_note_path(vault_root, path)
+    with file_lock(file_path):
+        try:
+            raw_bytes = file_path.read_bytes()
+        except FileNotFoundError as exc:
+            raise NoteNotFoundError(path) from exc
+        if note_version(raw_bytes) != expected_version:
+            raise NoteVersionConflictError(path)
+        return _render_and_write(
+            vault_root, file_path, path, change(decode_note(raw_bytes))
+        )
 
 
 def edit_note_text(

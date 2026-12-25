@@ -9,6 +9,7 @@ caller writes the block the plain way instead."""
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date
 
 import yaml
 
@@ -24,6 +25,9 @@ from cerebrum.notes.frontmatter_block import (
 NEVER_FOLD = 2**31 - 1
 
 
+type Scalar = str | int | float | date
+
+
 class _CannotEditError(Exception):
     """The block has a shape these edits don't handle."""
 
@@ -31,12 +35,13 @@ class _CannotEditError(Exception):
 def edit_note_source(
     source: str,
     metadata: Mapping[str, object],
-    changes: Mapping[str, str],
+    changes: Mapping[str, Scalar | None],
     body: str,
 ) -> str | None:
     """`source` (LF line endings, no byte order mark) with the frontmatter
-    keys in `changes` set and its text replaced by `body`, or None when that
-    can't be done safely. `metadata` is what `source` parses to.
+    keys in `changes` set (one with None is taken out) and its text replaced by
+    `body`, or None when that can't be done safely. `metadata` is what
+    `source` parses to.
 
     `body` is the text without the blank space around it, as
     python-frontmatter returns it; that space stays as it was. The result
@@ -58,7 +63,11 @@ def edit_note_source(
         if not edited.endswith("\n"):
             edited += "\n"
         post, _ = load_note(edited)
-        intended = {**metadata, **changes}
+        intended = {
+            key: value
+            for key, value in {**metadata, **changes}.items()
+            if key not in changes or value is not None
+        }
         if post.metadata != intended or post.content != body:
             return None
     except (_CannotEditError, *BLOCK_ERRORS):
@@ -77,7 +86,7 @@ def _replace_body(after: str, body: str) -> str:
 
 
 def _edit_block(
-    block: str, metadata: Mapping[str, object], changes: Mapping[str, str]
+    block: str, metadata: Mapping[str, object], changes: Mapping[str, Scalar | None]
 ) -> str:
     if not changes:  # a rewritten link only: the block stays as it is
         return block
@@ -94,37 +103,71 @@ def _edit_block(
     # A key keeps the column of the others, which can all be indented.
     indent = " " * root.start_mark.column if root is not None else ""
     for key, value in changes.items():
-        found = [node for name, node in entries if name.value == key]
+        # A key YAML reads as a number or a day is written as text all the same.
+        found = [(name, node) for name, node in entries if name.value == str(key)]
         if len(found) > 1:
             raise _CannotEditError(f"{key} appears twice")
         if found:
-            replacements.append(_replacement(found[0], value))
+            replacements.append(_replacement(block, *found[0], value))
         elif key in metadata:
             # From a merge key (`<<`), or written in a way not seen here.
             raise _CannotEditError(f"{key} has no line of its own")
-        else:
-            added += f"{indent}{key}: {_scalar(value)}\n"
+        elif value is not None:
+            added += f"{indent}{_line(key, value)}"
 
     for start, end, text in sorted(replacements, reverse=True):
         block = f"{block[:start]}{text}{block[end:]}"
     return f"{block}{added}"
 
 
-def _replacement(node: yaml.Node, value: str) -> tuple[int, int, str]:
-    """Where `node`'s value is in the block, and the text to put there. What
-    follows it on the line, such as a comment, stays."""
-    start, end = node.start_mark, node.end_mark
-    if not isinstance(node, yaml.ScalarNode) or start.line != end.line:
-        raise _CannotEditError("not a value on one line")
-    if start.index == end.index:  # `key:` with no value
-        return start.index, end.index, f" {_scalar(value)}"
-    return start.index, end.index, _scalar(value)
+def _replacement(
+    block: str, name: yaml.Node, node: yaml.Node, value: Scalar | None
+) -> tuple[int, int, str]:
+    """The part of the block to replace so that `name` has `value`, or is gone
+    with None, and the text to put there. What follows the old value on its
+    line, such as a comment, stays with a new one."""
+    end = _content_end(node)
+    if end < name.end_mark.index:
+        raise _CannotEditError("an alias of a value elsewhere")
+    if value is None:
+        start = block.rfind("\n", 0, name.start_mark.index) + 1
+        if block[start : name.start_mark.index].strip():
+            raise _CannotEditError("a key that doesn't start its line")
+        if not _ends_a_line(block, end):
+            end = block.find("\n", end) + 1 or len(block)
+        return start, end, ""
+    text = _line(name.value, value).removesuffix("\n")
+    text = text[text.index(": ") + 1 :]
+    if _ends_a_line(block, end):  # a text under `|`, which has its line break
+        text += "\n"
+    colon = block.index(":", name.end_mark.index)
+    if isinstance(node, yaml.ScalarNode) and node.style not in ("|", ">"):
+        # The space before the value stays too.
+        start = max(node.start_mark.index, colon + 1)
+        return start, end, text if start == colon + 1 else text[1:]
+    return colon + 1, end, text
 
 
-def _scalar(value: str) -> str:
-    """`value` as the YAML dumper writes it after `key: `."""
-    line = yaml.safe_dump({"k": value}, allow_unicode=True, width=NEVER_FOLD)
-    text = line.removeprefix("k: ").removesuffix("\n")
-    if "\n" in text:
+def _ends_a_line(block: str, end: int) -> bool:
+    return end > 0 and block[end - 1] == "\n"
+
+
+def _content_end(node: yaml.Node) -> int:
+    """Where the text of a value ends. A list or mapping written over several
+    lines ends for YAML at the next key, after any comment there."""
+    if isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value:
+        last = node.value[-1]
+        return _content_end(last[1] if isinstance(last, tuple) else last)
+    return int(node.end_mark.index)
+
+
+def _line(key: str, value: Scalar) -> str:
+    """`key: value` as the YAML dumper writes it, on one line."""
+    line = yaml.safe_dump({key: value}, allow_unicode=True, width=NEVER_FOLD)
+    if line.count("\n") > 1:
+        # Only in double quotes does a line break fit on one line.
+        quoted = yaml.safe_dump(value, default_style='"', width=NEVER_FOLD)
+        line = f"{key}: {quoted}"
+    if line.count("\n") != 1:
         raise _CannotEditError("a value over several lines")
-    return text
+    return line

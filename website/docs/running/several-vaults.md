@@ -245,6 +245,7 @@ Restoring only needs the folder that removal keeps.
     | A note | `/notes/ideas.md` | `/v/work/notes/ideas.md` |
     | Graph | `/graph` | `/v/work/graph` |
     | Tasks | `/tasks` | `/v/work/tasks` |
+    | Review | `/review` | `/v/work/review` |
 
     An account that can't use a vault gets "Vault not found" at its address,
     the same as for a vault that doesn't exist.

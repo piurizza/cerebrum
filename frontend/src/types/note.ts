@@ -54,6 +54,11 @@ export type _PinSearchHit = Expect<
   >
 >;
 
+export type ReviewLists = components["schemas"]["ReviewLists"];
+export type _PinReviewLists = Expect<
+  EqualKeys<ReviewLists, "today" | "period_days" | "due" | "stale">
+>;
+
 export type PropertyKey = components["schemas"]["PropertyKey"];
 export type _PinPropertyKey = Expect<EqualKeys<PropertyKey, "key" | "notes">>;
 

@@ -365,6 +365,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/notes/{path}/properties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Properties
+         * @description Set frontmatter keys of a note and leave the rest as it is. 412 when the
+         *     note changed since `base_version`, so of two people changing one property,
+         *     one is told. A list can't be set this way.
+         */
+        patch: operations["patch_properties_api_v__vault__notes__path__properties_patch"];
+        trace?: never;
+    };
+    "/api/v/{vault}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reviews
+         * @description The notes to read again. Notes that `superseded_by` marks as replaced are
+         *     in neither list, daily notes and templates not in `stale`.
+         */
+        get: operations["list_reviews_api_v__vault__reviews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/trash": {
         parameters: {
             query?: never;
@@ -1944,6 +1987,40 @@ export interface components {
             path: string;
         };
         /**
+         * ReviewList
+         * @description `notes` holds at most the number asked for; `total` counts all.
+         */
+        ReviewList: {
+            /** Total */
+            total: number;
+            /** Notes */
+            notes: components["schemas"]["ReviewNote"][];
+        };
+        /** ReviewLists */
+        ReviewLists: {
+            /**
+             * Today
+             * Format: date
+             */
+            today: string;
+            /** Period Days */
+            period_days: number | null;
+            due: components["schemas"]["ReviewList"];
+            stale: components["schemas"]["ReviewList"];
+        };
+        /** ReviewNote */
+        ReviewNote: {
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+        };
+        /**
          * SearchHit
          * @description A search result: the note's metadata and its frontmatter
          *     `description`, which tells an agent which hit to open.
@@ -1983,6 +2060,15 @@ export interface components {
         SetDefaultAccessRequest: {
             /** Access Without Rule */
             access_without_rule: ("none" | "read" | "propose" | "write") | null;
+        };
+        /** SetPropertiesRequest */
+        SetPropertiesRequest: {
+            /** Set */
+            set: {
+                [key: string]: string | boolean | number | null;
+            };
+            /** Base Version */
+            base_version: string;
         };
         /** SetResponsiblePersonRequest */
         SetResponsiblePersonRequest: {
@@ -3054,6 +3140,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskWriteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_properties_api_v__vault__notes__path__properties_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPropertiesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_reviews_api_v__vault__reviews_get: {
+        parameters: {
+            query?: {
+                /** @description The most in each list. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewLists"];
                 };
             };
             /** @description Validation Error */

@@ -32,6 +32,7 @@ import type {
   NoteVersion,
   NoteVersionText,
   PropertyKey,
+  ReviewLists,
   SearchHit,
   SetTaskDoneRequest,
   TaskItem,
@@ -506,6 +507,25 @@ export function getVaultSettings(vault: VaultRef): Promise<VaultSettings> {
 /** The notes that need repair, such as broken frontmatter. */
 export function getNoteProblems(vault: VaultRef): Promise<NoteProblems> {
   return request<NoteProblems>(`${vaultApiBase(vault)}/note-problems`);
+}
+
+/** Sets frontmatter keys of the note loaded as `baseVersion` (null takes a key
+ * out), refused with 412 when it changed since. */
+export function setNoteProperties(
+  vault: VaultRef,
+  path: string,
+  set: Record<string, string | number | boolean | null>,
+  baseVersion: string,
+): Promise<Note> {
+  return request<Note>(`${noteApiPath(vault, path)}/properties`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ set, base_version: baseVersion }),
+  });
+}
+
+export function getReviews(vault: VaultRef): Promise<ReviewLists> {
+  return request<ReviewLists>(`${vaultApiBase(vault)}/reviews`);
 }
 
 export function getProperties(vault: VaultRef, limit: number): Promise<PropertyKey[]> {
@@ -1021,6 +1041,18 @@ export function setVaultDefaultAccess(
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ access_without_rule: level }),
+  });
+}
+
+/** `null` turns the period off. */
+export function setReviewPeriod(
+  vault: string,
+  days: number | null,
+): Promise<VaultPolicy> {
+  return request<VaultPolicy>(`${vaultAccessPath(vault)}/review-period`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ review_period_days: days }),
   });
 }
 

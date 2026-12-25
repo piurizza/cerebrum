@@ -53,7 +53,7 @@ from cerebrum.accounts.service import (
     find_valid_invite_token_hash,
 )
 from cerebrum.api.auth import set_refresh_cookie
-from cerebrum.api.deps import bearer_credential, get_auth_db
+from cerebrum.api.deps import bearer_credential, get_auth_db, request_scheme
 from cerebrum.auth import (
     AuthenticationError,
     NotASessionError,
@@ -96,17 +96,6 @@ def _require_provider() -> None:
 # navigation from the provider. Mounted directly on `app` in main.py for
 # the same reason.
 oidc_router = APIRouter(dependencies=[Depends(_require_provider)])
-
-
-def request_scheme(request: Request) -> str:
-    """The scheme the browser used to reach Cerebrum, for both the redirect
-    URI and the flow cookie's `Secure` flag (KTD4). Read from the raw
-    `X-Forwarded-Proto` header nginx sets, falling back to the socket's own
-    scheme: uvicorn doesn't trust forwarded headers from nginx, so behind
-    it `request.url.scheme` is always `http`."""
-    forwarded = request.headers.get("x-forwarded-proto", "")
-    scheme = forwarded.split(",")[0].strip().lower()
-    return scheme if scheme in ("http", "https") else request.url.scheme
 
 
 def _redirect_uri(request: Request) -> str:
@@ -181,9 +170,9 @@ async def _link_intent(
 
     A personal API token is refused with 403, so a leaked one can't be
     turned into a lasting sign-in. An account with a password must also
-    re-enter it, through the same check and lockout as changing it, so a
+    re-enter it, through the same check and wait as changing it, so a
     stolen ten-minute access token can't do that either. A wrong or missing
-    password counts toward the lockout and is a 403, not a 401, for the same
+    password counts toward the wait and is a 403, not a 401, for the same
     reason `api/account.py`'s change-password gives: the caller *is*
     authenticated, and a 401 would send the frontend through a pointless
     token refresh and retry first."""
@@ -264,7 +253,9 @@ def _failure_location(intent: FlowIntent, code: OidcErrorCode) -> str:
     return f"/login?{urlencode({'oidc_error': code})}"
 
 
-def _complete(result: FlowResult, auth_db: sqlite3.Connection) -> RedirectResponse:
+def _complete(
+    request: Request, result: FlowResult, auth_db: sqlite3.Connection
+) -> RedirectResponse:
     """Do what the flow was started for, and redirect to where it leads.
     Signing in or up sets the new session's refresh cookie; linking issues
     no session (KTD6) -- the caller is already signed in."""
@@ -279,7 +270,7 @@ def _complete(result: FlowResult, auth_db: sqlite3.Connection) -> RedirectRespon
     else:
         refresh_token = sign_in(auth_db, result.identity)
     response = RedirectResponse("/?oidc=1", 303)
-    set_refresh_cookie(response, refresh_token)
+    set_refresh_cookie(request, response, refresh_token)
     return response
 
 
@@ -309,7 +300,7 @@ async def callback(
         result = await finish_flow(
             flow_cookie, state=state, code=code, instance=instance
         )
-        response = _complete(result, auth_db)
+        response = _complete(request, result, auth_db)
     except OidcError as exc:
         response = RedirectResponse(_failure_location(intent, exc.code), 303)
 

@@ -74,7 +74,8 @@ access token already in use works until it expires, at most 10 minutes later
 (`AUTH_ACCESS_TOKEN_TTL_MINUTES`). Logging out without a connection takes effect
 on the server the next time Cerebrum is opened there with one.
 
-After 5 wrong passwords in a row, an account is locked for 15 minutes.
+After 5 wrong passwords for an account you have to wait before the next try, at
+first for 5 seconds. See [Limits on requests](security.md#limits-on-requests).
 
 ## Deactivating an account
 

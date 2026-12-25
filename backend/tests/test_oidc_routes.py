@@ -171,7 +171,7 @@ def test_login_with_a_linked_active_account_signs_in(
     assert claims["sub"] == str(admin_id)
 
 
-def test_login_ignores_the_password_lockout(
+def test_login_does_not_wait_for_wrong_passwords(
     fake_provider: FakeProvider, client: TestClient
 ) -> None:
     _bootstrap_admin(client)
@@ -179,10 +179,10 @@ def test_login_ignores_the_password_lockout(
     _link(client, admin_id, fake_provider.subject)
     for _ in range(5):
         client.post("/api/auth/login", json={"username": "admin", "password": "no"})
-    locked = client.post(
+    waiting = client.post(
         "/api/auth/login", json={"username": "admin", "password": _PASSWORD}
     )
-    assert locked.status_code == 401
+    assert waiting.status_code == 429
 
     response = _run_flow(client, fake_provider)
 
@@ -616,16 +616,12 @@ def test_link_start_without_the_right_password_is_refused(
     assert response.status_code == 403, response.text
     assert "set-cookie" not in response.headers
     assert not fake_provider.requests
-    failed = (
-        _auth_db(client)
-        .execute("SELECT failed_login_attempts FROM users WHERE username = 'bob'")
-        .fetchone()
-    )
-    assert failed["failed_login_attempts"] == 1
 
 
 @pytest.mark.usefixtures("fake_provider")
-def test_wrong_link_passwords_lock_the_account(client: TestClient) -> None:
+def test_wrong_link_passwords_hold_up_linking_only(
+    client: TestClient,
+) -> None:
     admin_token = _bootstrap_admin(client)
     bob_token = _invited_password_user(client, admin_token)
 
@@ -635,9 +631,9 @@ def test_wrong_link_passwords_lock_the_account(client: TestClient) -> None:
     login = client.post(
         "/api/auth/login", json={"username": "bob", "password": _PASSWORD}
     )
-    assert login.status_code == 401
-    # Locked out here too, even with the right password.
-    assert _start_link(client, bob_token).status_code == 403
+    assert login.status_code == 200
+    # Even with the right password.
+    assert _start_link(client, bob_token).status_code == 429
 
 
 def test_passwordless_account_links_without_a_password(

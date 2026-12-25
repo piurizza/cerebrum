@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from cerebrum.accounts.oidc_accounts import (
@@ -33,6 +33,7 @@ class ChangePasswordRequest(BaseModel):
 @router.post("/account/password", response_model=LoginResponse)
 async def change_own_password(
     body: ChangePasswordRequest,
+    request: Request,
     response: Response,
     identity: str = Depends(require_full_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
@@ -52,7 +53,7 @@ async def change_own_password(
     So is an account whose password doesn't sign it in (KTD8): one with no
     password, or a linked non-admin's while password login is switched off
     (KTD11). Checked first, so such an account's guesses at its own
-    password never reach the lockout count.
+    password never count as wrong ones.
     """
     if not identity_status(auth_db, int(identity)).password_usable:
         raise HTTPException(
@@ -71,7 +72,7 @@ async def change_own_password(
         ) from exc
 
     access_token, refresh_token = issue_session(user, auth_db)
-    set_refresh_cookie(response, refresh_token)
+    set_refresh_cookie(request, response, refresh_token)
     return LoginResponse(access_token=access_token)
 
 

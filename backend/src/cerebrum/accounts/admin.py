@@ -32,9 +32,7 @@ from cerebrum.settings import AccessRole
 # generous enough for the invited person to actually receive and act on
 # it (this is a self-hosted, small-household deployment -- R8 -- not a
 # same-second automated flow) while still bounding a leaked-but-unused
-# invite's window of usefulness. Module-level constant, mirroring
-# `service.py`'s `_FAILED_LOGIN_LOCKOUT_THRESHOLD`/`_LOCKOUT_DURATION`,
-# rather than a magic literal inline below.
+# invite's window of usefulness.
 INVITE_TTL = timedelta(days=7)
 
 

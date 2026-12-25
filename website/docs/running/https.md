@@ -39,7 +39,11 @@ can reach it, from anywhere.
     Use your `CEREBRUM_PORT` if you changed it. Tailscale prints the address,
     `https://<machine>.<tailnet>.ts.net/`.
 
-4. Install Tailscale on your phone and other devices, signed in to the same
+4. In `.env`, set `CEREBRUM_TRUSTED_PROXIES=172.16.0.0/12` and run
+   `docker compose up -d`. Cerebrum then knows your devices apart, so wrong
+   passwords on one don't make the others wait; see
+   [Limits on requests](security.md#limits-on-requests).
+5. Install Tailscale on your phone and other devices, signed in to the same
    account.
 
 Keep `CEREBRUM_BIND_ADDRESS=127.0.0.1`: Tailscale reaches Cerebrum on the
@@ -104,9 +108,21 @@ notes.example.com {
 This needs the domain to point at your server and, for Let's Encrypt, the
 proxy to be reachable from the internet or to use a DNS challenge.
 
-Caddy tells Cerebrum the request came over HTTPS on its own. With nginx, add
-`proxy_set_header X-Forwarded-Proto $scheme;`, or sign-in with an identity
-provider sends an `http://` return address and the provider refuses it.
+Caddy tells Cerebrum on its own that the request came over HTTPS, and from whom.
+With nginx, add both:
+
+```nginx
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-For $remote_addr;
+```
+
+Without the first, sign-in with an identity provider sends an `http://` return
+address and the provider refuses it, and the session cookie isn't marked as
+HTTPS-only. Without the second, anyone can claim to be at another address.
+
+Also set `CEREBRUM_TRUSTED_PROXIES` in `.env` (usually `172.16.0.0/12`), so one
+person's wrong passwords don't make everyone wait; see
+[Limits on requests](security.md#limits-on-requests).
 
 !!! warning
     If the proxy is reachable from the internet, so is Cerebrum: its sign-in
@@ -139,7 +155,16 @@ certificate volume and restart: `docker compose down`, then
 
 ## The session cookie
 
-Over HTTPS, set `AUTH_COOKIE_SECURE=true` so browsers send the session cookie
-only over HTTPS. Leave it off if you also sign in over plain `http://` from
-another machine: with it on, sign-in over plain HTTP stops working. See
-[Security](security.md).
+A browser that signs in over HTTPS gets a session cookie it sends only over
+HTTPS. A session that began over plain `http://` gets one the next time it is used
+over HTTPS. Once nobody uses plain HTTP any more, set `AUTH_COOKIE_SECURE=true`:
+signing in over plain HTTP then stops working, so no session is ever sent
+unencrypted. See [Security](security.md).
+
+## HTTPS only
+
+`CEREBRUM_HSTS=true` tells browsers that come in over HTTPS to never use plain
+HTTP for this address again, for a year. Turn it on only with a certificate the
+browsers trust and that you keep renewing: with this on, a browser gives no way
+past a certificate warning. Not for the self-signed certificate. It holds for the
+name on every port, so other services on that name must have HTTPS too.

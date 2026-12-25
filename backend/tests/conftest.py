@@ -32,6 +32,7 @@ for _oidc_key in OIDC_ENV_KEYS:
 os.environ["OIDC_ALLOW_INSECURE_ISSUER"] = "false"
 os.environ["AUTH_PASSWORD_LOGIN"] = "true"
 
+from cerebrum.accounts import throttle  # noqa: E402
 from cerebrum.accounts.oidc import use_transport  # noqa: E402
 from cerebrum.auth import Caller  # noqa: E402
 from cerebrum.auth_db import connect as connect_auth_db  # noqa: E402
@@ -53,6 +54,11 @@ from tests.oidc_fake import (  # noqa: E402
 from tests.settings_support import APP_EDITABLE_VARIABLES  # noqa: E402
 
 # pylint: enable=wrong-import-position,ungrouped-imports
+
+
+@pytest.fixture(autouse=True)
+def _no_wrong_passwords_yet() -> None:
+    throttle.forget_all()
 
 
 @pytest.fixture(autouse=True)

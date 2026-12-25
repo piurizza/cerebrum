@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ipaddress
+import logging
 import sqlite3
 from datetime import datetime
 from typing import NoReturn, cast
@@ -9,6 +11,7 @@ from fastapi.dependencies.models import Dependant
 from fastapi.exceptions import RequestValidationError
 
 from cerebrum.accounts.service import can_sign_in
+from cerebrum.accounts.throttle import Origin
 from cerebrum.auth import (
     AuthenticationError,
     Caller,
@@ -29,6 +32,11 @@ from cerebrum.vaults import (
     check_writable,
 )
 
+logger = logging.getLogger(__name__)
+
+# Those the log has named already; few, as each is a private address.
+_undeclared_proxies: set[str] = set()
+
 
 def get_scope(
     folder: str = Query("", description="Only this folder, subfolders included."),
@@ -48,6 +56,68 @@ def get_scope(
 
 def get_auth_db(request: Request) -> sqlite3.Connection:
     return cast(sqlite3.Connection, request.app.state.auth_db)
+
+
+def request_scheme(request: Request) -> str:
+    """The scheme the browser used to reach Cerebrum, for a sign-in
+    provider's redirect URI and the cookies' `Secure` flag (KTD4). Read from the raw
+    `X-Forwarded-Proto` header nginx sets, falling back to the socket's own
+    scheme: uvicorn doesn't trust forwarded headers from nginx, so behind
+    it `request.url.scheme` is always `http`."""
+    forwarded = request.headers.get("x-forwarded-proto", "")
+    scheme = forwarded.split(",")[0].strip().lower()
+    return scheme if scheme in ("http", "https") else request.url.scheme
+
+
+def sign_in_origin(request: Request) -> Origin:
+    """Where a sign-in came from. Its address is shared when a proxy sent it
+    that `CEREBRUM_TRUSTED_PROXIES` doesn't name: it says whose request it is in
+    `X-Forwarded-For`, and nginx saw nothing but the proxy. Only at a private
+    address, where such a proxy is, so that nobody on the internet gets rid of
+    the wait by sending the header."""
+    peer = request.headers.get("x-real-ip") or _peer(request)
+    is_shared = (
+        "x-forwarded-for" in request.headers
+        # What nginx saw before it believed a trusted proxy.
+        and request.headers.get("x-cerebrum-peer", peer) == peer
+        and _is_private(peer)
+    )
+    if is_shared and peer not in _undeclared_proxies:
+        _undeclared_proxies.add(peer)
+        logger.warning(
+            "A proxy at %s is in front of Cerebrum, and everyone behind it counts "
+            "as one address. Set CEREBRUM_TRUSTED_PROXIES=%s to tell them apart",
+            peer,
+            peer,
+        )
+    return Origin(client_address(request), is_shared)
+
+
+def _peer(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _is_private(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address).is_private
+    except ValueError:
+        return False
+
+
+def client_address(request: Request) -> str:
+    """Where a request came from, to count wrong passwords by: the address
+    nginx saw (`X-Real-IP`, which it always sets itself), or the socket's
+    without nginx. Whoever holds an IPv6 address holds the 64 bits after its
+    network's, so those count as one."""
+    peer = _peer(request)
+    address = request.headers.get("x-real-ip") or peer
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return peer
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is None:
+        return str(ipaddress.ip_network((parsed, 64), strict=False))
+    return address
 
 
 def bearer_credential(request: Request) -> str | None:

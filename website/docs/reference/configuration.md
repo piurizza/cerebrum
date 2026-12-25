@@ -57,7 +57,7 @@ only, and shows as set by `CEREBRUM_VAULTS`. Remove the key to edit the field
 in the app.
 
 Everything else stays in `.env`: paths and mounts, ports, bind address and
-TLS, sign-in and OIDC, CORS, `CEREBRUM_ALLOW_REMOTE_IMAGES`,
+TLS, sign-in and OIDC, the limits on requests, CORS, `CEREBRUM_ALLOW_REMOTE_IMAGES`,
 `CEREBRUM_VAULT_READ_ONLY` and the embeddings settings.
 
 In the app, a retention of `0` means keep every entry. The variable still
@@ -100,7 +100,7 @@ as one worker, as in the shipped image.
 | `AUTH_SETUP_TOKEN` | *(required)* | yes | One-time invite token for the first account, which becomes the admin. |
 | `AUTH_ACCESS_TOKEN_TTL_MINUTES` | `10` | yes | How long an access token lasts, in minutes. |
 | `AUTH_REFRESH_TOKEN_TTL_DAYS` | `30` | yes | How long a session lasts without signing in again, in days. |
-| `AUTH_COOKIE_SECURE` | `false` | yes | Marks the session cookie as HTTPS-only. Turn on once Cerebrum is served only over HTTPS. |
+| `AUTH_COOKIE_SECURE` | *(unset)* | yes | Whether the session cookie is sent over HTTPS only. Unset, it is for a browser that comes in over HTTPS. `true`: always, and signing in over plain HTTP stops working. `false`: never. |
 | `CEREBRUM_MAIN_VAULT_ACCESS` | `write` | yes | **In the app.** What a person gets on the main vault when no access rule names them: `write`, `read` or `none`. Admins always get `write`, and a rule on an account overrides this. An agent account gets nothing without a rule. Other vaults give nothing without a rule. Blank means the default an owner saved in the app, else `write`. When set, it wins over the saved default and locks it in the **Access** panels. See [Vault access and agents](../running/agents-and-access.md). |
 | `CEREBRUM_ACTIVITY_LOG` | `false` | yes | **In the app.** `true` records every note change (create, edit, move, delete, attachment upload, task change) and every admin action in the accounts database, with the account, token, channel (web, API or MCP), vault, path and time. Off by default. Changes to settings are recorded even when it is off. **Server** tab. |
 | `CEREBRUM_ACTIVITY_RETENTION_DAYS` | *(unset)* | yes | **In the app.** Days an activity entry is kept; older ones are deleted once a day, and at startup. Blank keeps every entry, and is the only way to keep everything from the variable (`0` is refused). Applies whether or not the log is on. **Server** tab, where `0` means keep forever. |
@@ -129,6 +129,10 @@ as one worker, as in the shipped image.
 | `CEREBRUM_TLS_SAN` | *(unset)* | yes | Extra names for the self-signed certificate, comma-separated, for example `IP:192.0.2.10,DNS:notes.example.lan`. |
 | `CEREBRUM_BACKEND_ADDRESS` | `backend:8000` | yes | Where the frontend container forwards `/api/`, as `host:port`. Only for a setup of your own where the backend has another name. DNS search domains are not applied: in a cluster, give the fully qualified name, or every API call answers 502. |
 | `CEREBRUM_ALLOW_REMOTE_IMAGES` | `false` | yes | Shows images from other sites in notes. Off, the page's security policy blocks them, so a note can't send what it contains to another server by being opened. |
+| `CEREBRUM_SIGN_IN_LIMIT` | `300` | yes | The most sign-in requests from one address in a minute; `0` for no limit. See [Limits on requests](../running/security.md#limits-on-requests). |
+| `CEREBRUM_API_LIMIT` | `500` | yes | The most other requests of one token or session in a second; `0` for no limit. |
+| `CEREBRUM_TRUSTED_PROXIES` | *(unset)* | yes | Addresses or networks of a proxy of your own in front of Cerebrum, comma-separated. Its `X-Forwarded-For` header then says whose request it is, for the limits. |
+| `CEREBRUM_HSTS` | `false` | yes | Tells browsers to use only HTTPS for this address, for a year. Only with a certificate they trust; see [HTTPS only](../running/https.md#https-only). |
 | `CORS_ORIGINS` | *(unset)* | no | Web origins allowed to call the API from a browser on another origin. Unset, none in production (`APP_ENV=production`, as in Docker) and the Vite dev server otherwise. |
 | `MCP_ENABLED` | `true` | yes | Serves the MCP endpoint for agents at `/api/mcp`. |
 

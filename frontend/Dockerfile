@@ -20,6 +20,8 @@ RUN apk add --no-cache openssl
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY nginx-locations.conf /etc/nginx/nginx-locations.conf
+COPY nginx-api.conf /etc/nginx/cerebrum-api.conf
+COPY nginx-common-headers.conf /etc/nginx/cerebrum-common-headers.conf
 COPY nginx-headers.conf /etc/nginx/cerebrum-headers.template
 COPY docker-entrypoint.sh /docker-entrypoint.d/../cerebrum-entrypoint.sh
 RUN chmod +x /cerebrum-entrypoint.sh \
@@ -31,6 +33,12 @@ RUN chmod +x /cerebrum-entrypoint.sh \
         "    server backend:8000 resolve;" \
         "    keepalive 0;" \
         "}" > /etc/nginx/cerebrum-backend.conf \
+    && printf '%s\n' \
+        'map "" $cerebrum_client { default ""; }' \
+        'limit_req_zone $cerebrum_client zone=cerebrum_sign_in:1m rate=1r/s;' \
+        'limit_req_zone $cerebrum_client zone=cerebrum_api:1m rate=1r/s;' \
+        > /etc/nginx/cerebrum-limits.conf \
+    && echo 'map "" $cerebrum_hsts { default ""; }' > /etc/nginx/cerebrum-hsts.conf \
     && sed "s|__REMOTE_IMAGES__||" /etc/nginx/cerebrum-headers.template \
         > /etc/nginx/cerebrum-headers.conf
 

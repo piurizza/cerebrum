@@ -372,7 +372,9 @@ class Settings(BaseSettings):
     auth_setup_token: SecretStr
     auth_access_token_ttl_minutes: int = 10
     auth_refresh_token_ttl_days: int = 30
-    auth_cookie_secure: bool = False
+    # Whether the session cookie goes over HTTPS only. Unset follows how each
+    # browser comes in (`api/auth.py`).
+    auth_cookie_secure: bool | None = None
 
     watcher_enabled: bool = True
     watcher_debounce_ms: int = 400
@@ -587,6 +589,11 @@ class Settings(BaseSettings):
         if value is not None and value < 1:
             raise ValueError("must be at least 1 day, or blank to keep everything")
         return value
+
+    @field_validator("auth_cookie_secure", mode="before")
+    @classmethod
+    def _blank_cookie_flag_follows_the_scheme(cls, value: object) -> object:
+        return value if _is_set(value) else None
 
     @field_validator("cerebrum_token_max_days", mode="before")
     @classmethod

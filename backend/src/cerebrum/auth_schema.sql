@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin              INTEGER NOT NULL DEFAULT 0,
     is_active             INTEGER NOT NULL DEFAULT 1,
     created_at            TEXT NOT NULL,
+    -- Unused since 0.9.0 (see accounts/throttle.py); an older version that
+    -- opens this database still reads both.
     failed_login_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until          TEXT
 );

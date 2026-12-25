@@ -92,4 +92,70 @@ esac
 sed "s|__REMOTE_IMAGES__|$REMOTE_IMAGES|" /etc/nginx/cerebrum-headers.template \
   > /etc/nginx/cerebrum-headers.conf
 
+# How many requests one client may make (limit_req in nginx-locations.conf):
+# signing in, per address and minute; everything else, per token and second.
+# 0 turns a limit off. An answer over the limit is a 429.
+whole_number() {
+  case "$2" in
+    '' | *[!0-9]* | ???????*)
+      echo "$1 must be a whole number, got '$2'" >&2
+      exit 1
+      ;;
+  esac
+}
+SIGN_IN_LIMIT="${CEREBRUM_SIGN_IN_LIMIT:-300}"
+API_LIMIT="${CEREBRUM_API_LIMIT:-500}"
+whole_number CEREBRUM_SIGN_IN_LIMIT "$SIGN_IN_LIMIT"
+whole_number CEREBRUM_API_LIMIT "$API_LIMIT"
+# nginx counts no request with an empty key.
+SIGN_IN_KEY='$binary_remote_addr'
+API_KEY='$cerebrum_client'
+if [ "$SIGN_IN_LIMIT" -eq 0 ]; then SIGN_IN_KEY='""' SIGN_IN_LIMIT=1; fi
+if [ "$API_LIMIT" -eq 0 ]; then API_KEY='""' API_LIMIT=1; fi
+
+# The outer proxies (Caddy, Traefik, Tailscale serve) that may say in
+# X-Forwarded-For whose request it is: addresses or networks, separated by
+# commas. Behind one not named here, every client counts as one address.
+REAL_IP=""
+if [ -n "${CEREBRUM_TRUSTED_PROXIES:-}" ]; then
+  REAL_IP="real_ip_header X-Forwarded-For;
+real_ip_recursive on;"
+  for proxy in $(printf '%s' "$CEREBRUM_TRUSTED_PROXIES" | tr ',' ' '); do
+    if ! printf '%s\n' "$proxy" | grep -Eqx '[0-9A-Fa-f:.]+(/[0-9]{1,3})?'; then
+      echo "CEREBRUM_TRUSTED_PROXIES must be addresses or networks, got '$proxy'" >&2
+      exit 1
+    fi
+    REAL_IP="$REAL_IP
+set_real_ip_from $proxy;"
+  done
+fi
+cat > /etc/nginx/cerebrum-limits.conf <<EOF
+map \$http_authorization \$cerebrum_client {
+    default \$http_authorization;
+    ""      \$binary_remote_addr;
+}
+limit_req_zone $SIGN_IN_KEY zone=cerebrum_sign_in:1m rate=${SIGN_IN_LIMIT}r/m;
+limit_req_zone $API_KEY zone=cerebrum_api:5m rate=${API_LIMIT}r/s;
+limit_req_status 429;
+$REAL_IP
+EOF
+
+# HTTPS only from now on, for a browser that has once come in over HTTPS. Off
+# unless asked for: such a browser refuses the site for a year when its
+# certificate stops being trusted, with no way to click through.
+case "${CEREBRUM_HSTS:-false}" in
+  true) HSTS="max-age=31536000" ;;
+  false | "") HSTS="" ;;
+  *)
+    echo "CEREBRUM_HSTS must be true or false, got '$CEREBRUM_HSTS'" >&2
+    exit 1
+    ;;
+esac
+cat > /etc/nginx/cerebrum-hsts.conf <<EOF
+map \$browser_scheme \$cerebrum_hsts {
+    default "";
+    https   "$HSTS";
+}
+EOF
+
 exec /docker-entrypoint.sh "$@"

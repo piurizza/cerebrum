@@ -932,7 +932,7 @@ reason.
       accounts database's `activity` table after each change has
       succeeded: note create, edit, move, delete, attachment and task
       changes over REST (`web` for a session, `api` for a token) and the
-      seven MCP write tools (`mcp`), plus admin actions (access rules,
+      MCP write tools (`mcp`), plus admin actions (access rules,
       tokens, invites, agents, deactivation, vault creation, removal and
       restore). A row holds the account,
       token, channel, vault, action, path and, for a move, the old path;

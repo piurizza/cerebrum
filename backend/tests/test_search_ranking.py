@@ -179,3 +179,43 @@ def test_the_cap_applies_after_the_tag_filter(
     tagged = search_notes(db, "meeting #work", limit=10)
     assert sorted(h.path for h in tagged) == ["m00.md", "m01.md", "m02.md"]
     assert len(search_notes(db, "meeting -#work", limit=4)) == 4
+
+
+def test_quoted_words_must_stand_together(vault: Path, db: sqlite3.Connection) -> None:
+    _index(
+        vault,
+        db,
+        {
+            "phrase.md": "Behind the Garden Shed, a key.\n",
+            "turned.md": "A shed garden.\n",
+            "apart.md": "The garden has a shed.\n",
+        },
+    )
+
+    assert [h.path for h in search_notes(db, '"garden shed"')] == ["phrase.md"]
+    assert len(search_notes(db, "garden shed")) == 3
+    assert len(search_notes(db, '"garden shed" garden')) == 3
+    assert [h.path for h in search_notes(db, '"garden shed" key', match_all=True)] == [
+        "phrase.md"
+    ]
+
+
+@pytest.mark.parametrize("token", ["ABC-123", "v0.8.0"])
+@pytest.mark.parametrize("length", [100, 600])
+def test_a_note_holding_an_id_comes_before_those_with_a_part_of_it(
+    vault: Path, db: sqlite3.Connection, token: str, length: int
+) -> None:
+    filler = {f"f{i}.md": f"Plain text about thing{i}. " * 30 for i in range(40)}
+    # Short notes with a part of the id in their title, the weightier place.
+    parts = {
+        f"{name}.md": f"---\ntitle: {name}\n---\nShort.\n"
+        for name in ("ABC overview", "Room 123", "Room 8", "Section 0", "ABC123")
+    }
+    apart = {"apart.md": "ABC no. 123, or 0 of 8, and v0 too.\n"}
+    holder = {"holder.md": f"Fixed in {token}. " + "word " * length}
+    _index(vault, db, {**filler, **parts, **apart, **holder})
+
+    hits = [h.path for h in search_notes(db, f"{token} fixed")]
+
+    assert hits[0] == "holder.md"
+    assert len(hits) > 2  # the notes with a part of it still match

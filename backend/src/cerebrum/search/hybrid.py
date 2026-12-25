@@ -23,6 +23,9 @@ fewer notes than before (R4).
 When meaning can't help -- no endpoint, the endpoint down, no vectors yet,
 a query of one character, a query of only tags -- the keyword search's
 answer is returned unchanged, in its own order (R3, AE3).
+
+A query with words in quotes finds only what keyword search finds; meaning
+helps to order it.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ import re
 import sqlite3
 
 from cerebrum.index.db import search_hits_for_paths, search_notes
-from cerebrum.index.search_query import parse_query
+from cerebrum.index.search_query import has_phrase, parse_query
 from cerebrum.notes.models import SearchHit
 from cerebrum.search import embeddings, vectors
 from cerebrum.search.embeddings import EmbeddingsUnavailableError
@@ -64,10 +67,16 @@ def search(
     if len(text) < MIN_QUERY_CHARS or not embeddings.configured():
         return search_notes(conn, query, limit=limit)
 
-    any_word = search_notes(conn, query, limit=limit)
+    # Words in quotes ask for those words: meaning then orders the notes
+    # keyword search finds, all of them, and adds none.
+    quoted = has_phrase(parsed.text)
+    any_word = search_notes(conn, query, limit=None if quoted else limit)
     nearest = _nearest(conn, text, parsed.has_tags)
+    if quoted:
+        found = {hit.path for hit in any_word}
+        nearest = [path for path in nearest if path in found]
     if not nearest:
-        return any_word
+        return any_word[:limit]
 
     every_word = (
         search_notes(conn, query, limit=CANDIDATES, match_all=True)
@@ -90,8 +99,7 @@ def search(
     # of 10 to none), as a filler word outranked the note meant.
     fused = fuse([hit.path for hit in every_word], by_meaning, hits)
     ranked = {hit.path for hit in fused}
-    rest = [hit for hit in any_word if hit.path not in ranked]
-    return [*fused, *rest][:limit]
+    return [*fused, *(hit for hit in any_word if hit.path not in ranked)][:limit]
 
 
 def _nearest(conn: sqlite3.Connection, text: str, has_tags: bool) -> list[str]:

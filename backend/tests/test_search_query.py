@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from cerebrum.index.search_query import parse_query, tags_match
+from cerebrum.index.search_query import fts_query, parse_query, tags_match
 
 # Shared with frontend/src/lib/tagQuery.test.ts, so the search box and the
 # server parse the same query the same way.
@@ -45,3 +45,42 @@ def test_every_included_tag_must_match_and_no_excluded_one() -> None:
 
 def test_no_tags_matches_every_note() -> None:
     assert parse_query("bread").matches([])
+
+
+@pytest.mark.parametrize(
+    ("text", "any_word", "every_word"),
+    [
+        ("garden shed", '"garden"* OR "shed"*', '"garden"* AND "shed"*'),
+        ("", "", ""),
+        ("- !", "", ""),
+        # Quoted words are one phrase, in both queries.
+        ('"garden shed" key', '"key"* OR "garden shed"', '"key"* AND "garden shed"'),
+        ("“garden shed”", '"garden shed"', '"garden shed"'),
+        ("„garden shed!“ und „key“", '"und"* OR "garden shed!" OR "key"', None),
+        ("«garden shed»", '"garden shed"', '"garden shed"'),
+        ('"a" "b"', '"a" OR "b"', '"a" AND "b"'),
+        ('"one OR* NEAR(two)"', '"one OR* NEAR(two)"', '"one OR* NEAR(two)"'),
+        # Quotes that hold no words, or don't close, or are inch marks.
+        ('"" "--" key', '"key"*', '"key"*'),
+        ('"garden shed', '"garden"* OR "shed"*', '"garden"* AND "shed"*'),
+        ('6" and 8"', '"6"* OR "and"* OR "8"*', '"6"* AND "and"* AND "8"*'),
+        # An id is added to the any-word query only.
+        ("ABC-123", '"ABC"* OR "123"*' + ' OR "ABC-123"' * 10, '"ABC"* AND "123"*'),
+        ("!245", '"245"*' + ' OR "!245"' * 10, '"245"*'),
+        (
+            "(v0.8.0).",
+            '"v0"* OR "8"* OR "0"*' + ' OR "v0.8.0"' * 10,
+            '"v0"* AND "8"* AND "0"*',
+        ),
+        ('"see ABC-123"', '"see ABC-123"', '"see ABC-123"'),
+        # No digit, or nothing joined: plain words.
+        ("read-only", '"read"* OR "only"*', '"read"* AND "only"*'),
+        ("2024 abc123", '"2024"* OR "abc123"*', '"2024"* AND "abc123"*'),
+        ('"a\0b"', '"a b"', '"a b"'),
+        ('"a\ud800b"', '"a b"', '"a b"'),
+    ],
+)
+def test_the_full_text_query(text: str, any_word: str, every_word: str | None) -> None:
+    assert fts_query(text) == any_word
+    if every_word is not None:
+        assert fts_query(text, match_all=True) == every_word

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from cerebrum.accounts.vault_access import at_least
-from cerebrum.activity import record_rest_activity
+from cerebrum.activity import record_rest_activity, rest_change
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
@@ -83,7 +83,10 @@ def restore_endpoint(
     """Puts a deleted note back where it was, with its attachments. 409 when
     another note has that path now."""
     vault = access.runtime
-    with note_refusals_as_http_errors():
+    with (
+        note_refusals_as_http_errors(),
+        rest_change(vault.config.root, caller, "restore"),
+    ):
         restored = restore_note(vault.config.root, body.path)
     sync_note_in_index(vault.conn, vault.config.root, restored)
     record_rest_activity(auth_db, caller, vault.config.name, "restore", restored)

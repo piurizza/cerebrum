@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from cerebrum.activity import record_activity
 from cerebrum.auth import Caller
+from cerebrum.history import recorder as history
 from cerebrum.index.paging import InvalidCursorError, NotePage
 from cerebrum.notes.models import NoteMeta
 from cerebrum.proposals import PROPOSALS_NOT_AVAILABLE
@@ -271,6 +272,17 @@ def _read_only_refusal(app: FastAPI, name: str) -> ToolError:
 
 def _folder_missing(name: str) -> ToolError:
     return ToolError(f"The vault '{name}' has no folder right now; nothing was written")
+
+
+@contextmanager
+def changing(runtime: VaultRuntime, action: str) -> Iterator[None]:
+    """Around a write tool's service call: `folder_refusals_as_tool_errors`,
+    and the vault's history learns whose change it is."""
+    with (
+        folder_refusals_as_tool_errors(runtime),
+        history.change(runtime.config.root, action, require_caller().user_id, "mcp"),
+    ):
+        yield
 
 
 @contextmanager

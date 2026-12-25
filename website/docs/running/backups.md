@@ -10,6 +10,10 @@ install script, both are in `~/cerebrum-server`.
 | Settings and secrets | `.env` | Holds `AUTH_JWT_SECRET`, `AUTH_SETUP_TOKEN` and, if you use one, `OIDC_CLIENT_SECRET`. |
 | The search index | `vault/.cerebrum/index.sqlite3` | Optional: Cerebrum rebuilds it from the notes on every start. |
 
+With [note history](note-history.md) on, `vault/.cerebrum/index.sqlite3-history/` holds
+the older versions. It can't be rebuilt either. It is no backup by itself, as it
+is on the same disk as the notes.
+
 If you moved Cerebrum's state out of the vault (`CEREBRUM_AUTH_DB_PATH`), the
 accounts database is in that folder instead, by default `data/`, and the
 override file that mounts it (`compose.override.yaml` or

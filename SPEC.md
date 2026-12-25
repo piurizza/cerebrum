@@ -65,6 +65,29 @@ uses none of it behaves as before, with nothing new to configure.
   reading what was deleted. A purge is REST only, not an MCP tool.
   In the web app, Settings has a Trash tab for whoever may write to a vault,
   with Restore and, after a question, Delete for good.
+- <a id="history"></a>**History is a git repository beside the index**, off
+  unless `CEREBRUM_HISTORY` or a vault's `history` key turns it on, and never
+  for a read-only vault. It is bare, in `<index file>-history/notes.git`: the
+  vault never becomes a checkout, and one that is somebody's stays as it was.
+  One commit is one change, with all the notes it touched: a save, or a move
+  with the notes it relinked. Author is the account's id, never a name or an
+  address; the channel and the action are trailers.
+  - **A save never waits for git.** The code that writes a note file adds the
+    bytes to a journal (`journal.sqlite3`, beside the repository) under the
+    file's lock, so order and authors are right when two callers save one note.
+    A task turns the journal into commits every second (`git fast-import`). The
+    last commit names the last journal entry it holds, so a killed server neither
+    loses nor repeats one. A failure is logged and tried again, and never fails
+    a save. With 500 MB waiting, no more is added; the next scan catches up.
+  - **Other programs' changes** are found by a scan at start and every
+    `WATCHER_BACKSTOP_INTERVAL_SECONDS`, and committed as `outside`. A save that
+    is about to replace such a version records it first.
+  - **Retention** (`CEREBRUM_HISTORY_RETENTION_DAYS`, 365; 0 keeps all) moves the
+    repository's shallow boundary to the newest commit older than that, daily,
+    and removes what is unreachable. No commit is rewritten. A purge from the
+    trash leaves the versions until then, so a mistaken one can be undone.
+  - Attachments are left out: they would inflate it. Removing a vault in the app
+    keeps its history, as it keeps its notes.
 - **Hidden files and folders are not notes.** Anything whose path has a
   dot-prefixed segment (`.git/`, `.obsidian/`, `.trash/`, `.hidden.md`) is
   never indexed, listed, searched, graphed or offered over MCP, the same

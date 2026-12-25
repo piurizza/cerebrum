@@ -11,7 +11,9 @@ import asyncio
 import json
 import logging
 import sqlite3
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI
@@ -20,6 +22,7 @@ from cerebrum.accounts.tokens import ApiTokenMeta
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.background import run_to_end
+from cerebrum.history import recorder as history
 from cerebrum.settings_store import current_settings
 
 logger = logging.getLogger(__name__)
@@ -33,6 +36,14 @@ PRUNE_INTERVAL_SECONDS = 24 * 60 * 60
 def rest_channel(caller: Caller) -> Channel:
     """`web` for a browser session, `api` for a personal API token."""
     return "web" if caller.token_id is None else "api"
+
+
+def rest_change(
+    root: Path, caller: Caller, action: str
+) -> AbstractContextManager[None]:
+    """Around a REST route's change to notes: the vault's history learns whose
+    change it is."""
+    return history.change(root, action, caller.user_id, rest_channel(caller))
 
 
 def add_activity_entry(  # pylint: disable=too-many-arguments,too-many-positional-arguments

@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from cerebrum.attachments.service import attachment_dir_for_note
+from cerebrum.history import recorder as history
 from cerebrum.notes.models import TrashedNote, TrashedNotes
 from cerebrum.notes.service import (
     InvalidNotePathError,
@@ -296,6 +297,7 @@ def _move_with_attachments(
             origin.parent.mkdir(parents=True, exist_ok=True)
             _rename(moved, origin)
         raise
+    history.moved(*moves[0])
     # What is left has the same bytes at the destination.
     if _is_plain_folder(attachments):
         _remove(attachments)

@@ -67,6 +67,7 @@ nav = [
     "running/accounts.md",
     "running/https.md",
     "running/backups.md",
+    "running/note-history.md",
     "running/identity-provider.md",
     "running/read-only-and-second-instance.md",
     "running/several-vaults.md",

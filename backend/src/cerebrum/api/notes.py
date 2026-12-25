@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import BaseModel
 
 from cerebrum.accounts.vault_access import at_least
-from cerebrum.activity import record_rest_activity
+from cerebrum.activity import record_rest_activity, rest_change
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
@@ -154,13 +154,14 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
         raise HTTPException(status_code=400, detail="X-Create-Only must be 1")
     raw_content = (await request.body()).decode("utf-8")
     try:
-        note, created = write_note_reporting_creation(
-            vault.config.root,
-            path,
-            raw_content,
-            must_not_exist=x_create_only == "1",
-            expected_version=x_base_version,
-        )
+        with rest_change(vault.config.root, caller, "edit"):
+            note, created = write_note_reporting_creation(
+                vault.config.root,
+                path,
+                raw_content,
+                must_not_exist=x_create_only == "1",
+                expected_version=x_base_version,
+            )
     except NoteAlreadyExistsError as exc:
         raise HTTPException(
             status_code=412, detail=f"A note already exists at {exc}"
@@ -212,7 +213,10 @@ def delete_note_endpoint(
         refuse_proposal()
     # Links and the index know a note by one spelling of its path.
     path = posixpath.normpath(path)
-    with note_refusals_as_http_errors():
+    with (
+        note_refusals_as_http_errors(),
+        rest_change(vault.config.root, caller, "delete"),
+    ):
         trashed = discard_note(
             vault.config.root,
             path,
@@ -253,19 +257,21 @@ def move_note_endpoint(
             # Read first: a move answers with the note, and refuses one it
             # can't show.
             read_note(vault.config.root, path)
-            restore_note(vault.config.root, path)
+            with rest_change(vault.config.root, caller, "restore"):
+                restore_note(vault.config.root, path)
             sync_note_in_index(vault.conn, vault.config.root, new_path)
             record_rest_activity(
                 auth_db, caller, vault.config.name, "restore", new_path
             )
             return read_note(vault.config.root, new_path)
-        note, retargeted_paths = move_note(
-            vault.config.root,
-            path,
-            new_path,
-            title=body.title,
-            notes_to_read=notes_to_relink(vault.conn),
-        )
+        with rest_change(vault.config.root, caller, "move"):
+            note, retargeted_paths = move_note(
+                vault.config.root,
+                path,
+                new_path,
+                title=body.title,
+                notes_to_read=notes_to_relink(vault.conn),
+            )
 
     move_in_index(vault.conn, vault.config.root, (path, new_path), retargeted_paths)
     # One entry, whatever number of notes had their links retargeted.

@@ -19,6 +19,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # points at /usr/local/bin/python3, which this image provides too.
 FROM python:3.14-slim-bookworm
 
+# For the history of notes (CEREBRUM_HISTORY).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY src/ src/

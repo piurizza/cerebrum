@@ -14,8 +14,8 @@ before.
 
 For each account and each vault, Cerebrum asks in this order:
 
-1. **Admins** act as the owner of every vault. Rules on an admin's account
-   are ignored.
+1. **Admins** act as the owner of every vault. A rule can't be set on an
+   admin's account (409), and one stored before it became an admin is ignored.
 2. **A rule** on the account and the vault gives its level: **No access**,
    **Read**, **Propose**, **Write**, **Maintainer** or **Owner**.
 3. **Without a rule,** a person gets the vault's default: on the main vault

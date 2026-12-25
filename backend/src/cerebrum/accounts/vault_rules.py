@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from cerebrum.accounts.service import (
     ForbiddenError,
+    NoEffectError,
     NotFoundError,
     can_sign_in,
 )
@@ -33,6 +34,13 @@ logger = logging.getLogger(__name__)
 AGENT_ROLE_REFUSED = (
     "An agent account can be given write at most: it can never be a "
     "maintainer or owner of a vault"
+)
+
+
+# What an admin or owner is told when giving an admin account a rule.
+ADMIN_RULE_REFUSED = (
+    "This account is an admin, and admins use every vault: a rule on it "
+    "would change nothing"
 )
 
 
@@ -172,15 +180,20 @@ def set_vault_rule_by(
 ) -> None:
     """Give `user_id` the rule `role` on the vault `key` names, replacing
     any rule it had there; made by the vault owner or admin
-    `acting_user_id`. Raises `NotFoundError` for an unknown account and
+    `acting_user_id`. Raises `NotFoundError` for an unknown account,
+    `NoEffectError` for an admin's, whose rules are ignored, and
     `ForbiddenError` for a rule above `write` on an agent account (R28),
     and a non-admin may not lower the vault's last owner
     (`LAST_OWNER_REFUSED`). Checked and written in one transaction, so two
     owners stepping down at once cannot both succeed."""
     with auth_write_lock, auth_db:
-        account = auth_db.execute("SELECT 1 FROM users WHERE id = ?", (user_id,))
-        if account.fetchone() is None:
+        account = auth_db.execute(
+            "SELECT is_admin FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if account is None:
             raise NotFoundError(f"no account {user_id}")
+        if account["is_admin"]:
+            raise NoEffectError(ADMIN_RULE_REFUSED)
         _refuse_last_owner_loss(auth_db, acting_user_id, user_id, key, role)
         set_vault_rule_locked(auth_db, user_id, key, role)
 

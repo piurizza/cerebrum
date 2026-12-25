@@ -852,7 +852,8 @@ reason.
       [Storage model](#2-storage-model)). One function decides access,
       `accounts/vault_access.py`'s `vault_role(auth_db, user_id, vault)`,
       answering `write`, `read` or nothing; REST and MCP both ask it. In
-      order: an admin gets `write` and rules on admins are ignored; the
+      order: an admin gets `write` and rules on admins are ignored (setting
+      one answers 409); the
       account's rule on the vault (`vault_rules(vault_id, user_id, role)`,
       role `read`, `write` or `none`) gives its role, `none` giving nothing;
       without a rule the vault's `access_without_rule` applies, which on

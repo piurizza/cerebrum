@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from cerebrum.auth_db import auth_write_lock
 from tests.mcp_test_support import issue_test_access_token
 from tests.test_vault_routes import sign_up_member
 from tests.vault_rows import set_default
@@ -202,6 +203,12 @@ def test_an_owner_can_make_another_person_an_owner_who_can_then_manage_access(
     assert _roles(admin, third)["hr"] == "maintainer"
 
 
+def _promote(admin: TestClient, user_id: int) -> None:
+    accounts = admin.app.state.auth_db  # type: ignore[attr-defined]
+    with auth_write_lock, accounts:
+        accounts.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (user_id,))
+
+
 def test_an_owner_removes_a_rule(admin: TestClient) -> None:
     owner = _owner(admin, "olga")
     colleague = _person(admin, "colin")
@@ -224,9 +231,11 @@ def test_an_owner_lists_the_rules_of_their_vault_only(admin: TestClient) -> None
     other = _person(admin, "otto")
     _rule(admin, colleague.id, "hr", "read")
     _rule(admin, other.id, "sales", "write")
-    # A rule on an admin account does nothing, so it is not listed.
-    admin_id = int(admin.get("/api/accounts").json()[0]["id"])
-    _rule(admin, admin_id, "hr", "none")
+    # A rule on an admin account does nothing, so it is not listed. One can
+    # be there only from before the account became an admin.
+    promoted = _person(admin, "paula")
+    _rule(admin, promoted.id, "hr", "none")
+    _promote(admin, promoted.id)
 
     listed = admin.get("/api/vaults/hr/rules", headers=owner.session)
 
@@ -235,6 +244,30 @@ def test_an_owner_lists_the_rules_of_their_vault_only(admin: TestClient) -> None
         {"user_id": owner.id, "vault": "hr", "role": "owner"},
         {"user_id": colleague.id, "vault": "hr", "role": "read"},
     ]
+
+
+def test_a_rule_on_an_admin_is_refused_and_an_old_one_can_be_removed(
+    admin: TestClient,
+) -> None:
+    owner = _owner(admin, "olga")
+    promoted = _person(admin, "paula")
+    _rule(admin, promoted.id, "hr", "read")
+    _promote(admin, promoted.id)
+
+    for url, headers in (
+        (f"/api/vault-rules/{promoted.id}/hr", {}),
+        (f"/api/vaults/hr/rules/{promoted.id}", owner.session),
+    ):
+        refused = admin.put(url, json={"role": "write"}, headers=headers)
+        assert refused.status_code == 409, refused.text
+        assert "admins use every vault" in refused.json()["detail"]
+
+    rules = admin.get("/api/vault-rules").json()
+    kept = {"user_id": promoted.id, "vault": "hr", "role": "read"}
+    assert kept in rules  # the refusal changed nothing
+    removed = admin.delete(f"/api/vault-rules/{promoted.id}/hr")
+    assert removed.status_code == 204
+    assert kept not in admin.get("/api/vault-rules").json()
 
 
 def test_the_main_vault_is_addressed_by_its_name(admin: TestClient) -> None:

@@ -17,7 +17,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from cerebrum.accounts.directory import AccountDirectoryEntry, list_account_directory
-from cerebrum.accounts.service import ForbiddenError, NotFoundError
+from cerebrum.accounts.service import (
+    ForbiddenError,
+    NoEffectError,
+    NotFoundError,
+)
 from cerebrum.accounts.vault_access import at_least, main_access_lock, rule_key
 from cerebrum.accounts.vault_policy import (
     VaultPolicy,
@@ -128,13 +132,15 @@ def store_rule(
     """Give `user_id` the rule `role` on `vault` -- its name and the key its
     rules are stored under -- as `caller`, and log it: the one place the
     admin's route and the owner's both do it, so both refuse the same
-    things (an agent above write, R28; a non-admin lowering the last owner)
-    and both name the token the change came from."""
+    things (a rule on an admin; an agent above write, R28; a non-admin
+    lowering the last owner) and both name the token the change came from."""
     name, key = vault
     try:
         set_vault_rule_by(auth_db, int(caller.user_id), user_id, key, role)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=ACCOUNT_NOT_FOUND) from exc
+    except NoEffectError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ForbiddenError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     record_admin_activity(

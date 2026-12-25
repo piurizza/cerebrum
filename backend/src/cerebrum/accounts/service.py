@@ -124,6 +124,11 @@ class ForbiddenError(Exception):
     hitting an admin-only route, or self-deactivation) -> 403."""
 
 
+class NoEffectError(Exception):
+    """A change that is allowed but would do nothing, such as a vault rule
+    on an admin -> 409, rather than an answer that looks like success."""
+
+
 class WeakPasswordError(Exception):
     """Password shorter than the minimum allowed length."""
 

@@ -15,6 +15,7 @@ from watchfiles._rust_notify import (  # noqa: PLC2701  # pylint: disable=no-nam
     WatchfilesRustInternalError,
 )
 
+from cerebrum.background import run_to_end
 from cerebrum.index.indexer import PendingRenameCache, apply_watch_batch
 from cerebrum.notes.wikilinks import is_hidden_path
 from cerebrum.settings import Settings
@@ -107,7 +108,7 @@ async def watch_vault(
             # deletes/upserts. It contains its own per-path/per-pair
             # errors (transient races included), mirroring the containment
             # this loop used to do itself.
-            await asyncio.to_thread(
+            await run_to_end(
                 apply_watch_batch, conn, vault_root, rel_paths, pending_renames
             )
     except (OSError, WatchfilesRustInternalError) as exc:

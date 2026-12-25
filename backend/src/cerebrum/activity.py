@@ -19,6 +19,7 @@ from fastapi import FastAPI
 from cerebrum.accounts.tokens import ApiTokenMeta
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
+from cerebrum.background import run_to_end
 from cerebrum.settings_store import current_settings
 
 logger = logging.getLogger(__name__)
@@ -190,9 +191,7 @@ async def run_activity_prune(app: FastAPI) -> None:
     carries on."""
     while True:
         try:
-            deleted = await asyncio.to_thread(
-                prune_to_current_retention, app.state.auth_db
-            )
+            deleted = await run_to_end(prune_to_current_retention, app.state.auth_db)
             if deleted:
                 logger.info("pruned %d old activity log entries", deleted)
         except Exception:  # noqa: BLE001 -- one bad run must not end the task

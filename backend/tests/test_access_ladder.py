@@ -534,14 +534,24 @@ def test_an_agent_with_a_stored_owner_rule_gets_write_over_rest(
 
 # Over MCP.
 
-_MCP_TOOLS = ("read", "create", "update", "append", "edit", "delete", "task", "tick")
+_MCP_TOOLS = (
+    "read",
+    "create",
+    "update",
+    "append",
+    "edit",
+    "delete",
+    "move",
+    "task",
+    "tick",
+)
 _MCP_EXPECTED: dict[str, tuple[str, ...]] = {
-    "none": (_HIDDEN,) * 8,
-    "read": (_OK,) + (_READ_ONLY,) * 7,
-    "propose": (_OK,) + (_PROPOSALS,) * 5 + (_NEEDS_WRITE,) * 2,
-    "write": (_OK,) * 8,
-    "maintainer": (_OK,) * 8,
-    "owner": (_OK,) * 8,
+    "none": (_HIDDEN,) * 9,
+    "read": (_OK,) + (_READ_ONLY,) * 8,
+    "propose": (_OK,) + (_PROPOSALS,) * 5 + (_NEEDS_WRITE,) * 3,
+    "write": (_OK,) * 9,
+    "maintainer": (_OK,) * 9,
+    "owner": (_OK,) * 9,
 }
 
 
@@ -600,6 +610,7 @@ def _run_mcp_tools(mcp: FastMCP) -> tuple[str, ...]:
             {"path": "b.md", "old_text": "body b", "new_text": "body B"},
         ),
         "delete": ("delete-note", {"path": "c.md"}),
+        "move": ("move-note", {"path": "b.md", "new_path": "moved.md"}),
         "task": ("add-task", {"text": "New", "date": "2026-10-26"}),
         "tick": (
             "set-task-done",
@@ -735,6 +746,7 @@ def test_the_write_tools_say_a_propose_caller_is_refused_for_now(
         "append-to-note",
         "edit-note",
         "delete-note",
+        "move-note",
         "add-task",
         "set-task-done",
     }

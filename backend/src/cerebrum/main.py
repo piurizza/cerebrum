@@ -5,6 +5,7 @@ import functools
 import logging
 import os
 import sqlite3
+import threading
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
@@ -26,6 +27,7 @@ from cerebrum.api.paging import NEXT_CURSOR_HEADER
 from cerebrum.api.router import api_router
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
+from cerebrum.background import run_to_end
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, index_is_current, rebuild_index
 from cerebrum.index.paging import InvalidCursorError
@@ -58,6 +60,7 @@ async def _run_backstop_rescan(
     vault_root: Path,
     settings: Settings,
     pending_renames: PendingRenameCache | None = None,
+    stop: threading.Event | None = None,
 ) -> None:
     """Periodically rebuild the index from scratch as a self-healing
     backstop for changes the live watcher missed (a debounce edge case, a
@@ -76,11 +79,16 @@ async def _run_backstop_rescan(
     rename survive a backstop tick landing between its two watcher
     batches (R9), rather than the tick indexing the new path first and
     permanently defeating pairing for that rename.
+
+    `stop`, once set, ends a rescan in progress early, so a shutdown that
+    waits for it doesn't wait for a whole scan of a large vault.
     """
     while True:
         try:
             await asyncio.sleep(settings.watcher_backstop_interval_seconds)
-            await asyncio.to_thread(rebuild_index, conn, vault_root, pending_renames)
+            await run_to_end(
+                rebuild_index, conn, vault_root, pending_renames, stop=stop
+            )
         # `asyncio.CancelledError` is a `BaseException`, not an `Exception`
         # (Python 3.8+) -- this deliberately does *not* catch it, so
         # `task.cancel()` (shutdown, KTD9) still interrupts this loop
@@ -273,7 +281,13 @@ def _start_background_tasks(runtime: VaultRuntime, settings: Settings) -> None:
                 )
             )
         runtime.backstop_task = asyncio.create_task(
-            _run_backstop_rescan(runtime.conn, root, settings, runtime.pending_renames)
+            _run_backstop_rescan(
+                runtime.conn,
+                root,
+                settings,
+                runtime.pending_renames,
+                runtime.rebuild_stop,
+            )
         )
     except Exception as exc:  # noqa: BLE001 -- see comment below
         # Defensive backstop only -- task creation raising synchronously

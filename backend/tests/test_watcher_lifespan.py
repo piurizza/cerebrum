@@ -6,15 +6,18 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from cerebrum import activity, runtime_vaults
 from cerebrum import main as main_module
-from cerebrum import runtime_vaults
+from cerebrum.index import watcher
 from cerebrum.index.db import connect, list_notes
 from cerebrum.main import _run_backstop_rescan, create_app
 from cerebrum.settings import Settings, get_settings
@@ -209,7 +212,10 @@ def test_backstop_rescan_survives_iteration_failure(
     real_rebuild_index = main_module.rebuild_index
 
     def flaky_rebuild_index(
-        conn: sqlite3.Connection, vault_root: Path, pending_renames: object = None
+        conn: sqlite3.Connection,
+        vault_root: Path,
+        pending_renames: object = None,
+        **_kwargs: object,
     ) -> None:
         calls.append(1)
         if len(calls) == 1:
@@ -613,3 +619,54 @@ def _leaves(group: BaseExceptionGroup[BaseException] | None) -> list[BaseExcepti
         for exc in group.exceptions
         for leaf in (_leaves(exc) if isinstance(exc, BaseExceptionGroup) else [exc])
     ]
+
+
+@pytest.mark.parametrize(
+    ("module", "work"),
+    [
+        (watcher, "apply_watch_batch"),
+        (main_module, "rebuild_index"),
+        (activity, "prune_to_current_retention"),
+    ],
+)
+def test_shutdown_waits_for_background_work_before_closing_the_databases(
+    vault: Path, monkeypatch: pytest.MonkeyPatch, module: Any, work: str
+) -> None:
+    """Cancelling a task doesn't stop the thread its work runs in. Closing
+    the connection under it crashed the process (a segmentation fault)."""
+    monkeypatch.setenv("WATCHER_DEBOUNCE_MS", "50")
+    monkeypatch.setenv("WATCHER_BACKSTOP_INTERVAL_SECONDS", "1")
+    started = threading.Event()
+    finished: list[object] = []
+
+    def slow(conn: sqlite3.Connection, *_args: Any, **_kwargs: Any) -> int:
+        if not started.is_set():
+            started.set()
+            time.sleep(0.5)
+            finished.append(conn.execute("SELECT 1").fetchone()[0])
+        return 0
+
+    monkeypatch.setattr(module, work, slow)
+    with mcp_test_client(vault, monkeypatch):
+        (vault / "external.md").write_text("body", encoding="utf-8")
+        assert started.wait(5)
+
+    assert finished == [1]
+
+
+def test_shutdown_ends_a_rescan_in_progress_early(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WATCHER_BACKSTOP_INTERVAL_SECONDS", "1")
+    started = threading.Event()
+    told: list[bool] = []
+
+    def rescan(*_args: Any, stop: threading.Event) -> None:
+        started.set()
+        told.append(stop.wait(5))
+
+    monkeypatch.setattr(main_module, "rebuild_index", rescan)
+    with mcp_test_client(vault, monkeypatch):
+        assert started.wait(5)
+
+    assert told == [True]

@@ -28,6 +28,7 @@ from fastapi import FastAPI
 
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
+from cerebrum.background import run_to_end
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.settings import Settings, VaultConfig, get_settings
@@ -184,7 +185,7 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
     index was already current and the vault `ready`: it keeps serving that
     index, and its backstop's next rescan tries again."""
     try:
-        await asyncio.to_thread(
+        await run_to_end(
             rebuild_index,
             runtime.conn,
             runtime.config.root,
@@ -461,8 +462,8 @@ async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:
         if name != runtime.config.name
     }
     runtime.stop_event.set()
-    await _cancel_tasks([runtime.watcher_task, runtime.backstop_task])
     runtime.rebuild_stop.set()
+    await _cancel_tasks([runtime.watcher_task, runtime.backstop_task])
     if runtime.index_task is not None:
         await asyncio.gather(runtime.index_task, return_exceptions=True)
     if runtime.reason is None:

@@ -1358,7 +1358,9 @@ how consistently each was cited as high-value across that research.
 - see edits made outside the app (e.g. vim, a sync tool) reflected
       without restarting the server -- a background watcher (`watchfiles`)
       keeps the index in sync in near real-time, backed by a periodic
-      backstop rescan. An external rename/move is detected (by
+      backstop rescan. A note the index already has as it is now, such as
+      one just saved in the app, isn't indexed again. An external
+      rename/move is detected (by
       content-hash match, whether its delete and create land in the same
       debounce batch or separate ones within a bounded window) and
       link-preserving the same way an in-app rename is, including

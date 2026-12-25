@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import sys
 from pathlib import Path
 
 
@@ -12,7 +13,7 @@ def resolve_links(path: Path) -> Path | None:
         resolved = path.resolve()
         # Python 3.12 stops at the loop in `loop/../link.md` and leaves `link.md`
         # unfollowed, though it may lead out of the vault.
-        if resolved.resolve() != resolved:
+        if sys.version_info < (3, 13) and resolved.resolve() != resolved:
             return None
     except (OSError, RuntimeError):
         return None

@@ -136,6 +136,8 @@ List activity
 | `user_id` | query | no | integer or null |
 | `since` | query | no | string or null |
 | `until` | query | no | string or null |
+| `action` | query | no | string or null |
+| `path` | query | no | string or null |
 
 Returns: [`ActivityPage`](#activitypage)
 
@@ -151,6 +153,8 @@ Export activity
 | `user_id` | query | no | integer or null |
 | `since` | query | no | string or null |
 | `until` | query | no | string or null |
+| `action` | query | no | string or null |
+| `path` | query | no | string or null |
 
 Returns: any
 

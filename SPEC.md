@@ -943,7 +943,8 @@ reason.
       older than the live retention (`CEREBRUM_ACTIVITY_RETENTION_DAYS` or
       the stored days; blank or 0 keeps everything) in batches of 1,000,
       reading it on each pass. Changes to settings are recorded
-      whatever the switch says. `GET /api/activity` (filters, cursor) and
+      whatever the switch says. `GET /api/activity` (filters: vault, account,
+      times, action, path prefix, a move's old path included; cursor) and
       `GET /api/activity.csv` (streamed in pages of 500, formula-like
       cells prefixed with `'`) are admin-only and refused to a read-only
       token; Settings shows them under Activity log, and the two

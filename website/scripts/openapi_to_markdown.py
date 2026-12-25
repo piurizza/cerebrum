@@ -118,7 +118,9 @@ server uses `hybrid` where
 [search by meaning](configuration.md#search-by-meaning) is set up, else
 `keyword`. The `X-Search-Mode` header names the mode used. When meaning could
 not be used, for example because the embeddings service is down, you get the
-`keyword` hits and an `X-Search-Meaning-Skipped` header that says why.
+`keyword` hits and an `X-Search-Meaning-Skipped` header that says why. When no
+note matches the words, the hits are for the nearest words the notes have, and
+`X-Search-Corrected` holds that query, percent-encoded.
 
 `GET /api/search-vaults?vault=notes&vault=work&q=budget` searches several vaults
 in one call. It gives the best hit of each vault, then the second best of each,

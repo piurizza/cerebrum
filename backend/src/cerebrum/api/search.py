@@ -4,6 +4,7 @@ import sqlite3
 from dataclasses import replace
 from itertools import zip_longest
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -57,6 +58,7 @@ ModeParam = Annotated[
 
 MODE_HEADER = "X-Search-Mode"
 MEANING_SKIPPED_HEADER = "X-Search-Meaning-Skipped"
+CORRECTED_HEADER = "X-Search-Corrected"
 
 _HEADERS_DOC: dict[int | str, dict[str, Any]] = {
     200: {
@@ -70,6 +72,13 @@ _HEADERS_DOC: dict[int | str, dict[str, Any]] = {
                 "description": (
                     "Why search by meaning, asked for or on by default, was "
                     "not used; the hits are then those of `keyword`."
+                ),
+                "schema": {"type": "string"},
+            },
+            CORRECTED_HEADER: {
+                "description": (
+                    "The query the hits are for, percent-encoded, when no note "
+                    "matched yours: its words are the nearest the notes have."
                 ),
                 "schema": {"type": "string"},
             },
@@ -135,7 +144,9 @@ def search(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     response.headers[MODE_HEADER] = answer.mode or "keyword"
     if answer.skipped is not None:
         response.headers[MEANING_SKIPPED_HEADER] = answer.skipped
-    return _with_snippets(vault, q, answer.hits[offset:])
+    if answer.corrected is not None:
+        response.headers[CORRECTED_HEADER] = quote(answer.corrected)
+    return _with_snippets(vault, answer.corrected or q, answer.hits[offset:])
 
 
 def _with_snippets(
@@ -161,6 +172,9 @@ class SearchedVault(BaseModel):
     mode: hybrid.Mode | None
     # Why meaning, asked for or on by default, had no part in it.
     meaning_skipped: str | None
+    # The query its hits are for, when no note of any vault matched yours: the
+    # words are the nearest its notes have.
+    corrected: str | None
 
 
 class VaultsAnswer(BaseModel):
@@ -174,7 +188,7 @@ class VaultsAnswer(BaseModel):
     dependencies=[Depends(refuse_unknown_query)],
 )
 # The arguments are the query, the vaults and the filters.
-def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     request: Request,
     vault: Annotated[
         list[Annotated[str, Field(min_length=1)]],
@@ -208,26 +222,48 @@ def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arg
     scope = replace(scope, keys=frozenset(keys))
     searched: list[SearchedVault] = []
     ranked: list[list[tuple[VaultRuntime, SearchHit]]] = []
-    for runtime in runtimes:
-        answer = hybrid.answer(runtime.conn, q, limit, mode=mode, scope=scope)
+    answers = _answers(runtimes, q, limit, mode, scope)
+    for runtime, answer in zip(runtimes, answers, strict=True):
         searched.append(
             SearchedVault(
                 name=runtime.config.name,
                 mode=answer.mode,
                 meaning_skipped=answer.skipped,
+                corrected=answer.corrected,
             )
         )
         ranked.append([(runtime, hit) for hit in answer.hits])
     # A replaced note is last here too, whichever vault it is in.
     kept = sorted(in_turn(ranked), key=lambda found: found[1].superseded_by is not None)
     kept = kept[:limit]
-    for runtime in runtimes:
-        _with_snippets(
-            runtime, q, [hit for owner, hit in kept if owner is runtime], scope
-        )
+    for runtime, answer in zip(runtimes, answers, strict=True):
+        own = [hit for owner, hit in kept if owner is runtime]
+        _with_snippets(runtime, answer.corrected or q, own, scope)
     return VaultsAnswer(
         hits=[in_vault(owner, hit) for owner, hit in kept], vaults=searched
     )
+
+
+def _answers(
+    runtimes: list[VaultRuntime],
+    query: str,
+    limit: int,
+    mode: hybrid.Mode | None,
+    scope: NoteScope,
+) -> list[hybrid.Answer]:
+    """The answer of each vault. Other spellings are only tried when no vault
+    has the words: they are not wrong where one has them."""
+    answers: list[hybrid.Answer] = []
+    for correct in (False, True):
+        answers = [
+            hybrid.answer(
+                runtime.conn, query, limit, mode=mode, scope=scope, correct=correct
+            )
+            for runtime in runtimes
+        ]
+        if any(answer.hits for answer in answers):
+            break
+    return answers
 
 
 def in_turn[Hit](ranked: list[list[Hit]]) -> list[Hit]:

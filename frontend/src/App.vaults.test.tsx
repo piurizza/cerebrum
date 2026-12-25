@@ -33,7 +33,7 @@ vi.mock("./api/client", async () => {
       mockPutNote(vault, path, content, options),
     getBacklinks: (vault: VaultRef, path: string) => mockGetBacklinks(vault, path),
     getVaultSettings: (vault: VaultRef) => mockGetVaultSettings(vault),
-    searchNotes: async () => [],
+    searchNotes: async () => ({ hits: [], corrected: null }),
   };
 });
 

@@ -8,6 +8,7 @@ import {
   NoteConflictError,
   ProposedError,
   putNote,
+  type SearchAnswer,
   searchNotes,
 } from "../../api/client";
 import { useNotes } from "../../context/NotesContext";
@@ -31,7 +32,7 @@ import {
 import type { TemplateOption } from "../../lib/templates";
 import { hasRelevantTemplate, listTemplateOptions } from "../../lib/templates";
 import type { VaultRef } from "../../lib/vaultRef";
-import type { Proposal, SearchHit } from "../../types/note";
+import type { Proposal } from "../../types/note";
 import { FolderPickerModal } from "../FolderPicker/FolderPickerModal";
 import { TemplatePickerModal } from "../TemplatePicker/TemplatePickerModal";
 import { NoteTreeList } from "./NoteTreeList";
@@ -89,7 +90,7 @@ export function NoteBrowser() {
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   // The search box's typed text, minus the tag still being typed.
   const [queryText, setQueryText] = useState("");
-  const [results, setResults] = useState<SearchHit[] | null>(null);
+  const [results, setResults] = useState<SearchAnswer | null>(null);
   const [searching, setSearching] = useState(false);
   const { chips } = useTagSelection();
   const navigate = useNavigate();
@@ -128,7 +129,7 @@ export function NoteBrowser() {
           if (current) setResults(found);
         })
         .catch(() => {
-          if (current) setResults([]);
+          if (current) setResults({ hits: [], corrected: null });
         })
         .finally(() => {
           if (current) setSearching(false);
@@ -159,7 +160,7 @@ export function NoteBrowser() {
 
   const tree = useMemo(() => buildNoteTree(tagFilteredNotes), [tagFilteredNotes]);
   const searchResultNodes = useMemo(
-    () => (results ?? []).map((note) => ({ type: "note" as const, note })),
+    () => (results?.hits ?? []).map((note) => ({ type: "note" as const, note })),
     [results],
   );
 
@@ -420,15 +421,22 @@ export function NoteBrowser() {
       {results !== null ? (
         searching ? (
           <p className="loading-indicator">Searching...</p>
-        ) : results.length === 0 ? (
+        ) : results.hits.length === 0 ? (
           <p className="empty-hint">No matches for "{serverQuery}".</p>
         ) : (
-          <NoteTreeList
-            nodes={searchResultNodes}
-            duplicateTitles={duplicateTitles}
-            collapsedFolders={collapsedFolders}
-            onToggleFolder={toggleFolder}
-          />
+          <>
+            {results.corrected !== null && (
+              <p className="empty-hint" role="status">
+                No matches for "{serverQuery}". These are for "{results.corrected}".
+              </p>
+            )}
+            <NoteTreeList
+              nodes={searchResultNodes}
+              duplicateTitles={duplicateTitles}
+              collapsedFolders={collapsedFolders}
+              onToggleFolder={toggleFolder}
+            />
+          </>
         )
       ) : notes.length === 0 ? (
         <p className="empty-hint">No notes yet.</p>

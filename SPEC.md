@@ -746,9 +746,13 @@ API calls.
   mode (§9 Access) — a service worker only registers in a secure context,
   which plain HTTP satisfies only for `localhost`, not a LAN IP. Plain
   HTTP keeps serving unchanged alongside it; HTTPS is opt-in by using the
-  `https://` URL. Not currently used to flip `AUTH_COOKIE_SECURE` on by
-  default — that stays an operator choice, since enabling it would break
-  the plain-HTTP path (the cookie stops being sent over `http://`).
+  `https://` URL. The session cookie follows it (§9 Access).
+- nginx limits requests with `limit_req`: `/api/auth/` per address, the rest of
+  `/api/` per `Authorization` header (`CEREBRUM_SIGN_IN_LIMIT`,
+  `CEREBRUM_API_LIMIT`; 0 is off), answering 429. It sends `/api/` the scheme
+  the browser used and, as `X-Real-IP`, its address: that in
+  `X-Forwarded-For` when the peer (`X-Cerebrum-Peer`) is in
+  `CEREBRUM_TRUSTED_PROXIES`.
 
 ### Environment variables
 
@@ -1017,7 +1021,9 @@ reason.
 - The served page carries a content security policy (frontend
       `nginx-headers.conf`): everything from the page's own origin, inline
       styles allowed, images from other sites blocked unless
-      `CEREBRUM_ALLOW_REMOTE_IMAGES=true`, no framing. The font is bundled
+      `CEREBRUM_ALLOW_REMOTE_IMAGES=true`, no framing. Every answer has
+      `Referrer-Policy`, `Permissions-Policy` and `nosniff`
+      (`nginx-common-headers.conf`), and HSTS with `CEREBRUM_HSTS=true`. The font is bundled
       (`@fontsource-variable/atkinson-hyperlegible-next`). nginx gzips text,
       caches `/assets/` for a year and revalidates the page on every load.
       `CORS_ORIGINS` is empty in production unless set. REST search returns
@@ -1069,7 +1075,7 @@ reason.
       ID token must be signed with an asymmetric algorithm the provider
       advertises, and its issuer, audience and expiry are checked. The
       redirect URI is built from the request's `Host` and
-      `X-Forwarded-Proto` (nginx sends both for `/api/auth/oidc/`; behind
+      `X-Forwarded-Proto` (nginx sends both for `/api/`; behind
       an outer proxy that handles HTTPS, such as Tailscale serve or Caddy,
       nginx passes on that proxy's `X-Forwarded-Proto` instead of its own
       `http`), so
@@ -1093,9 +1099,15 @@ reason.
       Safari, or a password where password login is still open. (Android
       and the desktop app: see the identity-provider page's known limits in
       the docs.)
-- lockout after repeated failed logins (atomic, race-safe counter),
-      with timing-attack-resistant rejection (dummy Argon2 hash paid
-      even on the locked-out/unknown-user paths).
+- waiting after repeated wrong passwords, per address and account and per
+      address (`accounts/throttle.py`), never a lock on the account, which
+      would let anyone keep its owner out. In memory; 429 with
+      `Retry-After`. A wrong username costs the same time as a wrong
+      password (dummy Argon2 hash) and waits the same.
+- the session cookie is `Secure`, under the name `__Secure-refresh_token`,
+      for a browser that comes in over HTTPS, and `refresh_token` over plain
+      HTTP; `AUTH_COOKIE_SECURE` forces one or the other. Each refresh moves
+      the session to the name that fits.
 - a native desktop app (Linux, macOS and Windows, `desktop/`) as an alternative to a
       browser tab -- a Tauri v2 window pointed at a configured server URL,
       not a second deployment. Reuses the existing self-hosted server and

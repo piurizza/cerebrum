@@ -101,9 +101,10 @@ services:
       OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-}
       OIDC_ALLOW_INSECURE_ISSUER: ${OIDC_ALLOW_INSECURE_ISSUER:-false}
       AUTH_PASSWORD_LOGIN: ${AUTH_PASSWORD_LOGIN:-true}
-      # Sessions and the cookie. Turn AUTH_COOKIE_SECURE on once every
-      # sign-in goes over HTTPS; plain-HTTP sign-in stops working with it.
-      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      # Sessions and the cookie. Empty makes the cookie HTTPS-only for a
+      # browser that signs in over HTTPS. `true` does so for all, and
+      # plain-HTTP sign-in stops working; `false` for none.
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-}
       AUTH_ACCESS_TOKEN_TTL_MINUTES: ${AUTH_ACCESS_TOKEN_TTL_MINUTES:-10}
       AUTH_REFRESH_TOKEN_TTL_DAYS: ${AUTH_REFRESH_TOKEN_TTL_DAYS:-30}
       # The MCP server at /api/mcp, for AI assistants.
@@ -166,6 +167,15 @@ services:
       # above: not something to auto-detect and guess at.
       CEREBRUM_TLS_SAN: ${CEREBRUM_TLS_SAN:-}
       CEREBRUM_ALLOW_REMOTE_IMAGES: ${CEREBRUM_ALLOW_REMOTE_IMAGES:-false}
+      # The most sign-in requests of one address in a minute, and other requests
+      # of one token in a second; 0 is no limit.
+      CEREBRUM_SIGN_IN_LIMIT: ${CEREBRUM_SIGN_IN_LIMIT:-300}
+      CEREBRUM_API_LIMIT: ${CEREBRUM_API_LIMIT:-500}
+      # A proxy of your own in front of this one: its address or network, so
+      # the limits count whose request it is and not the proxy.
+      CEREBRUM_TRUSTED_PROXIES: ${CEREBRUM_TRUSTED_PROXIES:-}
+      # true tells browsers to use only HTTPS from now on (see the docs).
+      CEREBRUM_HSTS: ${CEREBRUM_HSTS:-false}
       # nginx accepts request bodies up to this (plus headroom), so the
       # backend's own limit on pasted images is the one that applies.
       MAX_ATTACHMENT_SIZE_BYTES: ${MAX_ATTACHMENT_SIZE_BYTES:-10000000}

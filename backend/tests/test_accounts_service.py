@@ -21,6 +21,7 @@ from cerebrum.accounts.service import (
     has_password,
     register_account,
 )
+from cerebrum.accounts.throttle import Origin, TooManyAttemptsError
 from cerebrum.settings import get_settings
 
 VALID_PASSWORD = "correct horse battery staple"
@@ -284,91 +285,73 @@ def test_authenticate_with_deactivated_account_fails(
         asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
 
 
-def test_authenticate_locks_account_after_five_failed_attempts(
+def test_five_wrong_passwords_make_their_address_wait_and_no_other(
     auth_db: sqlite3.Connection,
 ) -> None:
     _bootstrap_admin(auth_db, "alice")
-
     for _ in range(5):
         with pytest.raises(InvalidCredentialError):
-            asyncio.run(authenticate("alice", "wrong password", auth_db))
+            asyncio.run(
+                authenticate("alice", "wrong", auth_db, origin=Origin("192.0.2.1"))
+            )
 
-    # A sixth attempt, even with the correct password, still fails while
-    # `locked_until` is in the future.
-    with pytest.raises(InvalidCredentialError):
-        asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
+    # Even the right password waits there. Its owner signs in from elsewhere.
+    with pytest.raises(TooManyAttemptsError):
+        asyncio.run(
+            authenticate("alice", VALID_PASSWORD, auth_db, origin=Origin("192.0.2.1"))
+        )
+    user = asyncio.run(
+        authenticate("alice", VALID_PASSWORD, auth_db, origin=Origin("192.0.2.2"))
+    )
+    assert user.username == "alice"
 
-    row = auth_db.execute(
-        "SELECT locked_until FROM users WHERE username = 'alice'"
-    ).fetchone()
-    assert row["locked_until"] is not None
 
-
-def test_concurrent_failed_logins_still_lock_out_at_the_threshold(
+def test_an_unknown_username_waits_like_a_known_one(
     auth_db: sqlite3.Connection,
 ) -> None:
-    """A broken (non-atomic) `_record_failed_login` -- reading
-    `failed_login_attempts` once in `authenticate()` before the Argon2
-    await and writing `stale_count + 1` back afterward -- lets concurrent
-    failed attempts each observe the same pre-verify count and overwrite
-    each other, so N concurrent attempts can collapse into far fewer than
-    N recorded failures. This test fires 5 wrong-password attempts at once
-    (real threads, real concurrent `authenticate()` calls) and asserts the
-    account is fully locked afterward -- it would NOT be, reliably, against
-    the pre-fix read-then-write version.
-    """
+    for _ in range(5):
+        with pytest.raises(InvalidCredentialError):
+            asyncio.run(authenticate("nobody", "wrong", auth_db))
+    with pytest.raises(TooManyAttemptsError):
+        asyncio.run(authenticate("nobody", "wrong", auth_db))
+
+
+def test_many_attempts_at_once_get_no_more_tries(
+    auth_db: sqlite3.Connection,
+) -> None:
+    """An attempt is counted before its password is checked, which takes a
+    while: else twenty at once would all pass before the first is wrong."""
     _bootstrap_admin(auth_db, "alice")
+    outcomes: list[Exception] = []
 
-    outcomes: list[Exception | None] = [None] * 5
-
-    def attempt(index: int) -> None:
+    def attempt() -> None:
         try:
             asyncio.run(authenticate("alice", "wrong password", auth_db))
-        except Exception as exc:  # noqa: BLE001 -- captured for the test to inspect
-            outcomes[index] = exc
+        except (InvalidCredentialError, TooManyAttemptsError) as exc:
+            outcomes.append(exc)
 
-    threads = [threading.Thread(target=attempt, args=(i,)) for i in range(5)]
+    threads = [threading.Thread(target=attempt) for _ in range(20)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
 
-    assert all(isinstance(outcome, InvalidCredentialError) for outcome in outcomes)
-
-    row = auth_db.execute(
-        "SELECT failed_login_attempts, locked_until FROM users WHERE username = 'alice'"
-    ).fetchone()
-    assert row["failed_login_attempts"] == 5
-    assert row["locked_until"] is not None
-
-    # The account is now locked even for the correct password.
-    with pytest.raises(InvalidCredentialError):
-        asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
+    assert len(outcomes) == 20
+    assert sum(isinstance(one, InvalidCredentialError) for one in outcomes) == 5
 
 
-def test_authenticate_succeeds_after_lockout_cleared_and_resets_attempts(
+def test_signing_in_forgets_the_wrong_passwords_before_it(
     auth_db: sqlite3.Connection,
 ) -> None:
     _bootstrap_admin(auth_db, "alice")
-
-    for _ in range(5):
-        with pytest.raises(InvalidCredentialError):
-            asyncio.run(authenticate("alice", "wrong password", auth_db))
-
-    with auth_db:
-        auth_db.execute("UPDATE users SET locked_until = NULL WHERE username = 'alice'")
-
-    user = asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
-
-    assert user.username == "alice"
-    row = auth_db.execute(
-        "SELECT failed_login_attempts, locked_until FROM users WHERE username = 'alice'"
-    ).fetchone()
-    assert row["failed_login_attempts"] == 0
-    assert row["locked_until"] is None
+    for _ in range(3):
+        for _ in range(4):
+            with pytest.raises(InvalidCredentialError):
+                asyncio.run(authenticate("alice", "wrong password", auth_db))
+        assert asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
 
 
-def test_authenticate_lockout_for_one_account_does_not_affect_another(
+def test_waiting_for_one_account_does_not_hold_up_another(
     auth_db: sqlite3.Connection,
 ) -> None:
     admin = _bootstrap_admin(auth_db, "alice")
@@ -378,9 +361,6 @@ def test_authenticate_lockout_for_one_account_does_not_affect_another(
     for _ in range(5):
         with pytest.raises(InvalidCredentialError):
             asyncio.run(authenticate("alice", "wrong password", auth_db))
-
-    with pytest.raises(InvalidCredentialError):
-        asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
 
     user = asyncio.run(authenticate("bob", VALID_PASSWORD, auth_db))
     assert user.username == "bob"
@@ -409,7 +389,7 @@ def test_has_password_is_true_for_a_real_hash(auth_db: sqlite3.Connection) -> No
 
 
 @pytest.mark.parametrize("password", [VALID_PASSWORD, NO_PASSWORD_HASH, ""])
-def test_authenticate_password_less_account_fails_and_counts_toward_lockout(
+def test_authenticate_password_less_account_fails(
     auth_db: sqlite3.Connection, password: str
 ) -> None:
     # Whatever is typed -- including the sentinel string itself -- a
@@ -419,11 +399,6 @@ def test_authenticate_password_less_account_fails_and_counts_toward_lockout(
 
     with pytest.raises(InvalidCredentialError):
         asyncio.run(authenticate("alice", password, auth_db))
-
-    row = auth_db.execute(
-        "SELECT failed_login_attempts FROM users WHERE username = 'alice'"
-    ).fetchone()
-    assert row["failed_login_attempts"] == 1
 
 
 def test_authenticate_password_less_account_still_pays_the_argon2_cost(

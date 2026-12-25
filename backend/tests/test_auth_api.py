@@ -4,6 +4,7 @@ import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 
+import httpx2 as httpx
 import jwt
 import pytest
 from argon2 import PasswordHasher
@@ -59,14 +60,6 @@ def _insert_user_with_hash(
             """,
             (username, password_hash, datetime.now(UTC).isoformat()),
         )
-
-
-def _failed_login_attempts(client: TestClient, username: str) -> int:
-    auth_db: sqlite3.Connection = client.app.state.auth_db
-    row = auth_db.execute(
-        "SELECT failed_login_attempts FROM users WHERE username = ?", (username,)
-    ).fetchone()
-    return int(row["failed_login_attempts"])
 
 
 def test_register_first_account_with_valid_setup_token_succeeds(
@@ -140,9 +133,7 @@ def test_login_with_correct_credentials_returns_token_and_refresh_cookie(
     assert "httponly" in set_cookie_header
     assert "samesite=strict" in set_cookie_header
     assert "path=/api/auth/refresh" in set_cookie_header
-    # Don't hardcode an expectation of True -- match whatever
-    # `auth_cookie_secure` actually resolves to in this test environment.
-    assert ("secure" in set_cookie_header) == get_settings().auth_cookie_secure
+    assert "secure" not in set_cookie_header
 
 
 def test_wrong_password_and_nonexistent_username_return_identical_401(
@@ -259,61 +250,28 @@ def test_login_timing_for_nonexistent_username_and_wrong_password_is_comparable(
     assert slower / faster < 3
 
 
-def test_five_failed_logins_lock_account_until_cleared(client: TestClient) -> None:
+def test_wrong_passwords_answer_429_with_how_long_to_wait(client: TestClient) -> None:
     client.post(
         "/api/auth/register",
         json={"username": "grace", "password": _PASSWORD, "token": _SETUP_TOKEN},
     )
-
     for _ in range(5):
-        response = client.post(
-            "/api/auth/login", json={"username": "grace", "password": "wrong password"}
-        )
-        assert response.status_code == 401
+        assert _login(client, "grace", "wrong password") == 401
 
-    # Sixth attempt, even with the correct password, still fails while locked.
-    locked_response = client.post(
+    refused = client.post(
         "/api/auth/login", json={"username": "grace", "password": _PASSWORD}
     )
-    assert locked_response.status_code == 401
-
-    auth_db: sqlite3.Connection = client.app.state.auth_db
-    with auth_db:
-        auth_db.execute("UPDATE users SET locked_until = NULL WHERE username = 'grace'")
-
-    unlocked_response = client.post(
-        "/api/auth/login", json={"username": "grace", "password": _PASSWORD}
+    assert refused.status_code == 429
+    assert refused.headers["retry-after"] == "5"
+    assert refused.json() == {
+        "detail": "Too many wrong passwords. Try again in 5 seconds."
+    }
+    elsewhere = client.post(
+        "/api/auth/login",
+        json={"username": "grace", "password": _PASSWORD},
+        headers={"X-Real-IP": "192.0.2.7"},
     )
-    assert unlocked_response.status_code == 200
-
-    row = auth_db.execute(
-        "SELECT failed_login_attempts FROM users WHERE username = 'grace'"
-    ).fetchone()
-    assert row["failed_login_attempts"] == 0
-
-
-def test_lockout_for_one_account_does_not_affect_another(client: TestClient) -> None:
-    client.post(
-        "/api/auth/register",
-        json={"username": "henry", "password": _PASSWORD, "token": _SETUP_TOKEN},
-    )
-    _insert_user(client, "iris", _PASSWORD)
-
-    for _ in range(5):
-        response = client.post(
-            "/api/auth/login", json={"username": "henry", "password": "wrong password"}
-        )
-        assert response.status_code == 401
-
-    locked_response = client.post(
-        "/api/auth/login", json={"username": "henry", "password": _PASSWORD}
-    )
-    assert locked_response.status_code == 401
-
-    other_account_response = client.post(
-        "/api/auth/login", json={"username": "iris", "password": _PASSWORD}
-    )
-    assert other_account_response.status_code == 200
+    assert elsewhere.status_code == 200
 
 
 def _register_and_login(client: TestClient, username: str) -> None:
@@ -410,7 +368,7 @@ def test_refresh_route_reachable_without_authorization_header(
     assert response.status_code not in (401, 403)
 
 
-def test_login_for_password_less_account_returns_generic_401_and_counts_failure(
+def test_login_for_password_less_account_returns_generic_401(
     client: TestClient,
 ) -> None:
     _insert_user_with_hash(client, "jules", NO_PASSWORD_HASH)
@@ -424,7 +382,6 @@ def test_login_for_password_less_account_returns_generic_401_and_counts_failure(
 
     assert response.status_code == 401
     assert response.json() == baseline.json()
-    assert _failed_login_attempts(client, "jules") == 1
 
 
 @pytest.mark.parametrize(
@@ -446,7 +403,6 @@ def test_login_for_account_with_corrupt_hash_returns_401_not_500(
 
     assert response.status_code == 401
     assert response.json() == {"detail": "Invalid username or password"}
-    assert _failed_login_attempts(client, "kim") == 1
 
 
 # --- GET /api/auth/methods ---------------------------------------------------
@@ -579,9 +535,10 @@ def test_password_switch_off_linked_non_admin_is_refused_like_a_wrong_password(
     assert refused.status_code == 401
     assert refused.json() == wrong.json() == {"detail": "Invalid username or password"}
     assert "refresh_token" not in refused.cookies
-    # The refusal is not a successful login: it does not reset the lockout
-    # count the two wrong passwords built up.
-    assert _failed_login_attempts(client, "lena") == 2
+    # Nor does it forgive the wrong passwords, which would tell them apart.
+    for _ in range(2):
+        assert _login(client, "lena") == 401
+    assert _login(client, "lena") == 429
 
 
 def test_password_switch_off_unlinked_non_admin_signs_in_until_linked(
@@ -721,3 +678,103 @@ def test_logout_without_a_session_answers_204(
     assert response.status_code == 204
     # Without the cookie, as from another site, none is cleared.
     assert ("set-cookie" in response.headers) == (cookie is not None)
+
+
+_HTTPS = {"X-Forwarded-Proto": "https"}
+
+
+def _cookies_set(response: httpx.Response) -> dict[str, str]:
+    """The `Set-Cookie` headers by cookie name."""
+    return {
+        line.split("=", 1)[0]: line for line in response.headers.get_list("set-cookie")
+    }
+
+
+def test_the_session_cookie_is_https_only_for_who_comes_in_over_https(
+    client: TestClient,
+) -> None:
+    issue_test_access_token(client, "root", _PASSWORD)
+    body = {"username": "root", "password": _PASSWORD}
+    client.cookies.clear()
+    over_http = client.post("/api/auth/login", json=body)
+    plain = client.cookies["refresh_token"]
+    assert list(_cookies_set(over_http)) == ["refresh_token"]
+    assert "Secure" not in over_http.headers["set-cookie"]
+
+    # The next refresh, over HTTPS, moves the session to a Secure cookie of
+    # another name and drops the plain one.
+    client.cookies.clear()
+    moved = client.post(
+        "/api/auth/refresh",
+        headers={**_HTTPS, "Cookie": f"refresh_token={plain}"},
+    )
+    assert moved.status_code == 200
+    cookies = _cookies_set(moved)
+    assert "Secure" in cookies["__Secure-refresh_token"]
+    assert "Max-Age=0" in cookies["refresh_token"]
+
+
+def test_a_dead_cookie_does_not_hide_a_good_one(client: TestClient) -> None:
+    issue_test_access_token(client, "root", _PASSWORD)
+    body = {"username": "root", "password": _PASSWORD}
+    client.cookies.clear()
+    plain = client.post("/api/auth/login", json=body).cookies["refresh_token"]
+    client.cookies.clear()
+
+    dead = "__Secure-refresh_token=dead"
+    answer = client.post(
+        "/api/auth/refresh",
+        headers={**_HTTPS, "Cookie": f"{dead}; refresh_token={plain}"},
+    )
+    assert answer.status_code == 200
+    assert "Max-Age=0" not in _cookies_set(answer)["__Secure-refresh_token"]
+
+    client.cookies.clear()
+    refused = client.post("/api/auth/refresh", headers={**_HTTPS, "Cookie": dead})
+    assert refused.status_code == 401
+    assert refused.json() == {"detail": "Invalid refresh token"}
+    assert "Max-Age=0" in _cookies_set(refused)["__Secure-refresh_token"]
+
+
+def test_signing_in_over_https_drops_the_plain_cookie(client: TestClient) -> None:
+    issue_test_access_token(client, "root", _PASSWORD)
+    client.cookies.clear()
+    login = client.post(
+        "/api/auth/login",
+        json={"username": "root", "password": _PASSWORD},
+        headers=_HTTPS,
+    )
+    assert "Max-Age=0" in _cookies_set(login)["refresh_token"]
+
+
+def test_both_cookies_end_at_logout(client: TestClient) -> None:
+    issue_test_access_token(client, "root", _PASSWORD)
+    body = {"username": "root", "password": _PASSWORD}
+    client.cookies.clear()
+    plain = client.post("/api/auth/login", json=body).cookies["refresh_token"]
+    client.cookies.clear()
+    secure = _cookies_set(client.post("/api/auth/login", json=body, headers=_HTTPS))[
+        "__Secure-refresh_token"
+    ].split(";")[0]
+    client.cookies.clear()
+    both = {"Cookie": f"refresh_token={plain}; {secure}"}
+    left = client.post("/api/auth/refresh/logout", headers=both)
+    assert set(_cookies_set(left)) == {"refresh_token", "__Secure-refresh_token"}
+    for cookie in (f"refresh_token={plain}", secure):
+        again = client.post("/api/auth/refresh", headers={"Cookie": cookie})
+        assert again.status_code == 401
+
+
+@pytest.mark.parametrize(("value", "secure"), [("true", True), ("false", False)])
+def test_the_cookie_setting_beats_the_scheme(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, value: str, secure: bool
+) -> None:
+    monkeypatch.setenv("AUTH_COOKIE_SECURE", value)
+    get_settings.cache_clear()
+    issue_test_access_token(client, "root", _PASSWORD)
+    login = client.post(
+        "/api/auth/login",
+        json={"username": "root", "password": _PASSWORD},
+        headers={} if secure else _HTTPS,
+    )
+    assert ("Secure" in login.headers["set-cookie"]) is secure

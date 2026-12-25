@@ -1064,7 +1064,7 @@ export interface paths {
          *     So is an account whose password doesn't sign it in (KTD8): one with no
          *     password, or a linked non-admin's while password login is switched off
          *     (KTD11). Checked first, so such an account's guesses at its own
-         *     password never reach the lockout count.
+         *     password never count as wrong ones.
          */
         post: operations["change_own_password_api_account_password_post"];
         delete?: never;

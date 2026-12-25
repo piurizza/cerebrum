@@ -65,8 +65,8 @@ exists.
 
 ### Locked out of the only admin account
 
-After 5 wrong passwords, an account is locked for 15 minutes; wait and try
-again. If the password is lost, Cerebrum has no password reset. You can start the
+"Too many wrong passwords" says how long to wait; signing in from another
+device's address works at once. If the password is lost, Cerebrum has no password reset. You can start the
 accounts over, which keeps every note but removes every account, session and
 API token:
 
@@ -84,6 +84,12 @@ since Cerebrum refuses to start when that setting points at a missing file.
 
 Then register again with the setup token from `.env`, and invite everyone
 again.
+
+### "Too many requests", or everyone has to wait after someone's wrong password
+
+Behind a proxy of your own, Cerebrum sees every request coming from the proxy.
+Tell it which address that is; see
+[Limits on requests](../running/security.md#limits-on-requests).
 
 ### Signing in works, but I'm signed out on every reload
 

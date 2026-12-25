@@ -101,20 +101,18 @@ def test_wrong_current_password_is_403_and_changes_nothing(client: TestClient) -
     assert _login_status(client, _NEW_PASSWORD) == 401
 
 
-def test_wrong_current_password_counts_toward_login_lockout(
-    client: TestClient,
-) -> None:
+def test_guessing_the_current_password_has_to_wait(client: TestClient) -> None:
     # Without this, a stolen access token could brute-force the password
-    # through this endpoint without ever tripping the lockout login enforces.
+    # through this endpoint.
     token = _register_and_login(client)
 
     for _ in range(5):
         _change_password(client, token, "wrong guess, repeated", _NEW_PASSWORD)
 
-    assert _login_status(client, _OLD_PASSWORD) == 401
-    # Locked out here too, even with the right current password.
-    locked = _change_password(client, token, _OLD_PASSWORD, _NEW_PASSWORD)
-    assert locked.status_code == 403
+    # Here even with the right one, while its owner can still sign in.
+    waiting = _change_password(client, token, _OLD_PASSWORD, _NEW_PASSWORD)
+    assert waiting.status_code == 429
+    assert _login_status(client, _OLD_PASSWORD) == 200
 
 
 def test_too_short_new_password_is_400(client: TestClient) -> None:

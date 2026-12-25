@@ -95,9 +95,9 @@ def sign_in(auth_db: sqlite3.Connection, identity: VerifiedIdentity) -> str:
     return its refresh token (the callback hands the browser no access
     token; the page's mount-time refresh gets one).
 
-    Checks `is_active` but deliberately not the password lockout
-    (`locked_until`): junk password attempts against a username must not
-    lock its owner out of signing in through the provider (KTD10).
+    Checks `is_active` but deliberately no wrong passwords (`throttle.py`):
+    junk attempts against a username must not keep its owner from signing in
+    through the provider (KTD10).
 
     With `OIDC_ADMIN_GROUP` set, also sets the account's admin flag from
     the identity's groups (R10) -- see `_sync_admin()`.

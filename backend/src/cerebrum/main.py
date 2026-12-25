@@ -9,6 +9,7 @@ import threading
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from typing import cast
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -16,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastmcp.server.http import StarletteWithLifespan
 
+from cerebrum.accounts.throttle import TooManyAttemptsError
 from cerebrum.accounts.vault_identity import reconcile_vaults
 from cerebrum.accounts.vault_policy import warn_if_variable_shadows_main_default
 from cerebrum.accounts.vault_rules import backfill_agent_rules
@@ -527,6 +529,17 @@ async def _vault_folder_missing(_request: Request, exc: Exception) -> JSONRespon
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
+async def _too_many_attempts(_request: Request, exc: Exception) -> JSONResponse:
+    """After several wrong passwords, on every route that takes one."""
+    wait = cast(TooManyAttemptsError, exc).wait
+    told = f"{wait} seconds" if wait < 120 else f"{wait // 60 + 1} minutes"
+    return JSONResponse(
+        {"detail": f"Too many wrong passwords. Try again in {told}."},
+        status_code=429,
+        headers={"Retry-After": str(wait)},
+    )
+
+
 async def _invalid_cursor(_request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": str(exc)})
 
@@ -548,6 +561,7 @@ def create_app() -> FastAPI:
     app.include_router(api_router, prefix="/api")
     app.add_exception_handler(VaultFolderMissingError, _vault_folder_missing)
     app.add_exception_handler(InvalidCursorError, _invalid_cursor)
+    app.add_exception_handler(TooManyAttemptsError, _too_many_attempts)
     # Mounted directly on `app`, not through `api_router` (see api/auth.py):
     # this router carries routes -- register, login, refresh -- that must
     # work with no `Authorization` header, so it must never end up behind

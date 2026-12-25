@@ -11,7 +11,7 @@ on your network and on who can reach the server.
 | `CEREBRUM_BIND_ADDRESS=127.0.0.1` (default) | Both ports answer only on the server itself. Other devices need something in between, such as [Tailscale serve](https.md#tailscale-serve) or a reverse proxy. |
 | `CEREBRUM_BIND_ADDRESS=0.0.0.0` | Both ports answer on every network the server is connected to. Anyone on those networks sees the sign-in page and the MCP endpoint. A host firewall such as ufw doesn't block ports Docker publishes; to narrow access, bind to one address instead. |
 | `CEREBRUM_BIND_ADDRESS=<one address>` | The ports answer only on that address, for example the server's tailnet address. |
-| A reverse proxy reachable from the internet | Cerebrum is on the internet too: its sign-in page, registration and MCP endpoint. Anyone who knows a username can keep that account locked by failing to sign in. |
+| A reverse proxy reachable from the internet | Cerebrum is on the internet too: its sign-in page, registration and MCP endpoint. Name the proxy in `CEREBRUM_TRUSTED_PROXIES`, or a stranger's wrong passwords and requests make everyone wait; see [Limits on requests](#limits-on-requests). |
 
 Plain HTTP on port 7811 sends passwords and API tokens unencrypted. Use HTTPS
 whenever Cerebrum is reached over a network; see [HTTPS](https.md).
@@ -20,17 +20,56 @@ whenever Cerebrum is reached over a network; see [HTTPS](https.md).
 
 - New accounts need an invite from an admin; the first account needs the setup
   token from `.env`. See [Accounts and invites](accounts.md).
-- Passwords are stored as Argon2 hashes. After 5 wrong passwords in a row, an
-  account is locked for 15 minutes.
+- Passwords are stored as Argon2 hashes. After 5 wrong passwords for an account,
+  the address they came from [has to wait](#limits-on-requests), and longer after
+  each further one. The account isn't locked: its owner signs in from elsewhere.
 - Signing in gives the browser a short-lived access token, kept in memory
   (10 minutes, `AUTH_ACCESS_TOKEN_TTL_MINUTES`), and a session cookie
   (30 days, `AUTH_REFRESH_TOKEN_TTL_DAYS`). The cookie is `HttpOnly` and
   replaced on each use; reusing an old one ends the whole session.
-- `AUTH_COOKIE_SECURE=true` makes browsers send the session cookie only over
-  HTTPS. Turn it on once every sign-in goes over HTTPS; with it on, signing in
-  over plain `http://` stops working.
+- A browser that signs in over HTTPS sends the session cookie only over HTTPS.
+  One that uses plain `http://` gets a cookie without that protection, which
+  `AUTH_COOKIE_SECURE=true` rules out; see [HTTPS](https.md#the-session-cookie).
 - Deactivating an account in **Settings** ends its sessions and API tokens at
   once.
+
+## Limits on requests
+
+They stop someone who guesses passwords, and a script that got out of hand.
+Past a limit the answer is 429, with the seconds to wait in `Retry-After`.
+
+| What | Limit | Change with |
+|---|---|---|
+| Wrong passwords for one account, from one address | 5, then a wait of 5 seconds that doubles up to 15 minutes | |
+| Wrong passwords for any account, from one address | 50, then a wait of up to 1 minute | |
+| Signing in, signing up and renewing a session, per address | 300 a minute | `CEREBRUM_SIGN_IN_LIMIT` |
+| Everything else, per token or session | 500 a second, and 1,000 at once | `CEREBRUM_API_LIMIT` |
+
+Wrong passwords for one account are forgotten an hour after the last one, the
+others after 15 minutes, and all when the server restarts. `0` turns either of the last two limits off.
+
+**Behind a proxy of your own** (Caddy, Traefik, Tailscale serve), every request
+comes from the proxy's address, so everybody shares one. Whoever can reach the
+sign-in page can then use up the 300 requests a minute, or make the owner of an
+account they know wait. Set `CEREBRUM_TRUSTED_PROXIES` to the address Cerebrum sees
+the proxy at, and it counts the address in the proxy's `X-Forwarded-For` header
+instead:
+
+- The backend's log names the address to set at the first sign-in through such a
+  proxy. One on the same machine as Docker is usually in `172.16.0.0/12`.
+- The proxy must write that header itself, not pass on what the client sent. Caddy,
+  Traefik and Tailscale serve do; nginx has to be [told to](https.md#reverse-proxy-with-a-domain).
+- Name only your proxy: whoever is trusted can claim any address.
+
+Until you set it, only wrong passwords for the same account make people wait, not
+the 50 for any account.
+
+## What the pages may do
+
+The web server adds a content security policy, `Referrer-Policy`, which keeps a
+note's address from the sites it links to, and `Permissions-Policy`, which turns
+off the camera, microphone and location. `CEREBRUM_HSTS=true` adds
+`Strict-Transport-Security`; see [HTTPS](https.md#https-only).
 
 ## API tokens and MCP
 

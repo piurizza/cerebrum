@@ -23,6 +23,7 @@ from cerebrum.notes.service import (
     vault_folder_ids,
     write_note,
 )
+from cerebrum.notes.trash import discard_note, restore_note
 
 
 def test_write_then_read_note(vault: Path) -> None:
@@ -759,33 +760,17 @@ def test_move_rewrites_the_moved_notes_own_wikilinks_when_needed(
     assert "Uses [[a/Y]] and [[Z]]." in note.content
 
 
-def test_move_into_a_hidden_folder_leaves_wikilinks_as_written(vault: Path) -> None:
-    # A note in .trash/ can't be linked to; keeping `[[Note]]` means the
-    # link works again as soon as the note is restored.
-    write_note(vault, "Other.md", "See [[Note]].")
+def test_links_to_a_deleted_note_work_again_once_it_is_restored(vault: Path) -> None:
+    write_note(vault, "Other.md", "See [[Note]] and [the note](Note.md).")
     write_note(vault, "Note.md", "root")
     write_note(vault, "sub/Note.md", "sub")
+    before = (vault / "Other.md").read_bytes()
 
-    move_note(vault, "Note.md", ".trash/Note.md")
-    move_note(vault, ".trash/Note.md", "Note.md")
+    trashed = discard_note(vault, "Note.md", retention_days=30)
+    assert trashed is not None
+    restore_note(vault, trashed)
 
-    assert "See [[Note]]." in read_note(vault, "Other.md").content
-
-
-def test_move_into_a_hidden_folder_leaves_markdown_links_as_written(
-    vault: Path,
-) -> None:
-    # Same as wikilinks: a hidden note isn't indexed, so pointing links at
-    # `.trash/` would only make them dead. Left alone, they work again as
-    # soon as the note is restored.
-    write_note(vault, "Other.md", "See [the note](Note.md).")
-    write_note(vault, "Note.md", "root")
-
-    move_note(vault, "Note.md", ".trash/Note.md")
-    assert "See [the note](Note.md)." in read_note(vault, "Other.md").content
-
-    move_note(vault, ".trash/Note.md", "Note.md")
-    assert "See [the note](Note.md)." in read_note(vault, "Other.md").content
+    assert (vault / "Other.md").read_bytes() == before
 
 
 def test_rewrite_never_writes_a_target_a_wikilink_cannot_hold(vault: Path) -> None:

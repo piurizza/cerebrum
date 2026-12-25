@@ -235,6 +235,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Trash Endpoint
+         * @description The deleted notes that can still be restored, the last deleted
+         *     first. Needs write access.
+         */
+        get: operations["list_trash_endpoint_api_v__vault__trash_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/trash/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Endpoint
+         * @description Puts a deleted note back where it was, with its attachments. 409 when
+         *     another note has that path now.
+         */
+        post: operations["restore_endpoint_api_v__vault__trash_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/trash/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Purge Endpoint
+         * @description Deletes one note in the trash for good, now. `path` is its path as the
+         *     list gives it.
+         */
+        delete: operations["purge_endpoint_api_v__vault__trash__path__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/vault-settings": {
         parameters: {
             query?: never;
@@ -1545,6 +1608,16 @@ export interface components {
             /** Removed At */
             removed_at: string;
         };
+        /** RestoreRequest */
+        RestoreRequest: {
+            /** Path */
+            path: string;
+        };
+        /** RestoredNote */
+        RestoredNote: {
+            /** Path */
+            path: string;
+        };
         /**
          * SearchHit
          * @description A search result: the note's metadata and its frontmatter
@@ -1663,6 +1736,30 @@ export interface components {
             task: components["schemas"]["TaskItem"];
             /** Changed */
             changed: boolean;
+        };
+        /** TrashedNote */
+        TrashedNote: {
+            /** Path */
+            path: string;
+            /** Original Path */
+            original_path: string;
+            /**
+             * Deleted At
+             * Format: date-time
+             */
+            deleted_at: string;
+        };
+        /**
+         * TrashedNotes
+         * @description `notes` holds at most the number asked for; `total` counts all.
+         */
+        TrashedNotes: {
+            /** Total */
+            total: number;
+            /** Notes */
+            notes: components["schemas"]["TrashedNote"][];
+            /** Retention Days */
+            retention_days: number;
         };
         /** User */
         User: {
@@ -2380,6 +2477,104 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TaskWriteResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_trash_endpoint_api_v__vault__trash_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashedNotes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_endpoint_api_v__vault__trash_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoredNote"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    purge_endpoint_api_v__vault__trash__path__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

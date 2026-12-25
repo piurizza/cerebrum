@@ -110,3 +110,44 @@ def test_a_refused_move_changes_nothing(
 
     after = {f: f.read_bytes() for f in vault.rglob("*") if f.is_file()}
     assert after == before
+
+
+def test_a_deleted_note_is_restored_by_moving_it_back(
+    vault: Path, garden: FastMCP
+) -> None:
+    raw = b"---\ntitle: [broken\n---\n[up](../c.md)\r\n"
+    (vault / "d").mkdir()
+    (vault / "d/x.md").write_bytes(raw)
+
+    answer = _call(garden, "delete-note", {"path": "./d/x.md"}).content[0].text
+
+    trashed = answer.split("'")[3]
+    assert trashed.startswith(".trash/") and trashed.endswith("/d/x.md")
+    assert (vault / trashed).read_bytes() == raw
+    assert "can only go back to 'd/x.md'" in _error(garden, trashed, "e.md")
+    again = _call(garden, "delete-note", {"path": trashed}, raise_on_error=False)
+    assert again.is_error and "in the trash already" in again.content[0].text
+
+    move = {"path": trashed, "new_path": "d/x.md"}
+    assert _call(garden, "move-note", move).content[0].text == "Restored 'd/x.md'"
+    assert (vault / "d/x.md").read_bytes() == raw
+    listed = _call(garden, "list-notes", {"folder": "d"}).data.notes
+    assert [note.path for note in listed] == ["d/x.md"]
+    assert "No note exists" in _error(garden, trashed, "d/x.md")
+
+
+def test_without_a_trash_a_delete_is_final_and_says_so(
+    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CEREBRUM_TRASH_RETENTION_DAYS", "0")
+    monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
+    get_settings.cache_clear()
+    _write_note(vault, "a.md", "x")
+    try:
+        mcp = _mcp_server(db)
+        answer = _call(mcp, "delete-note", {"path": "a.md"}).content[0].text
+    finally:
+        get_settings.cache_clear()
+
+    assert answer == "Deleted 'a.md'"
+    assert not list(vault.rglob("*.md"))

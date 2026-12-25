@@ -1,5 +1,4 @@
-"""No note is saved where it would appear in no list: hidden folders, with
-`.trash/` open to moves only."""
+"""No note is saved where it would appear in no list: hidden folders."""
 
 from __future__ import annotations
 
@@ -19,18 +18,17 @@ from cerebrum.notes.service import (
 )
 
 
-def test_a_note_in_trash_can_be_read_renamed_restored_and_deleted(vault: Path) -> None:
-    write_note(vault, "a.md", "text")
-    move_note(vault, "a.md", ".trash/a.md")
+def test_an_editors_deleted_note_can_be_read_and_moved_out(vault: Path) -> None:
+    (vault / ".trash").mkdir()
+    (vault / ".trash" / "a.md").write_text("text", encoding="utf-8")
 
-    assert read_note(vault, ".trash/a.md").content.endswith("text\n")
-    move_note(vault, ".trash/a.md", ".trash/a.md", title="Renamed")
+    assert read_note(vault, ".trash/a.md").content == "text"
     with pytest.raises(InvalidNotePathError):
         modify_note(vault, ".trash/a.md", lambda text: text)
+    with pytest.raises(InvalidNotePathError):
+        move_note(vault, ".trash/a.md", ".trash/b.md")
     move_note(vault, ".trash/a.md", "back.md")
-    move_note(vault, "back.md", ".trash/a.md")
-    delete_note(vault, ".trash/a.md")
-    assert not list(vault.rglob("*.md"))
+    assert list(iter_note_paths(vault)) == ["back.md"]
 
 
 @pytest.mark.parametrize(

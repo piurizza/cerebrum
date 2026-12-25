@@ -48,6 +48,7 @@ from cerebrum.runtime_vaults import (
 from cerebrum.search.worker import start_embedding_worker
 from cerebrum.settings import Settings, VaultConfig, get_settings
 from cerebrum.settings_store import clear_settings, rebuild_effective_settings
+from cerebrum.trash_purge import run_trash_purge
 from cerebrum.vault_registry import (
     check_vaults_dir_at_startup,
     refuse_names_of_runtime_vaults,
@@ -460,6 +461,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Independent of the watcher: the log can be on with it off. Started
         # after the accounts database opens and stopped before it closes.
         _start_activity_prune(app, stack)
+        purge = asyncio.create_task(run_trash_purge(app))
+        app.state.trash_purge_task = purge
+        stack.push_async_callback(_stop_task, purge)
 
         yield
 

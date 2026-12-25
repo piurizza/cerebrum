@@ -48,14 +48,29 @@ uses none of it behaves as before, with nothing new to configure.
   `CEREBRUM_VAULT_PATH` (default `./vault` in dev, `/data/vault` in Docker).
 - The vault is a plain directory tree of `.md` files and their attachments.
   Nothing about its structure is proprietary.
+- <a id="trash"></a>**A deleted note goes to the trash.** A delete renames the
+  note and its attachments folder to `.trash/<UTC time>/<original path>`, the
+  time as `20261225T103000Z` (no colon: Windows allows none in a name), with
+  `-2` and so on for more deletes in one second. The time is in the path, so the
+  trash needs no database and survives an index rebuild. Nothing is parsed or
+  rewritten, so a restore, the same rename backwards, gives back the same bytes,
+  and links to the note work again. A restore is refused when the original path
+  is taken, or when an attachments folder there has another file of the same
+  name. Moving a trashed note is a restore, and can only go to its original
+  path; a move would rewrite its own links. After `CEREBRUM_TRASH_RETENTION_DAYS`
+  (30; 0 deletes for good at once) a job, at startup and daily, removes the time
+  folder. It touches only folders whose name is exactly such a time, never
+  follows a link, and skips a read-only vault. Reading or listing the trash,
+  restoring and purging need write access: who could only read should not go on
+  reading what was deleted. A purge is REST only, not an MCP tool.
 - **Hidden files and folders are not notes.** Anything whose path has a
   dot-prefixed segment (`.git/`, `.obsidian/`, `.trash/`, `.hidden.md`) is
   never indexed, listed, searched, graphed or offered over MCP, the same
   rule wikilinks already follow. A note can still be read and deleted by its
-  explicit path, and moving a note into `.trash/` takes it out of every list at
-  once. Nothing else puts a note in a hidden path: a save, append, edit, upload
-  or any other move there is refused with the reason, since the note would
-  vanish from every list. Files put there by another program are left alone.
+  explicit path. A save, append, edit, upload or move to a hidden path is
+  refused with the reason, since the note would vanish from every list. Only a
+  delete puts one there, in `.trash/` (see above). Files put there by another
+  program are left alone.
   Under `.cerebrum/`, which holds the server's own files, no note can be read
   either.
 - A new note's path can't hold a backslash or a control character. A file that
@@ -66,7 +81,7 @@ uses none of it behaves as before, with nothing new to configure.
   `<note-stem>.attachments/` (dot-suffixed to avoid colliding with a
   same-named content folder some vaults use). It travels with the note:
   moving or renaming the note relocates the folder, deleting the note
-  removes it. See [Attachments](#attachments) in the feature roadmap.
+  moves it to the [trash](#trash). See [Attachments](#attachments) in the feature roadmap.
 - A derived, disposable **index** lives at `<vault>/.cerebrum/index.sqlite3`
   (configurable via `CEREBRUM_INDEX_PATH`). It exists purely for fast
   queries (listing, backlinks, graph, search) and can be deleted and
@@ -433,7 +448,10 @@ recreates its missing folder.
 | GET | `/api/note-problems` | List the notes that need repair, with what is wrong (`limit`, 1 to 500, default 100) |
 | GET | `/api/notes/{path:path}` | Fetch one note: raw markdown + parsed metadata + `version` (sha256 of the file's bytes on disk) |
 | PUT | `/api/notes/{path:path}` | Create or update a note (body = raw markdown). Optional conditions, checked under the same per-file lock as the write: `X-Base-Version: <version>` refuses with 412 if the file changed or was deleted since that version was loaded; `X-Create-Only: 1` refuses with 412 if a note already exists. Custom headers rather than `If-Match`/`If-None-Match`, which nginx's not-modified filter evaluates itself. Without them, the save is unconditional as before |
-| DELETE | `/api/notes/{path:path}` | Delete a note file + its index rows |
+| DELETE | `/api/notes/{path:path}` | Delete a note: move it and its attachments to the [trash](#trash), or delete them for good when the retention is 0. 204; 400 for a note already in the trash |
+| GET | `/api/trash` | `{ total, notes: [{ path, original_path, deleted_at }], retention_days }`, the last deleted first; `limit` (100, at most 500). 403 without write access |
+| POST | `/api/trash/restore` | `{ path }` (in the trash) → `{ path }` (restored). 409 when a note is at the original path now, 404 when it is no longer in the trash, 400 for any other path |
+| DELETE | `/api/trash/{path:path}` | Delete one trashed note for good. 204 |
 | POST | `/api/notes/{path:path}/move` | Relocate a note and/or rename its title (`{"new_path": "...", "title": "..."}` body, `title` optional) and rewrite every note's links that pointed at it (markdown links always, wikilinks only where they would stop resolving to it -- see [Wikilinks](#wikilinks); a move into `.trash/`, the only hidden folder it accepts, leaves both kinds as written, so they work again once the note is restored); `new_path` may equal the current path for a title-only rename; 404 if source missing, 409 if destination exists |
 | GET | `/api/graph` | `{ nodes: [{path, title, exists}], edges: [{source, target}], truncated }`. With `path`, and optionally `depth` (1 to 3), the notes around that one, at most 200 with 1,000 links; `truncated` then says what was left out (null otherwise), and an unknown path answers 404 |
 | GET | `/api/notes/{path:path}/backlinks` | Notes that link to this note |
@@ -458,7 +476,7 @@ Sign-in routes live outside the authenticated API (no bearer token needed unless
 | GET | `/api/account/identity` | `{ linked, provider_name, display_name, has_password, password_usable }` for the caller (authenticated) |
 | DELETE | `/api/account/identity` | Unlink the caller's provider identity; 409 when their password can't sign them in, since unlinking would lock them out |
 
-In a read-only vault (`CEREBRUM_VAULT_READ_ONLY`, or `read_only` for an extra vault) the vault-writing routes -- `PUT` and `DELETE /api/notes/{path}`, `POST /api/notes/{path}/move`, `POST /api/attachments`, `POST /api/tasks` and `POST /api/tasks/done` -- answer 403 "This vault is read-only" (the upload before its body is read). Account, token and admin routes keep working: they write the accounts database, not the vault.
+In a read-only vault (`CEREBRUM_VAULT_READ_ONLY`, or `read_only` for an extra vault) the vault-writing routes -- `PUT` and `DELETE /api/notes/{path}`, `POST /api/notes/{path}/move`, `POST /api/attachments`, `POST /api/tasks`, `POST /api/tasks/done`, `POST /api/trash/restore` and `DELETE /api/trash/{path}` -- answer 403 "This vault is read-only" (the upload before its body is read). Account, token and admin routes keep working: they write the accounts database, not the vault.
 
 A read-only API token (see [Access](#access)) is refused with 403 at four layers, so no route added later can miss it: the whole authenticated router refuses it on any method but `GET`/`HEAD` (`refuse_read_only_writes`), `require_admin` refuses it on every admin route whatever the method, and the owner token routes and the whole `/api/account` router depend on `require_full_caller`, so even `GET /api/tokens` and `GET /api/account/identity` are refused. What is left is `GET /api/vaults` and a vault's `GET` routes, where `access_vault` caps its role at `read`.
 
@@ -477,7 +495,7 @@ The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated wi
 | `update-note` | Replace a whole existing note, if it is still the version in the required `base_version`; `*` replaces whatever is there |
 | `append-to-note` | Add markdown at the end of an existing note, keeping the rest |
 | `edit-note` | Replace one passage (`old_text` must match exactly once, frontmatter included) |
-| `delete-note` | Delete a note and its attachments folder, only if still at `base_version` when given; links to it stay, as unresolved links |
+| `delete-note` | Delete a note and its attachments folder, only if still at `base_version` when given; links to it stay, as unresolved links. They go to the [trash](#trash), and the answer names the path there, from which `move-note` restores the note |
 | `move-note` | Rename or move a note to `new_path`, link-aware like the REST move, without the title change; answers with the new path and how many other notes were relinked |
 | `list-tasks` | Open tasks, or (`status: "done"`) tasks ticked in the last `days` days (default 14); filtered by `tags` (`-tag` excludes, nested tags match), `folder` (subfolders included) and `text` (all words), cut to `limit` (at most 500), with the `total` before the cut. Each task carries its `path`, `line`, `text` and `done_date` |
 | `add-task` | Append a task to the daily note for `date` (optional), creating the note with an English heading (`# Monday, 26 October 2026`) if missing |

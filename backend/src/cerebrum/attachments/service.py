@@ -238,5 +238,7 @@ def delete_attachment_dir(vault_root: Path, note_path: str) -> None:
     """
     ensure_vault_writable(vault_root)
     attachment_dir = attachment_dir_for_note(vault_root, note_path)
-    if attachment_dir.exists():
+    if attachment_dir.is_symlink():
+        attachment_dir.unlink()
+    elif attachment_dir.exists():
         shutil.rmtree(attachment_dir)

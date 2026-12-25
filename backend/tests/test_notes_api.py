@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -145,21 +146,84 @@ def test_move_note_retargets_other_notes_incoming_links(
     assert nodes_by_path["folder/b.md"]["exists"] is True
 
 
-def test_move_note_into_trash_drops_it_from_the_list_immediately(
-    authenticated_client: TestClient,
+def test_a_deleted_note_leaves_the_list_and_its_restore_brings_it_back(
+    authenticated_client: TestClient, vault: Path
 ) -> None:
-    authenticated_client.put("/api/notes/a.md", content="content")
-    authenticated_client.put("/api/notes/x.md", content="content")
+    authenticated_client.put("/api/notes/a.md", content="See [x](d/x.md)")
+    authenticated_client.put("/api/notes/d/x.md", content="content")
+    text = (vault / "d/x.md").read_bytes()
 
-    move_response = authenticated_client.post(
-        "/api/notes/x.md/move", json={"new_path": ".trash/x.md"}
-    )
-    assert move_response.status_code == 200
+    def listed() -> list[str]:
+        return [note["path"] for note in authenticated_client.get("/api/notes").json()]
 
-    list_response = authenticated_client.get("/api/notes")
-    assert [note["path"] for note in list_response.json()] == ["a.md"]
-    # Still readable by its explicit path, so it can be restored.
-    assert authenticated_client.get("/api/notes/.trash/x.md").status_code == 200
+    # An odd spelling is the same note, for the index too.
+    deleted = authenticated_client.delete("/api/notes/d//x.md")
+
+    assert deleted.status_code == 204
+    assert listed() == ["a.md"]
+    trash = authenticated_client.get("/api/trash").json()
+    assert (trash["total"], trash["retention_days"]) == (1, 30)
+    [item] = trash["notes"]
+    assert item["original_path"] == "d/x.md"
+    # Still readable, so that one can look before restoring it.
+    assert authenticated_client.get(f"/api/notes/{item['path']}").status_code == 200
+    assert authenticated_client.delete(f"/api/notes/{item['path']}").status_code == 400
+
+    where = {"path": item["path"]}
+    restored = authenticated_client.post("/api/trash/restore", json=where)
+
+    assert restored.json() == {"path": "d/x.md"}
+    assert listed() == ["a.md", "d/x.md"]
+    assert (vault / "d/x.md").read_bytes() == text
+    backlinks = authenticated_client.get("/api/notes/d/x.md/backlinks").json()
+    assert [link["path"] for link in backlinks] == ["a.md"]
+    again = authenticated_client.post("/api/trash/restore", json=where)
+    assert again.status_code == 404
+
+
+def test_a_move_out_of_the_trash_restores_the_note_as_it_was(
+    authenticated_client: TestClient, vault: Path
+) -> None:
+    raw = b"Its own [link](../c.md).\r\n"
+    (vault / "d").mkdir()
+    (vault / "d/x.md").write_bytes(raw)
+    authenticated_client.delete("/api/notes/d/x.md")
+    path = authenticated_client.get("/api/trash").json()["notes"][0]["path"]
+
+    def move(**body: str) -> httpx2.Response:
+        return authenticated_client.post(f"/api/notes/{path}/move", json=body)
+
+    elsewhere = move(new_path="y.md")
+    assert elsewhere.status_code == 400
+    assert "can only go back to 'd/x.md'" in elsewhere.json()["detail"]
+    assert move(new_path="d/x.md", title="New").status_code == 400
+    authenticated_client.put("/api/notes/d/x.md", content="taken")
+    assert move(new_path="d/x.md").status_code == 409
+    (vault / "d/x.md").unlink()
+
+    restored = move(new_path="d/x.md")
+
+    assert restored.status_code == 200
+    assert restored.json()["path"] == "d/x.md"
+    assert (vault / "d/x.md").read_bytes() == raw
+
+
+def test_a_purge_deletes_one_note_for_good(
+    authenticated_client: TestClient, vault: Path
+) -> None:
+    for path in ("a.md", "b.md"):
+        authenticated_client.put(f"/api/notes/{path}", content="x")
+        authenticated_client.delete(f"/api/notes/{path}")
+    trash = authenticated_client.get("/api/trash", params={"limit": 1}).json()
+    assert trash["total"] == 2
+    [item] = trash["notes"]
+
+    purged = authenticated_client.delete(f"/api/trash/{item['path']}")
+
+    assert purged.status_code == 204
+    assert not (vault / item["path"]).exists()
+    assert authenticated_client.get("/api/trash").json()["total"] == 1
+    assert authenticated_client.delete("/api/trash/a.md").status_code == 400
 
 
 @pytest.mark.parametrize(
@@ -188,17 +252,18 @@ def test_a_backslash_in_a_new_path_is_refused(
     assert not list(vault.glob("*.md"))
 
 
-def test_a_move_into_a_hidden_folder_other_than_trash_is_refused(
-    authenticated_client: TestClient, vault: Path
+@pytest.mark.parametrize("folder", [".archive", ".trash"])
+def test_a_move_into_a_hidden_folder_is_refused(
+    authenticated_client: TestClient, vault: Path, folder: str
 ) -> None:
     authenticated_client.put("/api/notes/x.md", content="content")
 
     response = authenticated_client.post(
-        "/api/notes/x.md/move", json={"new_path": ".archive/x.md"}
+        "/api/notes/x.md/move", json={"new_path": f"{folder}/x.md"}
     )
 
     assert response.status_code == 400
-    assert "only .trash/ takes moved notes" in response.json()["detail"]
+    assert ("delete a note" in response.json()["detail"]) == (folder == ".trash")
     assert (vault / "x.md").exists()
 
 

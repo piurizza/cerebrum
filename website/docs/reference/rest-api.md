@@ -234,6 +234,10 @@ Refresh
 
 Returns: [`LoginResponse`](#loginresponse)
 
+### `POST /api/auth/refresh/logout`
+
+Logout
+
 ### `POST /api/auth/register`
 
 Register

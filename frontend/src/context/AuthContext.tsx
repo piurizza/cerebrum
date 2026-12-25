@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import {
+  endSession,
   login as loginRequest,
   refreshAccessToken,
   refreshFailureWasAuthRejection,
@@ -17,6 +18,7 @@ import {
 import {
   clearSessionEstablished,
   consumeLoggedOut,
+  LOGGED_OUT_KEY,
   markLoggedOut,
   markSessionEstablished,
   wasSessionEstablished,
@@ -69,6 +71,12 @@ interface AuthContextValue {
   loading: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => void;
+}
+
+/** Ends the session on the server, and with it the need for the logout
+ * tombstone. Left standing when the server can't be reached. */
+async function endServerSession(): Promise<void> {
+  if (await endSession()) consumeLoggedOut();
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -138,6 +146,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // still-valid httpOnly cookie would immediately re-establish the
     // session (the gap the old `logout()` docstring called known).
     if (consumeLoggedOut()) {
+      markLoggedOut();
+      void endServerSession();
       setIsAuthenticated(false);
       setLoading(false);
       return;
@@ -163,8 +173,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (token !== null) {
           markSessionEstablished();
           setIsAuthenticated(true);
-          // With no session on record, the app start synced the main vault
-          // only (syncOnAppStart); a session restored here syncs every vault,
+          // With no session on record, the app start synced
+          // nothing (syncOnAppStart); a session restored here syncs every vault,
           // as login() does. A provider landing already started that sync.
           if (!established && !providerLanding) void syncAllVaults();
         } else if (established && !refreshFailureWasAuthRejection()) {
@@ -223,51 +233,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     markSessionEstablished();
     setIsAuthenticated(true);
     setUsername(user);
-    // R1's proactive full-vault sync (main.tsx's own `void syncAllVaults();`)
-    // fires exactly once, unconditionally, at page load -- including on
-    // the very load that's still showing this login form, before any
-    // credentials exist. That call 401s (no access token yet), fails
-    // harmlessly per syncAllVaults()'s own docstring, and is never retried for
-    // the rest of this page session -- login() doesn't re-trigger it, and
-    // nothing else does either. Net effect: logging in and going offline a
-    // short while later, with no intervening reload, leaves the vault
-    // essentially uncached -- R1's offline snapshot never actually ran.
-    // Confirmed live (2026-09-08): 10-20s online after login was not
-    // enough for a fresh device to have anything meaningfully cached
-    // offline. A page reload while already authenticated doesn't have
-    // this gap -- main.tsx's call runs again, and by then a valid
-    // refresh-token cookie exists, so its internal 401-retry (through the
-    // same `navigator.locks`-guarded refreshAccessToken() this component
-    // uses) succeeds. Firing it again here closes the one path that
-    // never gets a working attempt. The server's vault folder settings
-    // have the same gap and the same fix.
+    // The app's start synced nothing: no session was on record then (see
+    // syncOnAppStart). Without a sync here, going offline before the next
+    // reload would leave the vault uncached. The vault settings' load at the
+    // start failed for the same reason.
     void syncAllVaults();
     void loadVaultSettings(MAIN_VAULT);
   }, []);
 
-  const logout = useCallback(() => {
-    // No server-side logout/session-revoke endpoint exists (only
-    // token-specific revoke and account deactivation do). So this clears
-    // the in-memory access token and -- KTD-C -- clears the
-    // session-established marker and writes a one-shot logout tombstone the
-    // mount effect consumes before any refresh. That tombstone is what
-    // makes an explicit logout actually stick: the httpOnly refresh-token
-    // cookie is unreachable from JS and stays valid server-side, so without
-    // it a reload's successful refresh would silently re-establish the
-    // session.
+  // Everything of a logout but telling the server: this page forgets the
+  // session, and the device every vault's offline copy, the main one's too.
+  const forgetSession = useCallback(() => {
     setAccessToken(null);
-    clearSessionEstablished();
-    markLoggedOut();
     setIsAuthenticated(false);
     setUsername(null);
     // See loggedOutDuringMountRefreshRef's declaration above -- discards a
     // still-pending mount-time refresh's eventual resolution instead of
     // letting it silently re-authenticate this tab.
     loggedOutDuringMountRefreshRef.current = true;
-    // Other vaults' offline copies and the vault list go with the session.
-    // The main vault's stay, as they did before vaults (v0.5.0).
-    void forgetOtherVaultsOffline();
+    void forgetOtherVaultsOffline({ mainToo: true });
   }, []);
+
+  const logout = useCallback(() => {
+    // The page logs out at once and tells the server alongside. The one-shot
+    // tombstone (KTD-C) stands until the server confirms: with no connection
+    // the refresh cookie, unreachable from JS, still works, and a reload
+    // would sign in again with it. The mount effect then tries once more.
+    clearSessionEstablished();
+    markLoggedOut();
+    void endServerSession();
+    forgetSession();
+  }, [forgetSession]);
+
+  // A logout in another tab logs this one out too. Its own access token would
+  // work for minutes more, and what it fetched meanwhile would be cached
+  // again after the other tab deleted the offline copy.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === LOGGED_OUT_KEY && event.newValue !== null) forgetSession();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [forgetSession]);
 
   return (
     <AuthContext.Provider value={{ isAuthenticated, username, loading, login, logout }}>

@@ -1145,7 +1145,8 @@ describe("NoteViewPage open at line", () => {
       const item = container.querySelector('[data-source-line="7"]');
 
       await waitFor(() => expect(item).toHaveClass("task-list-item--highlight"));
-      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      // An effect scrolls, after the highlight is drawn.
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
       expect(scrollIntoView.mock.contexts[0]).toBe(item);
       expect(item).toHaveTextContent("The task you opened");
 

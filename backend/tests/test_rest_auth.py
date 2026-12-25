@@ -9,7 +9,7 @@ from cerebrum.api.deps import READ_ONLY_TOKEN_REFUSED
 from tests.mcp_test_support import issue_test_access_token
 from tests.route_test_support import iter_routes
 
-# The 7 REST routes that must stay reachable with no `Authorization`
+# The 8 REST routes that must stay reachable with no `Authorization`
 # header at all -- every other route included into `api_router` picks up
 # `get_caller` as a default dependency (see router.py) and must
 # reject both a missing and a wrong bearer credential. The two OpenID
@@ -20,6 +20,7 @@ _EXEMPT_ROUTES = {
     ("POST", "/api/auth/register"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/refresh"),
+    ("POST", "/api/auth/refresh/logout"),
     ("GET", "/api/auth/methods"),
     ("POST", "/api/auth/oidc/start"),
     ("GET", "/api/auth/oidc/callback"),

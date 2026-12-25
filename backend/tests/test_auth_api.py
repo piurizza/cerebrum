@@ -660,3 +660,64 @@ def test_password_switch_off_still_bootstraps_the_first_admin(
     assert response.status_code == 201, response.text
     assert response.json()["is_admin"] is True
     assert _login(client, "root") == 200
+
+
+def test_logout_ends_the_session_and_clears_the_cookie(client: TestClient) -> None:
+    _register_and_login(client, "nina")
+    cookie = client.cookies.get("refresh_token")
+
+    response = client.post("/api/auth/refresh/logout")
+
+    assert response.status_code == 204
+    # The jar dropped it, which it does only when the path matches.
+    assert client.cookies.get("refresh_token") is None
+    client.cookies.set("refresh_token", cookie, path="/api/auth/refresh")
+    assert client.post("/api/auth/refresh").status_code == 401
+
+
+def test_logout_with_a_rotated_cookie_ends_the_tokens_after_it(
+    client: TestClient,
+) -> None:
+    _register_and_login(client, "nina")
+    old = client.cookies.get("refresh_token")
+    client.post("/api/auth/refresh")
+    current = client.cookies.get("refresh_token")
+
+    client.cookies.clear()
+    client.post("/api/auth/refresh/logout", headers={"Cookie": f"refresh_token={old}"})
+
+    refreshed = client.post(
+        "/api/auth/refresh", headers={"Cookie": f"refresh_token={current}"}
+    )
+    assert refreshed.status_code == 401
+
+
+def test_logout_leaves_the_accounts_other_sessions(client: TestClient) -> None:
+    _register_and_login(client, "nina")
+    first = client.cookies.get("refresh_token")
+    client.cookies.clear()
+    client.post(
+        "/api/auth/login",
+        json={"username": "nina", "password": "correct horse battery staple"},
+    )
+
+    client.post("/api/auth/refresh/logout")
+
+    refreshed = client.post(
+        "/api/auth/refresh", headers={"Cookie": f"refresh_token={first}"}
+    )
+    assert refreshed.status_code == 200
+
+
+@pytest.mark.parametrize("cookie", [None, "garbage"])
+def test_logout_without_a_session_answers_204(
+    client: TestClient, cookie: str | None
+) -> None:
+    if cookie is not None:
+        client.cookies.set("refresh_token", cookie)
+
+    response = client.post("/api/auth/refresh/logout")
+
+    assert response.status_code == 204
+    # Without the cookie, as from another site, none is cleared.
+    assert ("set-cookie" in response.headers) == (cookie is not None)

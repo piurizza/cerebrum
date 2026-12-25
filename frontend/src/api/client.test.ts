@@ -981,3 +981,85 @@ describe("downloadActivityCsv", () => {
     });
   });
 });
+
+describe("endSession()", () => {
+  it("POSTs under the cookie's path and says whether the server confirmed", async () => {
+    const client = await freshClient();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 502 }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await client.endSession()).toBe(true);
+    expect(await client.endSession()).toBe(false);
+    expect(await client.endSession()).toBe(false);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/auth/refresh/logout");
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: "POST",
+      credentials: "include",
+      keepalive: true,
+    });
+  });
+
+  it("is sent on a plain HTTP address too, where there are no locks", async () => {
+    Object.defineProperty(window.navigator, "locks", {
+      configurable: true,
+      value: undefined,
+    });
+    const client = await freshClient();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await client.endSession()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["login", "startOidc"] as const)(
+    "is tried again before %s when it failed, and doesn't stop it",
+    async (signIn) => {
+      const client = await freshClient();
+      const urls: string[] = [];
+      vi.stubGlobal("fetch", (url: string) => {
+        urls.push(url);
+        return url.endsWith("/logout")
+          ? Promise.reject(new TypeError("Failed to fetch"))
+          : Promise.resolve(jsonResponse({}));
+      });
+      await client.endSession();
+
+      if (signIn === "login") await client.login("ann", "pw");
+      else await client.startOidc({ intent: "login" });
+
+      expect(urls.slice(0, 2)).toEqual([
+        "/api/auth/refresh/logout",
+        "/api/auth/refresh/logout",
+      ]);
+      expect(urls).toHaveLength(3);
+    },
+  );
+
+  it("holds a login back until its answer is in, which clears the cookie", async () => {
+    const client = await freshClient();
+    let answer!: (response: Response) => void;
+    const fetchMock = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ access_token: "t" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ending = client.endSession();
+    const loggingIn = client.login("ann", "pw");
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    answer(new Response(null, { status: 204 }));
+    await Promise.all([ending, loggingIn]);
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/auth/login");
+  });
+});

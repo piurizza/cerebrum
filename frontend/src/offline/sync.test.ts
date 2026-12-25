@@ -582,6 +582,22 @@ describe("syncAllVaults", () => {
     expect(mockListNotes).not.toHaveBeenCalledWith("archive");
   });
 
+  it("deletes the main vault's too on an explicit logout", async () => {
+    const fake = new FakeCacheStorage();
+    fake.seed("api-notes", `${origin}/api/notes/a.md`, `${origin}/api/v/w/notes/a.md`);
+    fake.seed("api-tasks", `${origin}/api/tasks`);
+    installCaches(fake);
+    window.localStorage.setItem(VAULT_SETTINGS_KEY, "{}");
+    window.localStorage.setItem(LAST_SYNCED_AT_KEY, "2026-12-01T00:00:00.000Z");
+    window.localStorage.setItem("cerebrum:theme", "dark");
+
+    await forgetOtherVaultsOffline({ mainToo: true });
+
+    expect(fake.urls("api-notes")).toEqual([]);
+    expect(fake.urls("api-tasks")).toEqual([]);
+    expect(Object.keys(window.localStorage)).toEqual(["cerebrum:theme"]);
+  });
+
   it("never throws when the Cache API is missing or storage throws", async () => {
     mockListVaults.mockResolvedValue([makeVaultInfo("default", { is_default: true })]);
     const keySpy = vi.spyOn(Storage.prototype, "key").mockImplementation(() => {
@@ -881,23 +897,15 @@ describe("syncOnAppStart", () => {
     );
   });
 
-  // Logout can't revoke the refresh cookie, so after a logout the server
-  // still answers (the client refreshes behind the scenes). Only the main
-  // vault may be synced then, as before there were several vaults.
-  it("with no session on record, syncs only the main vault even when the server answers", async () => {
-    mockListVaults.mockResolvedValue([
-      makeVaultInfo("default", { is_default: true }),
-      makeVaultInfo("work"),
-    ]);
-
+  // A logout made offline leaves the refresh cookie working until the server
+  // hears of it: a request here would refresh the session and cache the notes
+  // the logout deleted.
+  it("with no session on record, syncs nothing even when the server would answer", async () => {
     await syncOnAppStart(false, false);
 
     expect(mockListVaults).not.toHaveBeenCalled();
-    expect(mockListNotes).toHaveBeenCalledWith(MAIN_VAULT);
-    expect(mockGetNote).toHaveBeenCalledWith("main.md", MAIN_VAULT);
-    expect(mockGetNote).not.toHaveBeenCalledWith("work.md", "work");
+    expect(mockListNotes).not.toHaveBeenCalled();
     expect(fake.urls("api-notes")).toEqual([`${origin}/api/notes/a.md`]);
-    expect(window.localStorage.getItem(`${LAST_SYNCED_AT_KEY}:work`)).toBeNull();
   });
 
   // A provider sign-in lands on a fresh load with no session on record yet.

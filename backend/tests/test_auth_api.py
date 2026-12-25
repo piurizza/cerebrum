@@ -263,9 +263,9 @@ def test_wrong_passwords_answer_429_with_how_long_to_wait(client: TestClient) ->
     )
     assert refused.status_code == 429
     assert refused.headers["retry-after"] == "5"
-    assert refused.json() == {
-        "detail": "Too many wrong passwords. Try again in 5 seconds."
-    }
+    assert refused.json()["detail"] == (
+        "Too many wrong passwords. Try again in 5 seconds."
+    )
     elsewhere = client.post(
         "/api/auth/login",
         json={"username": "grace", "password": _PASSWORD},
@@ -402,7 +402,7 @@ def test_login_for_account_with_corrupt_hash_returns_401_not_500(
     )
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Invalid username or password"}
+    assert response.json()["detail"] == "Invalid username or password"
 
 
 # --- GET /api/auth/methods ---------------------------------------------------
@@ -533,7 +533,8 @@ def test_password_switch_off_linked_non_admin_is_refused_like_a_wrong_password(
     )
 
     assert refused.status_code == 401
-    assert refused.json() == wrong.json() == {"detail": "Invalid username or password"}
+    assert refused.json() == wrong.json()
+    assert refused.json()["detail"] == "Invalid username or password"
     assert "refresh_token" not in refused.cookies
     # Nor does it forgive the wrong passwords, which would tell them apart.
     for _ in range(2):
@@ -594,9 +595,9 @@ def test_password_switch_off_refuses_invite_registration(
     )
 
     assert response.status_code == 403
-    assert response.json() == {
-        "detail": "Password registration is turned off; sign up with Authentik"
-    }
+    assert response.json()["detail"] == (
+        "Password registration is turned off; sign up with Authentik"
+    )
     auth_db: sqlite3.Connection = client.app.state.auth_db
     assert (
         auth_db.execute("SELECT 1 FROM users WHERE username = 'omar'").fetchone()
@@ -732,7 +733,7 @@ def test_a_dead_cookie_does_not_hide_a_good_one(client: TestClient) -> None:
     client.cookies.clear()
     refused = client.post("/api/auth/refresh", headers={**_HTTPS, "Cookie": dead})
     assert refused.status_code == 401
-    assert refused.json() == {"detail": "Invalid refresh token"}
+    assert refused.json()["detail"] == "Invalid refresh token"
     assert "Max-Age=0" in _cookies_set(refused)["__Secure-refresh_token"]
 
 

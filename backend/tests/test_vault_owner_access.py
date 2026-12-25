@@ -176,7 +176,7 @@ def test_a_vault_the_account_may_not_use_is_not_found_not_forbidden(
             headers=owner.session,
         )
         assert response.status_code == 404, response.text
-        assert response.json() == {"detail": "Vault not found"}
+        assert response.json()["detail"] == "Vault not found"
 
 
 def test_an_owner_can_make_another_person_an_owner_who_can_then_manage_access(
@@ -747,7 +747,7 @@ def test_an_admin_route_still_refuses_a_non_admin_and_keeps_the_old_levels(
     unknown = admin.put("/api/vault-rules/1/hr", json={"role": "admin"})
 
     assert refused.status_code == 403
-    assert refused.json() == {"detail": "Admin privileges required"}
+    assert refused.json()["detail"] == "Admin privileges required"
     assert unknown.status_code == 422
 
 

@@ -16,6 +16,7 @@ from cerebrum.api.deps import (
     refuse_unknown_query,
     require_writable_vault,
 )
+from cerebrum.api.errors import Refusal
 from cerebrum.auth import Caller
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.models import TrashedNotes
@@ -48,7 +49,7 @@ def check_may_read_trash(access: VaultAccess) -> None:
     """403 for an account that may only read or propose: it should not go on
     reading what was deleted. The same level as a restore takes."""
     if not at_least(access.role, "write"):
-        raise HTTPException(status_code=403, detail=TRASH_NEEDS_WRITE)
+        raise Refusal(403, TRASH_NEEDS_WRITE, "more_access_needed")
 
 
 @router.get(

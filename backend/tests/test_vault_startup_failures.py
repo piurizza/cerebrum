@@ -22,8 +22,9 @@ from tests.mcp_test_support import (
 _MAIN_A = "---\ntitle: Alpha\n---\nalphaword, see [B](b.md).\n\n- [ ] main task\n"
 _WORK_PLAN = "---\ntitle: Plan\n---\nworkword, see [Alpha](a.md).\n\n- [ ] work task\n"
 _FAILED_TO_START = {
+    "code": "vault_unavailable",
     "detail": "This vault failed to start (its index could not be opened or "
-    "built); see the server log. Nothing was written."
+    "built); see the server log. Nothing was written.",
 }
 _MCP_FAILED_TO_START = (
     "The vault 'work' failed to start (its index could not be opened or built); "

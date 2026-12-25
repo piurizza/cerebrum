@@ -228,7 +228,7 @@ def test_a_stale_tick_is_refused_and_corrects_the_index(
     )
 
     assert response.status_code == 409
-    assert response.json() == {"detail": "The note changed since the task was loaded"}
+    assert response.json()["detail"] == "The note changed since the task was loaded"
     assert (vault / "a.md").read_bytes() == edited
     assert [task["text"] for task in authenticated_client.get("/api/tasks").json()] == [
         "Call later"

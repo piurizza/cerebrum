@@ -14,6 +14,7 @@ from cerebrum.api.deps import (
     get_vault,
     require_writable_vault,
 )
+from cerebrum.api.errors import Refusal
 from cerebrum.attachments.service import (
     AttachmentTooLargeError,
     InvalidAttachmentPathError,
@@ -81,7 +82,7 @@ async def upload_attachment(
             status_code=400, detail=exc.reason or "Invalid note path"
         ) from exc
     if not note_file.is_file():
-        raise HTTPException(status_code=404, detail="Note not found")
+        raise Refusal(404, "Note not found", "note_not_found")
 
     # Cheap early-out on the client-declared Content-Length, before
     # touching request.stream() at all -- the header is untrusted (a

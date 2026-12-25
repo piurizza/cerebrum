@@ -196,7 +196,7 @@ def test_a_non_admin_is_refused_every_new_admin_route(
     response = admin.request(method, path, json=body, headers=member)
 
     assert response.status_code == 403, response.text
-    assert response.json() == {"detail": "Admin privileges required"}
+    assert response.json()["detail"] == "Admin privileges required"
 
 
 # `GET /api/instance-settings`.

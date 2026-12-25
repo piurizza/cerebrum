@@ -141,7 +141,7 @@ def test_one_vault_out_of_reach_fails_the_whole_call(
     )
 
     assert response.status_code == 404
-    assert response.json() == {"detail": f"Vault not found: {hidden}"}
+    assert response.json()["detail"] == f"Vault not found: {hidden}"
 
 
 def test_a_vault_that_cannot_be_searched_now_is_not_left_out(

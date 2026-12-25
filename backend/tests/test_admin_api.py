@@ -338,7 +338,7 @@ def test_an_admin_lists_and_revokes_a_persons_tokens_but_cannot_mint_one(
         f"/api/accounts/{person['id']}/tokens", json={"name": "x"}, headers=headers
     )
     assert refused.status_code == 403
-    assert refused.json() == {"detail": AGENT_TOKENS_ONLY}
+    assert refused.json()["detail"] == AGENT_TOKENS_ONLY
 
     revoked = client.delete(
         f"/api/accounts/{person['id']}/tokens/{minted['id']}", headers=headers
@@ -434,7 +434,7 @@ def test_an_agent_made_admin_never_counts_as_an_admin_who_can_sign_in(
     )
 
     assert response.status_code == 403
-    assert response.json() == {
-        "detail": "cannot deactivate the last admin who can sign in with a password"
-    }
+    assert response.json()["detail"] == (
+        "cannot deactivate the last admin who can sign in with a password"
+    )
     assert client.get("/api/notes", headers=headers).status_code == 200

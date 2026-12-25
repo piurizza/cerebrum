@@ -26,6 +26,42 @@ main vault, so `GET /api/notes` lists the main vault's notes. A vault you
 can't use answers 404, the same as a vault that doesn't exist, and a write
 to a vault whose folder is missing answers 503.
 
+## Errors
+
+A refused request answers with `detail`, a sentence for a person that may be
+reworded, and `code`, a word for a program that stays the same:
+
+```json
+{"detail": "The note changed since it was loaded", "code": "note_changed"}
+```
+
+| Code | Status | Meaning |
+|---|---|---|
+| `note_changed` | 412 | It isn't the version you sent. Read it again. |
+| `note_exists` | 409, 412 | There is a note at the path. |
+| `note_not_found` | 404 | There is no such note. |
+| `vault_not_found` | 404 | There is none, or you can't use it. |
+| `invalid_path`, `invalid_note` | 400 | No note can have this path or text. |
+| `more_access_needed` | 403 | Your access to the vault doesn't allow it. |
+| `vault_read_only` | 403 | Nobody can change the vault. |
+| `vault_unavailable` | 503 | Its folder is missing, or it failed to start. |
+| `token_limited` | 403 | The token is read-only or limited in another way. |
+| `token_refused` | 401 | The token has expired or was revoked. |
+| `not_signed_in` | 401 | There is no session or token. |
+| `admins_only` | 403 | An admin has to do this. |
+| `people_only` | 403 | A person has to do this, not an agent. |
+| `wrong_password` | 401, 403 | The name or the password is wrong. |
+| `too_many_attempts` | 429 | Wait as long as `Retry-After` says. |
+| `username_taken` | 409 | Choose another name. |
+| `set_by_environment` | 409 | Change the variable on the server. |
+| `invalid_cursor` | 422 | Start the list again. |
+
+Every other refusal has a code that says no more than its status: `invalid_request`
+(400, 422), `not_allowed`, `not_found`, `method_not_allowed`, `conflict`, `gone`,
+`too_large`, `unsupported_type`, `too_many_requests`, `server_error` and
+`unavailable`. For a request of the wrong shape `detail` is a list, with an entry
+for each wrong value.
+
 ## Long lists
 
 The routes that list notes, backlinks, tasks and done tasks return everything,

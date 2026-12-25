@@ -397,9 +397,9 @@ def test_password_switch_off_only_usable_passwords_can_be_changed(
     allowed = _change_password(client, admin_token, _OLD_PASSWORD, _NEW_PASSWORD)
 
     assert refused.status_code == 403, refused.text
-    assert refused.json() == {
-        "detail": "Your password does not sign you in, so it cannot be changed"
-    }
+    assert refused.json()["detail"] == (
+        "Your password does not sign you in, so it cannot be changed"
+    )
     assert allowed.status_code == 200, allowed.text
     assert _login_status(client, _NEW_PASSWORD) == 200
 
@@ -412,6 +412,6 @@ def test_passwordless_account_cannot_change_password(client: TestClient) -> None
     response = _change_password(client, carol_token, "anything at all", _NEW_PASSWORD)
 
     assert response.status_code == 403, response.text
-    assert response.json() == {
-        "detail": "Your password does not sign you in, so it cannot be changed"
-    }
+    assert response.json()["detail"] == (
+        "Your password does not sign you in, so it cannot be changed"
+    )

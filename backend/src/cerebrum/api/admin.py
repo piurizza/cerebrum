@@ -41,6 +41,7 @@ from cerebrum.activity import (
     token_limits,
 )
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin
+from cerebrum.api.errors import Refusal
 from cerebrum.api.tokens import (
     CreateApiTokenRequest,
     CreateApiTokenResponse,
@@ -183,7 +184,7 @@ def _served_vault(state: State, vault: str) -> VaultRuntime:
     vault the server has."""
     runtime: VaultRuntime | None = state.vaults.get(vault)
     if runtime is None:
-        raise HTTPException(status_code=404, detail=_VAULT_NOT_FOUND)
+        raise Refusal(404, _VAULT_NOT_FOUND, "vault_not_found")
     return runtime
 
 
@@ -229,7 +230,7 @@ def delete_vault_rule_route(
     on a vault the server no longer has can still be removed. The reserved
     `@main` is not a vault name: the main vault is named by its name."""
     if vault == MAIN_VAULT_KEY:
-        raise HTTPException(status_code=404, detail=_VAULT_NOT_FOUND)
+        raise Refusal(404, _VAULT_NOT_FOUND, "vault_not_found")
     key = MAIN_VAULT_KEY if vault == request.app.state.default_vault else vault
     return drop_rule(auth_db, caller, (vault, key), user_id)
 
@@ -277,7 +278,7 @@ def create_agent_route(
         )
         account, token, meta = create_agent_account(int(identity), agent, auth_db)
     except UsernameTakenError as exc:
-        raise HTTPException(status_code=409, detail="Username already taken") from exc
+        raise Refusal(409, "Username already taken", "username_taken") from exc
     except ForbiddenError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     record_admin_activity(

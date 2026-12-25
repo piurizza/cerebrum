@@ -598,6 +598,10 @@ contain `/`. Clients must URL-encode path segments appropriately — this is
 an easy source of bugs and worth double-checking when writing frontend
 API calls.
 
+Every refusal is `{ detail, code }` (`api/errors.py`): `code` comes from the
+exception a refusal was raised from, or its status, and does not change; the
+sentence may. A note's body can be `MAX_ATTACHMENT_SIZE_BYTES` at most.
+
 ## 6. Graph data model
 
 - Nodes = notes (from the `notes` table). Edges = rows in `links`.

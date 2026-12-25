@@ -9,21 +9,19 @@ import threading
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
-from typing import cast
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from fastmcp.server.http import StarletteWithLifespan
 
-from cerebrum.accounts.throttle import TooManyAttemptsError
 from cerebrum.accounts.vault_identity import reconcile_vaults
 from cerebrum.accounts.vault_policy import warn_if_variable_shadows_main_default
 from cerebrum.accounts.vault_rules import backfill_agent_rules
 from cerebrum.activity import run_activity_prune
 from cerebrum.api import health
 from cerebrum.api.auth import unauthenticated_router
+from cerebrum.api.errors import add_error_answers
 from cerebrum.api.oidc import oidc_router
 from cerebrum.api.paging import NEXT_CURSOR_HEADER
 from cerebrum.api.router import api_router
@@ -35,13 +33,11 @@ from cerebrum.background import run_to_end
 from cerebrum.history.worker import run_history, stop_history
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
-from cerebrum.index.paging import InvalidCursorError
 from cerebrum.index.version import index_is_current
 from cerebrum.index.watcher import watch_vault
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.server import create_mcp_server
 from cerebrum.notes.service import vault_folder_ids
-from cerebrum.read_only import VaultFolderMissingError
 from cerebrum.runtime_vaults import (
     close_vault_connections,
     start_indexing,
@@ -523,28 +519,6 @@ def _configure_logging(level: str) -> None:
         package_logger.addHandler(handler)
 
 
-async def _vault_folder_missing(_request: Request, exc: Exception) -> JSONResponse:
-    """The write net's missing-folder refusal (`read_only.py`) as the same
-    503 `require_writable_vault` gives, for a folder that vanished after
-    that check ran."""
-    return JSONResponse(status_code=503, content={"detail": str(exc)})
-
-
-async def _too_many_attempts(_request: Request, exc: Exception) -> JSONResponse:
-    """After several wrong passwords, on every route that takes one."""
-    wait = cast(TooManyAttemptsError, exc).wait
-    told = f"{wait} seconds" if wait < 120 else f"{wait // 60 + 1} minutes"
-    return JSONResponse(
-        {"detail": f"Too many wrong passwords. Try again in {told}."},
-        status_code=429,
-        headers={"Retry-After": str(wait)},
-    )
-
-
-async def _invalid_cursor(_request: Request, exc: Exception) -> JSONResponse:
-    return JSONResponse(status_code=422, content={"detail": str(exc)})
-
-
 def create_app() -> FastAPI:
     settings = get_settings()
     _configure_logging(settings.log_level)
@@ -560,9 +534,7 @@ def create_app() -> FastAPI:
         expose_headers=[NEXT_CURSOR_HEADER, MODE_HEADER, MEANING_SKIPPED_HEADER],
     )
     app.include_router(api_router, prefix="/api")
-    app.add_exception_handler(VaultFolderMissingError, _vault_folder_missing)
-    app.add_exception_handler(InvalidCursorError, _invalid_cursor)
-    app.add_exception_handler(TooManyAttemptsError, _too_many_attempts)
+    add_error_answers(app)
     # Mounted directly on `app`, not through `api_router` (see api/auth.py):
     # this router carries routes -- register, login, refresh -- that must
     # work with no `Authorization` header, so it must never end up behind

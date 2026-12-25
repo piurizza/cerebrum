@@ -315,7 +315,7 @@ def test_put_with_a_stale_base_version_returns_412_and_leaves_the_file(
     )
 
     assert response.status_code == 412
-    assert response.json() == {"detail": "The note changed since it was loaded"}
+    assert response.json()["detail"] == "The note changed since it was loaded"
     assert (vault / "a.md").read_bytes() == on_disk
 
 
@@ -346,7 +346,7 @@ def test_put_create_only_on_an_existing_note_returns_412(
     )
 
     assert response.status_code == 412
-    assert response.json() == {"detail": "A note already exists at a.md"}
+    assert response.json()["detail"] == "A note already exists at a.md"
     assert (vault / "a.md").read_bytes() == on_disk
 
 

@@ -22,6 +22,7 @@ from cerebrum.api.deps import (
     refuse_unknown_query,
     require_writable_vault,
 )
+from cerebrum.api.errors import Refusal
 from cerebrum.api.trash import (
     note_refusals_as_http_errors,
     save_conflicts_as_http_errors,
@@ -157,7 +158,7 @@ def get_history(access: VaultAccess = Depends(get_vault_access)) -> VaultHistory
     """The vault's history, for an account that may write: an older version
     can hold what was removed since, like a note in the trash."""
     if not at_least(access.role, "write"):
-        raise HTTPException(status_code=403, detail=HISTORY_NEEDS_WRITE)
+        raise Refusal(403, HISTORY_NEEDS_WRITE, "more_access_needed")
     return get_change_history(access)
 
 

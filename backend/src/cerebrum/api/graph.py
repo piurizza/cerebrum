@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from cerebrum.api.deps import get_vault, refuse_unknown_query
+from cerebrum.api.errors import Refusal
 from cerebrum.api.paging import (
     NEXT_CURSOR_DOC,
     CursorParam,
@@ -50,7 +51,7 @@ def graph_endpoint(
     try:
         graph, total = get_graph_around(vault.conn, path, depth or 1, MAX_GRAPH_NODES)
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Note not found") from exc
+        raise Refusal(404, "Note not found", "note_not_found") from exc
     if len(graph.nodes) < total:
         # At depth 1 there is no lower one to try.
         narrower = "lower `depth`, or " if (depth or 1) > 1 else ""

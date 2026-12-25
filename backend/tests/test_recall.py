@@ -233,7 +233,7 @@ def test_a_vault_out_of_reach_fails_the_whole_call(admin: TestClient) -> None:
     )
 
     assert response.status_code == 404
-    assert response.json() == {"detail": "Vault not found: work"}
+    assert response.json()["detail"] == "Vault not found: work"
 
 
 @pytest.mark.parametrize(

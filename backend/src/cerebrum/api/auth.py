@@ -24,6 +24,7 @@ from cerebrum.accounts.sessions import end_session, issue_session, refresh_sessi
 from cerebrum.accounts.throttle import forget_account
 from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import get_auth_db, request_scheme, sign_in_origin
+from cerebrum.api.errors import Refusal
 from cerebrum.auth import Caller
 from cerebrum.settings import get_settings
 
@@ -122,7 +123,7 @@ async def register(
     except WeakPasswordError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UsernameTakenError as exc:
-        raise HTTPException(status_code=409, detail="Username already taken") from exc
+        raise Refusal(409, "Username already taken", "username_taken") from exc
     except PasswordRegistrationClosedError as exc:
         provider_name = get_settings().oidc_provider_name
         raise HTTPException(
@@ -192,9 +193,7 @@ async def login(
             password_login_open=lambda account: password_login_open(auth_db, account),
         )
     except InvalidCredentialError as exc:
-        raise HTTPException(
-            status_code=401, detail="Invalid username or password"
-        ) from exc
+        raise Refusal(401, "Invalid username or password", "wrong_password") from exc
 
     access_token, refresh_token = issue_session(user, auth_db)
     set_refresh_cookie(request, response, refresh_token)
@@ -225,7 +224,9 @@ async def refresh(
     # and an already-rotated (stolen) one must not be distinguishable
     # to the caller, same rationale as `InvalidCredentialError` at
     # login.
-    refused = JSONResponse({"detail": "Invalid refresh token"}, status_code=401)
+    refused = JSONResponse(
+        {"detail": "Invalid refresh token", "code": "not_signed_in"}, status_code=401
+    )
     for name, _ in sent:
         _delete_cookie(refused, name)
     return refused

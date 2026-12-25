@@ -147,7 +147,7 @@ def test_an_ordinary_bad_token_still_gets_the_plain_message(
     )
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Not authenticated"}
+    assert response.json()["detail"] == "Not authenticated"
 
 
 def test_an_agent_with_no_responsible_person_at_all_is_refused(
@@ -298,7 +298,7 @@ def test_a_non_admin_cannot_hand_an_agent_over(admin: TestClient) -> None:
     )
 
     assert response.status_code == 403
-    assert response.json() == {"detail": "Admin privileges required"}
+    assert response.json()["detail"] == "Admin privileges required"
 
 
 # R28 / AE10: an agent's access is capped at write.

@@ -31,7 +31,7 @@ from cerebrum.settings import get_settings
 from cerebrum.tasks.service import add_task, set_task_done
 
 _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"rest-of-file-does-not-matter-for-this-test"
-_READ_ONLY = {"detail": "This vault is read-only"}
+_READ_ONLY = {"detail": "This vault is read-only", "code": "vault_read_only"}
 
 
 def _snapshot(vault: Path) -> dict[str, str]:

@@ -33,7 +33,6 @@ const ACTIONS: Record<string, string> = {
   delete: "Deleted",
   restore: "Restored",
   relink: "Links updated, as another note moved",
-  start: "The oldest version kept",
   "tag-rename": "Tag renamed",
   "task-add": "Task added",
   "task-done": "Task ticked",
@@ -52,8 +51,7 @@ function describeAction(version: NoteVersion): string {
   return ACTIONS[version.action] ?? version.action;
 }
 
-function describeAuthor(version: NoteVersion): string | null {
-  if (version.action === "start") return null;
+function describeAuthor(version: NoteVersion): string {
   if (version.username === null) return "outside Cerebrum";
   return [version.username, CHANNELS[version.channel]].filter(Boolean).join(" ");
 }

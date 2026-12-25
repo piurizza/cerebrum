@@ -306,8 +306,8 @@ class Settings(BaseSettings):
     # Days a deleted note stays in the vault's `.trash/` before it is removed
     # for good (`notes/trash.py`). 0 deletes notes for good at once.
     cerebrum_trash_retention_days: int = Field(30, ge=0, le=36_500)
-    # Keep every version of every note in a git repository beside the vault's
-    # index (`history/`). A vault's own `history` key wins over it.
+    # Keep every version of every note in a file beside the vault's index
+    # (`history/`). A vault's own `history` key wins over it.
     cerebrum_history: bool = False
     # Days a replaced version is kept; 0 keeps every one.
     cerebrum_history_retention_days: int = Field(365, ge=0, le=36_500)

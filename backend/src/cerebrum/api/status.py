@@ -26,7 +26,7 @@ metrics_router = APIRouter()
 _STARTED = datetime.now(UTC)
 
 
-HistoryStatus = Literal["off", "on", "waiting", "failed"]
+HistoryStatus = Literal["off", "on", "failed"]
 
 
 class MeaningStatus(BaseModel):
@@ -51,7 +51,8 @@ class VaultHealth(BaseModel):
     watching: bool
     # Null while search by meaning is off.
     meaning: MeaningStatus | None
-    # `failed` when it is on but could not be opened: nothing is kept.
+    # `failed` when it is on but could not be opened, or the last version could
+    # not be written.
     history: HistoryStatus
 
 
@@ -91,7 +92,7 @@ def _history(runtime: VaultRuntime) -> HistoryStatus:
     history = history_of(runtime.config.root)
     if history is None:
         return "failed" if has_failed(runtime.config.root) else "off"
-    return "waiting" if history.has_work else "on"
+    return "failed" if history.is_failing else "on"
 
 
 def _health_of(runtime: VaultRuntime) -> VaultHealth:

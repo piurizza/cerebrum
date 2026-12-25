@@ -1,23 +1,26 @@
 from __future__ import annotations
 
 import os
-import shutil
+import random
 import signal
 import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import cast
 
 import httpx2 as httpx
 import pytest
 
-from cerebrum.history import recorder, worker
-from cerebrum.history.journal import Journal
-from cerebrum.history.recorder import VaultHistory, change
-from cerebrum.history.repository import HistoryError, Repository
+from cerebrum.history import recorder, versions, worker
+from cerebrum.history.packing import pack_change, unpack_change
+from cerebrum.history.recorder import change
+from cerebrum.history.versions import FILE_NAME, HistoryError, VaultHistory
 from cerebrum.notes.service import (
     delete_note,
     move_note,
@@ -31,47 +34,44 @@ from tests.test_mcp_tools import _call, _mcp_server
 DAY = 86_400
 
 
-def _git(history: VaultHistory, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(history.folder / "notes.git"), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "GIT_CONFIG_COUNT": "1"}
-        | {"GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"},
-    ).stdout
+def _rows(history: VaultHistory, columns: str) -> list[tuple[object, ...]]:
+    with closing(sqlite3.connect(history.folder / FILE_NAME)) as db:
+        return db.execute(f"SELECT {columns} FROM versions ORDER BY n").fetchall()
 
 
-def _log(history: VaultHistory, *args: str) -> list[str]:
-    """The commits, the oldest first: who, through what, and what."""
-    form = "%an %(trailers:key=Cerebrum-Channel,valueonly,separator=) %s"
-    return _git(history, "log", "--reverse", f"--format={form}", *args).splitlines()
+def _log(history: VaultHistory) -> list[str]:
+    """What was done to each note, the oldest first: who, through what, what."""
+    columns = "coalesce(account, '-'), channel, action, CAST(path AS TEXT)"
+    return [" ".join(map(str, row)) for row in _rows(history, columns)]
 
 
-def _files(history: VaultHistory) -> list[str]:
-    return _git(history, "ls-tree", "-r", "--name-only", "main").splitlines()
+def _texts(history: VaultHistory, path: str) -> list[str]:
+    """Every text of the note, the oldest first, without its frontmatter."""
+    found = [history.text(v.n, v.path) for v in history.versions(path, None, 10_000)]
+    return [
+        text.decode().split("---\n")[-1].strip()
+        for text in reversed(found)
+        if text is not None
+    ]
 
 
-def test_each_save_is_a_commit_of_whoever_made_it(
+def test_each_save_is_a_version_of_whoever_made_it(
     vault: Path, history: VaultHistory
 ) -> None:
     with change(vault, "edit", "7", "web"):
         write_note(vault, "a.md", "one")
     with change(vault, "edit", "8", "mcp"):
-        first = write_note(vault, "a.md", "two").content
+        write_note(vault, "a.md", "two")
     with change(vault, "delete", "7", "api"):
         discard_note(vault, "a.md", retention_days=30)
 
-    assert history.has_work
-    assert history.commit() == 3
-    assert not history.has_work
     assert _log(history) == [
         "7 web create a.md",
         "8 mcp edit a.md",
         "7 api delete a.md",
     ]
-    assert _git(history, "show", "main~1:a.md") == first
-    assert _files(history) == []
+    assert _texts(history, "a.md") == ["one", "two"]
+    assert history.paths() == []
 
 
 def test_a_delete_for_good_and_a_restore(vault: Path, history: VaultHistory) -> None:
@@ -82,38 +82,35 @@ def test_a_delete_for_good_and_a_restore(vault: Path, history: VaultHistory) -> 
         restore_note(vault, trashed)
     with change(vault, "delete", "7", "web"):
         delete_note(vault, "a.md")
-    history.commit()
 
     assert _log(history)[2:] == ["7 web restore a.md", "7 web delete a.md"]
 
 
-def test_a_move_is_one_commit_with_the_notes_it_relinks(
-    vault: Path, history: VaultHistory
-) -> None:
-    write_note(vault, "old.md", "text")
+def test_a_move_with_the_notes_it_relinks(vault: Path, history: VaultHistory) -> None:
+    write_note(vault, "old.md", "[me](linker.md)")
     write_note(vault, "linker.md", "[x](old.md)")
-    history.commit()
 
     with change(vault, "move", "7", "web"):
-        move_note(vault, "old.md", "sub/new.md")
-        # A round of commits in the middle of it leaves it whole.
-        assert history.commit() == 0
-    assert history.commit() == 1
+        move_note(vault, "old.md", "sub/new.md", title="New")
 
-    assert _log(history)[-1] == "7 web move sub/new.md and 2 more"
-    assert _files(history) == ["linker.md", "sub/new.md"]
-    assert "sub/new.md" in _git(history, "show", "main:linker.md")
+    # One version for the move, though it wrote the note twice.
+    assert _log(history)[2:] == [
+        "7 web move old.md",
+        "7 web move sub/new.md",
+        "7 web relink linker.md",
+    ]
+    assert sorted(history.paths()) == ["linker.md", "sub/new.md"]
+    assert _texts(history, "sub/new.md") == ["[me](linker.md)", "[me](../linker.md)"]
+    assert _texts(history, "linker.md")[-1] == "[x](sub/new.md)"
 
 
-def test_changes_that_overlap_keep_the_last_version(history: VaultHistory) -> None:
-    long = recorder.outside("move")
-    history.record(long, [("a.md", b"1")])
-    history.record(recorder.outside("edit"), [("b.md", b"2")])
-    history.record(long, [("b.md", b"3"), ("c.md", b"4")])
+def test_a_change_that_takes_back_what_it_did_is_told(history: VaultHistory) -> None:
+    history.record(recorder.outside("edit"), [("a.md", b"one")])
+    this = recorder.outside("edit")
+    for text in (b"two", b"three", b"one"):
+        history.record(this, [("a.md", text)])
 
-    assert history.commit() == 3
-    assert _git(history, "show", "main:b.md") == "3"
-    assert _git(history, "show", "main:c.md") == "4"
+    assert _texts(history, "a.md") == ["one", "three", "one"]
 
 
 def test_a_version_from_another_program_is_kept_before_a_save_replaces_it(
@@ -123,10 +120,9 @@ def test_a_version_from_another_program_is_kept_before_a_save_replaces_it(
     (vault / "a.md").write_text("typed elsewhere", encoding="utf-8")
     with change(vault, "edit", "7", "mcp"):
         write_note(vault, "a.md", "two")
-    history.commit()
 
-    assert _log(history)[1:] == ["outside outside edit a.md", "7 mcp edit a.md"]
-    assert _git(history, "show", "main~1:a.md") == "typed elsewhere"
+    assert _log(history)[1:] == ["- outside edit a.md", "7 mcp edit a.md"]
+    assert _texts(history, "a.md") == ["one", "typed elsewhere", "two"]
 
 
 def test_the_scan_finds_what_other_programs_did(
@@ -141,165 +137,15 @@ def test_the_scan_finds_what_other_programs_did(
     (vault / "out.md").symlink_to(tmp_path / "private.md")
     (vault / "link.md").symlink_to(vault / "a.md")
     scan.run(history)
-    assert history.commit() == 1
-    assert set(history.repository.notes()) == {"a.md", "b.md", 'odd "\\ è.md'}
+    assert set(history.paths()) == {"a.md", "b.md", 'odd "\\ è.md'}
 
     scan.run(history)
-    assert not history.has_work
+    assert len(_log(history)) == 3
 
     (vault / "a.md").write_text("new", encoding="utf-8")
     (vault / "b.md").unlink()
     scan.run(history)
-    assert history.commit() == 1
-    assert set(history.repository.notes()) == {"a.md", 'odd "\\ è.md'}
-
-
-def test_a_folder_that_takes_the_name_of_a_note(
-    vault: Path, history: VaultHistory
-) -> None:
-    write_note(vault, "a.md", "one")
-    delete_note(vault, "a.md")
-    write_note(vault, "a.md/b.md", "two")
-    history.record(
-        recorder.outside("edit"), [("a.md", b"note again"), ("a.md/b.md", None)]
-    )
-    history.commit()
-
-    assert _files(history) == ["a.md"]
-
-
-def test_a_failure_of_git_loses_nothing(
-    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with monkeypatch.context() as patched:
-        patched.setattr(history.repository, "_git", "/no/such/program")
-        write_note(vault, "a.md", "one")
-        with pytest.raises(HistoryError):
-            history.commit()
-    write_note(vault, "a.md", "two")
-
-    assert history.commit() == 2
-
-
-def test_what_was_waiting_is_committed_once_after_a_restart(
-    vault: Path, tmp_path: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write_note(vault, "a.md", "one")
-    write_note(vault, "a.md", "two")
-    # Stopped after the commits, before the journal was emptied.
-    monkeypatch.setattr(Journal, "drop_through", None)
-    with pytest.raises(TypeError):
-        history.commit()
-    monkeypatch.undo()
-    write_note(vault, "b.md", "three")
-    recorder.detach(vault)
-    (history.folder / "notes.git" / "refs/heads/main.lock").touch()
-
-    recorder.attach(vault, tmp_path / "state")
-    again = recorder.history_of(vault)
-    assert again is not None
-    assert again.has_work
-    assert again.commit() == 1
-    assert len(_log(again)) == 3
-
-
-def test_a_new_journal_is_not_mistaken_for_the_old_one(
-    vault: Path, tmp_path: Path, history: VaultHistory
-) -> None:
-    write_note(vault, "a.md", "one")
-    history.commit()
-    recorder.detach(vault)
-    for file in history.folder.glob("journal.sqlite3*"):
-        file.unlink()
-
-    recorder.attach(vault, tmp_path / "state")
-    write_note(vault, "b.md", "two")
-    recorder.detach(vault)
-    recorder.attach(vault, tmp_path / "state")
-    again = recorder.history_of(vault)
-    assert again is not None
-    assert again.commit() == 1
-
-
-def test_versions_past_the_retention_are_gone(
-    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(recorder.time, "time", lambda: clock)
-    clock = 1_700_000_000.0
-    write_note(vault, "still.md", "never changed")
-    for text in ("password", "clean", "newer"):
-        clock += 10 * DAY
-        write_note(vault, "a.md", text)
-        history.commit()
-    old = _git(history, "rev-parse", "main~2:a.md").strip()
-    newest = _git(history, "rev-parse", "main")
-
-    # The version in force at the cutoff stays.
-    assert history.forget_before(int(clock) - 5 * DAY)
-    assert not history.forget_before(int(clock) - 5 * DAY)
-    assert len(_log(history)) == 2
-    assert "clean" in _git(history, "show", "main~1:a.md")
-    assert "never changed" in _git(history, "show", "main:still.md")
-    assert _git(history, "rev-parse", "main") == newest
-    with pytest.raises(subprocess.CalledProcessError):
-        _git(history, "cat-file", "-e", old)
-
-    write_note(vault, "a.md", "after")
-    history.commit()
-    assert history.forget_before(int(clock) + DAY)
-    assert len(_log(history)) == 1
-    _git(history, "fsck")
-
-
-def test_a_save_under_a_wrong_clock_drops_no_recent_version(
-    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    now = 1_700_000_000.0
-    monkeypatch.setattr(recorder.time, "time", lambda: clock)
-    for clock in (now - 10 * DAY, now - 9 * DAY, 0.0, now):
-        write_note(vault, "a.md", f"at {clock}")
-        history.commit()
-
-    assert not history.forget_before(int(now) - 365 * DAY)
-    assert len(_log(history)) == 4
-
-
-def test_a_clean_up_that_failed_is_finished_later(
-    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write_note(vault, "a.md", "password")
-    write_note(vault, "a.md", "clean")
-    history.commit()
-    old = _git(history, "rev-parse", "main~1:a.md").strip()
-    real_run = Repository._run  # pylint: disable=protected-access
-    later = int(recorder.time.time()) + DAY
-
-    def run(self: Repository, *args: str, data: bytes | None = None) -> bytes:
-        if args[0] == "gc":
-            raise HistoryError("no space")
-        return real_run(self, *args, data=data)
-
-    with monkeypatch.context() as patched:
-        patched.setattr(Repository, "_run", run)
-        with pytest.raises(HistoryError):
-            history.forget_before(later)
-    _git(history, "cat-file", "-e", old)
-
-    assert history.forget_before(later)
-    with pytest.raises(subprocess.CalledProcessError):
-        _git(history, "cat-file", "-e", old)
-    assert not history.forget_before(later)
-
-
-def test_committed_text_does_not_linger_in_the_journal(
-    vault: Path, history: VaultHistory
-) -> None:
-    write_note(vault, "a.md", "password")
-    history.commit()
-    history.tidy()
-
-    for file in history.folder.glob("journal.sqlite3*"):
-        assert b"password" not in file.read_bytes()
+    assert _log(history)[3:] == ["- outside edit a.md", "- outside delete b.md"]
 
 
 def test_a_folder_or_a_link_in_the_place_of_a_note(
@@ -314,9 +160,264 @@ def test_a_folder_or_a_link_in_the_place_of_a_note(
     (vault / "sub").rename(vault / "moved")
     (vault / "sub").symlink_to(vault / "moved")
     worker.Scan().run(history)
-    history.commit()
 
-    assert _files(history) == ["moved/in.md", "real.md"]
+    assert sorted(history.paths()) == ["moved/in.md", "real.md"]
+
+
+def _changed(kind: str, text: bytes, rng: random.Random) -> bytes:
+    place = rng.randrange(len(text) + 1)
+    if kind == "append":
+        return b"stamp %d\n" % rng.randrange(10**9) + text[16:] + rng.randbytes(20)
+    if kind == "insert":
+        return text[:place] + rng.randbytes(30_000) + text[place:]
+    if kind == "cut":
+        return text[:place] + text[place + 9_000 :]
+    return rng.randbytes(len(text) // 2)
+
+
+@pytest.mark.parametrize("size", [0, 1, 500, 16 * 1024, 200_000])
+def test_a_text_comes_back_from_its_difference(size: int) -> None:
+    rng = random.Random(size)
+    base = b" ".join(b"%d" % rng.randrange(10**6) for _ in range(size // 6))
+    for kind in ("append", "insert", "cut", "other"):
+        text = _changed(kind, base, rng)
+        packed = pack_change(text, base)
+        assert unpack_change(packed, base) == text
+        if kind in ("append", "cut"):
+            assert len(packed) < 300 + size // 100
+        back = pack_change(text=base, base=text)
+        assert unpack_change(back, text) == base
+
+
+def test_many_versions_are_small_and_each_is_whole(history: VaultHistory) -> None:
+    rng = random.Random(1)
+    words = [b"word%d" % rng.randrange(10**6) for _ in range(8_000)]
+    texts = []
+    for number in range(130):
+        words.append(b"added%d" % number)
+        texts.append(b"at %d\n" % number + b" ".join(words))
+        history.record(recorder.outside("edit"), [("a.md", texts[-1])])
+
+    found = history.versions("a.md", None, 200)
+    assert [history.text(v.n, "a.md") for v in reversed(found)] == texts
+    size = sum(cast(int, row[0]) for row in _rows(history, "length(data)"))
+    assert size < len(texts[0]) * 3
+
+
+def _hold(history: VaultHistory, text: bytes) -> bool:
+    return any(text in file.read_bytes() for file in history.folder.iterdir())
+
+
+def test_versions_past_the_retention_are_gone(
+    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(versions.time, "time", lambda: clock)
+    # What is packed can't be looked for.
+    monkeypatch.setattr(versions, "pack", lambda text: text)
+    monkeypatch.setattr(versions, "unpack", lambda data: data)
+    clock = 1_700_000_000.0
+    write_note(vault, "still.md", "never changed")
+    for text in ("password", "clean", "newer"):
+        clock += 10 * DAY
+        write_note(vault, "a.md", text)
+    assert _hold(history, b"password")
+
+    # The version in force at the cutoff stays.
+    assert history.forget_before(int(clock) - 5 * DAY)
+    assert not history.forget_before(int(clock) - 5 * DAY)
+    assert _texts(history, "a.md") == ["clean", "newer"]
+    assert _texts(history, "still.md") == ["never changed"]
+    assert not _hold(history, b"password")
+
+    write_note(vault, "a.md", "after")
+    assert history.forget_before(int(clock) + DAY)
+    assert _texts(history, "a.md") == ["after"]
+
+
+def _live_through(history: VaultHistory, number: int, rng: random.Random) -> None:
+    """One save, delete or move of one of three notes."""
+    paths = ["a.md", "b.md", "c.md"]
+    path, now = rng.choice(paths), history.paths()
+    text = b"line\n" * 200 + b"%d" % number
+    if number % 13 == 0 and path in now:
+        history.record(recorder.outside("delete"), [(path, None)])
+    elif number % 7 == 0 and path in now and len(now) < 3:
+        new = next(p for p in paths if p not in now)
+        moved = history.text(history.versions(path, None, 1)[0].n, path)
+        history.record(recorder.outside("move"), [(path, None), (new, moved)])
+    else:
+        history.record(recorder.outside("edit"), [(path, text)])
+
+
+def _every_text(history: VaultHistory) -> dict[int, bytes | None]:
+    rows = _rows(history, "n, CAST(path AS TEXT), kind")
+    return {
+        cast(int, n): history.text(cast(int, n), str(path))
+        for n, path, kind in rows
+        if kind != "D"
+    }
+
+
+def test_dropping_old_versions_leaves_the_others_whole(
+    history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(versions.time, "time", lambda: clock)
+    monkeypatch.setattr(versions, "_AT_ONCE", 7)
+    rng = random.Random(5)
+    for number in range(300):
+        clock = float(number)
+        _live_through(history, number, rng)
+
+    before = _every_text(history)
+    assert None not in before.values()
+    for cutoff in (40, 41, 150, 250):
+        notes = sorted(history.paths())
+        assert history.forget_before(cutoff)
+        after = _every_text(history)
+        assert after == {n: before[n] for n in after}
+        assert sorted(history.paths()) == notes
+        # What is left from before the cutoff is one version of a note at most.
+        old = [at for (at,) in _rows(history, "at") if cast(int, at) <= cutoff]
+        assert len(old) <= 3
+
+
+def test_a_save_under_a_wrong_clock_drops_no_recent_version(
+    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 1_700_000_000.0
+    monkeypatch.setattr(versions.time, "time", lambda: clock)
+    for clock in (now - 10 * DAY, now - 9 * DAY, 0.0, now):
+        write_note(vault, "a.md", f"at {clock}")
+
+    assert not history.forget_before(int(now) - 365 * DAY)
+    assert len(_log(history)) == 4
+
+
+def test_a_clean_up_that_stopped_is_finished_later(
+    history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(10):
+        text = b"same " * 50 + b"%d" % number
+        history.record(recorder.outside("edit"), [("a.md", text)])
+    monkeypatch.setattr(versions, "_AT_ONCE", 2)
+    later = int(time.time()) + DAY
+    # pylint: disable-next=protected-access
+    real: Callable[..., None] = VaultHistory._stand_alone
+
+    def stops(self: VaultHistory, db: object, n: int, dropped: object) -> None:
+        if n == 5:
+            raise sqlite3.OperationalError("disk full")
+        real(self, db, n, dropped)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(VaultHistory, "_stand_alone", stops)
+        with pytest.raises(sqlite3.OperationalError):
+            history.forget_before(later)
+    assert len(_texts(history, "a.md")) == 6
+
+    assert history.forget_before(later)
+    assert len(_texts(history, "a.md")) == 1
+
+
+def test_a_damaged_version_harms_no_other(vault: Path, history: VaultHistory) -> None:
+    write_note(vault, "b.md", "password")
+    for number in range(3):
+        write_note(vault, "a.md", "same " * 50 + str(number))
+    with closing(sqlite3.connect(history.folder / FILE_NAME)) as db:
+        db.execute("UPDATE versions SET data = x'00' WHERE n = 3")
+        db.commit()
+    for number in range(3, 6):
+        write_note(vault, "a.md", "same " * 50 + str(number))
+    write_note(vault, "b.md", "clean")
+
+    found = history.versions("a.md", None, 9)
+    assert [v.n for v in found] == [7, 6, 5, 4, 3, 2]
+    for version in found:
+        if version.n in (3, 4):
+            with pytest.raises(HistoryError):
+                history.text(version.n, "a.md")
+        else:
+            assert history.text(version.n, "a.md") is not None
+
+    # Nor does it keep old text from being dropped.
+    with closing(sqlite3.connect(history.folder / FILE_NAME)) as db:
+        db.execute("UPDATE versions SET at = 5 WHERE n <= 4")
+        db.commit()
+    assert history.forget_before(5)
+    assert [v.n for v in history.versions("a.md", None, 9)] == [7, 6, 5, 4]
+    assert _texts(history, "b.md") == ["password", "clean"]
+    assert history.forget_before(int(time.time()) + DAY)
+    assert _texts(history, "b.md") == ["clean"]
+
+
+def test_a_save_that_the_history_missed_is_found_by_the_scan(
+    vault: Path, history: VaultHistory
+) -> None:
+    write_note(vault, "a.md", "one")
+    db = sqlite3.connect(history.folder / FILE_NAME)
+    db.execute(
+        "CREATE TRIGGER full BEFORE INSERT ON versions"
+        " BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+    )
+    assert "two" in write_note(vault, "a.md", "two").content
+    assert history.is_failing
+    db.execute("DROP TRIGGER full")
+    db.close()
+
+    worker.Scan().run(history)
+    assert not history.is_failing
+    assert _texts(history, "a.md") == ["one", "two"]
+
+
+def test_a_change_whose_save_failed_replaces_no_other_version(
+    history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    this = recorder.outside("edit")
+    with monkeypatch.context() as patched:
+        # The first note is written, the second fails, so neither is kept.
+        real, calls = versions.pack, [1]
+
+        def pack(text: bytes) -> bytes:
+            if not calls:
+                raise MemoryError
+            calls.pop()
+            return real(text)
+
+        patched.setattr(versions, "pack", pack)
+        with pytest.raises(MemoryError):
+            history.record(this, [("a.md", b"lost"), ("b.md", b"lost")])
+    history.record(recorder.outside("edit"), [("a.md", b"theirs")])
+    history.record(this, [("a.md", b"mine")])
+
+    assert _texts(history, "a.md") == ["theirs", "mine"]
+
+
+def test_a_reader_does_not_hold_up_a_save(history: VaultHistory) -> None:
+    history.record(recorder.outside("edit"), [("a.md", b"one")])
+    with history._reads() as db:  # pylint: disable=protected-access
+        assert db.execute("SELECT count(*) FROM versions").fetchone() == (1,)
+        history.record(recorder.outside("edit"), [("a.md", b"two")])
+        assert db.execute("SELECT count(*) FROM versions").fetchone() == (1,)
+    assert len(history.versions("a.md", None, 9)) == 2
+
+
+def test_many_threads_at_once(vault: Path, history: VaultHistory) -> None:
+    def save(who: int) -> None:
+        for number in range(20):
+            with change(vault, "edit", str(who), "api"):
+                write_note(vault, f"{number % 2}.md", f"{who} {number}")
+
+    threads = [threading.Thread(target=save, args=(who,)) for who in range(4)]
+    for thread in threads:
+        thread.start()
+    while any(thread.is_alive() for thread in threads):
+        history.forget_before(0)
+        history.tidy()
+        history.now()
+    for thread in threads:
+        thread.join()
+    assert len(_log(history)) == 80
+    assert not history.is_failing
 
 
 def test_a_round_that_fails_is_tried_again(
@@ -324,43 +425,61 @@ def test_a_round_that_fails_is_tried_again(
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     rounds = worker.Rounds()
-    write_note(vault, "a.md", "one")
+    (vault / "a.md").write_text("one")
     with monkeypatch.context() as patched:
         patched.setattr(VaultHistory, "forget_before", None)
         assert rounds.is_due(100, history)
         rounds.run(100, history)
-    assert _files(history) == ["a.md"]
+    assert history.paths() == ["a.md"]
     assert not rounds.is_due(100 + worker.RETRY_SECONDS - 1, history)
     assert rounds.is_due(100 + worker.RETRY_SECONDS, history)
 
     rounds.run(200, history)
     assert not rounds.is_due(201, history)
-    write_note(vault, "a.md", "two")
-    assert rounds.is_due(201, history)
 
 
-def test_without_git_the_notes_are_still_served(
-    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_without_a_history_the_notes_are_still_served(
+    vault: Path, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / FILE_NAME).write_bytes(b"damaged" * 1000)
     recorder.attach(vault, tmp_path / "state")
 
     assert recorder.history_of(vault) is None
+    assert recorder.has_failed(vault)
     assert write_note(vault, "a.md", "one").path == "a.md"
+    recorder.detach(vault)
+    # It may hold what can be saved.
+    assert (tmp_path / "state" / FILE_NAME).read_bytes() == b"damaged" * 1000
+
+
+def test_a_problem_that_passes_does_not_need_a_restart(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A file where the folder should go.
+    (tmp_path / "state").write_text("")
+    recorder.attach(vault, tmp_path / "state")
+    (tmp_path / "state").unlink()
+    recorder.attach(vault, tmp_path / "state")
+    assert recorder.has_failed(vault)
+
+    later = time.monotonic() + recorder.RETRY_SECONDS
+    monkeypatch.setattr(recorder.time, "monotonic", lambda: later)
+    recorder.attach(vault, tmp_path / "state")
+    assert recorder.history_of(vault) is not None
+    assert not recorder.has_failed(vault)
     recorder.detach(vault)
 
 
-def test_when_too_much_waits_the_saves_go_on(
-    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+def test_a_file_of_a_newer_cerebrum_is_left_alone(
+    vault: Path, tmp_path: Path, history: VaultHistory
 ) -> None:
-    monkeypatch.setattr(recorder, "MOST_PENDING_BYTES", 10)
-    write_note(vault, "a.md", "a long text")
-    assert not history.has_work
-
-    # The scan catches up once there is room.
-    monkeypatch.setattr(recorder, "MOST_PENDING_BYTES", 10_000)
-    worker.Scan().run(history)
-    assert history.commit() == 1
+    write_note(vault, "a.md", "one")
+    recorder.detach(vault)
+    with closing(sqlite3.connect(history.folder / FILE_NAME)) as db:
+        db.execute("PRAGMA user_version = 99")
+    recorder.attach(vault, tmp_path / "state")
+    assert recorder.has_failed(vault)
 
 
 def _settings(vault: Path, **values: object) -> Settings:
@@ -443,7 +562,6 @@ def test_a_hard_kill_during_saves_loses_none_of_them(tmp_path: Path) -> None:
             os.killpg(server.pid, signal.SIGKILL)
             server.wait()
             server = _serve(vault, port, tmp_path / "log")
-        time.sleep(3)
     finally:
         os.killpg(server.pid, signal.SIGKILL)
         server.wait()
@@ -451,13 +569,12 @@ def test_a_hard_kill_during_saves_loses_none_of_them(tmp_path: Path) -> None:
     recorder.attach(vault, vault / ".cerebrum" / "index.sqlite3-history")
     history = recorder.history_of(vault)
     assert history is not None
-    history.commit()
-    commits = _git(history, "log", "--reverse", "-p", "--format=", "main")
-    texts = [line[1:] for line in commits.splitlines() if line.startswith("+save")]
+    texts = _texts(history, "n.md")
+    log = _log(history)
     recorder.detach(vault)
     assert saved > 20
     assert texts == [f"save {n}." for n in range(saved)]
-    assert {line.split()[0] for line in _log(history)} == {"1"}
+    assert {line.split()[0] for line in log} == {"1"}
 
 
 @pytest.mark.usefixtures("mcp_caller")
@@ -465,7 +582,6 @@ def test_every_route_and_tool_says_who_did_it(  # pylint: disable=too-many-local
     vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_HISTORY", "true")
-    monkeypatch.setattr(worker, "COMMIT_INTERVAL_SECONDS", 3600)
     today = {"date": "2026-01-02"}
     with mcp_test_client(vault, monkeypatch) as client:
         history = recorder.history_of(vault)
@@ -491,7 +607,7 @@ def test_every_route_and_tool_says_who_did_it(  # pylint: disable=too-many-local
         trashed = rest("GET", "trash")["notes"]
         assert isinstance(trashed, list)
         rest("POST", "trash/restore", json={"path": trashed[0]["path"]})
-        by_rest = history.commit()
+        by_rest = len(_log(history))
 
         tools = _mcp_server(db)
         tool("create-note", path="c.md", content="one")
@@ -503,7 +619,6 @@ def test_every_route_and_tool_says_who_did_it(  # pylint: disable=too-many-local
         tool("set-task-done", **which, done=False)
         gone = tool("delete-note", path="d.md").split("'")[3]
         tool("move-note", path=gone, new_path="d.md")
-        history.commit()
 
         log = _log(history)
     assert recorder.history_of(vault) is None
@@ -511,7 +626,8 @@ def test_every_route_and_tool_says_who_did_it(  # pylint: disable=too-many-local
     assert log[:by_rest] == [
         "1 web create a.md",
         "1 web edit a.md",
-        "1 web move b.md and 1 more",
+        "1 web move a.md",
+        "1 web move b.md",
         f"1 web task-add {daily}",
         f"1 web task-done {daily}",
         "1 web delete b.md",
@@ -522,7 +638,8 @@ def test_every_route_and_tool_says_who_did_it(  # pylint: disable=too-many-local
         "1 mcp edit c.md",
         "1 mcp edit c.md",
         "1 mcp edit c.md",
-        "1 mcp move d.md and 1 more",
+        "1 mcp move c.md",
+        "1 mcp move d.md",
         f"1 mcp task-add {daily}",
         f"1 mcp task-undone {daily}",
         "1 mcp delete d.md",

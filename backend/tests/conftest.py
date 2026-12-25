@@ -37,7 +37,7 @@ from cerebrum.accounts.oidc import use_transport  # noqa: E402
 from cerebrum.auth import Caller  # noqa: E402
 from cerebrum.auth_db import connect as connect_auth_db  # noqa: E402
 from cerebrum.history import recorder  # noqa: E402
-from cerebrum.history.recorder import VaultHistory  # noqa: E402
+from cerebrum.history.versions import VaultHistory  # noqa: E402
 from cerebrum.index.db import connect  # noqa: E402
 from cerebrum.index.indexer import PendingRenameCache  # noqa: E402
 from cerebrum.main import create_app  # noqa: E402

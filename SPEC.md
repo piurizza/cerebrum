@@ -197,12 +197,19 @@ See [Related Note](../other-folder/related-note.md) for more.
   properties) is kept as it is on every save, move and link rewrite. A
   note without a `title` key keeps having none, so its title keeps
   following the file name.
-- A save keeps the keys in the note's own order (a managed key it lacked
-  goes last) and never folds a long value over two lines. The block is still
-  written by a YAML dumper, so comments are dropped, quoting can change and
-  `[a, b]` becomes one item per line.
-- A byte order mark at the start of a file is ignored by every reader, and
-  dropped by the next save.
+- **A save edits the note's text and changes only what Cerebrum owns**
+  (`notes/frontmatter_edit.py`): the value of `updated`, `created` when it is
+  missing, `title` on a rename that passes one, and the links a move
+  rewrites. A key the note lacked goes last. Comments, quoting, list style
+  and blank lines stay. The result is parsed and must hold every other key
+  as before; if it doesn't, or a key can't be found safely (a one-line
+  `{...}` block, a key that appears twice, a value over several lines, TOML
+  or JSON), that save writes the block anew with a YAML dumper, which keeps
+  keys, order and values only, and logs a warning. A save never fails for
+  this.
+- Every reader sees LF line endings and no byte order mark. A save writes
+  back the file's own: CRLF when most of its lines end that way, and the
+  mark if it had one. The file always ends with a newline.
 
 ### Link resolution rule
 

@@ -40,7 +40,10 @@ function unwrapTarget(target: string): string {
     ? target.slice(1, -1).trim()
     : target;
 }
-const FRONTMATTER_PATTERN = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/;
+/** The frontmatter block as the backend finds it (python-frontmatter): blank
+ * lines may come before it, and its `---` lines may be longer or end in
+ * spaces. A save keeps such lines as they were written. */
+const FRONTMATTER_PATTERN = /^\s*-{3,}[^\S\n]*\n(?:[\s\S]*?\n)??-{3,}[^\S\n]*(?:\n|$)/;
 
 /**
  * Normalize a relative path (`.`/`..`/segments) against the linking note's
@@ -124,52 +127,26 @@ export function frontmatterLineCount(rawContent: string): number {
   return match ? match[0].split("\n").length - 1 : 0;
 }
 
-const IDENTITY_FIELD_LINE = /^(?:title|created):.*\r?\n?/gm;
-
-/** True when a matched `title:`/`created:` line's value is genuinely
- * confined to that one line -- safe to delete outright. A value that
- * opens a quote it doesn't close on the same line is PyYAML's actual
- * default rendering for a string containing an embedded newline (e.g.
- * `yaml.dump({"title": "Line one\nLine two"})` produces `title: 'Line
- * one\n\n  Line two'` across three physical lines, verified directly
- * against the backend's renderer) -- reachable via a raw API/MCP write
- * or hand-editing a template file outside the app, not just this app's
- * own (single-line) title editor. Deleting only the first line in that
- * case would leave the continuation lines orphaned in the frontmatter
- * block, which a real YAML parser can then silently fold into a
- * *different*, unrelated key (verified against the backend's parser --
- * the orphaned lines got absorbed into the neighboring `tags` list). */
-function isSingleLineValue(line: string): boolean {
-  const value = line.replace(/^[a-z]+:\s*/i, "").trimEnd();
-  if (value.startsWith("'")) return /^'(?:[^']|'')*'$/.test(value);
-  if (value.startsWith('"')) return /^"(?:[^"\\]|\\.)*"$/.test(value);
-  return true;
-}
+/** A `title` or `created` key with its whole value: the rest of its line, and
+ * every indented line after it, with the blank lines between them. A value
+ * over several lines must go as one, or what is left of it would be read as
+ * part of the key before it. */
+const IDENTITY_FIELD =
+  /^(["']?)(?:title|created)\1[ \t]*:(?:[^\S\n].*)?\n(?:(?:[^\S\n]*\n)*[^\S\n]+\S.*\n)*/gm;
 
 /** Remove the `title` and `created` frontmatter keys from a note's raw
  * content, leaving everything else (body, other frontmatter such as
- * `tags`) unchanged. Used when applying a note template: the backend's
- * `write_note` only stamps a fresh `created` when the field is absent,
- * and `render_note` always emits an explicit `title`/`created` once
- * either has been set once -- which every template will have, since
- * templates are authored the same way as any note. Without this
- * stripping, a note created from a template would silently inherit the
- * *template's* creation date and literal title instead of getting its
- * own. A key whose value spills onto further lines is left untouched
- * instead (see `isSingleLineValue`) -- inheriting a stale title/date in
- * that rare case is a strict improvement over corrupting a neighboring
- * field, and it's the same outcome a fully-verbatim copy would have had
- * before this stripping existed at all. */
+ * `tags`) unchanged. Used when applying a note template: the backend stamps
+ * a fresh `created` only when the field is absent, and a template, saved
+ * like any note, has one. Without this, a note created from it would
+ * inherit the *template's* creation date and title. */
 export function stripTemplateIdentityFields(rawContent: string): string {
   const match = rawContent.match(FRONTMATTER_PATTERN);
   if (!match) return rawContent;
 
   const frontmatter = match[0];
   const body = rawContent.slice(frontmatter.length);
-  const strippedFrontmatter = frontmatter.replace(IDENTITY_FIELD_LINE, (line) =>
-    isSingleLineValue(line) ? "" : line,
-  );
-  return strippedFrontmatter + body;
+  return frontmatter.replace(IDENTITY_FIELD, "") + body;
 }
 
 /**

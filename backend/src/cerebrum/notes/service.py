@@ -98,8 +98,20 @@ def read_note_text(file_path: Path) -> str:
 
 
 def _write_raw(file_path: Path, raw_content: str) -> str:
-    """Write a note file and return its version. Written as bytes so the
-    version is exactly what is on disk, with no newline translation."""
+    """Write a note file and return its version, the hash of exactly what is
+    on disk. A file that is already there keeps its line endings and its byte
+    order mark, which `raw_content` never has (`read_note_text`): with both
+    kinds of line ending in it, the more common one. Callers hold the
+    file's lock."""
+    try:
+        current = file_path.read_bytes()
+    except FileNotFoundError:
+        current = b""
+    crlf = current.count(b"\r\n")
+    if crlf > current.count(b"\n") - crlf:
+        raw_content = raw_content.replace("\n", "\r\n")
+    if current.startswith(BYTE_ORDER_MARK.encode()):
+        raw_content = f"{BYTE_ORDER_MARK}{raw_content}"
     raw_bytes = raw_content.encode("utf-8")
     file_path.write_bytes(raw_bytes)
     return note_version(raw_bytes)
@@ -446,7 +458,7 @@ def _retarget_other_notes(
                     continue
                 other_parsed.body = new_body
                 other_parsed.updated = datetime.now(UTC)
-                other_file.write_text(render_note(other_parsed), encoding="utf-8")
+                _write_raw(other_file, render_note(other_parsed))
         except Exception:  # noqa: BLE001 -- one bad note must not abort the move
             # Covers both the read/parse step and the compute-and-write step:
             # a write failure partway through this loop (permission error,

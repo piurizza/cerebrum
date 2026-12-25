@@ -32,8 +32,16 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from dataclasses import dataclass
+from typing import Literal
 
-from cerebrum.index.db import search_hits_for_paths, search_notes
+from cerebrum.index.db import (
+    has_search_words,
+    paths_with_every_word,
+    search_hits_for_paths,
+    search_notes,
+)
+from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.search_query import has_phrase, parse_query
 from cerebrum.notes.models import SearchHit
 from cerebrum.search import embeddings, vectors
@@ -55,87 +63,191 @@ MIN_QUERY_CHARS = 2
 MEANING_BAND = 0.04
 
 
+Mode = Literal["keyword", "hybrid", "meaning"]
+Skipped = Literal[
+    "it is not set up",
+    "the embeddings service did not answer",
+    "no note has been read for it yet",
+    "the query is too short",
+]
+
+
+@dataclass(frozen=True)
+class Answer:
+    hits: list[SearchHit]
+    # How the hits were found; None for a listing by tag.
+    mode: Mode | None
+    # Why meaning, asked for or on by default, had no part in it.
+    skipped: Skipped | None = None
+
+
+class _MeaningSkippedError(Exception):
+    def __init__(self, reason: Skipped) -> None:
+        super().__init__(reason)
+        self.reason: Skipped = reason
+
+
 def search(
     conn: sqlite3.Connection, query: str, limit: int | None = None
 ) -> list[SearchHit]:
-    """The notes matching `query`, best first, at most `limit`. Takes the
-    same queries as `search_notes` (words, `#tag`, `-#tag`) and applies the
-    tag filters to every list."""
-    parsed = parse_query(query)
-    words = re.findall(r"\w+", parsed.text)
-    text = " ".join(words)
-    if len(text) < MIN_QUERY_CHARS or not embeddings.configured():
-        return search_notes(conn, query, limit=limit)
+    """The hits of `answer`, in the instance's own mode."""
+    return answer(conn, query, limit).hits
 
+
+def answer(
+    conn: sqlite3.Connection,
+    query: str,
+    limit: int | None = None,
+    *,
+    mode: Mode | None = None,
+    scope: NoteScope = EVERY_NOTE,
+) -> Answer:
+    """The notes in `scope` matching `query`, best first, at most `limit`.
+    Takes the same queries as `search_notes` (words, `#tag`, `-#tag`) and
+    applies the tag filters to every list. Without a `mode` it is `hybrid`
+    where search by meaning is set up and `keyword` elsewhere. When meaning
+    can't help, the answer is the keyword one and says why."""
+    if not has_search_words(query):
+        return Answer(search_notes(conn, query, limit, scope=scope), None)
+    if mode is None:
+        mode = "hybrid" if embeddings.configured() else "keyword"
+    skipped: Skipped | None = None
+    if mode != "keyword":
+        try:
+            hits = _by_meaning(conn, query, limit, mode, scope)
+            if mode == "hybrid":
+                _say_which_have_every_word(conn, query, hits)
+            return Answer(hits, mode)
+        except _MeaningSkippedError as exc:
+            skipped = exc.reason
+    hits = search_notes(conn, query, limit, scope=scope)
+    _say_which_have_every_word(conn, query, hits)
+    return Answer(hits, "keyword", skipped)
+
+
+def _say_which_have_every_word(
+    conn: sqlite3.Connection, query: str, hits: list[SearchHit]
+) -> None:
+    """Set each hit's `match`, unless only its meaning brought it here."""
+    whole = paths_with_every_word(conn, query, [hit.path for hit in hits])
+    for hit in hits:
+        if hit.path in whole:
+            hit.match = "all"
+        elif hit.match is None:
+            hit.match = "some"
+
+
+def _by_meaning(
+    conn: sqlite3.Connection,
+    query: str,
+    limit: int | None,
+    mode: Mode,
+    scope: NoteScope,
+) -> list[SearchHit]:
+    """The answer in a mode that uses meaning."""
+    nearest = _nearest(conn, query, scope)
     # Words in quotes ask for those words: meaning then orders the notes
     # keyword search finds, all of them, and adds none.
-    quoted = has_phrase(parsed.text)
-    any_word = search_notes(conn, query, limit=None if quoted else limit)
-    nearest = _nearest(conn, text, parsed.has_tags)
+    quoted = has_phrase(parse_query(query).text)
+    any_word: list[SearchHit] = []
+    if quoted or mode == "hybrid":
+        any_word = search_notes(conn, query, None if quoted else limit, scope=scope)
     if quoted:
         found = {hit.path for hit in any_word}
-        nearest = [path for path in nearest if path in found]
-    if not nearest:
-        return any_word[:limit]
+        nearest = [near for near in nearest if near[0].path in found]
+        if not nearest and mode == "hybrid":
+            return any_word[:limit]
+    nearest = nearest[:CANDIDATES]
+    if mode == "meaning":
+        for hit, nearness in nearest:
+            hit.score, hit.match = nearness, "meaning"
+        return [hit for hit, _ in nearest][:limit]
 
-    every_word = (
-        search_notes(conn, query, limit=CANDIDATES, match_all=True)
-        if len(words) > 1
-        else any_word[:CANDIDATES]
-    )
-    hits = {hit.path: hit for hit in (*any_word, *every_word)}
-    hits.update(
-        (path, hit)
-        for path, hit in search_hits_for_paths(
-            conn, [path for path in nearest if path not in hits]
-        ).items()
-        if parsed.matches(hit.tags)
-    )
-    by_meaning = [path for path in nearest if path in hits][:CANDIDATES]
+    every_word = _every_word(conn, query, limit, scope)
+    ranked = fuse(every_word[:CANDIDATES], [hit for hit, _ in nearest])
+    listed = {hit.path for hit in ranked}
+    for rank, hit in enumerate(every_word, start=1):
+        if hit.path not in listed:
+            hit.score = 1.0 / (RRF_K + rank)
+            ranked.append(hit)
+            listed.add(hit.path)
     # When no note has every word, the partial matches still wait until
     # after the fused list, even if that pushes them past an agent's ten
     # hits: fusing them in their place, on the replay fixture, took the
     # first hit from 29 queries of 36 to 21 (from 5 cross-language queries
     # of 10 to none), as a filler word outranked the note meant.
-    fused = fuse([hit.path for hit in every_word], by_meaning, hits)
-    ranked = {hit.path for hit in fused}
-    return [*fused, *(hit for hit in any_word if hit.path not in ranked)][:limit]
+    for hit in any_word:
+        if hit.path not in listed:
+            ranked.append(hit)
+    return ranked[:limit]
 
 
-def _nearest(conn: sqlite3.Connection, text: str, has_tags: bool) -> list[str]:
-    """The paths of the notes nearest `text` in meaning, nearest first,
-    within `MEANING_BAND` of the nearest; none when the query's vector
-    can't be had or no note has a vector yet."""
+def _every_word(
+    conn: sqlite3.Connection, query: str, limit: int | None, scope: NoteScope
+) -> list[SearchHit]:
+    """The notes with every word of `query`: as many as are returned, so that
+    whatever comes after the fused list has only some of the words. Those past
+    the candidates don't take part in the fusion, or their places would depend
+    on `limit`."""
+    # One word is all of them, and the any-word search ranks it better when it
+    # is an id such as `!245`.
+    several = len(re.findall(r"\w+", parse_query(query).text)) > 1
+    enough = None if limit is None else max(limit, CANDIDATES)
+    return search_notes(conn, query, enough, match_all=several, scope=scope)
+
+
+def _nearest(
+    conn: sqlite3.Connection, query: str, scope: NoteScope
+) -> list[tuple[SearchHit, float]]:
+    """The notes nearest `query` in meaning, nearest first, within
+    `MEANING_BAND` of the nearest, each with its cosine similarity."""
+    parsed = parse_query(query)
+    text = " ".join(re.findall(r"\w+", parsed.text))
+    if not embeddings.configured():
+        raise _MeaningSkippedError("it is not set up")
+    if len(text) < MIN_QUERY_CHARS:
+        raise _MeaningSkippedError("the query is too short")
     try:
         query_vector = embeddings.embed_query(text)
-    except EmbeddingsUnavailableError:
-        return []
-    # A tag filter drops some of the nearest notes, so look further.
-    reach = CANDIDATES * 4 if has_tags else CANDIDATES
-    scored = vectors.nearest_paths(conn, query_vector, embeddings.model_id(), reach)
+    except EmbeddingsUnavailableError as exc:
+        raise _MeaningSkippedError("the embeddings service did not answer") from exc
+    # A filter drops some of the nearest notes, so look at all of them.
+    narrowed = parsed.has_tags or has_phrase(parsed.text) or not scope.is_everything
+    scored = vectors.nearest_paths(
+        conn, query_vector, embeddings.model_id(), None if narrowed else CANDIDATES
+    )
     if not scored:
-        return []
+        raise _MeaningSkippedError("no note has been read for it yet")
     # The band is measured from the nearest note of the whole vault, before
-    # any tag filter: "close" means about as close as the best match, and a
+    # any filter: "close" means about as close as the best match, and a
     # filter only narrows that set. Measured inside the filter instead, the
     # nearest tagged note would always come back, however unrelated
     # ("deploy fails #casa" finding the garden note).
     band = scored[0][1] + MEANING_BAND
-    return [path for path, distance in scored if distance <= band]
+    near = [(path, distance) for path, distance in scored if distance <= band]
+    hits = search_hits_for_paths(conn, [path for path, _ in near], scope)
+    return [
+        (hits[path], 1.0 - distance)
+        for path, distance in near
+        if path in hits and parsed.matches(hits[path].tags)
+    ]
 
 
-def fuse(
-    keyword: list[str], by_meaning: list[str], hits: dict[str, SearchHit]
-) -> list[SearchHit]:
-    """`hits` ordered by their reciprocal-rank score over the two ranked
-    path lists. Equal scores go to the most recently updated note, then
-    by path, as keyword search breaks its ties."""
+def fuse(keyword: list[SearchHit], by_meaning: list[SearchHit]) -> list[SearchHit]:
+    """The hits of both ranked lists, ordered by their reciprocal-rank
+    score. Equal scores go to the most recently updated note, then by path,
+    as keyword search breaks its ties."""
+    hits = {hit.path: hit for hit in (*by_meaning, *keyword)}
     scores: dict[str, float] = {}
     for ranked in (keyword, by_meaning):
-        for rank, path in enumerate(ranked, start=1):
-            scores[path] = scores.get(path, 0.0) + 1.0 / (RRF_K + rank)
+        for rank, hit in enumerate(ranked, start=1):
+            scores[hit.path] = scores.get(hit.path, 0.0) + 1.0 / (RRF_K + rank)
+    for hit in by_meaning:
+        hits[hit.path].match = "meaning"
+    for path, hit in hits.items():
+        hit.score = scores[path]
     return sorted(
-        (hits[path] for path in scores),
+        hits.values(),
         key=lambda hit: (
             -scores[hit.path],
             -(hit.updated.timestamp() if hit.updated else float("-inf")),

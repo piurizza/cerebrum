@@ -25,6 +25,7 @@ from cerebrum.api.auth import unauthenticated_router
 from cerebrum.api.oidc import oidc_router
 from cerebrum.api.paging import NEXT_CURSOR_HEADER
 from cerebrum.api.router import api_router
+from cerebrum.api.search import MEANING_SKIPPED_HEADER, MODE_HEADER
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.background import run_to_end
@@ -518,8 +519,8 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        # Without this a page on another origin can't read the header.
-        expose_headers=[NEXT_CURSOR_HEADER],
+        # Without this a page on another origin can't read the headers.
+        expose_headers=[NEXT_CURSOR_HEADER, MODE_HEADER, MEANING_SKIPPED_HEADER],
     )
     app.include_router(api_router, prefix="/api")
     app.add_exception_handler(VaultFolderMissingError, _vault_folder_missing)

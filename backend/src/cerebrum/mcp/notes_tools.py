@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
 import logging
 import posixpath
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import FastAPI
 from fastmcp import FastMCP
@@ -14,12 +15,12 @@ from mcp.types import TextContent
 from pydantic import Field
 
 from cerebrum.accounts.vault_access import at_least
-from cerebrum.index.db import search_notes as search_notes_in_index
 from cerebrum.index.indexer import move_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
 from cerebrum.index.paging import list_notes_page
 from cerebrum.index.relinking import notes_to_relink
+from cerebrum.index.scope import NoteScope
 from cerebrum.mcp.context import (
     INDEX_LAG_WARNING,
     CursorArg,
@@ -125,6 +126,9 @@ def _lean_hit(hit: SearchHit) -> dict[str, Any]:
     """A search hit for an agent: what it needs to pick a note, and nothing
     empty. `created` is left out; every field costs the agent tokens."""
     lean: dict[str, Any] = {"path": hit.path, "title": hit.title}
+    if hit.score is not None:
+        lean["score"] = float(f"{hit.score:.2g}")
+        lean["match"] = hit.match
     if hit.tags:
         lean["tags"] = hit.tags
     if hit.updated:
@@ -200,7 +204,9 @@ def _search_description(by_meaning: bool) -> str:
         f"{matches}, title and description above body. Quoted "
         "words must stand together. Returns at most 10 "
         "hits (path, title, tags, updated, description), best first, no "
-        "content. '#tag' keeps notes with that tag or one nested under it "
+        "content. `match`: whether a note has all or some of the words, or is "
+        "close in meaning; compare a `score` only within one `match`. "
+        "'#tag' keeps notes with that tag or one nested under it "
         "('#work' matches 'work/clientA'), '-#tag' drops them, "
         "'#\"two words\"' quotes a tag with a space; several tags must all "
         "match, case ignored, '#42' stays a word. Only tags lists the first "
@@ -236,8 +242,7 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
                     conn,
                     limit=limit,
                     cursor=cursor,
-                    folder=folder,
-                    changed_since=changed_since,
+                    scope=NoteScope(folder, changed_since),
                 )
             )
 
@@ -303,14 +308,37 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         description=_search_description(by_meaning),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def search_notes(query: str = "", vault: VaultArg = None) -> list[dict[str, Any]]:
-        conn = resolve_vault(app, vault, "read", indexed=True).conn
-        hits = (
-            hybrid.search(conn, query, limit=SEARCH_LIMIT)
-            if by_meaning
-            else search_notes_in_index(conn, query, limit=SEARCH_LIMIT)
+    def search_notes(
+        query: str = "",
+        mode: hybrid.Mode | None = None,
+        folder: str = "",
+        vault: VaultArg = None,
+    ) -> list[dict[str, Any]]:
+        answer = hybrid.answer(
+            resolve_vault(app, vault, "read", indexed=True).conn,
+            query,
+            SEARCH_LIMIT,
+            mode=mode or (None if by_meaning else "keyword"),
+            scope=NoteScope(folder),
         )
-        return [_lean_hit(hit) for hit in hits]
+        hits = [_lean_hit(hit) for hit in answer.hits]
+        if answer.skipped is None:
+            return hits
+        # Said beside the hits, which stay a list.
+        said = (
+            f"Search by meaning was skipped: {answer.skipped}. These notes "
+            "match by words only."
+        )
+        return cast(
+            list[dict[str, Any]],
+            ToolResult(
+                content=[
+                    TextContent(type="text", text=json.dumps(hits, ensure_ascii=False)),
+                    TextContent(type="text", text=said),
+                ],
+                structured_content={"result": hits},
+            ),
+        )
 
 
 def _resolve_for_change(app: FastAPI, vault: str | None) -> VaultRuntime:

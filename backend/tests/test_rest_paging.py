@@ -201,4 +201,6 @@ def test_the_graph_around_a_note_with_many_links_says_what_can_be_done(
 def test_another_origin_may_read_the_cursor(client: TestClient) -> None:
     response = client.get("/api/notes", headers={"Origin": "http://localhost:5173"})
 
-    assert response.headers["access-control-expose-headers"] == "X-Next-Cursor"
+    exposed = response.headers["access-control-expose-headers"].split(", ")
+    assert "X-Next-Cursor" in exposed
+    assert "X-Search-Mode" in exposed

@@ -1563,6 +1563,12 @@ export interface components {
             updated: string | null;
             /** Description */
             description: string | null;
+            /** Score */
+            score?: number | null;
+            /** Match */
+            match?: ("all" | "some" | "meaning") | null;
+            /** Snippet */
+            snippet?: string | null;
         };
         /** SetDefaultAccessRequest */
         SetDefaultAccessRequest: {
@@ -1805,10 +1811,18 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
+                /** @description `keyword`, `hybrid` (keyword and meaning together) or `meaning`. Without it, `hybrid` where search by meaning is set up. */
+                mode?: ("keyword" | "hybrid" | "meaning") | null;
                 /** @description The most to return. Without it, everything for a search of tags alone; a search with words never gives over 200. */
                 limit?: number | null;
+                /** @description How many of the best hits to pass over. Only for a search with words. */
+                offset?: number;
                 /** @description The `X-Next-Cursor` header of the previous page. */
                 cursor?: string | null;
+                /** @description Only this folder, subfolders included. */
+                folder?: string;
+                /** @description Only notes whose file is dated at this time or later, such as `2026-12-01T08:00:00Z`; UTC when it has no offset. Not for keeping a copy in step: it can't show deletions, and a file restored or synced with an older date doesn't count. */
+                changed_since?: string | null;
             };
             header?: never;
             path: {
@@ -1823,6 +1837,10 @@ export interface operations {
                 headers: {
                     /** @description Pass as `cursor` for the next page. Left out on the last. */
                     "X-Next-Cursor"?: string;
+                    /** @description The mode used: `keyword`, `hybrid` or `meaning`. */
+                    "X-Search-Mode"?: string;
+                    /** @description Why search by meaning, asked for or on by default, was not used; the hits are then those of `keyword`. */
+                    "X-Search-Meaning-Skipped"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1918,14 +1936,14 @@ export interface operations {
     list_all_notes_api_v__vault__notes_get: {
         parameters: {
             query?: {
-                /** @description Only this folder, subfolders included. */
-                folder?: string;
-                /** @description Only notes whose file is dated at this time or later, such as `2026-12-01T08:00:00Z`; UTC when it has no offset. Not for keeping a copy in step: it can't show deletions, and a file restored or synced with an older date doesn't count. */
-                changed_since?: string | null;
                 /** @description The most to return. Without it, everything. */
                 limit?: number | null;
                 /** @description The `X-Next-Cursor` header of the previous page. */
                 cursor?: string | null;
+                /** @description Only this folder, subfolders included. */
+                folder?: string;
+                /** @description Only notes whose file is dated at this time or later, such as `2026-12-01T08:00:00Z`; UTC when it has no offset. Not for keeping a copy in step: it can't show deletions, and a file restored or synced with an older date doesn't count. */
+                changed_since?: string | null;
             };
             header?: never;
             path: {

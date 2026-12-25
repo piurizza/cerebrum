@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime
 from typing import NoReturn, cast
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Query, Request
 from fastapi.dependencies.models import Dependant
 from fastapi.exceptions import RequestValidationError
 
@@ -15,6 +16,7 @@ from cerebrum.auth import (
     verify_credential,
 )
 from cerebrum.auth_db import auth_write_lock
+from cerebrum.index.scope import NoteScope
 from cerebrum.proposals import PROPOSALS_NOT_AVAILABLE
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.vaults import (
@@ -26,6 +28,22 @@ from cerebrum.vaults import (
     access_vault,
     check_writable,
 )
+
+
+def get_scope(
+    folder: str = Query("", description="Only this folder, subfolders included."),
+    changed_since: datetime | None = Query(
+        None,
+        description=(
+            "Only notes whose file is dated at this time or later, such as "
+            "`2026-12-01T08:00:00Z`; UTC when it has no offset. Not for "
+            "keeping a copy in step: it can't show deletions, and a file "
+            "restored or synced with an older date doesn't count."
+        ),
+    ),
+) -> NoteScope:
+    """The filters of the routes that list or search notes."""
+    return NoteScope(folder, changed_since)
 
 
 def get_auth_db(request: Request) -> sqlite3.Connection:

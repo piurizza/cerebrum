@@ -10,9 +10,9 @@ import json
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from cerebrum.index.db import row_to_hit, row_to_note_meta, write_lock
+from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.search_query import parse_query
 from cerebrum.notes.models import NoteMeta, SearchHit
 
@@ -95,28 +95,12 @@ def list_notes_page(
     *,
     limit: int | None,
     cursor: str | None = None,
-    folder: str = "",
-    changed_since: datetime | None = None,
+    scope: NoteScope = EVERY_NOTE,
 ) -> NotePage:
-    """The notes of `folder` (all of them without one), subfolders included,
-    by path; without a `limit`, all those after `cursor`. `changed_since`
-    keeps those whose file is dated then or later; a time without an offset
-    counts as UTC. A note whose last indexing failed is stored with a
-    negative date and always kept, since what is known of it is old."""
-    after = _after(cursor)
-    clauses = ["1"]
-    params: dict[str, object] = {"after": after, "limit": _one_more(limit)}
-    folder = folder.strip().strip("/")
-    if folder:
-        # A range on the path's own index: `0` is the character after `/`.
-        clauses.append("path > :low AND path < :high")
-        params |= {"low": f"{folder}/", "high": f"{folder}0"}
-    if changed_since is not None:
-        if changed_since.tzinfo is None:
-            changed_since = changed_since.replace(tzinfo=UTC)
-        clauses.append("(mtime >= :since OR mtime < 0)")
-        params["since"] = changed_since.timestamp()
-    where = " AND ".join(clauses)
+    """The notes in `scope`, by path; without a `limit`, all those after
+    `cursor`."""
+    where, scoped = scope.where()
+    params = {**scoped, "after": _after(cursor), "limit": _one_more(limit)}
     with write_lock:
         [total] = conn.execute(
             f"SELECT COUNT(*) FROM notes WHERE {where}",  # noqa: S608 -- fixed clauses
@@ -149,7 +133,12 @@ def page_of_paths(
 
 
 def tagged_notes_page(
-    conn: sqlite3.Connection, query: str, *, limit: int | None, cursor: str | None
+    conn: sqlite3.Connection,
+    query: str,
+    *,
+    limit: int | None,
+    cursor: str | None,
+    scope: NoteScope = EVERY_NOTE,
 ) -> tuple[list[SearchHit], str | None]:
     """The notes a query of only tags lists, by path, with the cursor for
     the next page. Without tags it lists none, as `search_notes` does."""
@@ -157,11 +146,13 @@ def tagged_notes_page(
     after = _after(cursor)
     if not parsed.has_tags:
         return [], None
+    where, scoped = scope.where()
     with write_lock:
         rows = conn.execute(
             "SELECT path, title, tags, created, updated, description"
-            " FROM notes WHERE path > ? ORDER BY path",
-            (after,),
+            f" FROM notes WHERE {where} AND path > :after"  # noqa: S608 -- fixed clauses
+            " ORDER BY path",
+            {**scoped, "after": after},
         ).fetchall()
     hits: list[SearchHit] = []
     for row in rows:

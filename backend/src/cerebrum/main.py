@@ -29,6 +29,7 @@ from cerebrum.api.search import MEANING_SKIPPED_HEADER, MODE_HEADER
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.background import run_to_end
+from cerebrum.history.worker import run_history, stop_history
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.index.paging import InvalidCursorError
@@ -431,6 +432,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             _start_background_tasks, settings=settings
         )
         stack.callback(close_vault_connections, app)
+        stack.callback(stop_history, app)
 
         # FastMCP's ASGI sub-app has its own lifespan (managing its internal
         # task group/session manager) that is never invoked just by being
@@ -479,6 +481,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         purge = asyncio.create_task(run_trash_purge(app))
         app.state.trash_purge_task = purge
         stack.push_async_callback(_stop_task, purge)
+        keeping_history = asyncio.create_task(run_history(app))
+        stack.push_async_callback(_stop_task, keeping_history)
 
         yield
 

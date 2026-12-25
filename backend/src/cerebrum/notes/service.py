@@ -6,7 +6,7 @@ import os
 import posixpath
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -15,6 +15,7 @@ from cerebrum.attachments.service import (
     delete_attachment_dir,
     move_attachment_dir,
 )
+from cerebrum.history import recorder as history
 from cerebrum.notes.file_lock import file_lock
 from cerebrum.notes.models import Note, ParsedNote
 from cerebrum.notes.parser import (
@@ -187,10 +188,10 @@ def _write_raw(file_path: Path, raw_content: str) -> str:
     order mark, which `raw_content` never has (`read_note_text`): with both
     kinds of line ending in it, the more common one. Callers hold the
     file's lock."""
-    try:
-        current = file_path.read_bytes()
-    except FileNotFoundError:
-        current = b""
+    before = None
+    with suppress(FileNotFoundError):
+        before = file_path.read_bytes()
+    current = before or b""
     crlf = current.count(b"\r\n")
     if crlf > current.count(b"\n") - crlf:
         raw_content = raw_content.replace("\n", "\r\n")
@@ -198,6 +199,7 @@ def _write_raw(file_path: Path, raw_content: str) -> str:
         raw_content = f"{BYTE_ORDER_MARK}{raw_content}"
     raw_bytes = raw_content.encode("utf-8")
     file_path.write_bytes(raw_bytes)
+    history.saved(file_path, raw_bytes, before)
     return note_version(raw_bytes)
 
 
@@ -440,6 +442,7 @@ def edit_note_text(
         # read fails without being changed.
         note = note_from_bytes(path, new_bytes)
         file_path.write_bytes(new_bytes)
+        history.saved(file_path, new_bytes, raw_bytes)
         return note
 
 
@@ -493,12 +496,15 @@ def delete_note(
     with file_lock(file_path):
         if not file_path.is_file():
             raise NoteNotFoundError(path)
-        if (
-            expected_version is not None
-            and note_version(file_path.read_bytes()) != expected_version
+        before = None
+        with suppress(PermissionError):
+            before = file_path.read_bytes()
+        if expected_version is not None and (
+            before is None or note_version(before) != expected_version
         ):
             raise NoteVersionConflictError(path)
         file_path.unlink()
+        history.removed(file_path, before)
         # Attachment-dir cleanup stays INSIDE this lock, not after it:
         # `move_note` moves a *different* note's attachments into this same
         # path while holding this same path's lock (see move_note's
@@ -736,6 +742,7 @@ def move_note(
         if is_relocation:
             destination.parent.mkdir(parents=True, exist_ok=True)
             source.rename(destination)
+            history.moved(source, destination)
             had_attachment_dir = attachment_dir_for_note(vault_root, path).exists()
             move_attachment_dir(vault_root, path, new_path)
 
@@ -829,6 +836,9 @@ def retarget_note_links(
     with file_lock(destination):
         if not destination.is_file():
             raise NoteNotFoundError(new_path)
+
+        if not (vault_root / old_path).exists():
+            history.moved(vault_root / old_path, destination)
 
         # Before the attachments move: a note that can't be parsed can't have
         # its references to them rewritten.

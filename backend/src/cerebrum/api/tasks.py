@@ -6,7 +6,7 @@ from contextlib import contextmanager
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
-from cerebrum.activity import record_rest_activity
+from cerebrum.activity import record_rest_activity, rest_change
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
@@ -96,7 +96,10 @@ def add_task_endpoint(
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> TaskWriteResponse:
-    with _refusals_as_http_errors():
+    with (
+        _refusals_as_http_errors(),
+        rest_change(vault.config.root, caller, "task-add"),
+    ):
         note, task = add_task(
             vault.config.root,
             vault.config.daily_note_folder,
@@ -126,7 +129,8 @@ def set_task_done_endpoint(
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> TaskWriteResponse:
-    with _refusals_as_http_errors():
+    action = "task-done" if body.done else "task-undone"
+    with _refusals_as_http_errors(), rest_change(vault.config.root, caller, action):
         try:
             note, task, changed = set_task_done(
                 vault.config.root,
@@ -148,7 +152,7 @@ def set_task_done_endpoint(
             auth_db,
             caller,
             vault.config.name,
-            "task-done" if body.done else "task-undone",
+            action,
             body.path,
         )
     return TaskWriteResponse(note=note, task=task, changed=changed)

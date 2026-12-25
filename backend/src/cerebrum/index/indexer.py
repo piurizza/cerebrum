@@ -10,6 +10,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from cerebrum.history import recorder as history
 from cerebrum.index.db import note_written, write_lock
 from cerebrum.index.problems import record_problem
 from cerebrum.index.relinking import notes_to_relink
@@ -694,9 +695,10 @@ def _apply_retarget(
     """
     old_path, new_path = pair
     try:
-        _, retargeted = retarget_note_links(
-            vault_root, old_path, new_path, pending_moves, notes_to_relink(conn)
-        )
+        with history.change(vault_root, "move", None, "outside"):
+            _, retargeted = retarget_note_links(
+                vault_root, old_path, new_path, pending_moves, notes_to_relink(conn)
+            )
     except Exception as exc:  # noqa: BLE001 -- pair falls back to independent ops
         logger.warning(
             "failed to retarget links for rename %s -> %s; falling back to "

@@ -27,7 +27,7 @@ from cerebrum.mcp.context import (
     NoteList,
     PageLimit,
     VaultArg,
-    folder_refusals_as_tool_errors,
+    changing,
     link_guidance,
     note_list,
     offers_writes,
@@ -500,7 +500,7 @@ def _register_delete_tool(mcp: FastMCP, app: FastAPI) -> None:
         # Links and the index know a note by one spelling of its path.
         path = posixpath.normpath(path)
         try:
-            with folder_refusals_as_tool_errors(runtime):
+            with changing(runtime, "delete"):
                 trashed = discard_note(
                     runtime.config.root,
                     path,
@@ -550,8 +550,9 @@ def _register_move_tool(mcp: FastMCP, app: FastAPI) -> None:
         if path == new_path:
             raise ToolError("new_path is the path the note already has")
         try:
-            with folder_refusals_as_tool_errors(runtime):
-                if restores_to(path, new_path):
+            is_restore = restores_to(path, new_path)
+            with changing(runtime, "restore" if is_restore else "move"):
+                if is_restore:
                     restore_note(runtime.config.root, path)
                     _sync_index(runtime, new_path)
                     record_mcp_activity(app, runtime, "restore", new_path)
@@ -598,7 +599,7 @@ def _write_and_sync_index(  # pylint: disable=too-many-arguments
     # here; they propagate to create_note/update_note, which translate them
     # to the same ToolError messages the old pre-check produced.
     try:
-        with folder_refusals_as_tool_errors(runtime):
+        with changing(runtime, "edit"):
             note = write_note(
                 runtime.config.root,
                 path,
@@ -621,7 +622,7 @@ def _modify_and_sync_index(
     runtime: VaultRuntime, path: str, change: Callable[[str], str]
 ) -> Note:
     try:
-        with folder_refusals_as_tool_errors(runtime):
+        with changing(runtime, "edit"):
             note = modify_note(runtime.config.root, path, change)
     except NoteNotFoundError as exc:
         raise ToolError(f"No note exists at '{path}'") from exc

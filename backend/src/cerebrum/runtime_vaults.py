@@ -29,6 +29,8 @@ from fastapi import FastAPI
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.background import run_to_end
+from cerebrum.history.recorder import detach as detach_history
+from cerebrum.history.worker import start_history
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.settings import Settings, VaultConfig, get_settings
@@ -93,6 +95,7 @@ def runtime_config(settings: Settings, base: Path, name: str) -> VaultConfig:
         home_note="",
         is_default=False,
         access_without_rule="none",
+        history=settings.cerebrum_history,
     )
 
 
@@ -174,6 +177,7 @@ def start_indexing(app: FastAPI, runtime: VaultRuntime) -> None:
     and restored runtime vaults at startup (KTD9), and a vault created or
     restored while the server runs (KTD13) -- so `stop_all_vault_tasks`
     stops every scan in flight at shutdown."""
+    start_history(runtime.config)
     runtime.index_task = asyncio.create_task(_index_then_watch(app, runtime))
 
 
@@ -468,6 +472,7 @@ async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:
         await asyncio.gather(runtime.index_task, return_exceptions=True)
     if runtime.reason is None:
         _delete_index_files(runtime.config.index_path)
+    detach_history(runtime.config.root)
     app.state.retired_conns.append(runtime.conn)
 
 

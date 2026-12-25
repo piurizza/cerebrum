@@ -79,6 +79,11 @@ services:
       # Days a deleted note stays in the vault's `.trash/`. Empty means 30;
       # 0 deletes notes for good at once.
       CEREBRUM_TRASH_RETENTION_DAYS: ${CEREBRUM_TRASH_RETENTION_DAYS:-}
+      # `true` keeps every version of every note, next to the index. Empty
+      # means off. A replaced version is dropped after the days below: empty
+      # means 365, 0 keeps them all.
+      CEREBRUM_HISTORY: ${CEREBRUM_HISTORY:-}
+      CEREBRUM_HISTORY_RETENTION_DAYS: ${CEREBRUM_HISTORY_RETENTION_DAYS:-}
       # A folder inside the container where admins can create vaults from
       # the app. Mount a host folder there under volumes below, or the
       # vaults vanish with the container. Empty means off.

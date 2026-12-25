@@ -16,7 +16,7 @@ from cerebrum.mcp.context import (
     INDEX_LAG_WARNING,
     PageLimit,
     VaultArg,
-    folder_refusals_as_tool_errors,
+    changing,
     offers_writes,
     record_mcp_activity,
     resolve_vault,
@@ -186,7 +186,7 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
         config = runtime.config
         day = _day(date)
         path = daily_note_path(config.daily_note_folder, day)
-        with folder_refusals_as_tool_errors(runtime), _refusals_as_tool_errors(path):
+        with changing(runtime, "task-add"), _refusals_as_tool_errors(path):
             note, task = add_task(
                 config.root,
                 config.daily_note_folder,
@@ -221,7 +221,8 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
     ) -> TaskTick:
         runtime = resolve_vault(app, vault, "write")
         day = _day(date) if done else None
-        with folder_refusals_as_tool_errors(runtime), _refusals_as_tool_errors(path):
+        action = "task-done" if done else "task-undone"
+        with changing(runtime, action), _refusals_as_tool_errors(path):
             try:
                 _, task, changed = set_task_done(
                     runtime.config.root,
@@ -247,7 +248,6 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
                 ) from exc
         _sync_index(runtime, path)
         if changed:
-            action = "task-done" if done else "task-undone"
             record_mcp_activity(app, runtime, action, path)
         return TaskTick(task=task, date_used=day, changed=changed)
 

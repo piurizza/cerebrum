@@ -189,6 +189,7 @@ class ExtraVault(BaseModel):
     link_format: LinkFormat | None = None
     # Not inherited: a note path only means something inside its own vault.
     home_note: str | None = None
+    history: bool | None = None
 
     @staticmethod
     def _label(info: ValidationInfo) -> str:
@@ -273,6 +274,8 @@ class VaultConfig:  # pylint: disable=too-many-instance-attributes
     # `CEREBRUM_MAIN_VAULT_ACCESS` for the main vault, `none` for any other.
     # Admins always get `write`; see `accounts/vault_access.py`.
     access_without_rule: AccessLevel
+    # Whether every save is kept (`history/`). Never for a read-only vault.
+    history: bool = False
 
 
 class Settings(BaseSettings):
@@ -315,6 +318,11 @@ class Settings(BaseSettings):
     # Days a deleted note stays in the vault's `.trash/` before it is removed
     # for good (`notes/trash.py`). 0 deletes notes for good at once.
     cerebrum_trash_retention_days: int = Field(30, ge=0, le=36_500)
+    # Keep every version of every note in a git repository beside the vault's
+    # index (`history/`). A vault's own `history` key wins over it.
+    cerebrum_history: bool = False
+    # Days a replaced version is kept; 0 keeps every one.
+    cerebrum_history_retention_days: int = Field(365, ge=0, le=36_500)
     # The folder admins create vaults in from the app (`<base>/<name>`,
     # `vault_registry.py`). Blank means vaults can't be created at runtime.
     cerebrum_vaults_dir: Path | None = None
@@ -583,6 +591,16 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return 30
         return value
+
+    @field_validator("cerebrum_history", mode="before")
+    @classmethod
+    def _blank_history_means_off(cls, value: object) -> object:
+        return value if _is_set(value) else False
+
+    @field_validator("cerebrum_history_retention_days", mode="before")
+    @classmethod
+    def _blank_history_retention_is_the_default(cls, value: object) -> object:
+        return value if _is_set(value) else 365
 
     @field_validator("cerebrum_timezone")
     @classmethod
@@ -897,6 +915,7 @@ class Settings(BaseSettings):
             home_note=self.cerebrum_home_note,
             is_default=True,
             access_without_rule=self.cerebrum_main_vault_access,
+            history=self.cerebrum_history and not self.cerebrum_vault_read_only,
         )
         extras = [
             VaultConfig(
@@ -910,6 +929,8 @@ class Settings(BaseSettings):
                 home_note=extra.home_note or "",
                 is_default=False,
                 access_without_rule="none",
+                history=not extra.read_only
+                and (self.cerebrum_history if extra.history is None else extra.history),
             )
             for extra in self.cerebrum_vaults
         ]

@@ -306,11 +306,51 @@ def paths_with_every_word(
     return {row["path"] for row in rows}
 
 
+def count_notes(conn: sqlite3.Connection) -> int:
+    with write_lock:
+        count: int = conn.execute("SELECT count(*) FROM notes").fetchone()[0]
+    return count
+
+
+def paths_with(conn: sqlite3.Connection, term: str, limit: int) -> set[str]:
+    """The notes that match the FTS5 term `term`, at most `limit` of them."""
+    sql = """
+        SELECT n.path
+        FROM notes_fts
+        JOIN notes n ON n.id = notes_fts.rowid
+        WHERE notes_fts MATCH ?
+        LIMIT ?
+    """
+    with write_lock:
+        return {row["path"] for row in conn.execute(sql, (term, limit))}
+
+
+def ranked_notes(conn: sqlite3.Connection, match: str, limit: int) -> list[SearchHit]:
+    """The best `limit` notes for the FTS5 query `match`, ranked and scored as
+    in `search_notes`."""
+    where, params = EVERY_NOTE.where()
+    params.update(words=match, limit=limit)
+    with write_lock:
+        rows = conn.execute(_RANKED_SEARCH.format(scope=where), params).fetchall()
+    hits = []
+    for row in rows:
+        hit = row_to_hit(row)
+        hit.score = -row["rank_score"]
+        hits.append(hit)
+    return hits
+
+
 def snippets(conn: sqlite3.Connection, query: str, paths: list[str]) -> dict[str, str]:
     """The text around the words of `query` in the body of each of `paths`
     that has any, on one line, by path."""
-    words = fts_query(parse_query(query).text)
-    if not words or not paths:
+    return snippets_of(conn, fts_query(parse_query(query).text), paths)
+
+
+def snippets_of(
+    conn: sqlite3.Connection, match: str, paths: list[str]
+) -> dict[str, str]:
+    """`snippets` for an FTS5 query."""
+    if not match or not paths:
         return {}
     sql = """
         SELECT n.path, snippet(notes_fts, 1, char(2), '', '…', 24) AS text
@@ -319,7 +359,7 @@ def snippets(conn: sqlite3.Connection, query: str, paths: list[str]) -> dict[str
         WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
     with write_lock:
-        rows = conn.execute(sql, (json.dumps(paths), words)).fetchall()
+        rows = conn.execute(sql, (json.dumps(paths), match)).fetchall()
     # Without a match in the body it would be the start of the note: the mark
     # says there is one.
     return {row["path"]: _cut(row["text"]) for row in rows if "\x02" in row["text"]}

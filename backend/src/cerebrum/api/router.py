@@ -10,6 +10,7 @@ from cerebrum.api import (
     graph,
     instance_settings,
     notes,
+    recall,
     search,
     tasks,
     tokens,
@@ -34,7 +35,8 @@ from cerebrum.api.deps import (
 # main.py): it's mounted directly on `app` instead, since it must stay
 # reachable with no `Authorization` header at all (Docker healthcheck).
 # `refuse_read_only_writes` likewise refuses a read-only token on every
-# method but GET, on every route below and any added later (KTD4).
+# method but GET, on every route below and any added later (KTD4), but for the
+# reads it names itself.
 api_router = APIRouter(
     dependencies=[Depends(get_caller), Depends(refuse_read_only_writes)]
 )
@@ -78,6 +80,7 @@ api_router.include_router(vault_router, include_in_schema=False)
 # `/v/{vault}/...`), so inclusion order doesn't matter.
 api_router.include_router(vaults.router)
 api_router.include_router(search.several_vaults_router)
+api_router.include_router(recall.router)
 api_router.include_router(tokens.router)
 # `admin.router`'s own routes each additionally depend on `require_admin`
 # (see admin.py) -- this router-level `get_caller` still runs first as

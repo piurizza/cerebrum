@@ -4,9 +4,11 @@
 
 Each line of the queries file is {"query": "...", "expected": "<note path>"},
 optionally with "kind" (for example keyword, paraphrase, cross-language):
-scores are then given per kind too. The vault is only read: the index is
-built in memory. For each rule, prints how often the expected note is the
+scores are then given per kind too. A query that no note answers has null for
+"expected": the best score there is no hit at all. The vault is only read: the
+index is built in memory. For each rule, prints how often the expected note is the
 first hit, how often it is in the top 10, and how many queries found nothing.
+`recall` is the rule of `POST /api/recall`, for whole prompts.
 
 With `CEREBRUM_EMBEDDINGS_URL` set (Cerebrum's own embedder, or any
 OpenAI-compatible endpoint), the in-memory index is embedded first and two
@@ -42,6 +44,7 @@ from cerebrum.index.db import connect_in_memory, search_notes
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.search import embeddings, hybrid, vectors
 from cerebrum.search.embeddings import EmbeddingsUnavailableError
+from cerebrum.search.recall import recall
 from cerebrum.search.worker import EmbeddingWorker
 from cerebrum.settings import VaultConfig
 from cerebrum.vaults import VaultRuntime
@@ -86,6 +89,10 @@ def _keyword(conn: sqlite3.Connection, query: str) -> list[str]:
     return [hit.path for hit in search_notes(conn, query, limit=10)]
 
 
+def _recall(conn: sqlite3.Connection, query: str) -> list[str]:
+    return [hit.path for hit in recall(conn, query, 10)]
+
+
 def _hybrid(conn: sqlite3.Connection, query: str) -> list[str]:
     return [hit.path for hit in hybrid.search(conn, query, limit=10)]
 
@@ -102,6 +109,7 @@ KEYWORD_RULES: dict[str, Rule] = {
     "all-words": _sql_rule(" AND ", "bm25(notes_fts)"),
     "any-word": _sql_rule(" OR ", "bm25(notes_fts)"),
     "keyword": _keyword,
+    "recall": _recall,
 }
 
 MEANING_RULES: dict[str, Rule] = {
@@ -120,7 +128,7 @@ def load_queries(path: Path) -> list[Query]:
             queries.append(
                 Query(
                     str(item["query"]),
-                    str(item["expected"]),
+                    str(item["expected"] or ""),
                     str(item.get("kind", ALL)),
                 )
             )

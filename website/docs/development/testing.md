@@ -73,15 +73,16 @@ check reads the built files; the second watches what the pages actually load.
 `backend/scripts/search_replay.py` scores how well search finds the right
 note, offline. Give it a vault folder and a file of queries, one JSON object
 per line with the `query`, the `expected` note path and, optionally, a `kind`
-(such as `keyword`, `paraphrase` or `cross-language`) to get scores per kind:
+(such as `keyword`, `paraphrase` or `cross-language`) to get scores per kind.
+For a query that no note answers, `expected` is `null`:
 
 ```
 cd backend
 uv run python scripts/search_replay.py <vault folder> <queries.jsonl>
 ```
 
-For each rule (`all-words`, `any-word`, `keyword`) it prints how often the
-expected note is the first hit, how often it is in the top 10, and how many
+For each rule (`all-words`, `any-word`, `keyword`, and `recall`, the rule of
+`POST /api/recall`) it prints how often the expected note is the first hit, how often it is in the top 10, and how many
 queries found nothing. It only reads the vault: the index is built in memory.
 
 With `CEREBRUM_EMBEDDINGS_URL` set, it also embeds the notes and scores
@@ -98,6 +99,7 @@ PYTHONPATH=src EMBEDDER_MODEL_DIR=models/multilingual-e5-small \
 ```
 
 A demo vault of 36 notes in English and Italian, with paraphrased and
-cross-language queries, is in `backend/tests/fixtures/search_replay/`. The
+cross-language queries, is in `backend/tests/fixtures/search_replay/`;
+`prompts.jsonl` there has whole prompts, a few of which no note answers. The
 test that checks hybrid against keyword search on it runs only when
 `CEREBRUM_REPLAY_EMBEDDINGS_URL` names an embeddings service.

@@ -88,6 +88,11 @@ async def get_caller(
         raise HTTPException(status_code=401, detail="Not authenticated") from exc
 
 
+# Routes that only read, and take what to read in a body; as their own router
+# names them.
+_READS_BY_POST = frozenset({"/recall"})
+
+
 async def refuse_read_only_writes(
     request: Request, caller: Caller = Depends(get_caller)
 ) -> None:
@@ -95,8 +100,12 @@ async def refuse_read_only_writes(
     without its body) (KTD4). Another of `api_router`'s default
     dependencies, so every route that can change something -- a note, a
     token, an account, a route added later -- refuses a read-only token
-    before its own dependencies run."""
-    if caller.read_only and request.method not in ("GET", "HEAD"):
+    before its own dependencies run. The exceptions are `_READS_BY_POST`."""
+    if (
+        caller.read_only
+        and request.method not in ("GET", "HEAD")
+        and request.scope["route"].path not in _READS_BY_POST
+    ):
         raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
 
 

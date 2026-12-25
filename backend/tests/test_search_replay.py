@@ -45,7 +45,7 @@ def test_without_an_endpoint_the_meaning_rules_are_skipped_and_said_so(
 ) -> None:
     scores, skipped = search_replay.score(_FIXTURES / "vault", _queries())
 
-    assert set(scores) == {"all-words", "any-word", "keyword"}
+    assert set(scores) == {"all-words", "any-word", "keyword", "recall"}
     assert skipped == "CEREBRUM_EMBEDDINGS_URL is not set"
 
     search_replay.main(

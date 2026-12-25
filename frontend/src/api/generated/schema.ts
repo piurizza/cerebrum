@@ -55,6 +55,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Changes
+         * @description What changed in the vault since the last call, note by note, with
+         *     nothing missed and nothing twice. Take a cursor first, then read the notes,
+         *     then ask for the changes after it. 410 when the cursor is older than what
+         *     the history keeps: start again. Any reader may ask.
+         */
+        get: operations["list_changes_api_v__vault__changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/deleted-notes": {
         parameters: {
             query?: never;
@@ -1686,6 +1709,46 @@ export interface components {
             version: string;
         };
         /**
+         * NoteChange
+         * @description One change to one note. A move is two: the note is gone from its old
+         *     path, and there at its new one.
+         */
+        NoteChange: {
+            /** Path */
+            path: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Channel */
+            channel: string;
+            /** Action */
+            action: string;
+            /** Deleted */
+            deleted: boolean;
+            /** Moved From */
+            moved_from: string | null;
+            /** Moved To */
+            moved_to: string | null;
+            /** User Id */
+            user_id: number | null;
+            /** Username */
+            username: string | null;
+        };
+        /**
+         * NoteChanges
+         * @description The oldest change first.
+         */
+        NoteChanges: {
+            /** Changes */
+            changes: components["schemas"]["NoteChange"][];
+            /** Cursor */
+            cursor: string;
+            /** More */
+            more: boolean;
+        };
+        /**
          * NoteHistory
          * @description The newest version first.
          */
@@ -2296,6 +2359,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NoteMeta"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_changes_api_v__vault__changes_get: {
+        parameters: {
+            query?: {
+                /** @description The `cursor` of the last answer. Without it, only a cursor. */
+                after?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteChanges"];
                 };
             };
             /** @description Validation Error */

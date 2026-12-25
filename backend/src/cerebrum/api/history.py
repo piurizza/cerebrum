@@ -28,6 +28,7 @@ from cerebrum.api.trash import (
 from cerebrum.auth import Caller
 from cerebrum.history.recorder import VaultHistory, history_of
 from cerebrum.history.repository import HistoryError
+from cerebrum.history.versions import BEGINNING, Version
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.models import Note
 from cerebrum.notes.service import (
@@ -44,6 +45,7 @@ router = APIRouter()
 
 HISTORY_NEEDS_WRITE = "Reading older versions needs write access to the vault"
 NO_HISTORY = "No history is kept for this vault"
+CURSOR_TOO_OLD = "The history doesn't go back to this cursor. Start again without it."
 NO_VERSION = "The history doesn't have this version, or not any more"
 
 _VERSION_ID = r"^[0-9a-f]{40}$"
@@ -57,6 +59,7 @@ class _VersionId(StringConvertor):
 
 register_url_convertor("version_id", _VersionId())
 
+_CHANGE_CURSOR = r"^[0-9a-f]{40}(:([0-9a-f]{2})+)?$"
 # SQLite's largest number is above it.
 _CURSOR = r"^[1-9][0-9]{0,17}:"
 
@@ -88,6 +91,34 @@ class NoteHistory(BaseModel):
     versions: list[NoteVersion]
     # Pass as `cursor` for the next, older page; None on the last page.
     next_cursor: str | None
+
+
+class NoteChange(BaseModel):
+    """One change to one note. A move is two: the note is gone from its old
+    path, and there at its new one."""
+
+    path: str
+    at: datetime
+    # As in `NoteVersion`.
+    channel: str
+    action: str
+    deleted: bool
+    moved_from: str | None
+    moved_to: str | None
+    # Who made it, for callers with write access; None for the others, and for
+    # a change that did not come through Cerebrum.
+    user_id: int | None
+    username: str | None
+
+
+class NoteChanges(BaseModel):
+    """The oldest change first."""
+
+    changes: list[NoteChange]
+    # Pass as `after` for what comes next.
+    cursor: str
+    # There are more already.
+    more: bool
 
 
 class NoteVersionText(BaseModel):
@@ -125,10 +156,63 @@ def get_history(access: VaultAccess = Depends(get_vault_access)) -> VaultHistory
     can hold what was removed since, like a note in the trash."""
     if not at_least(access.role, "write"):
         raise HTTPException(status_code=403, detail=HISTORY_NEEDS_WRITE)
+    return get_change_history(access)
+
+
+def get_change_history(
+    access: VaultAccess = Depends(get_vault_access),
+) -> VaultHistory:
+    """The same for any account that may read, for what gives no text."""
     history = history_of(access.runtime.config.root)
     if history is None:
         raise HTTPException(status_code=404, detail=NO_HISTORY)
     return history
+
+
+@router.get(
+    "/changes",
+    response_model=NoteChanges,
+    dependencies=[Depends(refuse_unknown_query)],
+)
+def list_changes(
+    after: str | None = Query(
+        None,
+        pattern=_CHANGE_CURSOR,
+        description="The `cursor` of the last answer. Without it, only a cursor.",
+    ),
+    limit: int = Query(200, ge=1, le=1000),
+    access: VaultAccess = Depends(get_vault_access),
+    history: VaultHistory = Depends(get_change_history),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> NoteChanges:
+    """What changed in the vault since the last call, note by note, with
+    nothing missed and nothing twice. Take a cursor first, then read the notes,
+    then ask for the changes after it. 410 when the cursor is older than what
+    the history keeps: start again. Any reader may ask."""
+    with _failures_as_http_errors():
+        if after is None:
+            return NoteChanges(changes=[], cursor=history.now(), more=False)
+        found = history.after(after, limit)
+    if found is None:
+        raise HTTPException(status_code=410, detail=CURSOR_TOO_OLD)
+    page, cursor, more = found
+    may_write = at_least(access.role, "write")
+    if page and after == BEGINNING and not may_write:
+        # A reader gets what happens from now on, not the names of the notes
+        # deleted before.
+        raise HTTPException(status_code=410, detail=CURSOR_TOO_OLD)
+    names = _usernames(auth_db, (version.account for version in page))
+    return NoteChanges(
+        changes=[
+            NoteChange.model_validate(
+                _listed(version, names).model_dump(exclude={"id"})
+                | ({} if may_write else {"user_id": None, "username": None})
+            )
+            for version in page
+        ],
+        cursor=cursor,
+        more=more,
+    )
 
 
 @router.get(
@@ -194,21 +278,7 @@ def list_note_versions(
     page = found[:limit]
     names = _usernames(auth_db, (version.account for version in page))
     return NoteHistory(
-        versions=[
-            NoteVersion(
-                id=version.id,
-                path=version.path,
-                at=datetime.fromtimestamp(version.at, UTC),
-                user_id=None if version.account is None else int(version.account),
-                username=names.get(version.account),
-                channel=version.channel,
-                action=version.action,
-                deleted=version.deleted,
-                moved_from=version.moved_from,
-                moved_to=version.moved_to,
-            )
-            for version in page
-        ],
+        versions=[_listed(version, names) for version in page],
         # The next version says where to go on: this one can be a move.
         next_cursor=f"{found[limit].seq + 1}:{found[limit].path}"
         if len(found) > limit
@@ -286,6 +356,21 @@ def _text(history: VaultHistory, version: str, path: str) -> str:
     if content is None:
         raise HTTPException(status_code=404, detail=NO_VERSION)
     return decode_note(content)
+
+
+def _listed(version: Version, names: dict[str | None, str]) -> NoteVersion:
+    return NoteVersion(
+        id=version.id,
+        path=version.path,
+        at=datetime.fromtimestamp(version.at, UTC),
+        user_id=None if version.account is None else int(version.account),
+        username=names.get(version.account),
+        channel=version.channel,
+        action=version.action,
+        deleted=version.deleted,
+        moved_from=version.moved_from,
+        moved_to=version.moved_to,
+    )
 
 
 def _usernames(

@@ -91,6 +91,27 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 The list follows a note when it was moved: each version says which `path` the note
 had. To restore one from another path, send that as `path` too. Times are in UTC.
 
+### Following changes
+
+A script can ask what changed since it last looked, instead of reading every note.
+Any account that may read the vault can.
+
+```sh
+# 1. Take a cursor. Then read the notes you need.
+curl -H "Authorization: Bearer $TOKEN" https://notes.example.com/api/changes
+
+# 2. Later, pass the last cursor you got
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://notes.example.com/api/changes?after=CURSOR"
+```
+
+Each answer has the changes, the oldest first, and the next `cursor`. When `more`
+is `true`, ask again at once. A move is two changes: the old path is gone, the new
+one is there. Changes by other programs come when Cerebrum finds them, within 5
+minutes. An answer of `410` means the cursor is older than what the history keeps:
+take a new one first, then read the notes again. With read access you see changes
+from your first cursor on, without account names.
+
 ### With git
 
 On the machine that holds the vault folder, from the folder above `vault/`:

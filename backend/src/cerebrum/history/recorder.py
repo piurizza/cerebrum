@@ -22,7 +22,13 @@ from cerebrum.history.repository import (
     Repository,
     blob_id,
 )
-from cerebrum.history.versions import DamagedError, Deleted, Version, Versions
+from cerebrum.history.versions import (
+    BEGINNING,
+    DamagedError,
+    Deleted,
+    Version,
+    Versions,
+)
 from cerebrum.notes.wikilinks import is_hidden_path
 
 logger = logging.getLogger(__name__)
@@ -254,6 +260,26 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
         """The versions of a note, as `Versions.of_note` gives them, with the
         saves of a moment ago."""
         return self._read(lambda: self._versions.of_note(path, before, limit))
+
+    def now(self) -> str:
+        """As `Versions.now`, with the saves of a moment ago."""
+        cursor = self._read(self._versions.now)
+        if cursor == BEGINNING:
+            self._refuse_while_behind()
+        return cursor
+
+    def after(self, cursor: str, limit: int) -> tuple[list[Version], str, bool] | None:
+        """As `Versions.after`, with the saves of a moment ago."""
+        found = self._read(lambda: self._versions.after(cursor, limit))
+        if found is None:
+            self._refuse_while_behind()
+        return found
+
+    def _refuse_while_behind(self) -> None:
+        """An index that is still being made knows no cursor yet: a caller sent
+        back to the start for it would have to read every note again."""
+        if self._is_behind:
+            raise HistoryError("the index is not ready")
 
     def deleted(self) -> list[Deleted]:
         """The notes that are gone, the last deleted first."""

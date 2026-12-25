@@ -414,3 +414,35 @@ def test_who_may_read_a_history(
     answer = request("GET", "notes/a.md/history")
     assert answer.status_code == 404
     assert "No history" in answer.json()["detail"]
+
+
+def test_notes_gone_from_the_trash_are_listed(
+    vault: Path, ask: tuple[TestClient, Ask]
+) -> None:
+    _, request = ask
+    for name in ("purged", "trashed", "back", "moved", "by-hand"):
+        request("PUT", f"notes/{name}.md", content=f"text of {name}")
+    request("POST", "notes/moved.md/move", json={"new_path": "new.md"})
+    request("DELETE", "notes/purged.md")
+    trashed = request("GET", "trash").json()["notes"][0]["path"]
+    request("DELETE", f"trash/{trashed}")
+    request("DELETE", "notes/trashed.md")
+    request("DELETE", "notes/back.md")
+    request("PUT", "notes/back.md", content="again")
+    (vault / "by-hand.md").unlink()
+    found = recorder.history_of(vault)
+    assert found is not None
+    worker.Scan().run(found)
+
+    listed = request("GET", "deleted-notes?limit=1").json()
+    assert listed["total"] == 2
+    assert [(n["path"], n["username"]) for n in listed["notes"]] == [
+        ("by-hand.md", None)
+    ]
+    purged = request("GET", "deleted-notes").json()["notes"][1]
+    assert (purged["path"], purged["username"]) == ("purged.md", "mcp-test-user")
+    body = {"id": purged["version"], "base_version": None}
+    restored = request("POST", "notes/purged.md/history/restore", json=body)
+    assert "text of purged" in restored.json()["content"]
+    assert request("GET", "deleted-notes").json()["total"] == 1
+    assert request("GET", "vaults").json()[0]["history"] is True

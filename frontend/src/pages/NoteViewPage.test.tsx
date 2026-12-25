@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -9,6 +10,7 @@ import {
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, CachedNoteError, NoteConflictError } from "../api/client";
+import type { HistoryDialog as HistoryDialogType } from "../components/History/HistoryDialog";
 import { localIsoDate } from "../lib/dailyNote";
 import { TASK_CHANGED_MESSAGE } from "../lib/tasks";
 import { MAIN_VAULT } from "../lib/vaultRef";
@@ -112,6 +114,7 @@ vi.mock("../context/OfflineContext", () => ({
 // The vault list this account sees: empty (not loaded) unless a test sets
 // the role it holds in the main vault.
 let vaultRole: VaultRole | null = null;
+let vaultHistory = false;
 vi.mock("../context/VaultContext", async () => ({
   ...(await vi.importActual<typeof import("../context/VaultContext")>(
     "../context/VaultContext",
@@ -119,13 +122,27 @@ vi.mock("../context/VaultContext", async () => ({
   useVaults: () => ({
     vault: MAIN_VAULT,
     vaults: vaultRole
-      ? [makeVaultInfo("default", { is_default: true, role: vaultRole })]
+      ? [
+          makeVaultInfo("default", {
+            is_default: true,
+            role: vaultRole,
+            history: vaultHistory,
+          }),
+        ]
       : [],
     shownName: null,
     unavailable: false,
     mainMayBeHidden: false,
     refreshVaults: () => {},
   }),
+}));
+
+let historyProps: ComponentProps<typeof HistoryDialogType> | undefined;
+vi.mock("../components/History/HistoryDialog", () => ({
+  HistoryDialog: (props: ComponentProps<typeof HistoryDialogType>) => {
+    historyProps = props;
+    return <div data-testid="history" />;
+  },
 }));
 
 const mockUseTheme = vi.fn<() => { theme: string; toggleTheme: () => void }>();
@@ -221,6 +238,7 @@ beforeEach(() => {
   routePath = TEST_PATH;
   realPreview = false;
   vaultRole = null;
+  vaultHistory = false;
   mockGetVaultSettings.mockReset();
   // Never fetched: counts as writable.
   setCachedVaultReadOnly(null);
@@ -1215,5 +1233,33 @@ describe("NoteViewPage by access level", () => {
 
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(checkbox()).toBeDisabled();
+  });
+
+  it("offers the history only where one is kept and the account may write", async () => {
+    for (const [kept, role] of [
+      [true, "write"],
+      [true, "read"],
+      [false, "write"],
+    ] as const) {
+      vaultHistory = kept;
+      vaultRole = role;
+      await openNote();
+      const offered = typeof capturedHeaderProps.onShowHistory === "function";
+      expect(offered).toBe(kept && role === "write");
+      cleanup();
+    }
+  });
+
+  it("goes on from the version a restore saved", async () => {
+    vaultHistory = true;
+    vaultRole = "write";
+    await openNote();
+    act(() => capturedHeaderProps.onShowHistory());
+    expect(historyProps?.baseVersion).toBe("version-1");
+    act(() => historyProps?.onRestored(makeNote({ content: "old", version: "v3" })));
+    expect(screen.queryByTestId("history")).toBeNull();
+
+    act(() => capturedHeaderProps.onShowHistory());
+    expect(historyProps).toMatchObject({ content: "old", baseVersion: "v3" });
   });
 });

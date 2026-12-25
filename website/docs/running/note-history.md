@@ -3,10 +3,6 @@
 Cerebrum can keep every version of every note: what each save changed, when,
 and which account made it. It is off by default.
 
-!!! note "No screen for it yet"
-    You can read and restore older versions [through the API](#reading-and-restoring).
-    The app doesn't show them yet.
-
 ## Turning it on
 
 In `.env`:
@@ -59,7 +55,22 @@ usual, no history is kept, and the server log says so.
 ## Reading and restoring
 
 You need write access to the vault, as for the trash: an older version can hold
-what was removed since. Everyone with write access sees who made each change. `$TOKEN` is an [API token](accounts.md).
+what was removed since. Everyone with write access sees who made each change.
+
+Open a note and select **History**. The list has every version, the newest first,
+with who saved it. Select one to see how it differs from the note now, and
+**Restore this version** to save it again. That is a new version, so nothing is
+lost.
+
+A note that was deleted is in **Settings**, **Trash**. One that isn't in the trash
+any more is listed below it, under *Only in the history*, and its last text can be
+restored. Images are not in the history, so they don't come back. A note that
+another program renamed, such as Obsidian, is listed there under its old path too:
+Cerebrum sees a deleted note and a new one.
+
+### With the API
+
+`$TOKEN` is an [API token](accounts.md) that isn't read-only.
 
 ```sh
 # The versions of a note, the newest first
@@ -76,9 +87,6 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   -d '{"id": "ID", "base_version": null}' \
   https://notes.example.com/api/notes/projects/plan.md/history/restore
 ```
-
-A restore saves the old text as a new version, so nothing is lost. It works for a
-note that was deleted for good too. Images deleted since don't come back.
 
 The list follows a note when it was moved: each version says which `path` the note
 had. To restore one from another path, send that as `path` too. Times are in UTC.

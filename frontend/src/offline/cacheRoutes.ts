@@ -32,10 +32,13 @@ interface MatchOptions {
 
 /** `listNotes()` (`GET /api/notes`) and `getNote(path)`
  * (`GET /api/notes/<path>`, `path` possibly holding further encoded `/`s),
- * bare or under `/api/v/<name>/`. */
+ * bare or under `/api/v/<name>/`. Not a note's older versions
+ * (`GET /api/notes/<path>/history...`): text removed from a note would stay
+ * in the browser. */
 export const matchNotesRequest = ({ url, request }: MatchOptions): boolean =>
   request.method === "GET" &&
-  /^\/api\/(?:v\/[^/]+\/)?notes(?:\/.*)?$/.test(url.pathname);
+  /^\/api\/(?:v\/[^/]+\/)?notes(?:\/.*)?$/.test(url.pathname) &&
+  !/\.md\/history(?:\/[0-9a-f]+)?$/.test(url.pathname);
 
 export const matchGraphRequest = ({ url, request }: MatchOptions): boolean =>
   request.method === "GET" && /^\/api\/(?:v\/[^/]+\/)?graph$/.test(url.pathname);

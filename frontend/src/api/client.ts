@@ -23,10 +23,14 @@ import type {
   AddTaskRequest,
   AttachmentLocation,
   AttachmentUploadResult,
+  DeletedNotes,
   GraphResponse,
   Note,
+  NoteHistory,
   NoteMeta,
   NoteProblems,
+  NoteVersion,
+  NoteVersionText,
   SetTaskDoneRequest,
   TaskItem,
   TaskWriteResult,
@@ -581,6 +585,50 @@ export async function restoreNote(vault: VaultRef, path: string): Promise<void> 
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path }),
   });
+}
+
+/** A page of the note's versions, the newest first. */
+export function getNoteHistory(
+  vault: VaultRef,
+  path: string,
+  cursor: string | null = null,
+): Promise<NoteHistory> {
+  const query = cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`;
+  return request<NoteHistory>(`${noteApiPath(vault, path)}/history${query}`);
+}
+
+/** The text of one version, at the path the note had then. */
+export function getNoteVersion(
+  vault: VaultRef,
+  version: Pick<NoteVersion, "id" | "path">,
+): Promise<NoteVersionText> {
+  return request<NoteVersionText>(
+    `${noteApiPath(vault, version.path)}/history/${version.id}`,
+  );
+}
+
+/** Saves an older version as the note at `path`. `baseVersion` is the note's
+ * version as the caller sees it, null when there is no note. */
+export function restoreNoteVersion(
+  vault: VaultRef,
+  path: string,
+  version: Pick<NoteVersion, "id" | "path">,
+  baseVersion: string | null,
+): Promise<Note> {
+  return request<Note>(`${noteApiPath(vault, path)}/history/restore`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: version.id,
+      path: version.path,
+      base_version: baseVersion,
+    }),
+  });
+}
+
+/** The deleted notes that only the history still has. */
+export function getDeletedNotes(vault: VaultRef, limit: number): Promise<DeletedNotes> {
+  return request<DeletedNotes>(`${vaultApiBase(vault)}/deleted-notes?limit=${limit}`);
 }
 
 /** Deletes a note in the trash for good. */

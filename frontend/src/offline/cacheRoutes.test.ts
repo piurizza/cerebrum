@@ -35,6 +35,8 @@ describe("service worker cache matchers (KTD12)", () => {
     "/api/notes/folder%2Fb.md",
     "/api/v/work/notes",
     "/api/v/work/notes/a.md",
+    "/api/notes/a.md/history/b.md",
+    "/api/notes/history",
   ])("the notes matcher accepts %s", (path) => {
     expect(matchNotesRequest(get(path))).toBe(true);
   });
@@ -45,6 +47,8 @@ describe("service worker cache matchers (KTD12)", () => {
     "/api/v/work",
     "/api/v/a/b/notes/a.md",
     "/api/notesx",
+    "/api/notes/a.md/history",
+    "/api/v/work/notes/x/a.md/history/0123456789abcdef0123456789abcdef01234567",
     "/api/vault-settings",
   ])("the notes matcher rejects %s", (path) => {
     expect(matchNotesRequest(get(path))).toBe(false);

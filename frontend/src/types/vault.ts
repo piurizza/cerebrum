@@ -23,6 +23,7 @@ export type _PinVaultInfo = Expect<
     | "manages"
     | "link_format"
     | "note_problems"
+    | "history"
     | "ok"
     | "status"
     | "source"

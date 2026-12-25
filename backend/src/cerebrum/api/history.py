@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import posixpath
 import sqlite3
+import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -27,7 +28,6 @@ from cerebrum.api.trash import (
 from cerebrum.auth import Caller
 from cerebrum.history.recorder import VaultHistory, history_of
 from cerebrum.history.repository import HistoryError
-from cerebrum.history.versions import Version
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.models import Note
 from cerebrum.notes.service import (
@@ -35,6 +35,7 @@ from cerebrum.notes.service import (
     resolve_note_path,
     write_note_reporting_creation,
 )
+from cerebrum.notes.trash import list_trash
 from cerebrum.vaults import VaultAccess
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,22 @@ class NoteVersionText(BaseModel):
     content: str
 
 
+class DeletedNote(BaseModel):
+    path: str
+    deleted_at: datetime
+    # None for a delete that did not come through Cerebrum.
+    username: str | None
+    # The last version that had a text, to read or restore.
+    version: str
+
+
+class DeletedNotes(BaseModel):
+    """`notes` holds at most the number asked for; `total` counts all."""
+
+    total: int
+    notes: list[DeletedNote]
+
+
 class RestoreVersionRequest(BaseModel):
     id: str = Field(pattern=_VERSION_ID)
     # The version's own `path`, when the note was somewhere else then.
@@ -112,6 +129,46 @@ def get_history(access: VaultAccess = Depends(get_vault_access)) -> VaultHistory
     if history is None:
         raise HTTPException(status_code=404, detail=NO_HISTORY)
     return history
+
+
+@router.get(
+    "/deleted-notes",
+    response_model=DeletedNotes,
+    dependencies=[Depends(refuse_unknown_query)],
+)
+def list_deleted_notes(
+    limit: int = Query(100, ge=1, le=500),
+    history: VaultHistory = Depends(get_history),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> DeletedNotes:
+    """The deleted notes that are in the history and not in the trash any
+    more, the last deleted first. Needs write access."""
+    with _failures_as_http_errors():
+        found = history.deleted()
+    in_trash = {
+        note.original_path
+        for note in list_trash(history.root, sys.maxsize, retention_days=0).notes
+    }
+    found = [
+        note
+        for note in found
+        # On disk again, when the next scan has yet to see it.
+        if note.path not in in_trash and not (history.root / note.path).exists()
+    ]
+    page = found[:limit]
+    names = _usernames(auth_db, (note.account for note in page))
+    return DeletedNotes(
+        total=len(found),
+        notes=[
+            DeletedNote(
+                path=note.path,
+                deleted_at=datetime.fromtimestamp(note.at, UTC),
+                username=names.get(note.account),
+                version=note.last_id,
+            )
+            for note in page
+        ],
+    )
 
 
 @router.get(
@@ -135,7 +192,7 @@ def list_note_versions(
     with _failures_as_http_errors():
         found = history.versions(path, before, limit + 1)
     page = found[:limit]
-    names = _usernames(auth_db, page)
+    names = _usernames(auth_db, (version.account for version in page))
     return NoteHistory(
         versions=[
             NoteVersion(
@@ -232,9 +289,9 @@ def _text(history: VaultHistory, version: str, path: str) -> str:
 
 
 def _usernames(
-    auth_db: sqlite3.Connection, versions: Iterable[Version]
+    auth_db: sqlite3.Connection, ids: Iterable[str | None]
 ) -> dict[str | None, str]:
-    accounts = {version.account for version in versions if version.account is not None}
+    accounts = {account for account in ids if account is not None}
     marks = ", ".join("?" * len(accounts))
     rows = auth_db.execute(
         f"SELECT id, username FROM users WHERE id IN ({marks})",  # noqa: S608

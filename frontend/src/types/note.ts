@@ -90,3 +90,38 @@ export type TaskWriteResult = components["schemas"]["TaskWriteResponse"];
 export type _PinTaskWriteResult = Expect<
   EqualKeys<TaskWriteResult, "note" | "task" | "changed">
 >;
+
+export type NoteVersion = components["schemas"]["NoteVersion"];
+export type _PinNoteVersion = Expect<
+  EqualKeys<
+    NoteVersion,
+    | "id"
+    | "path"
+    | "at"
+    | "user_id"
+    | "username"
+    | "channel"
+    | "action"
+    | "deleted"
+    | "moved_from"
+    | "moved_to"
+  >
+>;
+
+export type NoteHistory = components["schemas"]["NoteHistory"];
+export type _PinNoteHistory = Expect<
+  EqualKeys<NoteHistory, "versions" | "next_cursor">
+>;
+
+export type NoteVersionText = components["schemas"]["NoteVersionText"];
+export type _PinNoteVersionText = Expect<
+  EqualKeys<NoteVersionText, "id" | "path" | "content">
+>;
+
+export type DeletedNotes = components["schemas"]["DeletedNotes"];
+export type _PinDeletedNotes = Expect<EqualKeys<DeletedNotes, "total" | "notes">>;
+
+export type DeletedNote = components["schemas"]["DeletedNote"];
+export type _PinDeletedNote = Expect<
+  EqualKeys<DeletedNote, "path" | "deleted_at" | "username" | "version">
+>;

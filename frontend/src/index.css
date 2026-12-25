@@ -948,6 +948,103 @@ a {
   gap: 0.5rem;
 }
 
+/* A note's older versions */
+
+.modal.history-dialog {
+  max-width: 960px;
+}
+
+.history-columns {
+  display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.history-list,
+.history-text {
+  height: 55dvh;
+  overflow-y: auto;
+}
+
+.history-list ul {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+}
+
+.history-version {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.history-version:hover {
+  background: var(--bg-sidebar);
+}
+
+.history-version[aria-pressed="true"] {
+  background: var(--bg-subtle);
+}
+
+.history-version-about {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.diff {
+  margin: 0;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+}
+
+.diff-line {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0 0.4rem;
+}
+
+.diff-sign {
+  flex: none;
+  width: 1ch;
+  user-select: none;
+}
+
+.diff-added {
+  background: var(--highlight-bg);
+}
+
+.diff-removed {
+  background: var(--danger-bg);
+}
+
+.diff-gap {
+  color: var(--text-faint);
+}
+
+@media (max-width: 640px) {
+  .history-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .history-list {
+    height: 25dvh;
+  }
+
+  .history-text {
+    height: 35dvh;
+  }
+}
+
 /* Note editor */
 
 .note-view {

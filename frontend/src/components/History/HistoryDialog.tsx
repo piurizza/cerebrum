@@ -34,6 +34,7 @@ const ACTIONS: Record<string, string> = {
   restore: "Restored",
   relink: "Links updated, as another note moved",
   start: "The oldest version kept",
+  "tag-rename": "Tag renamed",
   "task-add": "Task added",
   "task-done": "Task ticked",
   "task-undone": "Task unticked",

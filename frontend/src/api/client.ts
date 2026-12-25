@@ -41,6 +41,7 @@ import type {
   Proposal,
   Proposals,
   ProposalToReview,
+  RenamedTag,
   ReviewLists,
   SearchHit,
   SetTaskDoneRequest,
@@ -145,9 +146,17 @@ function isAuthBootstrapPath(path: string): boolean {
 // #5, 2026-08-31 code review).
 const FETCH_TIMEOUT_MS = 15_000;
 
+/** For what changes many notes one after another. The server goes on whatever
+ * the browser does, so giving up early would only hide the result. */
+const LONG_TIMEOUT_MS = 60 * 60 * 1000;
+
+interface RequestOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
 async function fetchWithToken(
   path: string,
-  init: RequestInit | undefined,
+  init: RequestOptions | undefined,
   token: string | null,
 ): Promise<Response> {
   const headers = new Headers(init?.headers);
@@ -155,7 +164,10 @@ async function fetchWithToken(
     headers.set("Authorization", `Bearer ${token}`);
   }
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const timeout = window.setTimeout(
+    () => controller.abort(),
+    init?.timeoutMs ?? FETCH_TIMEOUT_MS,
+  );
   // No caller currently passes its own `signal`, but respect one if it ever
   // does -- abort our own controller when theirs fires, rather than
   // silently overwriting it with ours below.
@@ -292,7 +304,7 @@ async function toResult<T>(
 // 401, refresh, retry once" drifting apart over time). Returns the raw
 // `Response`; each caller does its own response-to-value conversion
 // (`toResult()`'s JSON parsing here, blob reading in the attachments case).
-async function fetchWithRetry(path: string, init?: RequestInit): Promise<Response> {
+async function fetchWithRetry(path: string, init?: RequestOptions): Promise<Response> {
   let response = await fetchWithToken(path, init, accessToken);
 
   if (response.status === 401 && !isAuthBootstrapPath(path)) {
@@ -311,7 +323,7 @@ async function fetchWithRetry(path: string, init?: RequestInit): Promise<Respons
   return response;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestOptions): Promise<T> {
   const response = await fetchWithRetry(path, init);
   return toResult<T>(response, path, init);
 }
@@ -833,6 +845,20 @@ export function setTaskDone(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+  });
+}
+
+/** Renames a tag, and those under it, in every note that has it. */
+export function renameTag(
+  vault: VaultRef,
+  tag: string,
+  newTag: string,
+): Promise<RenamedTag> {
+  return request<RenamedTag>(`${vaultApiBase(vault)}/tags/rename`, {
+    method: "POST",
+    timeoutMs: LONG_TIMEOUT_MS,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tag, new_tag: newTag }),
   });
 }
 

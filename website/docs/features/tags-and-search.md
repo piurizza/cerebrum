@@ -12,6 +12,13 @@ tags: [reading/fiction, favourite]
 
 A `/` nests tags: `reading/fiction` is inside `reading`. Tags ignore case.
 
+To rename a tag, pick it on the [tag front page](tag-front-page.md) and select **Rename
+tag**. It changes every note that has the tag, and the tags inside it: with `reading`
+renamed to `books`, `reading/fiction` becomes `books/fiction`. If the new name is a tag
+already, the two become one, and renaming it back does not separate them. A
+[board](board.md) that names the old tag has to be changed by hand. You need write
+access to the vault.
+
 !!! note
     Tags written in a note's text, such as `#idea` in a sentence, are not read
     as tags. Only the frontmatter counts.

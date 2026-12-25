@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { RenameTagDialog } from "../components/RenameTagDialog";
 import { TagChip } from "../components/TagChip";
 import { useNotes } from "../context/NotesContext";
 import { useTagSelection } from "../context/TagSelectionContext";
 import { useVault } from "../context/VaultContext";
+import { useCanWrite } from "../hooks/useCanWrite";
 import { MOBILE_QUERY, useMediaQuery } from "../hooks/useMediaQuery";
 import { formatRelativeDate } from "../lib/formatDate";
 import { splitNotePath } from "../lib/noteTree";
@@ -59,8 +61,10 @@ function byUpdatedDesc(a: NoteMeta, b: NoteMeta): number {
  * picked; wider, the two sit side by side. */
 export function HomePage() {
   const vault = useVault();
-  const { notes, error, loading } = useNotes();
-  const { chips, toggleInclude, removeChip, clearChips } = useTagSelection();
+  const { notes, error, loading, refreshNotes } = useNotes();
+  const { chips, addChip, toggleInclude, removeChip, clearChips } = useTagSelection();
+  const canWrite = useCanWrite();
+  const [renaming, setRenaming] = useState<TagCount | null>(null);
   const isMobile = useMediaQuery(MOBILE_QUERY);
   const [filter, setFilter] = useState("");
   // Opened with the toggle, the list stays open for further taps until
@@ -83,6 +87,10 @@ export function HomePage() {
     () => new Map(chips.map((chip) => [normalizeTag(chip.tag), chip])),
     [chips],
   );
+  // Counted over all notes: the rename changes them all.
+  const allTags = useMemo(() => collectTagCounts(notes, []), [notes]);
+  const only = chips.length === 1 && !chips[0].excluded ? chips[0] : null;
+  const picked = only && allTags.find((entry) => entry.key === normalizeTag(only.tag));
   const indexHidden = isMobile && chips.length > 0 && !indexOpen;
 
   useEffect(() => {
@@ -130,6 +138,19 @@ export function HomePage() {
   return (
     <div className="home-page">
       <h1>Tags</h1>
+      {renaming && (
+        <RenameTagDialog
+          vault={vault}
+          tag={renaming}
+          tags={allTags}
+          onRenamed={async ({ tag }) => {
+            await refreshNotes();
+            clearChips();
+            addChip(tag, false);
+          }}
+          onClose={() => setRenaming(null)}
+        />
+      )}
       {counts.length === 0 ? (
         <p className="empty-hint">
           No tags yet. Add a <code>tags:</code> list to a note's frontmatter to browse
@@ -149,6 +170,15 @@ export function HomePage() {
               <button type="button" className="btn btn-sm" onClick={clearChips}>
                 Clear
               </button>
+              {picked && canWrite && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setRenaming(picked)}
+                >
+                  Rename tag
+                </button>
+              )}
               {isMobile && (
                 <button
                   ref={toggleRef}

@@ -94,6 +94,7 @@ entry.
 | `propose` | A change was [proposed](../features/proposals.md), or a proposal changed. An accepted one is a `create`, `edit` or `delete` by whoever accepted it, whose details name who proposed it. |
 | `withdraw-proposal`, `reject-proposal` | A proposal was withdrawn by its author, or rejected. |
 | `attach` | An image or file was uploaded to a note. |
+| `tag-rename` | A tag was renamed. One entry, whose details name both tags and the number of notes. |
 | `task-add` | A task was added. |
 | `task-done` | A task was ticked. |
 | `task-undone` | A task was unticked. |

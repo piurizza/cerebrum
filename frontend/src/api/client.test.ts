@@ -171,6 +171,22 @@ describe("fetchWithToken() network classification", () => {
     expect(onFailure).toHaveBeenCalledTimes(1);
     expect(onRecovery).not.toHaveBeenCalled();
   });
+
+  it("waits for what changes many notes one after another", async () => {
+    vi.useFakeTimers();
+    const client = await freshClient();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        signals.push(init?.signal);
+        return new Promise(() => {});
+      }),
+    );
+    void client.renameTag(MAIN_VAULT, "a", "b");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(signals.map((signal) => signal?.aborted)).toEqual([false]);
+  });
 });
 
 describe("refreshSession() offline-restore classification (KTD0)", () => {

@@ -211,3 +211,8 @@ export type AcceptRequest = components["schemas"]["AcceptRequest"];
 export type _PinAcceptRequest = Expect<
   EqualKeys<AcceptRequest, "revision" | "version" | "text">
 >;
+
+export type RenamedTag = components["schemas"]["RenamedTag"];
+export type _PinRenamedTag = Expect<
+  EqualKeys<RenamedTag, "tag" | "changed" | "failed">
+>;

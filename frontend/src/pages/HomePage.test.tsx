@@ -5,19 +5,35 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TagSearchBox } from "../components/NoteBrowser/TagSearchBox";
 import { TagSelectionProvider, useTagSelection } from "../context/TagSelectionContext";
 import { collectTagCounts } from "../lib/tagQuery";
+import { MAIN_VAULT } from "../lib/vaultRef";
 import { makeNoteMeta } from "../test/factories";
 import type { NoteMeta } from "../types/note";
 
 const mockUseNotes =
-  vi.fn<() => { notes: NoteMeta[]; error: string | null; loading: boolean }>();
+  vi.fn<
+    () => {
+      notes: NoteMeta[];
+      error: string | null;
+      loading: boolean;
+      refreshNotes: () => Promise<void>;
+    }
+  >();
 vi.mock("../context/NotesContext", () => ({
   useNotes: () => mockUseNotes(),
 }));
 
 const mockSearchNotes = vi.fn();
+const mockRenameTag = vi.fn();
+const mockRefresh = vi.fn(async () => {});
+const mockCanWrite = vi.fn(() => true);
+vi.mock("../hooks/useCanWrite", () => ({ useCanWrite: () => mockCanWrite() }));
 vi.mock("../api/client", async () => {
   const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
-  return { ...actual, searchNotes: (query: string) => mockSearchNotes(query) };
+  return {
+    ...actual,
+    searchNotes: (query: string) => mockSearchNotes(query),
+    renameTag: (...args: unknown[]) => mockRenameTag(...args),
+  };
 });
 
 import { HomePage } from "./HomePage";
@@ -41,6 +57,7 @@ function setNotes(
     notes,
     error: overrides.error ?? null,
     loading: overrides.loading ?? false,
+    refreshNotes: mockRefresh,
   });
 }
 
@@ -254,5 +271,64 @@ describe("HomePage states", () => {
     setNotes([], { loading: true });
     renderHome();
     expect(screen.getByText("Loading notes...")).toBeInTheDocument();
+  });
+});
+
+describe("renaming a tag", () => {
+  async function open() {
+    const user = userEvent.setup();
+    renderHome();
+    await user.click(screen.getByRole("button", { name: "work (3 notes)" }));
+    await user.click(screen.getByRole("button", { name: "Rename tag" }));
+    return { user, dialog: within(screen.getByRole("dialog", { name: "Rename tag" })) };
+  }
+
+  beforeEach(() => {
+    setNotes(NOTES);
+    mockCanWrite.mockReturnValue(true);
+    mockRenameTag.mockReset();
+  });
+
+  it("renames it everywhere and picks the new tag", async () => {
+    mockRenameTag.mockResolvedValue({ tag: "job", changed: 3, failed: [] });
+    const { user, dialog } = await open();
+    expect(
+      dialog.getByText(/This changes 3 notes, and renames the tags/),
+    ).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Rename" })).toBeDisabled();
+    const field = dialog.getByRole("textbox", { name: "New name" });
+    await user.clear(field);
+    await user.type(field, "job{Enter}");
+    expect(mockRenameTag).toHaveBeenCalledWith(MAIN_VAULT, "work", "job");
+    expect(mockRefresh).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getAllByText(/job/).length).toBeGreaterThan(0);
+  });
+
+  it("says when the new tag is there already, and names notes left out", async () => {
+    mockRenameTag.mockResolvedValue({ tag: "home", changed: 2, failed: ["x.md"] });
+    const { user, dialog } = await open();
+    const field = dialog.getByRole("textbox", { name: "New name" });
+    await user.clear(field);
+    await user.type(field, "Home");
+    expect(dialog.getByRole("status")).toHaveTextContent(
+      "is there already, in 2 notes",
+    );
+    await user.click(dialog.getByRole("button", { name: "Merge" }));
+    expect(await screen.findByText("x.md")).toBeVisible();
+  });
+
+  it("is offered for one tag, to those who may write", async () => {
+    const user = userEvent.setup();
+    mockCanWrite.mockReturnValue(false);
+    const { unmount } = renderHome();
+    await user.click(screen.getByRole("button", { name: "work (3 notes)" }));
+    expect(screen.queryByRole("button", { name: "Rename tag" })).toBeNull();
+    unmount();
+    mockCanWrite.mockReturnValue(true);
+    renderHome();
+    await user.click(screen.getByRole("button", { name: "work (3 notes)" }));
+    await user.click(screen.getByRole("button", { name: /^home/ }));
+    expect(screen.queryByRole("button", { name: "Rename tag" })).toBeNull();
   });
 });

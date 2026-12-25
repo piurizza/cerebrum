@@ -17,6 +17,7 @@ from cerebrum.api import (
     reviews,
     search,
     status,
+    tags,
     tasks,
     tokens,
     trash,
@@ -65,6 +66,7 @@ vault_router.include_router(notes.router)
 # anything above, so their inclusion order doesn't matter.
 vault_router.include_router(attachments.router)
 vault_router.include_router(tasks.router)
+vault_router.include_router(tags.router)
 vault_router.include_router(reviews.router)
 vault_router.include_router(board.router)
 vault_router.include_router(proposals.router)

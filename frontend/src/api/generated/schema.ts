@@ -365,6 +365,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/tags/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rename Tag Route
+         * @description Give a tag another name in every note that has it. When the new tag is
+         *     there already, the two become one, which can't be undone by renaming it
+         *     back.
+         */
+        post: operations["rename_tag_route_api_v__vault__tags_rename_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/notes/{path}/properties": {
         parameters: {
             query?: never;
@@ -2582,6 +2604,22 @@ export interface components {
             /** Removed At */
             removed_at: string;
         };
+        /** RenameTagRequest */
+        RenameTagRequest: {
+            /** Tag */
+            tag: string;
+            /** New Tag */
+            new_tag: string;
+        };
+        /** RenamedTag */
+        RenamedTag: {
+            /** Tag */
+            tag: string;
+            /** Changed */
+            changed: number;
+            /** Failed */
+            failed: string[];
+        };
         /** ResetPasswordRequest */
         ResetPasswordRequest: {
             /** Token */
@@ -3889,6 +3927,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskWriteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_tag_route_api_v__vault__tags_rename_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameTagRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenamedTag"];
                 };
             };
             /** @description Validation Error */

@@ -790,6 +790,20 @@ Get status
 
 Returns: [`ServerStatus`](#serverstatus)
 
+## Tags
+
+### `POST /api/v/{vault}/tags/rename`
+
+Rename tag
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`RenameTagRequest`](#renametagrequest))
+
+Returns: [`RenamedTag`](#renamedtag)
+
 ## Tasks
 
 Tasks collected from every note.
@@ -1781,6 +1795,21 @@ Returns: [`VersionInfo`](#versioninfo)
 |---|---|---|
 | `name` | string | yes |
 | `removed_at` | string | yes |
+
+### RenameTagRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `tag` | string | yes |
+| `new_tag` | string | yes |
+
+### RenamedTag
+
+| Field | Type | Required |
+|---|---|---|
+| `tag` | string | yes |
+| `changed` | integer | yes |
+| `failed` | array of string | yes |
 
 ### ResetPasswordRequest
 

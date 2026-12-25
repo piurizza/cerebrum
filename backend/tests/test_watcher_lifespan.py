@@ -41,6 +41,21 @@ def _wait_until(check, timeout: float = 5.0, interval: float = 0.05) -> None:
     pytest.fail("condition not met before timeout")
 
 
+def _wait_for_watcher(folder: Path, index_path: Path) -> None:
+    """Until the watcher of `folder` sees changes. Its task runs before that,
+    and a change made in between is seen only by the next rescan."""
+    probe = folder / "probe.md"
+
+    def seen() -> bool:
+        probe.write_text(f"{time.monotonic()}", encoding="utf-8")
+        return "probe.md" in _indexed_paths(index_path)
+
+    # Slower than the debounce, which waits for a pause between changes.
+    _wait_until(seen, interval=0.2)
+    probe.unlink()
+    _wait_until(lambda: "probe.md" not in _indexed_paths(index_path))
+
+
 def _settings(vault: Path, **overrides: object) -> Settings:
     return Settings(
         auth_jwt_secret="x" * 32,
@@ -63,6 +78,7 @@ def test_watcher_task_indexes_externally_written_file(
     with mcp_test_client(vault, monkeypatch) as client:
         token = issue_test_access_token(client)
         headers = {"Authorization": f"Bearer {token}"}
+        _wait_for_watcher(vault, vault / ".cerebrum" / "index.sqlite3")
 
         (vault / "external.md").write_text(
             "---\ntitle: External\n---\nbody", encoding="utf-8"
@@ -95,6 +111,7 @@ def test_watcher_shares_one_pending_rename_cache_through_real_lifespan_wiring(
     with mcp_test_client(vault, monkeypatch) as client:
         token = issue_test_access_token(client)
         headers = {"Authorization": f"Bearer {token}"}
+        _wait_for_watcher(vault, vault / ".cerebrum" / "index.sqlite3")
 
         (vault / "linker.md").write_text(
             "---\ntitle: Linker\n---\nSee [Old](old.md).", encoding="utf-8"
@@ -407,6 +424,7 @@ def test_each_vault_gets_its_own_index_and_watcher(
             assert not runtime.watcher_task.done()
             assert not runtime.backstop_task.done()
 
+        _wait_for_watcher(work, work_index)
         (work / "plan.md").write_text("---\ntitle: Plan\n---\nbody", encoding="utf-8")
         _wait_until(lambda: "plan.md" in _indexed_paths(work_index))
         assert _indexed_paths(main_index) == []
@@ -460,6 +478,7 @@ def test_read_only_extra_vault_rename_leaves_linking_notes_alone(
         assert runtime.pending_renames.retarget is False
         assert sorted(_indexed_paths(archive_index)) == ["linker.md", "old.md"]
 
+        _wait_for_watcher(archive, archive_index)
         (archive / "old.md").unlink()
         _wait_until(lambda: "old.md" not in _indexed_paths(archive_index))
         (archive / "new.md").write_text("shared body", encoding="utf-8")

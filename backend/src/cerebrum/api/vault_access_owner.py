@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from cerebrum.accounts.directory import AccountDirectoryEntry, list_account_directory
 from cerebrum.accounts.service import (
     ForbiddenError,
+    LevelNotAvailableError,
     NoEffectError,
     NotFoundError,
 )
@@ -139,6 +140,8 @@ def store_rule(
         set_vault_rule_by(auth_db, int(caller.user_id), user_id, key, role)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=ACCOUNT_NOT_FOUND) from exc
+    except LevelNotAvailableError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except NoEffectError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ForbiddenError as exc:
@@ -257,13 +260,18 @@ def set_default_access_route(
     """Set the default access. An admin counts as an owner, so this is the
     one route both Access panels use. A variable that sets the main vault's
     default refuses a value (409); `null` still clears the value stored
-    under it."""
+    under it. `propose` is refused (422) until proposing changes exists."""
     variable = _locking_variable(runtime)
     if variable is not None and body.access_without_rule is not None:
         raise HTTPException(
             status_code=409, detail=locked_message("the default access", variable)
         )
-    set_access_without_rule(auth_db, rule_key(runtime.config), body.access_without_rule)
+    try:
+        set_access_without_rule(
+            auth_db, rule_key(runtime.config), body.access_without_rule
+        )
+    except LevelNotAvailableError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     record_admin_activity(
         auth_db,
         caller,

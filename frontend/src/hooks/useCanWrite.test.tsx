@@ -170,7 +170,7 @@ describe("access levels", () => {
   // [role, read-only, no direct write, can edit, can write]
   it.each<[VaultRole, boolean, boolean, boolean, boolean]>([
     ["read", true, true, false, false],
-    ["propose", false, true, true, false],
+    ["propose", true, true, false, false],
     ["write", false, false, true, true],
     ["maintainer", false, false, true, true],
     ["owner", false, false, true, true],

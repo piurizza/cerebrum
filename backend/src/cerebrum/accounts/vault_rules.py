@@ -16,6 +16,7 @@ from cerebrum.accounts.service import (
 from cerebrum.accounts.vault_access import (
     MAIN_VAULT_KEY,
     at_least,
+    check_can_be_given,
     default_level,
     lower_of,
     rule_key,
@@ -181,11 +182,13 @@ def set_vault_rule_by(
     """Give `user_id` the rule `role` on the vault `key` names, replacing
     any rule it had there; made by the vault owner or admin
     `acting_user_id`. Raises `NotFoundError` for an unknown account,
-    `NoEffectError` for an admin's, whose rules are ignored, and
+    `NoEffectError` for an admin's, whose rules are ignored,
+    `LevelNotAvailableError` for `propose` (`check_can_be_given`), and
     `ForbiddenError` for a rule above `write` on an agent account (R28),
     and a non-admin may not lower the vault's last owner
     (`LAST_OWNER_REFUSED`). Checked and written in one transaction, so two
     owners stepping down at once cannot both succeed."""
+    check_can_be_given(role)
     with auth_write_lock, auth_db:
         account = auth_db.execute(
             "SELECT is_admin FROM users WHERE id = ?", (user_id,)

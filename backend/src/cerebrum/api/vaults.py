@@ -37,8 +37,8 @@ class VaultInfo(BaseModel):
     name: str
     # The main vault, served on the bare `/api/...` paths too.
     is_default: bool
-    # True when the caller may only read this vault: it may not even
-    # propose changes.
+    # True when the caller may only read this vault. That covers `propose`,
+    # whose every change is refused until proposing exists.
     read_only: bool
     # What the caller may do in this vault (`vault_role`, capped for a
     # read-only token): its level on the ladder, `read`, `propose`,
@@ -102,7 +102,7 @@ def vaults_for(
             VaultInfo(
                 name=runtime.config.name,
                 is_default=runtime.config.is_default,
-                read_only=not at_least(role, "propose"),
+                read_only=not at_least(role, "write"),
                 role=role,
                 manages=managed if managed in ("maintainer", "owner") else None,
                 link_format=runtime.config.link_format,

@@ -135,7 +135,7 @@ def _activity(admin: TestClient, action: str) -> list[sqlite3.Row]:
 # AE9: an owner who is not an admin shares their own vault, and only theirs.
 
 
-def test_an_owner_gives_a_colleague_propose_on_their_vault_only(
+def test_an_owner_gives_a_colleague_read_on_their_vault_only(
     admin: TestClient,
 ) -> None:
     owner = _owner(admin, "olga")
@@ -144,18 +144,18 @@ def test_an_owner_gives_a_colleague_propose_on_their_vault_only(
 
     granted = admin.put(
         f"/api/vaults/hr/rules/{colleague.id}",
-        json={"role": "propose"},
+        json={"role": "read"},
         headers=owner.session,
     )
 
     assert granted.status_code == 200, granted.text
-    assert granted.json() == {"user_id": colleague.id, "vault": "hr", "role": "propose"}
-    assert _roles(admin, colleague) == {_MAIN: "write", "hr": "propose"}
+    assert granted.json() == {"user_id": colleague.id, "vault": "hr", "role": "read"}
+    assert _roles(admin, colleague) == {_MAIN: "write", "hr": "read"}
     # Another vault she may read but does not own: refused, and nothing set.
     _rule(admin, owner.id, "sales", "read")
     refused = admin.put(
         f"/api/vaults/sales/rules/{colleague.id}",
-        json={"role": "propose"},
+        json={"role": "read"},
         headers=owner.session,
     )
     assert refused.status_code == 403, refused.text
@@ -382,7 +382,7 @@ def test_an_owner_cannot_make_an_agent_a_maintainer_or_owner(
     )
     allowed = admin.put(
         f"/api/vaults/hr/rules/{agent_id}",
-        json={"role": "propose"},
+        json={"role": "write"},
         headers=owner.session,
     )
 
@@ -636,21 +636,57 @@ def test_an_owner_sets_the_default_for_accounts_without_a_rule(
 
     response = admin.put(
         "/api/vaults/hr/access-default",
-        json={"access_without_rule": "propose"},
+        json={"access_without_rule": "read"},
         headers=owner.session,
     )
 
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "access_without_rule": "propose",
+        "access_without_rule": "read",
         "review_period_days": None,
         **_UNLOCKED,
     }
-    assert _roles(admin, colleague)["hr"] == "propose"
+    assert _roles(admin, colleague)["hr"] == "read"
     assert (
         admin.get("/api/vaults/hr/policy", headers=owner.session).json()
         == response.json()
     )
+
+
+def test_propose_can_not_be_given_and_what_is_stored_keeps_working(
+    admin: TestClient,
+) -> None:
+    """Every change of a propose account is refused, so giving the level
+    would only mislead."""
+    owner = _owner(admin, "olga")
+    colleague = _person(admin, "colin")
+    _rule(admin, colleague.id, "hr", "read")
+
+    for url, body, headers in (
+        (f"/api/vault-rules/{colleague.id}/hr", {"role": "propose"}, {}),
+        (
+            f"/api/vaults/hr/rules/{colleague.id}",
+            {"role": "propose"},
+            owner.session,
+        ),
+        (
+            "/api/vaults/hr/access-default",
+            {"access_without_rule": "propose"},
+            owner.session,
+        ),
+    ):
+        refused = admin.put(url, json=body, headers=headers)
+        assert refused.status_code == 422, refused.text
+        assert "can't be given yet" in refused.json()["detail"]
+    assert _roles(admin, colleague)["hr"] == "read"
+    policy = admin.get("/api/vaults/hr/policy").json()
+    assert policy["access_without_rule"] is None
+
+    # A default stored before: the review period can still be changed.
+    set_default(_db(admin), "hr", "propose")
+    response = admin.put("/api/vaults/hr/review-period", json={"review_period_days": 9})
+    assert response.status_code == 200, response.text
+    assert response.json()["access_without_rule"] == "propose"
 
 
 def test_the_default_and_the_review_period_are_set_independently(
@@ -701,12 +737,12 @@ def test_none_as_a_default_shuts_out_accounts_without_a_rule(admin: TestClient) 
 # Admins keep their reach, now to every rung.
 
 
-def test_admins_reach_every_vault_and_grant_every_rung_to_a_person(
+def test_admins_reach_every_vault_and_grant_every_rung_but_propose_to_a_person(
     admin: TestClient,
 ) -> None:
     person = _person(admin, "colin")
 
-    for role in ("propose", "maintainer", "owner"):
+    for role in ("write", "maintainer", "owner"):
         via_admin_route = admin.put(
             f"/api/vault-rules/{person.id}/sales", json={"role": role}
         )

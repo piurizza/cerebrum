@@ -184,16 +184,14 @@ describe("OwnedVaultAccessSection", () => {
   });
 
   it("saves the vault's default at once", async () => {
-    mockSetDefault.mockResolvedValue(
-      makeVaultPolicy({ access_without_rule: "propose" }),
-    );
+    mockSetDefault.mockResolvedValue(makeVaultPolicy({ access_without_rule: "write" }));
     render(<OwnedVaultAccessSection vaults={[HR]} />);
 
     const select = await screen.findByLabelText("Access without a rule on hr");
-    await userEvent.selectOptions(select, "propose");
+    await userEvent.selectOptions(select, "write");
 
-    expect(mockSetDefault).toHaveBeenCalledWith("hr", "propose");
-    await waitFor(() => expect(select).toHaveValue("propose"));
+    expect(mockSetDefault).toHaveBeenCalledWith("hr", "write");
+    await waitFor(() => expect(select).toHaveValue("write"));
   });
 
   it("offers no default above write", async () => {
@@ -205,13 +203,7 @@ describe("OwnedVaultAccessSection", () => {
       within(select)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual([
-      "Instance default (No access)",
-      "No access",
-      "Read",
-      "Propose",
-      "Write",
-    ]);
+    ).toEqual(["Instance default (No access)", "No access", "Read", "Write"]);
   });
 
   it("still shows the other vaults when one failed to start", async () => {

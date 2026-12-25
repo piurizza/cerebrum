@@ -129,6 +129,11 @@ class NoEffectError(Exception):
     on an admin -> 409, rather than an answer that looks like success."""
 
 
+class LevelNotAvailableError(Exception):
+    """An access level that exists on the ladder but can't be given yet
+    -> 422."""
+
+
 class WeakPasswordError(Exception):
     """Password shorter than the minimum allowed length."""
 

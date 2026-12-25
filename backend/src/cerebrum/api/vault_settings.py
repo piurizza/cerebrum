@@ -21,9 +21,9 @@ class VaultSettings(BaseModel):
     # vault has none and the tag browser is the front page.
     home_note: str
     # True when the server refuses every note and attachment write to this
-    # caller in this vault (a read-only vault, or access below propose);
-    # the web app hides its write controls. An account that may propose
-    # changes is not read-only.
+    # caller in this vault (a read-only vault, or access below write);
+    # the web app hides its write controls. That covers an account that may
+    # propose changes: every one is refused until proposing exists.
     read_only: bool
 
 
@@ -43,5 +43,5 @@ def get_vault_settings(
         templates_folder=prefs.templates_folder.value,
         link_format=prefs.link_format.value,
         home_note=prefs.home_note.value,
-        read_only=not at_least(access.role, "propose"),
+        read_only=not at_least(access.role, "write"),
     )

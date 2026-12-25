@@ -138,7 +138,7 @@ describe("VaultAccessSection", () => {
     ).toBeNull();
   });
 
-  it("offers a person every rung and an agent none above write", async () => {
+  it("offers a person every rung but propose and an agent none above write", async () => {
     mockListVaultRules.mockResolvedValue([
       { user_id: 2, vault: "sales", role: "write" },
       { user_id: 4, vault: "sales", role: "write" },
@@ -151,7 +151,6 @@ describe("VaultAccessSection", () => {
         .map((o) => o.textContent);
     expect(await offered("Role for ana on sales")).toEqual([
       "Read",
-      "Propose",
       "Write",
       "Maintainer",
       "Owner",
@@ -159,10 +158,22 @@ describe("VaultAccessSection", () => {
     ]);
     expect(await offered("Role for agent-sales on sales")).toEqual([
       "Read",
-      "Propose",
       "Write",
       "No access",
     ]);
+  });
+
+  it("shows a default of propose that was set before it stopped being offered", async () => {
+    mockListVaultRules.mockResolvedValue([]);
+    mockGetVaultPolicy.mockResolvedValue(
+      makeVaultPolicy({ access_without_rule: "propose" }),
+    );
+    render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+    const hr = await vaultBlock("hr");
+    expect(within(hr).getByLabelText("Access without a rule on hr")).toHaveValue(
+      "propose",
+    );
   });
 
   it("shows a vault's own default and saves a changed one at once", async () => {
@@ -170,18 +181,18 @@ describe("VaultAccessSection", () => {
     mockGetVaultPolicy.mockImplementation(async (vault) =>
       makeVaultPolicy({ access_without_rule: vault === "hr" ? "read" : null }),
     );
-    mockSetDefault.mockResolvedValue(
-      makeVaultPolicy({ access_without_rule: "propose" }),
-    );
+    mockSetDefault.mockResolvedValue(makeVaultPolicy({ access_without_rule: "write" }));
     render(<VaultAccessSection accounts={ACCOUNTS} />);
 
     const hr = await vaultBlock("hr");
     const select = within(hr).getByLabelText("Access without a rule on hr");
     expect(select).toHaveValue("read");
-    await userEvent.selectOptions(select, "propose");
+    // Not offered until proposing changes exists.
+    expect(within(select).queryByRole("option", { name: "Propose" })).toBeNull();
+    await userEvent.selectOptions(select, "write");
 
-    expect(mockSetDefault).toHaveBeenCalledWith("hr", "propose");
-    await waitFor(() => expect(select).toHaveValue("propose"));
+    expect(mockSetDefault).toHaveBeenCalledWith("hr", "write");
+    await waitFor(() => expect(select).toHaveValue("write"));
     expect(within(hr).queryByRole("alert")).toBeNull();
     // Back to the instance default.
     mockSetDefault.mockResolvedValue(makeVaultPolicy());

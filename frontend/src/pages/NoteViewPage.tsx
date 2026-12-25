@@ -147,7 +147,7 @@ export function NoteViewPage() {
   const { theme, toggleTheme } = useTheme();
   const { isOffline } = useOffline();
   // Every edit entry point below is gated on canEdit (online and the
-  // account may at least propose changes), and the direct-write ones (task
+  // vault not read-only for the account), and the direct-write ones (task
   // ticks, image uploads) on canWrite (online and write access or more).
   // How an unavailable control looks depends on why: hidden on a vault the
   // account can't write (permanent), disabled offline (temporary).

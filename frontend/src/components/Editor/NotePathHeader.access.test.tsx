@@ -37,12 +37,12 @@ const props = {
 };
 
 describe("NotePathHeader by access level", () => {
-  it("shows a propose account Delete, which becomes a request, but not Rename", () => {
+  it("shows a propose account neither: the server refuses both for now", () => {
     role = "propose";
 
     render(<NotePathHeader {...props} />);
 
-    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
   });
 

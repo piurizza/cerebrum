@@ -456,7 +456,7 @@ def test_a_propose_upload_is_refused_before_the_body_is_read(
     assert _classify(response) == _NEEDS_WRITE
 
 
-def test_the_vault_list_reports_the_full_level_and_read_only_only_below_propose(
+def test_the_vault_list_reports_the_full_level_and_read_only_below_write(
     admin: TestClient,
 ) -> None:
     member = sign_up_member(admin)
@@ -469,7 +469,7 @@ def test_the_vault_list_reports_the_full_level_and_read_only_only_below_propose(
 
     assert seen == {
         "read": ("read", True, True),
-        "propose": ("propose", False, False),
+        "propose": ("propose", True, True),
         "write": ("write", False, False),
         "maintainer": ("maintainer", False, False),
         "owner": ("owner", False, False),
@@ -762,7 +762,7 @@ def test_list_vaults_reports_the_full_level(
         (info,) = listed["result"]
         seen.append((info["role"], info["read_only"]))
 
-    assert seen == [("read", True), ("propose", False), ("maintainer", False)]
+    assert seen == [("read", True), ("propose", True), ("maintainer", False)]
 
 
 def test_a_read_only_token_caps_a_maintainer_over_mcp(

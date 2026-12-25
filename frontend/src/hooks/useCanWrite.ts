@@ -13,28 +13,31 @@ function useVaultRole() {
 }
 
 /** Whether the server refuses this account every write to the current
- * vault, proposals included: a read-only vault (R10), or one the vault
- * list says this account may only read (`role: "read"`). Re-renders when
+ * vault: a read-only vault (R10), or one where
+ * the vault list gives this account less than write. Re-renders when
  * vault settings load; the cached settings until then, `false` when
  * nothing is known. Before the vault list is known only the settings
  * decide, so the main vault works as before without waiting on the list
  * (R2). Controls for creating, editing and deleting notes use it to
  * decide *how* to be unavailable: hidden when the vault is read-only
  * (permanent), disabled when merely offline (temporary). An account that
- * may only propose is not read-only: it keeps those controls. */
+ * may only propose counts as read-only: the server refuses its changes
+ * until proposing exists. */
 export function useVaultReadOnly(): boolean {
   const { vault } = useVaults();
   const readOnly = useSyncExternalStore(subscribeVaultSettings, () =>
     vaultReadOnly(vault),
   );
   const role = useVaultRole();
-  return readOnly || (role !== undefined && !atLeast(role, "propose"));
+  return readOnly || (role !== undefined && !atLeast(role, "write"));
 }
 
 /** Whether this account may not write directly to the current vault: it
  * may only read, or only propose. The controls that need write access --
  * move, task changes, image uploads -- are hidden for it, since a
- * proposal covers creating, editing and deleting a note only. */
+ * proposal covers creating, editing and deleting a note only. Until
+ * proposing exists this equals `useVaultReadOnly`, and `useCanWrite` equals
+ * `useCanEdit`: they are kept apart for when it does. */
 export function useVaultNoDirectWrite(): boolean {
   const readOnly = useVaultReadOnly();
   const role = useVaultRole();
@@ -42,8 +45,7 @@ export function useVaultNoDirectWrite(): boolean {
 }
 
 /** Whether a create, edit or delete can be attempted right now: online
- * and the account may at least propose changes (a propose account's
- * change becomes a request, not a direct write). */
+ * and the vault isn't read-only for the account (`useVaultReadOnly`). */
 export function useCanEdit(): boolean {
   const { isOffline } = useOffline();
   const readOnly = useVaultReadOnly();

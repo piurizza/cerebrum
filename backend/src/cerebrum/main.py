@@ -38,6 +38,7 @@ from cerebrum.index.watcher import watch_vault
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.server import create_mcp_server
 from cerebrum.notes.service import vault_folder_ids
+from cerebrum.request_log import RememberClient, log_clients
 from cerebrum.runtime_vaults import (
     close_vault_connections,
     start_indexing,
@@ -522,6 +523,7 @@ def _configure_logging(level: str) -> None:
 def create_app() -> FastAPI:
     settings = get_settings()
     _configure_logging(settings.log_level)
+    log_clients()
 
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.add_middleware(
@@ -533,6 +535,7 @@ def create_app() -> FastAPI:
         # Without this a page on another origin can't read the headers.
         expose_headers=[NEXT_CURSOR_HEADER, MODE_HEADER, MEANING_SKIPPED_HEADER],
     )
+    app.add_middleware(RememberClient)
     app.include_router(api_router, prefix="/api")
     add_error_answers(app)
     # Mounted directly on `app`, not through `api_router` (see api/auth.py):

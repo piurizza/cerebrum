@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -8,7 +9,7 @@ from typing import Annotated, cast
 
 import mcp.types as mt
 from fastapi import FastAPI
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
@@ -16,9 +17,11 @@ from pydantic import BaseModel, Field
 
 from cerebrum.activity import record_activity
 from cerebrum.auth import Caller
+from cerebrum.auth_db import auth_write_lock
 from cerebrum.history import recorder as history
 from cerebrum.index.paging import InvalidCursorError, NotePage
 from cerebrum.notes.models import NoteMeta
+from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.read_only import (
     VaultFolderMissingError,
     VaultReadOnlyError,
@@ -34,6 +37,8 @@ from cerebrum.vaults import (
     access_vault,
     caller_role,
 )
+
+logger = logging.getLogger(__name__)
 
 # The most text one tool answer holds, in characters: about 50,000 tokens. A
 # list's own limits keep it far below; this catches what they can't, such as
@@ -316,6 +321,70 @@ def refused_cursors() -> Iterator[None]:
         yield
     except InvalidCursorError as exc:
         raise ToolError(str(exc)) from exc
+
+
+class RefusedCalls(Middleware):
+    """Log a tool call that was refused: who asked for what, and why not. A call
+    with wrong arguments is told the ones the tool takes. The first middleware,
+    so that it sees what the others refuse."""
+
+    def __init__(self, app: FastAPI) -> None:
+        self._app = app
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        try:
+            return await call_next(context)
+        except ValidationError as exc:
+            self._log(context.message, "wrong arguments")
+            server = context.fastmcp_context
+            tool = server and await server.fastmcp.get_tool(context.message.name)
+            if not tool:
+                raise
+            taken = ", ".join(tool.parameters.get("properties", {})) or "no arguments"
+            raise ToolError(f"{exc}\n{tool.name} takes: {taken}") from exc
+        except ToolError as exc:
+            # What is wrong with a note can hold some of its text.
+            in_note = isinstance(exc.__cause__, InvalidNoteContentError)
+            self._log(context.message, "the note is not valid" if in_note else str(exc))
+            raise
+        except NotFoundError:
+            self._log(context.message, "there is no such tool")
+            raise
+
+    def _log(self, call: mt.CallToolRequestParams, reason: str) -> None:
+        caller = current_caller()
+        given = call.arguments or {}
+        logger.info(
+            "refused %s to %s (vault %r, path %r): %s",
+            _short(call.name),
+            "nobody" if caller is None else _named(get_auth_db(self._app), caller),
+            _short(given.get("vault")),
+            _short(given.get("path")),
+            _short(reason),
+        )
+
+
+def _named(auth_db: sqlite3.Connection, caller: Caller) -> str:
+    with auth_write_lock:
+        row = auth_db.execute(
+            "SELECT username FROM users WHERE id = ?", (caller.user_id,)
+        ).fetchone()
+    token = "" if caller.token_id is None else f" with token {caller.token_id}"
+    return f"{row['username'] if row else caller.user_id}{token}"
+
+
+def _short(value: object) -> str | None:
+    """One line of at most 200 characters, whatever a client sent."""
+    if value is None:
+        return None
+    line = " ".join(str(value).split())
+    # Nothing that a terminal would obey.
+    line = "".join(char if char.isprintable() else "?" for char in line)
+    return line if len(line) <= 200 else f"{line[:200]}…"
 
 
 class AnswerLimit(Middleware):

@@ -105,18 +105,28 @@ def _is_private(address: str) -> bool:
 
 
 def client_address(request: Request) -> str:
-    """Where a request came from, to count wrong passwords by: the address
-    nginx saw (`X-Real-IP`, which it always sets itself), or the socket's
-    without nginx. Whoever holds an IPv6 address holds the 64 bits after its
-    network's, so those count as one."""
-    peer = _peer(request)
-    address = request.headers.get("x-real-ip") or peer
+    """Where a request came from, to count wrong passwords by. Whoever holds an
+    IPv6 address holds the 64 bits after its network's, so those count as
+    one."""
+    address = device_address(request)
     try:
         parsed = ipaddress.ip_address(address)
     except ValueError:
-        return peer
+        return address
     if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is None:
         return str(ipaddress.ip_network((parsed, 64), strict=False))
+    return address
+
+
+def device_address(request: Request) -> str:
+    """The address nginx saw (`X-Real-IP`, which it always sets itself), or the
+    socket's without nginx."""
+    peer = _peer(request)
+    address = request.headers.get("x-real-ip") or peer
+    try:
+        ipaddress.ip_address(address)
+    except ValueError:
+        return peer
     return address
 
 

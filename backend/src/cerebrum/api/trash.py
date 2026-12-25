@@ -24,6 +24,7 @@ from cerebrum.notes.service import (
     InvalidNotePathError,
     NoteAlreadyExistsError,
     NoteNotFoundError,
+    NoteVersionConflictError,
 )
 from cerebrum.notes.trash import list_trash, purge_note, restore_note
 from cerebrum.settings import get_settings
@@ -111,6 +112,21 @@ def purge_endpoint(
         purge_note(vault.config.root, path)
     record_rest_activity(auth_db, caller, vault.config.name, "purge", path)
     return Response(status_code=204)
+
+
+@contextmanager
+def save_conflicts_as_http_errors() -> Iterator[None]:
+    """The note is not as the caller of a save last saw it."""
+    try:
+        yield
+    except NoteAlreadyExistsError as exc:
+        raise HTTPException(
+            status_code=412, detail=f"A note already exists at {exc}"
+        ) from exc
+    except NoteVersionConflictError as exc:
+        raise HTTPException(
+            status_code=412, detail="The note changed since it was loaded"
+        ) from exc
 
 
 @contextmanager

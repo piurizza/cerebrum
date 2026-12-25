@@ -35,6 +35,8 @@ os.environ["AUTH_PASSWORD_LOGIN"] = "true"
 from cerebrum.accounts.oidc import use_transport  # noqa: E402
 from cerebrum.auth import Caller  # noqa: E402
 from cerebrum.auth_db import connect as connect_auth_db  # noqa: E402
+from cerebrum.history import recorder  # noqa: E402
+from cerebrum.history.recorder import VaultHistory  # noqa: E402
 from cerebrum.index.db import connect  # noqa: E402
 from cerebrum.index.indexer import PendingRenameCache  # noqa: E402
 from cerebrum.main import create_app  # noqa: E402
@@ -223,3 +225,12 @@ def fake_provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeProvider]:
     yield provider
     use_transport(None)
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def history(vault: Path, tmp_path: Path) -> Iterator[VaultHistory]:
+    recorder.attach(vault, tmp_path / "state")
+    found = recorder.history_of(vault)
+    assert found is not None
+    yield found
+    recorder.detach(vault)

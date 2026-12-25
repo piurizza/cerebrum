@@ -162,6 +162,7 @@ class Rounds:
                 days = settings.cerebrum_history_retention_days
                 if days and history.forget_before(int(time.time()) - days * 86_400):
                     logger.info("dropped versions older than %d days", days)
+                    history.commit()
                 self.next_forget = now + FORGET_INTERVAL_SECONDS
         except Exception as exc:  # noqa: BLE001 -- the other vaults still have theirs
             self.paused = now + RETRY_SECONDS

@@ -55,6 +55,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/notes/{path}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Note Versions
+         * @description The versions of a note, the newest first, also under the paths it had
+         *     before. A deleted note still has its history. Needs write access.
+         */
+        get: operations["list_note_versions_api_v__vault__notes__path__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/notes/{path}/history/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Note Version
+         * @description The text of one version. `path` is the version's own, as the list gives
+         *     it. Needs write access.
+         */
+        get: operations["get_note_version_api_v__vault__notes__path__history__version__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/notes/{path}/history/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Note Version
+         * @description Saves the text of an older version as the note at `path`: a new
+         *     version, so nothing is lost. 412 when the note isn't as `base_version`
+         *     says. Images that were deleted since don't come back.
+         */
+        post: operations["restore_note_version_api_v__vault__notes__path__history_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/notes": {
         parameters: {
             query?: never;
@@ -1576,6 +1640,16 @@ export interface components {
             /** Version */
             version: string;
         };
+        /**
+         * NoteHistory
+         * @description The newest version first.
+         */
+        NoteHistory: {
+            /** Versions */
+            versions: components["schemas"]["NoteVersion"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** NoteMeta */
         NoteMeta: {
             /** Path */
@@ -1613,6 +1687,41 @@ export interface components {
             total: number;
             /** Notes */
             notes: components["schemas"]["NoteProblem"][];
+        };
+        /** NoteVersion */
+        NoteVersion: {
+            /** Id */
+            id: string;
+            /** Path */
+            path: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** User Id */
+            user_id: number | null;
+            /** Username */
+            username: string | null;
+            /** Channel */
+            channel: string;
+            /** Action */
+            action: string;
+            /** Deleted */
+            deleted: boolean;
+            /** Moved From */
+            moved_from: string | null;
+            /** Moved To */
+            moved_to: string | null;
+        };
+        /** NoteVersionText */
+        NoteVersionText: {
+            /** Id */
+            id: string;
+            /** Path */
+            path: string;
+            /** Content */
+            content: string;
         };
         /** OidcMethod */
         OidcMethod: {
@@ -1682,6 +1791,15 @@ export interface components {
         RestoreRequest: {
             /** Path */
             path: string;
+        };
+        /** RestoreVersionRequest */
+        RestoreVersionRequest: {
+            /** Id */
+            id: string;
+            /** Path */
+            path?: string | null;
+            /** Base Version */
+            base_version: string | null;
         };
         /** RestoredNote */
         RestoredNote: {
@@ -2128,6 +2246,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NoteMeta"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_note_versions_api_v__vault__notes__path__history_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                path: string;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_note_version_api_v__vault__notes__path__history__version__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+                version: string;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteVersionText"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_note_version_api_v__vault__notes__path__history_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Note"];
                 };
             };
             /** @description Validation Error */

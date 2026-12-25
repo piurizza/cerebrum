@@ -26,7 +26,11 @@ from cerebrum.api.paging import (
     LimitParam,
     set_next_cursor,
 )
-from cerebrum.api.trash import check_may_read_trash, note_refusals_as_http_errors
+from cerebrum.api.trash import (
+    check_may_read_trash,
+    note_refusals_as_http_errors,
+    save_conflicts_as_http_errors,
+)
 from cerebrum.auth import Caller
 from cerebrum.index.indexer import move_in_index, sync_note_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
@@ -39,9 +43,7 @@ from cerebrum.notes.models import Note, NoteMeta, NoteProblems
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import (
     InvalidNotePathError,
-    NoteAlreadyExistsError,
     NoteNotFoundError,
-    NoteVersionConflictError,
     move_note,
     read_note,
     write_note_reporting_creation,
@@ -154,7 +156,10 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
         raise HTTPException(status_code=400, detail="X-Create-Only must be 1")
     raw_content = (await request.body()).decode("utf-8")
     try:
-        with rest_change(vault.config.root, caller, "edit"):
+        with (
+            save_conflicts_as_http_errors(),
+            rest_change(vault.config.root, caller, "edit"),
+        ):
             note, created = write_note_reporting_creation(
                 vault.config.root,
                 path,
@@ -162,14 +167,6 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
                 must_not_exist=x_create_only == "1",
                 expected_version=x_base_version,
             )
-    except NoteAlreadyExistsError as exc:
-        raise HTTPException(
-            status_code=412, detail=f"A note already exists at {exc}"
-        ) from exc
-    except NoteVersionConflictError as exc:
-        raise HTTPException(
-            status_code=412, detail="The note changed since it was loaded"
-        ) from exc
     except InvalidNotePathError as exc:
         raise HTTPException(
             status_code=400, detail=exc.reason or "Invalid note path"

@@ -4,8 +4,8 @@ Cerebrum can keep every version of every note: what each save changed, when,
 and which account made it. It is off by default.
 
 !!! note "No screen for it yet"
-    Cerebrum records the history, but you can't see or restore an older version
-    in the app yet. Until then, [read it with git](#reading-it).
+    You can read and restore older versions [through the API](#reading-and-restoring).
+    The app doesn't show them yet.
 
 ## Turning it on
 
@@ -56,10 +56,36 @@ there.
 Outside Docker, Cerebrum needs the `git` program. Without it, notes are saved as
 usual, no history is kept, and the server log says so.
 
-## Reading it
+## Reading and restoring
 
-With git on the machine that holds the vault folder, from the folder above
-`vault/`:
+You need write access to the vault, as for the trash: an older version can hold
+what was removed since. Everyone with write access sees who made each change. `$TOKEN` is an [API token](accounts.md).
+
+```sh
+# The versions of a note, the newest first
+curl -H "Authorization: Bearer $TOKEN" \
+  https://notes.example.com/api/notes/projects/plan.md/history
+
+# The text of one, by the id and path the list gives
+curl -H "Authorization: Bearer $TOKEN" \
+  https://notes.example.com/api/notes/projects/plan.md/history/ID
+
+# Restore it. base_version is the note's version now, or null when it was deleted
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"id": "ID", "base_version": null}' \
+  https://notes.example.com/api/notes/projects/plan.md/history/restore
+```
+
+A restore saves the old text as a new version, so nothing is lost. It works for a
+note that was deleted for good too. Images deleted since don't come back.
+
+The list follows a note when it was moved: each version says which `path` the note
+had. To restore one from another path, send that as `path` too. Times are in UTC.
+
+### With git
+
+On the machine that holds the vault folder, from the folder above `vault/`:
 
 ```sh
 # Every version of one note, with the changes
@@ -68,5 +94,9 @@ git --git-dir=vault/.cerebrum/index.sqlite3-history/notes.git log -p main -- pro
 # One older version, by the name the log gives it
 git --git-dir=vault/.cerebrum/index.sqlite3-history/notes.git show 1a2b3c4:projects/plan.md
 ```
+
+git shows UTC too; add `--date=local` to `log` for your own time. Once old versions
+were dropped, git names the author of its oldest commit for every note that is
+older; the API still knows who it was.
 
 Only read it: a commit made by hand can confuse Cerebrum.

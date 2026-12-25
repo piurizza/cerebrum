@@ -32,6 +32,11 @@ the words count too, as in "garden sheds". An id such as `ABC-123` or `v0.8.0`
 needs no quotes: the notes that hold it rank above those with only a part of
 it.
 
+When no note has any of the words, search tries the nearest words your notes do
+have: `kuberntes` finds "Kubernetes", and the list says which words it used. It
+allows one wrong letter in a word, two from eight letters on, and leaves words
+in quotes or shorter than four letters alone.
+
 Results are ranked by relevance. Clear the box to get the folder tree back.
 
 ## Search by meaning

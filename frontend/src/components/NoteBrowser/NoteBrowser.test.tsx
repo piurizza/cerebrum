@@ -34,7 +34,13 @@ const mockGetProposals = vi.fn<() => Promise<Proposals>>();
 const mockGetNote = vi.fn<(path: string) => Promise<{ content: string }>>();
 const mockGetVaultSettings = vi.fn<() => Promise<unknown>>();
 const mockSearchNotes =
-  vi.fn<(query: string) => Promise<(NoteMeta & Partial<SearchHit>)[]>>();
+  vi.fn<
+    (
+      query: string,
+    ) => Promise<
+      (NoteMeta & Partial<SearchHit>)[] | { hits: NoteMeta[]; corrected: string }
+    >
+  >();
 vi.mock("../../api/client", async () => {
   const actual =
     await vi.importActual<typeof import("../../api/client")>("../../api/client");
@@ -44,7 +50,10 @@ vi.mock("../../api/client", async () => {
     putNote: (_vault: unknown, ...args: [string, string, unknown?]) =>
       mockPutNote(...args),
     getNote: (_vault: unknown, path: string) => mockGetNote(path),
-    searchNotes: (_vault: unknown, query: string) => mockSearchNotes(query),
+    searchNotes: async (_vault: unknown, query: string) => {
+      const found = await mockSearchNotes(query);
+      return Array.isArray(found) ? { hits: found, corrected: null } : found;
+    },
     getVaultSettings: () => mockGetVaultSettings(),
     getProposals: () => mockGetProposals(),
   };
@@ -830,6 +839,19 @@ describe("NoteBrowser tag search", () => {
     renderBrowser();
     await user.type(screen.getByRole("combobox"), "città");
     await waitFor(() => expect(mockSearchNotes).toHaveBeenCalledWith("città"));
+  });
+
+  it("says which words the hits are for when none matched", async () => {
+    mockSearchNotes.mockResolvedValue({
+      hits: [tagged("a.md", "home")],
+      corrected: "München",
+    });
+    renderBrowser();
+    await userEvent.type(screen.getByRole("combobox"), "Müncehn");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      'No matches for "Müncehn". These are for "München".',
+    );
+    expect(screen.getByRole("link", { name: "a.md" })).toBeVisible();
   });
 
   it("shows the text around the words, and what replaced a note", async () => {

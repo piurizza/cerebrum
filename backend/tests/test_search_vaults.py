@@ -75,7 +75,7 @@ def test_the_hits_of_each_vault_take_turns(admin: TestClient) -> None:
         "default:default2.md",
     ]
     assert answer["vaults"] == [
-        {"name": name, "mode": "keyword", "meaning_skipped": None}
+        {"name": name, "mode": "keyword", "meaning_skipped": None, "corrected": None}
         for name in ("work", "empty", "default")
     ]
 

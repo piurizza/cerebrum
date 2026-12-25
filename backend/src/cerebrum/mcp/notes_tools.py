@@ -357,19 +357,26 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
             scope=NoteScope(folder),
         )
         hits = [_lean_hit(hit) for hit in answer.hits]
-        if answer.skipped is None:
-            return hits
         # Said beside the hits, which stay a list.
-        said = (
-            f"Search by meaning was skipped: {answer.skipped}. These notes "
-            "match by words only."
-        )
+        said = []
+        if answer.skipped is not None:
+            said.append(
+                f"Search by meaning was skipped: {answer.skipped}. These notes "
+                "match by words only."
+            )
+        if answer.corrected is not None:
+            said.append(
+                "No note matches your query. These notes match "
+                f"{answer.corrected!r}, the nearest words the vault has."
+            )
+        if not said:
+            return hits
         return cast(
             list[dict[str, Any]],
             ToolResult(
                 content=[
                     TextContent(type="text", text=json.dumps(hits, ensure_ascii=False)),
-                    TextContent(type="text", text=said),
+                    TextContent(type="text", text=" ".join(said)),
                 ],
                 structured_content={"result": hits},
             ),

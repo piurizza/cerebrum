@@ -843,6 +843,16 @@ describe("vault-scoped URLs (KTD8)", () => {
     ],
   ];
 
+  it("reads the words a search used in place of yours", async () => {
+    const headers = { "X-Search-Corrected": "M%C3%BCnchen%20a" };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("[]", { headers })));
+    const client = await freshClient();
+    expect(await client.searchNotes(null, "x")).toEqual({
+      hits: [],
+      corrected: "München a",
+    });
+  });
+
   async function requestedUrl(
     call: (client: typeof import("./client"), vault: string | null) => Promise<unknown>,
     vault: string | null,

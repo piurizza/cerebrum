@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from cerebrum.index.db import (
@@ -45,6 +45,7 @@ from cerebrum.index.db import (
 )
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.search_query import has_phrase
+from cerebrum.index.spelling import corrected_query
 from cerebrum.notes.models import SearchHit
 from cerebrum.search import embeddings, vectors
 from cerebrum.search.embeddings import EmbeddingsUnavailableError
@@ -81,6 +82,9 @@ class Answer:
     mode: Mode | None
     # Why meaning, asked for or on by default, had no part in it.
     skipped: Skipped | None = None
+    # The query with words spelled as the notes have them, when only that found
+    # any.
+    corrected: str | None = None
 
 
 class _MeaningSkippedError(Exception):
@@ -96,21 +100,31 @@ def search(
     return answer(conn, query, limit).hits
 
 
-def answer(
+# The arguments are the query, its filters and how to search, each optional.
+def answer(  # pylint: disable=too-many-arguments
     conn: sqlite3.Connection,
     query: str,
     limit: int | None = None,
     *,
     mode: Mode | None = None,
     scope: NoteScope = EVERY_NOTE,
+    correct: bool = True,
 ) -> Answer:
     """The notes in `scope` matching `query`, best first, at most `limit`.
     Takes the same queries as `search_notes` (words, `#tag`, `key:value`)
     and applies the filters to every list. Without a `mode` it is `hybrid`
     where search by meaning is set up and `keyword` elsewhere. When meaning
     can't help, the answer is the keyword one and says why. A note that another
-    one replaced (`superseded_by`) comes last."""
+    one replaced (`superseded_by`) comes last. A query with words that finds
+    nothing is tried again with the nearest words the notes have, unless
+    `correct` is False."""
     found = _answer(conn, query, limit, mode, scope)
+    if correct and not found.hits and found.mode in ("keyword", "hybrid"):
+        other = corrected_query(conn, query, scope)
+        if other is not None:
+            second = _answer(conn, other, limit, mode, scope)
+            if second.hits:
+                found = replace(second, corrected=other)
     replaced = replaced_notes(conn, [hit.path for hit in found.hits])
     for hit in found.hits:
         hit.superseded_by = replaced.get(hit.path)

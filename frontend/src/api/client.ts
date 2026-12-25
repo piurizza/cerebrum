@@ -840,10 +840,23 @@ export function getBacklinks(vault: VaultRef, path: string): Promise<NoteMeta[]>
   return request<NoteMeta[]>(`${noteApiPath(vault, path)}/backlinks`);
 }
 
-export function searchNotes(vault: VaultRef, query: string): Promise<SearchHit[]> {
-  return request<SearchHit[]>(
-    `${vaultApiBase(vault)}/search?q=${encodeURIComponent(query)}`,
-  );
+export interface SearchAnswer {
+  hits: SearchHit[];
+  /** The query the hits are for, when no note matched the one asked. */
+  corrected: string | null;
+}
+
+export async function searchNotes(
+  vault: VaultRef,
+  query: string,
+): Promise<SearchAnswer> {
+  const path = `${vaultApiBase(vault)}/search?q=${encodeURIComponent(query)}`;
+  const response = await fetchWithRetry(path);
+  const corrected = response.headers.get("X-Search-Corrected");
+  return {
+    hits: await toResult<SearchHit[]>(response, path),
+    corrected: corrected === null ? null : decodeURIComponent(corrected),
+  };
 }
 
 // Uploads raw bytes (not `FormData`/multipart) matching the backend's

@@ -2691,6 +2691,8 @@ export interface components {
             mode: ("keyword" | "hybrid" | "meaning") | null;
             /** Meaning Skipped */
             meaning_skipped: string | null;
+            /** Corrected */
+            corrected: string | null;
         };
         /** ServerStatus */
         ServerStatus: {
@@ -3108,6 +3110,8 @@ export interface operations {
                     "X-Search-Mode"?: string;
                     /** @description Why search by meaning, asked for or on by default, was not used; the hits are then those of `keyword`. */
                     "X-Search-Meaning-Skipped"?: string;
+                    /** @description The query the hits are for, percent-encoded, when no note matched yours: its words are the nearest the notes have. */
+                    "X-Search-Corrected"?: string;
                     [name: string]: unknown;
                 };
                 content: {

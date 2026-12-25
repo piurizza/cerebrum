@@ -49,6 +49,10 @@ ID_WEIGHT = 10
 # seconds.
 _LONGEST_ID = 64
 _MOST_IDS = 20
+# A word on a vowel and `y`, with the endings the index drops, and one with
+# "ment" after it.
+_KEEPS_Y = re.compile(r"(\w*[aeiou]y)(?:s|ed|ing)?", re.IGNORECASE)
+_HAS_Y = re.compile(r"(\w*[aeiou]y)ments?", re.IGNORECASE)
 # What SQLite can't take in a query: it ends at a NUL, and half a surrogate
 # pair is no text.
 _UNUSABLE = re.compile("[\0\ud800-\udfff]")
@@ -95,9 +99,24 @@ def fts_query(text: str, *, match_all: bool = False) -> str:
         phrases += [token for token in ids_in(rest) for _ in range(ID_WEIGHT)]
     # Each term is quoted so a word like OR, AND or NOT is a plain word, not
     # an FTS5 operator.
-    terms = [f'"{word}"*' for word in re.findall(r"\w+", rest)]
+    terms = [_term(word) for word in re.findall(r"\w+", rest)]
     terms += [f'"{phrase}"' for phrase in phrases if re.search(r"\w", phrase)]
     return (" AND " if match_all else " OR ").join(terms)
+
+
+def _term(word: str) -> str:
+    """The term for a word, longer words it starts included.
+
+    The index has "deploy" as `deploi`, as it writes a last `y`, but
+    "deployment" as `deploy`: neither starts with the other. So a word such as
+    "deploying" is also looked up with its `y` kept, which `deploye` does (the
+    index drops that `e`), and "deployment" also as "deploy"."""
+    also = ""
+    if form := _KEEPS_Y.fullmatch(word):
+        also = f' OR "{form[1]}e"*'
+    elif form := _HAS_Y.fullmatch(word):
+        also = f' OR "{form[1]}"'
+    return f'("{word}"*{also})' if also else f'"{word}"*'
 
 
 def ids_in(text: str) -> list[str]:

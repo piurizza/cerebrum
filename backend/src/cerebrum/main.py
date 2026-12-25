@@ -25,7 +25,7 @@ from cerebrum.api.errors import add_error_answers
 from cerebrum.api.oidc import oidc_router
 from cerebrum.api.paging import NEXT_CURSOR_HEADER
 from cerebrum.api.router import api_router
-from cerebrum.api.search import MEANING_SKIPPED_HEADER, MODE_HEADER
+from cerebrum.api.search import CORRECTED_HEADER, MEANING_SKIPPED_HEADER, MODE_HEADER
 from cerebrum.api.status import metrics_router
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
@@ -533,7 +533,12 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
         # Without this a page on another origin can't read the headers.
-        expose_headers=[NEXT_CURSOR_HEADER, MODE_HEADER, MEANING_SKIPPED_HEADER],
+        expose_headers=[
+            NEXT_CURSOR_HEADER,
+            MODE_HEADER,
+            MEANING_SKIPPED_HEADER,
+            CORRECTED_HEADER,
+        ],
     )
     app.add_middleware(RememberClient)
     app.include_router(api_router, prefix="/api")

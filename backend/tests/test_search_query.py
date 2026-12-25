@@ -54,14 +54,19 @@ def test_no_tags_matches_every_note() -> None:
         ("", "", ""),
         ("- !", "", ""),
         # Quoted words are one phrase, in both queries.
-        ('"garden shed" key', '"key"* OR "garden shed"', '"key"* AND "garden shed"'),
+        ('"garden shed" pot', '"pot"* OR "garden shed"', '"pot"* AND "garden shed"'),
         ("“garden shed”", '"garden shed"', '"garden shed"'),
         ("„garden shed!“ und „key“", '"und"* OR "garden shed!" OR "key"', None),
         ("«garden shed»", '"garden shed"', '"garden shed"'),
         ('"a" "b"', '"a" OR "b"', '"a" AND "b"'),
         ('"one OR* NEAR(two)"', '"one OR* NEAR(two)"', '"one OR* NEAR(two)"'),
         # Quotes that hold no words, or don't close, or are inch marks.
-        ('"" "--" key', '"key"*', '"key"*'),
+        ('"" "--" pot', '"pot"*', '"pot"*'),
+        (
+            "keys payment",
+            '("keys"* OR "keye"*) OR ("payment"* OR "pay")',
+            '("keys"* OR "keye"*) AND ("payment"* OR "pay")',
+        ),
         ('"garden shed', '"garden"* OR "shed"*', '"garden"* AND "shed"*'),
         ('6" and 8"', '"6"* OR "and"* OR "8"*', '"6"* AND "and"* AND "8"*'),
         # An id is added to the any-word query only.

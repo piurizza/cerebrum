@@ -84,3 +84,12 @@ def test_the_full_text_query(text: str, any_word: str, every_word: str | None) -
     assert fts_query(text) == any_word
     if every_word is not None:
         assert fts_query(text, match_all=True) == every_word
+
+
+def test_only_so_many_ids_of_a_sane_length_are_looked_up_as_phrases() -> None:
+    assert f'"{"T-1-" * 15}T"' in fts_query("T-1-" * 15 + "T")
+    assert '"T-1-T' not in fts_query("T-1-" * 1000)
+
+    many = fts_query(" ".join(f"AB-{n}" for n in range(1000)))
+    assert '"AB-19"' in many
+    assert '"AB-20"' not in many

@@ -24,7 +24,12 @@ _JOINED = re.compile(r"(?<!\w)[#!]?[^\W_]+(?:[-_#!./]+[^\W_]+)*")
 # How many times an id counts, as `bm25` adds up a repeated term. Once was not
 # enough: a long note that holds `v0.8.0` ranked below a short one titled
 # "Room 8".
-_ID_WEIGHT = 10
+ID_WEIGHT = 10
+# Longer ones are not ids, and a query holds no more than so many: looking up a
+# phrase of thousands of words that every note has keeps the index busy for
+# seconds.
+_LONGEST_ID = 64
+_MOST_IDS = 20
 # What SQLite can't take in a query: it ends at a NUL, and half a surrogate
 # pair is no text.
 _UNUSABLE = re.compile("[\0\ud800-\udfff]")
@@ -68,17 +73,24 @@ def fts_query(text: str, *, match_all: bool = False) -> str:
 
     rest = _QUOTED.sub(take, text)
     if not match_all:
-        phrases += [
-            token
-            for token in _JOINED.findall(rest)
-            for _ in range(_ID_WEIGHT)
-            if not token.isalnum() and any(char.isdigit() for char in token)
-        ]
+        phrases += [token for token in ids_in(rest) for _ in range(ID_WEIGHT)]
     # Each term is quoted so a word like OR, AND or NOT is a plain word, not
     # an FTS5 operator.
     terms = [f'"{word}"*' for word in re.findall(r"\w+", rest)]
     terms += [f'"{phrase}"' for phrase in phrases if re.search(r"\w", phrase)]
     return (" AND " if match_all else " OR ").join(terms)
+
+
+def ids_in(text: str) -> list[str]:
+    """The different ids in `text`, as they stand there."""
+    ids = [
+        token
+        for token in _JOINED.findall(_UNUSABLE.sub(" ", text))
+        if len(token) <= _LONGEST_ID
+        and not token.isalnum()
+        and any(char.isdigit() for char in token)
+    ]
+    return list(dict.fromkeys(ids))[:_MOST_IDS]
 
 
 def has_phrase(text: str) -> bool:

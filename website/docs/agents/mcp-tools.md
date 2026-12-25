@@ -145,6 +145,9 @@ the keyword instructions, unless the agent passes a `mode`. The web app and
 `/api/search` still match by meaning: on recall tests, agents searching for
 themselves did better with keywords, and a hook searching `/api/search` for them did better with meaning
 ([configuration](../reference/configuration.md#search-by-meaning)).
+A hook that sends whole prompts can use
+[`POST /api/recall`](../reference/rest-api.md#notes-for-a-whole-prompt), which
+leaves out notes that don't answer the prompt.
 
 More in [Tags and search](../features/tags-and-search.md).
 

@@ -127,7 +127,8 @@ def test_a_read_only_token_reaches_only_note_reads_on_every_route(
     client: TestClient,
 ) -> None:
     """R8 and KTD4, walked over the real route table with an admin's
-    read-only token: every method but GET is refused, and so is every GET
+    read-only token: every method but GET is refused, but for the one read
+    that is a POST, and so is every GET
     on tokens, the account and the admin routes. Every other GET reaches
     its route, but for the trash, which needs write access."""
     session = issue_test_access_token(client)
@@ -136,7 +137,9 @@ def test_a_read_only_token_reaches_only_note_reads_on_every_route(
     for method, path in _protected_routes(client):
         concrete_path = _concrete_path(path)
         response = client.request(method, concrete_path, headers=headers)
-        if method != "GET" or path.startswith(_CLOSED_TO_READ_ONLY):
+        if (method, path) == ("POST", "/api/recall"):
+            assert response.status_code == 422  # it had no body
+        elif method != "GET" or path.startswith(_CLOSED_TO_READ_ONLY):
             assert response.status_code == 403, f"{method} {concrete_path}"
             assert response.json() == {"detail": READ_ONLY_TOKEN_REFUSED}
         elif path.endswith("/trash"):

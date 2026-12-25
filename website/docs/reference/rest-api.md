@@ -12,8 +12,8 @@ request needs an `Authorization: Bearer <token>` header. The token is either
 the access token returned by `POST /api/auth/login`, or an API token created
 in **Settings**: a person's full token starts with `cbm_pat_`, a read-only
 token with `ro_` and an agent account's token with `ag_`. A read-only token
-gets 403 on every route except `GET /api/vaults`, `GET /api/search-vaults` and a
-vault's `GET` routes.
+gets 403 on every route except `GET /api/vaults`, `GET /api/search-vaults`,
+`POST /api/recall` and a vault's `GET` routes.
 Agents usually connect through [MCP](../agents/index.md) instead; see
 [Vault access and agents](../running/agents-and-access.md).
 
@@ -69,6 +69,23 @@ in one call. It gives the best hit of each vault, then the second best of each,
 and so on, and every hit names its `vault`. `limit` counts the hits of all of
 them. It answers 404 when you can't use one of the vaults, and 503 when one
 can't be searched right now.
+
+### Notes for a whole prompt
+
+`POST /api/recall` takes a prompt as it was typed and gives the notes that
+answer it. It is made for a hook that looks notes up before an assistant reads
+the prompt:
+
+```bash
+curl -s https://notes.example.com/api/recall \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"prompt": "my ficus has yellow leaves, too much water?", "k": 3}'
+```
+
+`k` is the most notes you get, 5 unless given, and `vaults` names the vaults to
+look in, the main vault unless given. Words that many notes have don't count,
+and `notes` is often empty: that means no note holds enough of the prompt. It
+looks for words only, never by meaning. A read-only token is enough.
 
 ## Account
 
@@ -440,6 +457,16 @@ Move note
 Request body: `application/json` ([`MoveNoteRequest`](#movenoterequest))
 
 Returns: [`Note`](#note)
+
+## Recall
+
+### `POST /api/recall`
+
+Recall notes
+
+Request body: `application/json` ([`RecallRequest`](#recallrequest))
+
+Returns: [`RecallAnswer`](#recallanswer)
 
 ## Search
 
@@ -1126,6 +1153,20 @@ Returns: [`VersionInfo`](#versioninfo)
 | Field | Type | Required |
 |---|---|---|
 | `authorization_url` | string | yes |
+
+### RecallAnswer
+
+| Field | Type | Required |
+|---|---|---|
+| `notes` | array of [`VaultHit`](#vaulthit) | yes |
+
+### RecallRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `prompt` | string | yes |
+| `k` | integer | no |
+| `vaults` | array of string or null | no |
 
 ### RegisterRequest
 

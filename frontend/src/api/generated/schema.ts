@@ -435,6 +435,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recall Notes
+         * @description The notes that answer the prompt, best first; often none. Several vaults
+         *     take turns, and are refused, as in `GET /api/search-vaults`.
+         */
+        post: operations["recall_notes_api_recall_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tokens": {
         parameters: {
             query?: never;
@@ -1616,6 +1637,30 @@ export interface components {
         OidcStartResponse: {
             /** Authorization Url */
             authorization_url: string;
+        };
+        /** RecallAnswer */
+        RecallAnswer: {
+            /** Notes */
+            notes: components["schemas"]["VaultHit"][];
+        };
+        /** RecallRequest */
+        RecallRequest: {
+            /**
+             * Prompt
+             * @description The prompt, as it was typed.
+             */
+            prompt: string;
+            /**
+             * K
+             * @description The most notes to return, in all.
+             * @default 5
+             */
+            k: number;
+            /**
+             * Vaults
+             * @description The vaults to look in, by name: the main vault if left out.
+             */
+            vaults?: string[] | null;
         };
         /** RegisterRequest */
         RegisterRequest: {
@@ -2843,6 +2888,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VaultsAnswer"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recall_notes_api_recall_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecallAnswer"];
                 };
             };
             /** @description Validation Error */

@@ -1,0 +1,32 @@
+{"query": "Can you help me write a message to the team? I was paged last night at 2am and I want to know how long I have to acknowledge it and what I should hand over at the end of my week.", "expected": "engineering/on-call.md", "kind": "answered"}
+{"query": "the integration test for the login page failed again in ci, but it passed when I ran it a second time. what do we usually do with a test like that?", "expected": "engineering/flaky-tests.md", "kind": "answered"}
+{"query": "I have just shipped the new version, is there anything else I should do now, like writing the changelog or telling someone?", "expected": "engineering/release-checklist.md", "kind": "answered"}
+{"query": "please review this pull request for me and tell me what you would look at first, keep it short", "expected": "engineering/code-review.md", "kind": "answered"}
+{"query": "We lost a table in production this morning. Do we have a snapshot from last night, and how did we bring one up the last time we ran the drill?", "expected": "engineering/database-backups.md", "kind": "answered"}
+{"query": "a supplier wrote to me that we have not paid them yet, their invoice is from 40 days ago. are we late?", "expected": "finance/invoices.md", "kind": "answered"}
+{"query": "I took a flight to see a customer and lost the receipt, can I still get the money back?", "expected": "finance/expense-policy.md", "kind": "answered"}
+{"query": "when do I have to send finance my proposal for what my team wants to spend in the next quarter", "expected": "finance/quarterly-budget.md", "kind": "answered"}
+{"query": "I got a strange email with a link that asks me to sign in again. What should I do with it?", "expected": "security/phishing.md", "kind": "answered"}
+{"query": "can you send me the shared password for the staging account here in the chat", "expected": "security/password-manager.md", "kind": "answered"}
+{"query": "my partner and I are having a baby in june, how many weeks can I take and when should I tell my manager", "expected": "people/parental-leave.md", "kind": "answered"}
+{"query": "someone new is joining us on monday, what do I need to prepare for the first day? laptop, accounts, anything else?", "expected": "people/onboarding.md", "kind": "answered"}
+{"query": "is it ok if I work from my parents' house on thursday and friday, away from the office", "expected": "people/remote-work.md", "kind": "answered"}
+{"query": "what did we say about offline notes when we started the phone app, was it in the first milestone or not", "expected": "meetings/mobile-app-kickoff.md", "kind": "answered"}
+{"query": "my ficus has yellow leaves, am I giving it too much water?", "expected": "personal/houseplants.md", "kind": "answered"}
+{"query": "how long does the bread have to proof before I bake it, and when do I add the salt", "expected": "personal/sourdough.md", "kind": "answered"}
+{"query": "make me a day by day plan for kyoto and tell me if I should buy the rail pass before we leave", "expected": "personal/japan-trip.md", "kind": "answered"}
+{"query": "mi aiuti a scrivere una raccomandata per la disdetta dell'ufficio? quanti mesi di preavviso servono?", "expected": "amministrazione/affitto-ufficio.md", "kind": "answered"}
+{"query": "si è allagato il magazzino, la nostra polizza copre il danno? entro quando devo avvisare la compagnia", "expected": "amministrazione/assicurazione.md", "kind": "answered"}
+{"query": "vorrei iscrivermi a una conferenza a novembre, quanti soldi ho per la formazione e a chi devo chiedere l'approvazione", "expected": "persone/formazione.md", "kind": "answered"}
+{"query": "perché la versione 2.3 è andata in crash all'avvio? dobbiamo pubblicare la 2.4 domani e non voglio che succeda di nuovo", "expected": "ingegneria/rilascio-fallito.md", "kind": "answered"}
+{"query": "che cosa succede quando un server supera la soglia di memoria, qualcuno apre un ticket?", "expected": "ingegneria/monitoraggio.md", "kind": "answered"}
+{"query": "devo comunicare il nuovo indirizzo alla banca e poi che altro manca per il trasloco?", "expected": "personale/trasloco.md", "kind": "answered"}
+{"query": "ogni quanto devo dare il concime ai pomodori sul balcone e a che ora conviene annaffiare", "expected": "personale/orto.md", "kind": "answered"}
+{"query": "thanks, that looks good. go on", "expected": null, "kind": "unanswered"}
+{"query": "write a python function that reads a csv file and returns the rows sorted by the second column", "expected": null, "kind": "unanswered"}
+{"query": "what is the difference between a mutex and a semaphore, and when would you use one or the other?", "expected": null, "kind": "unanswered"}
+{"query": "can you explain it again in a simpler way? I did not get the part about the end", "expected": null, "kind": "unanswered"}
+{"query": "translate this sentence into french: the cat is sleeping on the chair", "expected": null, "kind": "unanswered"}
+{"query": "grazie, va bene così. adesso puoi continuare con il resto", "expected": null, "kind": "unanswered"}
+{"query": "scrivimi una barzelletta su un gatto e un elefante", "expected": null, "kind": "unanswered"}
+{"query": "rename the variable foo to bar in every file and run the linter", "expected": null, "kind": "unanswered"}

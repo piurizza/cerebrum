@@ -193,7 +193,7 @@ def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arg
     hits of another vault. 404 when any of them is missing or not readable by
     the caller, and 503 when one can't be searched now, rather than an answer
     that leaves a vault out."""
-    runtimes = _searchable_vaults(request.app.state, auth_db, caller, vault)
+    runtimes = searchable_vaults(request.app.state, auth_db, caller, vault)
     searched: list[SearchedVault] = []
     ranked: list[list[tuple[VaultRuntime, SearchHit]]] = []
     for runtime in runtimes:
@@ -206,19 +206,24 @@ def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arg
             )
         )
         ranked.append([(runtime, hit) for hit in answer.hits])
-    in_turn = [hit for rank in zip_longest(*ranked) for hit in rank if hit is not None]
-    kept = in_turn[:limit]
+    kept = in_turn(ranked)[:limit]
     for runtime in runtimes:
         _with_snippets(runtime, q, [hit for owner, hit in kept if owner is runtime])
     return VaultsAnswer(
-        hits=[
-            VaultHit(vault=owner.config.name, **hit.model_dump()) for owner, hit in kept
-        ],
-        vaults=searched,
+        hits=[in_vault(owner, hit) for owner, hit in kept], vaults=searched
     )
 
 
-def _searchable_vaults(
+def in_turn[Hit](ranked: list[list[Hit]]) -> list[Hit]:
+    """The first of each list, then the second of each, and so on."""
+    return [hit for rank in zip_longest(*ranked) for hit in rank if hit is not None]
+
+
+def in_vault(vault: VaultRuntime, hit: SearchHit) -> VaultHit:
+    return VaultHit(vault=vault.config.name, **hit.model_dump())
+
+
+def searchable_vaults(
     state: State, auth_db: sqlite3.Connection, caller: Caller, names: list[str]
 ) -> list[VaultRuntime]:
     """The vaults `names`, each once. Refuses the first that is not there for

@@ -85,6 +85,10 @@ from an API token, the token.
 | `token-revoked` | A token was revoked, for anyone's account. |
 | `invite-created` | An invite was generated. |
 | `account-deactivated` | An account was deactivated. |
+| `account-reactivated` | A deactivated account was let in again. |
+| `account-erased` | The personal data of an account was erased. |
+| `password-reset-created` | An admin made a link that sets a new password for an account. |
+| `password-reset` | An account set a new password with such a link. |
 | `vault-created` | A vault was created in the app, with `adopted` set when the folder already existed. |
 | `vault-removed` | A vault created in the app was removed. |
 | `vault-restored` | A removed vault was restored, with `adopted` set when its folder was still there. |
@@ -129,7 +133,7 @@ such as `=SUM(A1)` as a formula.
 ## Names stay with the entries
 
 Cerebrum never deletes a token or an account, so an old entry always has a
-name:
+name, unless the account was [erased](accounts.md#erasing-an-account):
 
 - A revoked token reads `name (revoked 2026-03-02)`.
 - A deactivated account reads `name (deactivated)`.

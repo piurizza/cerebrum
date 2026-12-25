@@ -167,6 +167,11 @@ def end_sign_in(origin: Origin, username: str) -> None:
         _BY_ADDRESS.forgive(origin.address)
 
 
+def forget_account(origin: Origin, username: str) -> None:
+    """The account has a new password: the wrong ones from here were of the old."""
+    _BY_ACCOUNT.forgive(_account_key(origin, username), everything=True)
+
+
 def begin_confirming(user_id: int) -> None:
     _CONFIRMING.begin(user_id)
 

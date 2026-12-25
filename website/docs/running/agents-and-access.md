@@ -300,7 +300,8 @@ vault: who may use it, its preferences, removing it.
 
 This keeps an admin from reading by accident or unnoticed. It doesn't stop one who
 means to. They can give a vault to an account they made, to a group they are in, or
-to everyone, or make a token for an agent that has the vault. The log shows each of these, the token under the agent and
+to everyone; make a link that sets a new password for someone; or make a token for an
+agent that has the vault. The log shows each of these, the token under the agent and
 not under the vault. Whoever runs the server can read the files, and can shorten how
 long the log is kept: set `CEREBRUM_ACTIVITY_RETENTION_DAYS`, so that it can't be
 done in the app. The [offline copy](../features/offline.md) of a vault stays on the

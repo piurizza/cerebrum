@@ -54,8 +54,20 @@ export type AccountSummary = components["schemas"]["AccountSummary"];
 export type _PinAccountSummary = Expect<
   EqualKeys<
     AccountSummary,
-    "id" | "username" | "is_admin" | "is_active" | "can_sign_in" | "responsible_user_id"
+    | "id"
+    | "username"
+    | "is_admin"
+    | "is_active"
+    | "can_sign_in"
+    | "responsible_user_id"
+    | "has_password"
+    | "is_erased"
   >
+>;
+
+export type PasswordReset = components["schemas"]["PasswordReset"];
+export type _PinPasswordReset = Expect<
+  EqualKeys<PasswordReset, "token" | "expires_at">
 >;
 
 export type CreateInviteResult = components["schemas"]["CreateInviteResponse"];

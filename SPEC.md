@@ -980,7 +980,13 @@ reason.
       Settings; deactivating a user immediately revokes their sessions
       and API tokens. Self-deactivation is rejected, and so is deactivating
       the last active admin who has a password (the break-glass sign-in
-      when an OpenID Connect provider is down).
+      when an OpenID Connect provider is down). An account can be reactivated,
+      with no old session or token, and a deactivated one erased
+      (`accounts/lifecycle.py`): the row stays under another name, as the
+      activity log, note history and proposals hold its number, and
+      `erased_accounts` keeps it from coming back. An admin can also make a
+      link with a new password for someone else's account, once and for 24
+      hours; its token is after the `#`, so no server log has it.
 - serve a vault some other tool owns without writing to it
       (`CEREBRUM_VAULT_READ_ONLY=true`, see
       [Storage model](#2-storage-model)): everyone can read, search and
@@ -1078,7 +1084,8 @@ reason.
       token, channel, vault, action, path and, for a move, the old path;
       `detail` holds ids, names and old paths only, never a token, invite
       or hash. A failed insert logs a warning and never fails the change.
-      Rows are never rewritten, and tokens and accounts are never
+      Rows are never rewritten, except that erasing an account takes its
+      names out of them, and tokens and accounts are never
       deleted, so every row resolves to a named token and account, shown
       as "(revoked <date>)" or "(deactivated)". A daily task, running
       whether or not the file watcher does or the log is on, deletes rows
@@ -1335,8 +1342,9 @@ how consistently each was cited as high-value across that research.
   in-flight pairing.
 - **Accounts created through the OpenID Connect provider have no password
   and no way to get one.** If the operator changes `OIDC_ISSUER` or turns
-  the provider off, those accounts can't sign in until an admin-side
-  password reset or "set a password" flow exists. Also not built yet:
+  the provider off, those accounts can't sign in until a "set a
+  password" flow exists: an admin's reset link is only for an account that
+  has one. Also not built yet:
   several providers at once, creating accounts on first provider sign-in
   without an invite, single logout at the provider, and an admin view of
   which accounts are linked.

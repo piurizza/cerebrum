@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from cerebrum.accounts.lifecycle import reset_password
 from cerebrum.accounts.oidc_accounts import password_login_open
 from cerebrum.accounts.service import (
     InvalidCredentialError,
@@ -20,7 +21,10 @@ from cerebrum.accounts.service import (
     register_account,
 )
 from cerebrum.accounts.sessions import end_session, issue_session, refresh_session
+from cerebrum.accounts.throttle import forget_account
+from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import get_auth_db, request_scheme, sign_in_origin
+from cerebrum.auth import Caller
 from cerebrum.settings import get_settings
 
 # No auth dependency on this router by design -- registration, login,
@@ -125,6 +129,40 @@ async def register(
             status_code=403,
             detail=f"Password registration is turned off; sign up with {provider_name}",
         ) from exc
+
+
+class ResetPasswordRequest(BaseModel):
+    # From an admin (`POST /api/accounts/{account_id}/password-reset`).
+    token: str
+    password: str
+
+
+class ResetPasswordResponse(BaseModel):
+    # To sign in with.
+    username: str
+
+
+@unauthenticated_router.post("/reset-password", response_model=ResetPasswordResponse)
+async def reset_password_route(
+    body: ResetPasswordRequest,
+    request: Request,
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> ResetPasswordResponse:
+    """Set a new password with a link from an admin. It works once, and ends
+    every session of the account."""
+    try:
+        user_id, username = await reset_password(body.token, body.password, auth_db)
+    except InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="This link is used up or too old. Ask an admin for a new one",
+        ) from exc
+    except WeakPasswordError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    forget_account(sign_in_origin(request), username)
+    caller = Caller(str(user_id))
+    record_admin_activity(auth_db, caller, "password-reset")
+    return ResetPasswordResponse(username=username)
 
 
 class LoginRequest(BaseModel):

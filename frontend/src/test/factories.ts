@@ -64,6 +64,8 @@ export function makeAccount(
     is_admin: false,
     is_active: true,
     can_sign_in: true,
+    has_password: true,
+    is_erased: false,
     ...overrides,
   };
 }

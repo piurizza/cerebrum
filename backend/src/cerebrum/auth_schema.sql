@@ -76,6 +76,20 @@ CREATE TABLE IF NOT EXISTS invites (
 -- file, even though invite volume is low at this app's household scale.
 CREATE INDEX IF NOT EXISTS idx_invites_token_hash ON invites(token_hash);
 
+-- A link from an admin that sets a new password once (`accounts/lifecycle.py`),
+-- one per account.
+CREATE TABLE IF NOT EXISTS password_resets (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id),
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL
+);
+
+-- The accounts whose personal data is gone. They never come back.
+CREATE TABLE IF NOT EXISTS erased_accounts (
+    user_id   INTEGER PRIMARY KEY REFERENCES users(id),
+    erased_at TEXT NOT NULL
+);
+
 -- An account's link to an identity at the OpenID Connect provider: `sub`
 -- as issued by `issuer`. Lookups always use the configured issuer, so after
 -- the operator switches provider, old rows are inert rather than wrong.

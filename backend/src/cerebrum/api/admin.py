@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -17,6 +19,12 @@ from cerebrum.accounts.admin import (
     list_account_tokens,
     list_accounts,
     reassign_responsible_person,
+)
+from cerebrum.accounts.lifecycle import (
+    PasswordReset,
+    create_password_reset,
+    erase_account,
+    reactivate_account,
 )
 from cerebrum.accounts.service import (
     ForbiddenError,
@@ -48,6 +56,17 @@ router = APIRouter()
 
 _ACCOUNT_NOT_FOUND = "Account not found"
 _VAULT_NOT_FOUND = "Vault not found"
+
+
+@contextmanager
+def _refused() -> Iterator[None]:
+    """404 for an account that isn't there, 403 with the reason."""
+    try:
+        yield
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=_ACCOUNT_NOT_FOUND) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @router.get("/accounts", response_model=list[AccountSummary])
@@ -92,6 +111,67 @@ def deactivate_account_route(
         auth_db, caller, "account-deactivated", detail={"account_id": account_id}
     )
     return Response(status_code=204)
+
+
+@router.post("/accounts/{account_id}/reactivate", status_code=204)
+def reactivate_account_route(
+    account_id: int,
+    _identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> Response:
+    """Let a deactivated account sign in again. Its old sessions and tokens stay
+    revoked."""
+    with _refused():
+        reactivate_account(account_id, auth_db)
+    record_admin_activity(
+        auth_db, caller, "account-reactivated", detail={"account_id": account_id}
+    )
+    return Response(status_code=204)
+
+
+@router.post("/accounts/{account_id}/erase", status_code=204)
+def erase_account_route(
+    account_id: int,
+    _identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> Response:
+    """Erase the personal data of a deactivated account, for good. What it did
+    stays, under a number."""
+    with _refused():
+        erase_account(account_id, auth_db)
+    record_admin_activity(
+        auth_db, caller, "account-erased", detail={"account_id": account_id}
+    )
+    return Response(status_code=204)
+
+
+@router.post(
+    "/accounts/{account_id}/password-reset",
+    response_model=PasswordReset,
+    status_code=201,
+)
+def create_password_reset_route(
+    account_id: int,
+    identity: str = Depends(require_admin),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> PasswordReset:
+    """A token that sets a new password for someone else's account, once and
+    within a day: `/reset-password#<token>` in the web app. Not for an API token,
+    which would turn a leaked one into a sign-in that outlives it."""
+    if caller.token_id is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="An API token can't make this link: sign in to the web app",
+        )
+    with _refused():
+        reset = create_password_reset(int(identity), account_id, auth_db)
+    record_admin_activity(
+        auth_db, caller, "password-reset-created", detail={"account_id": account_id}
+    )
+    return reset
 
 
 # Vault rules (KTD1). The API names every vault by its current name; the

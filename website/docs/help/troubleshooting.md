@@ -66,8 +66,9 @@ exists.
 ### Locked out of the only admin account
 
 "Too many wrong passwords" says how long to wait; signing in from another
-device's address works at once. If the password is lost, Cerebrum has no password reset. You can start the
-accounts over, which keeps every note but removes every account, session and
+device's address works at once. If the password is lost, another admin can make you a
+[link to set a new one](../running/accounts.md#a-new-password-for-someone-else).
+Without another admin you can start the accounts over, which keeps every note but removes every account, session and
 API token:
 
 ```sh

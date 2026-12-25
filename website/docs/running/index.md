@@ -4,7 +4,7 @@ Everything about operating a Cerebrum server once it's installed.
 
 | Page | Covers |
 |---|---|
-| [Accounts and invites](accounts.md) | The first account, inviting people, API tokens, deactivating accounts. |
+| [Accounts and invites](accounts.md) | The first account, inviting people, API tokens, a new password for someone, deactivating and erasing accounts. |
 | [HTTPS](https.md) | Reaching Cerebrum from a phone or other devices, with a trusted certificate. |
 | [Backups](backups.md) | What to back up, and how to restore. |
 | [Watching the server](monitoring.md) | Its state, what needs repair, and metrics for Prometheus. |

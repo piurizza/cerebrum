@@ -34,6 +34,7 @@ import { NoteViewPage } from "./pages/NoteViewPage";
 import { ProposalPage } from "./pages/ProposalPage";
 import { ProposalsPage } from "./pages/ProposalsPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { ReviewPage } from "./pages/ReviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StartPage } from "./pages/StartPage";
@@ -299,6 +300,7 @@ export const router = createBrowserRouter([
     children: [
       { path: "/login", element: <LoginPage /> },
       { path: "/register", element: <RegisterPage /> },
+      { path: "/reset-password", element: <ResetPasswordPage /> },
       {
         path: "/*",
         element: (

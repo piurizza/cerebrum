@@ -27,7 +27,7 @@ import {
 } from "../api/client";
 import { BacklinksPanel } from "../components/Backlinks/BacklinksPanel";
 import { UnsavedChangesDialog } from "../components/ConfirmDialog/UnsavedChangesDialog";
-import { hasPlaceholder } from "../components/Editor/attachFiles";
+import { hasPlaceholder, withoutPlaceholders } from "../components/Editor/attachFiles";
 import { MarkdownEditor } from "../components/Editor/MarkdownEditor";
 import { MarkdownPreview, type TaskToggle } from "../components/Editor/MarkdownPreview";
 import { NotePathHeader } from "../components/Editor/NotePathHeader";
@@ -48,13 +48,17 @@ import {
   useVaultProposesOnly,
   useVaultReadOnly,
 } from "../hooks/useCanWrite";
+import { useChangedElsewhere } from "../hooks/useChangedElsewhere";
+import { useDraft } from "../hooks/useDraft";
 import { localIsoDate } from "../lib/dailyNote";
+import { loadDraft, removeDraft, restoreDraft } from "../lib/drafts";
 import { setEditorDirty } from "../lib/editorDirty";
+import { formatTimestamp } from "../lib/formatDate";
 import { mergeNote } from "../lib/mergeNote";
 import { frontmatterLineCount, stripFrontmatter } from "../lib/noteContent";
 import { noteRoute, vaultRoute } from "../lib/routes";
 import { isTaskChangedError, TASK_CHANGED_MESSAGE, taskOnLine } from "../lib/tasks";
-import { currentVaultInfo } from "../lib/vaultRef";
+import { currentVaultInfo, type VaultRef } from "../lib/vaultRef";
 import type { Note, Proposal } from "../types/note";
 
 type ViewMode = "edit" | "preview";
@@ -142,13 +146,24 @@ export function NoteViewPage() {
   // connectivity flips mid-fetch -- refetching on every online/offline
   // toggle would fight the in-flight request.
   const [loadError, setLoadError] = useState<unknown>(null);
+  // The note that `content` and the rest are of, once it is there.
+  const [loaded, setLoaded] = useState<{ vault: VaultRef; path: string } | null>(null);
+  // Text of an earlier visit that came back, and the note without it.
+  const [restored, setRestored] = useState<{
+    savedAt: string;
+    lostFile: boolean;
+    note: Note;
+  } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // The note as it was when the save was refused, to compare with.
+  const [conflictContent, setConflictContent] = useState<string | null>(null);
   const [conflictOpen, setConflictOpen] = useState(false);
   // The refused save found the note deleted, not changed.
   const [conflictDeleted, setConflictDeleted] = useState(false);
   const [conflictError, setConflictError] = useState<string | null>(null);
   // The edits a Reload took out of the editor, kept on screen to copy
   // until dismissed.
+  const [isDraftDismissed, setIsDraftDismissed] = useState(false);
   const [unsavedText, setUnsavedText] = useState<string | null>(null);
   // A preview tick's outcome: the shared "this task changed" message (or
   // the open-at-line "moved" one), and any other failure.
@@ -205,6 +220,9 @@ export function NoteViewPage() {
     setVault(currentVault);
     setLoading(true);
     setLoadError(null);
+    setLoaded(null);
+    setIsDraftDismissed(false);
+    setRestored(null);
     setSaveError(null);
     setHistoryOpen(false);
     setConflictOpen(false);
@@ -217,10 +235,23 @@ export function NoteViewPage() {
     getNote(currentVault, path)
       .then((note) => {
         if (cancelled) return;
-        setContent(note.content);
-        setSavedContent(note.content);
+        const draft = loadDraft(currentVault, path);
+        const start =
+          draft &&
+          restoreDraft({ ...draft, text: withoutPlaceholders(draft.text) }, note);
+        setContent(start?.text ?? note.content);
+        setSavedContent(start?.base ?? note.content);
         setProposedContent(null);
-        setBaseVersion(note.version ?? undefined);
+        setBaseVersion((start ?? note).version ?? undefined);
+        setLoaded({ vault: currentVault, path });
+        if (draft && start?.text !== note.content) {
+          setRestored({
+            savedAt: draft.savedAt,
+            lostFile: hasPlaceholder(draft.text),
+            note,
+          });
+          setMode("edit");
+        }
         setTitle(note.title);
         setProblem(note.problem ?? null);
         setCreated(note.created);
@@ -243,6 +274,19 @@ export function NoteViewPage() {
   }, [currentVault, path]);
 
   const isDirty = content !== (proposedContent ?? savedContent);
+  const { writeDraft, discardDraft } = useDraft({
+    loaded,
+    text: content,
+    base: savedContent,
+    version: baseVersion,
+    isDirty,
+  });
+  const changedElsewhere = useChangedElsewhere(
+    vault,
+    path,
+    baseVersion,
+    loaded !== null && !isOffline && !saving,
+  );
 
   useEffect(() => {
     setProposal(null);
@@ -269,6 +313,8 @@ export function NoteViewPage() {
   const handleEditorChange = useCallback((text: string) => {
     buffer.current = text;
     setContent(text);
+    // Discarding would take the new text too.
+    setRestored(null);
   }, []);
 
   // The note a write or fetch returned, for the buffer `sent` was taken
@@ -290,6 +336,7 @@ export function NoteViewPage() {
       setContent(next);
       setSavedContent(note.content);
       setProposedContent(null);
+      setRestored(null);
       setUpdated(note.updated);
       setBaseVersion(note.version);
       // A repaired note has its own title and date again.
@@ -408,6 +455,7 @@ export function NoteViewPage() {
   const adoptProposal = useCallback(
     (made: Proposal, sent: string, proposed: string, madeFrom: MadeFrom | null) => {
       setProposal(made);
+      setRestored(null);
       refreshVaults();
       // Anything typed meanwhile is put on top of what was proposed. Where that
       // can't be, the next save finds the newer note again.
@@ -463,6 +511,7 @@ export function NoteViewPage() {
         const merged = mergeNote(savedContent, sent, fresh.content);
         if (!merged.ok) {
           setConflictDeleted(false);
+          setConflictContent(fresh.content);
           setConflictOpen(true);
           return "conflict";
         }
@@ -476,6 +525,8 @@ export function NoteViewPage() {
           // Changed yet again: one automatic merge only, then ask.
           if (!(retryErr instanceof NoteConflictError)) throw retryErr;
           setConflictDeleted(false);
+          // Not `fresh`, which is what it no longer is.
+          setConflictContent(null);
           setConflictOpen(true);
           return "conflict";
         }
@@ -566,6 +617,31 @@ export function NoteViewPage() {
     adoptProposal,
   ]);
 
+  /** The note as it was found instead of the text that came back. */
+  function handleDiscardRestored() {
+    if (restored === null) return;
+    const { note } = restored;
+    buffer.current = note.content;
+    setContent(note.content);
+    setSavedContent(note.content);
+    setProposedContent(null);
+    setBaseVersion(note.version ?? undefined);
+    setRestored(null);
+    setMode("preview");
+  }
+
+  // Only with nothing unsaved, so nothing is replaced but the older note.
+  async function handleShowNewer() {
+    setSaveError(null);
+    const stillOpen = () => openPath.current === path;
+    try {
+      const fresh = await getLiveNote(vault, path);
+      if (stillOpen()) adoptReloadedNote(fresh, content);
+    } catch (err) {
+      if (stillOpen()) setSaveError(saveErrorMessage(err));
+    }
+  }
+
   function handleConflictCancel() {
     setConflictError(null);
     setConflictOpen(false);
@@ -596,7 +672,9 @@ export function NoteViewPage() {
   // back/forward -- regardless of which component triggered it, since
   // useBlocker fires on any attempted route change while this component
   // is mounted (KTD2). Requires the data router migration (KTD1).
-  const blocker = useBlocker(isDirty);
+  // Where nothing can be saved, offline for one, there is no question to ask: the
+  // text waits in the browser for the next time.
+  const blocker = useBlocker(() => isDirty && (canEdit || !writeDraft()));
 
   const handleBlockedSave = useCallback(async () => {
     // Mirrors the Cmd+S keydown handler's `if (saving || isOffline) return;`
@@ -636,6 +714,7 @@ export function NoteViewPage() {
 
   function handleBlockedDiscard() {
     setBlockerError(null);
+    discardDraft();
     if (blocker.state === "blocked") blocker.proceed();
   }
 
@@ -701,10 +780,24 @@ export function NoteViewPage() {
   }
 
   if (loadError) {
+    const isGone = loadError instanceof ApiError && loadError.status === 404;
+    const draft = isGone && !isDraftDismissed ? loadDraft(currentVault, path) : null;
     return (
-      <p className="error-text" role="alert">
-        {isOffline ? "This note isn't available offline." : errorMessage(loadError)}
-      </p>
+      <>
+        <p className="error-text" role="alert">
+          {isOffline ? "This note isn't available offline." : errorMessage(loadError)}
+        </p>
+        {draft && (
+          <UnsavedTextPanel
+            text={draft.text}
+            intro="You had not saved this text when the note was still here. Copy what you need before dismissing it."
+            onDismiss={() => {
+              removeDraft(currentVault, path);
+              setIsDraftDismissed(true);
+            }}
+          />
+        )}
+      </>
     );
   }
 
@@ -739,6 +832,8 @@ export function NoteViewPage() {
       {conflictOpen && (
         <SaveConflictDialog
           deleted={conflictDeleted}
+          theirs={conflictContent}
+          mine={content}
           error={conflictError}
           busy={saving}
           isOffline={!canEdit}
@@ -773,6 +868,7 @@ export function NoteViewPage() {
             navigate(vaultRoute(vault, `/proposals/${id}`));
           }}
           readOnly={!canEdit}
+          hasUnsavedText={isDirty}
           onShowHistory={
             hasHistory && !noDirectWrite ? () => setHistoryOpen(true) : undefined
           }
@@ -822,6 +918,37 @@ export function NoteViewPage() {
                 {proposedContent === null &&
                   " Proposing another change from here replaces it."}
               </>
+            )}
+          </p>
+        )}
+        {restored && isDirty && (
+          <p className="note-notice" role="status">
+            Your unsaved text from {formatTimestamp(restored.savedAt)} is back.{" "}
+            {restored.lostFile &&
+              "The file that was uploading isn't in it: add it again. "}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleDiscardRestored}
+            >
+              Discard it
+            </button>
+          </p>
+        )}
+        {changedElsewhere === "gone" && (
+          <p className="note-notice" role="status">
+            This note was deleted or moved somewhere else.
+          </p>
+        )}
+        {changedElsewhere === "changed" && (
+          <p className="note-notice" role="status">
+            This note was changed somewhere else.{" "}
+            {isDirty ? (
+              "Your text is put together with it when you save."
+            ) : (
+              <button type="button" className="btn btn-sm" onClick={handleShowNewer}>
+                Show it
+              </button>
             )}
           </p>
         )}

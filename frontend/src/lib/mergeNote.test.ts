@@ -36,6 +36,13 @@ describe("mergeNote", () => {
     });
   });
 
+  it("adds nothing twice that both sides appended", () => {
+    expect(mergeNote("a\n", "a\nmine\n", "a\nmine\ntask\n")).toEqual({
+      ok: true,
+      text: "a\nmine\ntask\n",
+    });
+  });
+
   it("refuses when both sides changed the same line", () => {
     const mine = "# Shed\n\nMeasure the door twice\nOrder timber\n";
     const theirs = "# Shed\n\nMeasure the window\nOrder timber\n";

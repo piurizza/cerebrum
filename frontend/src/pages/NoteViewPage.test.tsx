@@ -18,6 +18,7 @@ import {
 } from "../api/client";
 import type { HistoryDialog as HistoryDialogType } from "../components/History/HistoryDialog";
 import { localIsoDate } from "../lib/dailyNote";
+import { loadDraft, removeAllDrafts, saveDraft } from "../lib/drafts";
 import { TASK_CHANGED_MESSAGE } from "../lib/tasks";
 import { MAIN_VAULT } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
@@ -53,6 +54,7 @@ function makeNote(overrides: Partial<Note> = {}): Note {
 type PutOptions = { baseVersion?: string; createOnly?: boolean };
 const mockGetNote = vi.fn<(path: string) => Promise<Note>>();
 const mockGetLiveNote = vi.fn<(path: string) => Promise<Note>>();
+const mockGetCurrentVersion = vi.fn<(path: string) => Promise<string>>();
 const mockPutNote =
   vi.fn<(path: string, content: string, options?: PutOptions) => Promise<Note>>();
 const mockGetBacklinks = vi.fn<(path: string) => Promise<unknown[]>>();
@@ -66,6 +68,8 @@ vi.mock("../api/client", async () => {
     ...actual,
     getNote: (_vault: unknown, path: string) => mockGetNote(path),
     getLiveNote: (_vault: unknown, path: string) => mockGetLiveNote(path),
+    signedInUser: () => "1",
+    getCurrentVersion: (_vault: unknown, path: string) => mockGetCurrentVersion(path),
     // Rest args, so an unconditional save is recorded with no options.
     putNote: (_vault: unknown, ...args: [string, string, PutOptions?]) =>
       mockPutNote(...args),
@@ -85,7 +89,7 @@ vi.mock("../api/client", async () => {
 const mockNavigate = vi.fn();
 const mockUseBlocker =
   vi.fn<
-    () => {
+    (when: () => boolean) => {
       state: "unblocked" | "blocked" | "proceeding";
       proceed?: () => void;
       reset?: () => void;
@@ -98,7 +102,7 @@ vi.mock("react-router-dom", async () => {
     ...actual,
     useNavigate: () => mockNavigate,
     useParams: () => ({ "*": routePath }),
-    useBlocker: () => mockUseBlocker(),
+    useBlocker: (when: () => boolean) => mockUseBlocker(when),
     useSearchParams: () => [searchParams, vi.fn()],
   };
 });
@@ -220,8 +224,12 @@ vi.mock("../components/Backlinks/BacklinksPanel", () => ({
   BacklinksPanel: () => null,
 }));
 
+let unsavedProps: { onDiscard: () => void } | undefined;
 vi.mock("../components/ConfirmDialog/UnsavedChangesDialog", () => ({
-  UnsavedChangesDialog: () => null,
+  UnsavedChangesDialog: (props: { onDiscard: () => void }) => {
+    unsavedProps = props;
+    return null;
+  },
 }));
 
 import { NoteViewPage } from "./NoteViewPage";
@@ -231,6 +239,9 @@ function setOffline(isOffline: boolean, lastSyncedAt: string | null = null) {
 }
 
 beforeEach(() => {
+  removeAllDrafts();
+  mockGetCurrentVersion.mockReset();
+  mockGetCurrentVersion.mockResolvedValue("version-1");
   mockGetNote.mockReset();
   mockGetLiveNote.mockReset();
   mockPutNote.mockReset();
@@ -1354,5 +1365,209 @@ describe("NoteViewPage by access level", () => {
 
     act(() => capturedHeaderProps.onShowHistory());
     expect(historyProps).toMatchObject({ content: "old", baseVersion: "v3" });
+  });
+});
+
+describe("NoteViewPage draft", () => {
+  const draft = { text: "Hello draft", base: "Hello world", version: "version-1" };
+  const kept = () => loadDraft(MAIN_VAULT, TEST_PATH)?.text ?? null;
+
+  it("keeps unsaved text in the browser until it is saved", async () => {
+    mockGetNote.mockResolvedValue(makeNote());
+    mockPutNote.mockResolvedValue(makeNote({ content: "Hello", version: "version-2" }));
+    render(<NoteViewPage />);
+    await screen.findByText("Hello world");
+    await typeInEditor("Hello");
+    expect(kept()).toBeNull();
+    // The page closes before the moment is over.
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    expect(kept()).toBe("Hello");
+    pressCtrlS();
+    await screen.findByText("Saved");
+    expect(kept()).toBeNull();
+  });
+
+  it("writes it a moment after the last key", async () => {
+    mockGetNote.mockResolvedValue(makeNote());
+    render(<NoteViewPage />);
+    await screen.findByText("Hello world");
+    await typeInEditor("Hello");
+    await waitFor(() => expect(kept()).toBe("Hello"), { timeout: 3000 });
+  });
+
+  it("brings it back unsaved, in the editor", async () => {
+    saveDraft(MAIN_VAULT, TEST_PATH, draft);
+    mockGetNote.mockResolvedValue(makeNote());
+    render(<NoteViewPage />);
+    expect(await screen.findByText(/Your unsaved text from .* is back/)).toBeVisible();
+    expect(capturedEditorProps.value).toBe("Hello draft");
+    expect(screen.getByText("Unsaved changes")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Discard it" }));
+    expect(screen.getByTestId("markdown-preview")).toHaveTextContent("Hello world");
+    expect(kept()).toBeNull();
+  });
+
+  it("puts it together with a note that changed since", async () => {
+    saveDraft(MAIN_VAULT, TEST_PATH, { ...draft, base: "a\nb\nc", text: "a\nb\nmine" });
+    mockGetNote.mockResolvedValue(
+      makeNote({ content: "theirs\nb\nc", version: "version-2" }),
+    );
+    mockPutNote.mockResolvedValue(
+      makeNote({ content: "theirs\nb\nmine", version: "version-3" }),
+    );
+    render(<NoteViewPage />);
+    await screen.findByText(/is back/);
+    pressCtrlS();
+    await screen.findByText("Saved");
+    expect(mockPutNote).toHaveBeenCalledWith(TEST_PATH, "theirs\nb\nmine", {
+      baseVersion: "version-2",
+    });
+  });
+
+  it("asks when both changed the same line, and shows how they differ", async () => {
+    saveDraft(MAIN_VAULT, TEST_PATH, draft);
+    const theirs = makeNote({ content: "Hello theirs", version: "version-2" });
+    mockGetNote.mockResolvedValue(theirs);
+    mockGetLiveNote.mockResolvedValue(theirs);
+    mockPutNote.mockRejectedValue(new NoteConflictError("changed"));
+    render(<NoteViewPage />);
+    await screen.findByText(/is back/);
+    expect(capturedEditorProps.value).toBe("Hello draft");
+    pressCtrlS();
+    const dialog = await screen.findByRole("dialog", { name: "This note changed" });
+    expect(mockPutNote).toHaveBeenCalledWith(TEST_PATH, "Hello draft", {
+      baseVersion: "version-1",
+    });
+    const diff = within(dialog).getByRole("region", { name: "Differences" });
+    expect(diff).toHaveTextContent("−Hello theirs+Hello draft");
+  });
+
+  it("goes when the changes are discarded on leaving", async () => {
+    saveDraft(MAIN_VAULT, TEST_PATH, draft);
+    mockGetNote.mockResolvedValue(makeNote());
+    const proceed = vi.fn();
+    mockUseBlocker.mockReturnValue({ state: "blocked", proceed });
+    render(<NoteViewPage />);
+    await screen.findByText(/is back/);
+    act(() => unsavedProps?.onDiscard());
+    expect(proceed).toHaveBeenCalled();
+    expect(kept()).toBeNull();
+  });
+
+  it("is written when the editor goes, but not after a discard", async () => {
+    mockGetNote.mockResolvedValue(makeNote());
+    const first = render(<NoteViewPage />);
+    await screen.findByText("Hello world");
+    await typeInEditor("Hello");
+    first.unmount();
+    expect(kept()).toBe("Hello");
+    mockUseBlocker.mockReturnValue({ state: "blocked", proceed: vi.fn() });
+    const second = render(<NoteViewPage />);
+    await screen.findByText(/is back/);
+    act(() => unsavedProps?.onDiscard());
+    second.unmount();
+    expect(kept()).toBeNull();
+  });
+
+  it("asks nothing on leaving offline, where it can't be saved", async () => {
+    saveDraft(MAIN_VAULT, TEST_PATH, draft);
+    mockGetNote.mockResolvedValue(makeNote());
+    const asks = () => mockUseBlocker.mock.lastCall?.[0]();
+    const { rerender } = render(<NoteViewPage />);
+    await screen.findByText(/is back/);
+    expect(asks()).toBe(true);
+    setOffline(true);
+    rerender(<NoteViewPage />);
+    expect(asks()).toBe(false);
+    expect(kept()).toBe("Hello draft");
+  });
+
+  it("offers no discard, and no rename, once more is typed", async () => {
+    saveDraft(MAIN_VAULT, TEST_PATH, draft);
+    mockGetNote.mockResolvedValue(makeNote());
+    render(<NoteViewPage />);
+    await screen.findByText(/is back/);
+    await typeInEditor("Hello draft and more");
+    expect(screen.queryByText(/is back/)).toBeNull();
+    expect(capturedHeaderProps.hasUnsavedText).toBe(true);
+  });
+
+  it("leaves out a file that was still uploading", async () => {
+    const text = "Hello\n![Uploading...](uploading:0a-1)\nend";
+    saveDraft(MAIN_VAULT, TEST_PATH, { ...draft, text });
+    mockGetNote.mockResolvedValue(makeNote());
+    render(<NoteViewPage />);
+    expect(await screen.findByText(/add it again/)).toBeVisible();
+    expect(capturedEditorProps.value).toBe("Hello\nend");
+  });
+
+  it("can be copied when the note is gone", async () => {
+    saveDraft(MAIN_VAULT, TEST_PATH, draft);
+    mockGetNote.mockRejectedValue(new ApiError("Note not found", 404));
+    render(<NoteViewPage />);
+    expect(await screen.findByDisplayValue("Hello draft")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByDisplayValue("Hello draft")).toBeNull();
+    expect(kept()).toBeNull();
+  });
+});
+
+describe("NoteViewPage changed elsewhere", () => {
+  async function comeBack() {
+    // The text can be on screen before the page listens for this event.
+    await act(async () => {});
+    act(() => void window.dispatchEvent(new Event("focus")));
+  }
+
+  it("says so, and shows the newer note when asked", async () => {
+    mockGetNote.mockResolvedValue(makeNote());
+    const newer = makeNote({ content: "Newer", version: "version-2" });
+    mockGetLiveNote.mockResolvedValue(newer);
+    render(<NoteViewPage />);
+    await screen.findByText("Hello world");
+    await comeBack();
+    await waitFor(() => expect(mockGetCurrentVersion).toHaveBeenCalledOnce());
+    expect(screen.queryByText(/changed somewhere else/)).toBeNull();
+    mockGetCurrentVersion.mockResolvedValue("version-2");
+    await comeBack();
+    fireEvent.click(await screen.findByRole("button", { name: "Show it" }));
+    expect(await screen.findByText("Newer")).toBeVisible();
+    expect(screen.queryByText(/changed somewhere else/)).toBeNull();
+  });
+
+  it("drops the newer note once another one is open", async () => {
+    mockGetNote.mockImplementation(async (path) => makeNote({ path, content: path }));
+    mockGetCurrentVersion.mockResolvedValue("version-2");
+    const answer = deferred<Note>();
+    mockGetLiveNote.mockReturnValue(answer.promise);
+    const { rerender } = render(<NoteViewPage />);
+    await screen.findByText(TEST_PATH);
+    await comeBack();
+    fireEvent.click(await screen.findByRole("button", { name: "Show it" }));
+    routePath = "notes/b.md";
+    rerender(<NoteViewPage />);
+    await screen.findByText("notes/b.md");
+    await act(async () => answer.resolve(makeNote({ content: "Newer" })));
+    expect(screen.queryByText("Newer")).toBeNull();
+  });
+
+  it("leaves unsaved text to the next save", async () => {
+    mockGetNote.mockResolvedValue(makeNote());
+    mockGetCurrentVersion.mockResolvedValue("version-2");
+    render(<NoteViewPage />);
+    await screen.findByText("Hello world");
+    await typeInEditor("Mine");
+    await comeBack();
+    expect(await screen.findByText(/put together with it when you save/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show it" })).toBeNull();
+  });
+
+  it("says that the note is gone", async () => {
+    mockGetNote.mockResolvedValue(makeNote());
+    mockGetCurrentVersion.mockRejectedValue(new ApiError("Note not found", 404));
+    render(<NoteViewPage />);
+    await screen.findByText("Hello world");
+    await comeBack();
+    expect(await screen.findByText(/deleted or moved somewhere else/)).toBeVisible();
   });
 });

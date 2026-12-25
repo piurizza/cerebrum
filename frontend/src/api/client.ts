@@ -616,6 +616,28 @@ export function getLiveNote(vault: VaultRef, path: string): Promise<Note> {
   return liveRequest<Note>(noteApiPath(vault, path));
 }
 
+/** The note's version as it is now, without its text. */
+export async function getCurrentVersion(
+  vault: VaultRef,
+  path: string,
+): Promise<string> {
+  const { version } = await liveRequest<{ version: string }>(
+    `${noteApiPath(vault, path)}/version`,
+  );
+  return version;
+}
+
+/** The id of the signed-in account, to tell accounts apart in what this browser
+ * keeps; null without a token. Not checked, so good for nothing else. */
+export function signedInUser(): string | null {
+  try {
+    const claims = accessToken?.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return claims ? String(JSON.parse(window.atob(claims)).sub) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Without options the save is unconditional. `baseVersion` is the `version`
 // the note had when it was loaded, so a note changed elsewhere since is
 // refused instead of overwritten; `createOnly` refuses the save if a note

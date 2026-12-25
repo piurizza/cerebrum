@@ -35,6 +35,9 @@ function appendedLines(base: string[], theirs: string[]): string[] | null {
   return theirs.slice(base.length);
 }
 
+const isEnd = (lines: string[], end: string[]) =>
+  end.every((line, i) => line === lines[lines.length - end.length + i]);
+
 /** Three-way line merge of the editor's buffer (`mine`) with the file as
  * it is now on the server (`theirs`), both derived from `base`, the
  * content the editor last loaded or saved. Changes to different lines
@@ -65,7 +68,12 @@ export function mergeNote(base: string, mine: string, theirs: string): MergeResu
 
   const appended = appendedLines(o.lines, b.lines);
   if (appended) {
-    return { ok: true, text: join([...a.lines, ...appended], trailingNewline) };
+    // What `mine` ends with already isn't added twice: a save whose answer never
+    // came is in the note.
+    let known = Math.min(appended.length, a.lines.length);
+    while (known > 0 && !isEnd(a.lines, appended.slice(0, known))) known--;
+    const added = appended.slice(known);
+    return { ok: true, text: join([...a.lines, ...added], trailingNewline) };
   }
   return { ok: false };
 }

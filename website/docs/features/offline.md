@@ -11,7 +11,7 @@ and read every note, with a banner that says how old the copy is.
   you can see is copied, each with its own last-synced time. A vault you can
   no longer see is deleted from the device at the next sync with a
   connection.
-- **Log out** deletes the copy from that device.
+- **Log out** deletes the copy from that device, and any text you hadn't saved.
 - Offline, you can read notes, browse the folder tree, filter by
   [tag](tags-and-search.md#filtering-by-tag) and see the [task](tasks.md)
   lists. Searching for words needs the server.

@@ -80,6 +80,7 @@ export function ActivitySection({
   const [userId, setUserId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [reads, setReads] = useState(false);
   const [data, setData] = useState<AdminLoad<Entries>>({ status: "loading" });
   const [moreError, setMoreError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -90,7 +91,10 @@ export function ActivitySection({
   // overwrite the list for the filters now shown.
   const requestId = useRef(0);
 
-  const filters = toFilters(vault, userId, from, to);
+  const filters = {
+    ...toFilters(vault, userId, from, to),
+    ...(reads ? { action: "read" } : {}),
+  };
   const loadKey = JSON.stringify({ filters, settingsVersion });
 
   useEffect(() => {
@@ -165,10 +169,10 @@ export function ActivitySection({
     const page = data.value;
     body = (
       <>
-        {!page.enabled && (
+        {!page.enabled && !reads && (
           <p className="activity-off-notice" role="status">
-            <strong>Activity log is off.</strong> Nothing new is recorded until it is
-            turned on in Instance settings above. Earlier entries stay below.
+            <strong>Activity log is off.</strong> No new changes are recorded until it
+            is turned on in Instance settings above. Earlier entries stay below.
           </p>
         )}
         {page.entries.length === 0 ? (
@@ -203,8 +207,19 @@ export function ActivitySection({
       <p className="empty-hint">
         Note changes and admin actions, newest first. Times are in your time zone; the
         download uses UTC.
+        {reads && " Only vaults that log who reads their notes have entries here."}
       </p>
       <div className="settings-inline-form activity-filters">
+        <label className="rename-field">
+          Show
+          <select
+            value={reads ? "reads" : "changes"}
+            onChange={(event) => setReads(event.target.value === "reads")}
+          >
+            <option value="changes">Changes</option>
+            <option value="reads">Who read what</option>
+          </select>
+        </label>
         <label className="rename-field">
           Vault
           <select value={vault} onChange={(event) => setVault(event.target.value)}>

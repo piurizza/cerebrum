@@ -149,7 +149,9 @@ def activity_filters(  # pylint: disable=too-many-arguments,too-many-positional-
         default=None, description="Only entries before this UTC ISO time."
     ),
     action: str | None = Query(
-        default=None, description="Only this action, such as `delete`."
+        default=None,
+        description="Only this action, such as `delete`. Reads, where a vault logs"
+        " them, are given only for `read`.",
     ),
     path: str | None = Query(
         default=None,
@@ -203,6 +205,9 @@ def _query_page(
         )
         if params[name] is not None
     ]
+    if filters.action is None:
+        # Many, so only for who asks for them.
+        clauses.append("a.action <> 'read'")
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     with auth_write_lock:
         return auth_db.execute(

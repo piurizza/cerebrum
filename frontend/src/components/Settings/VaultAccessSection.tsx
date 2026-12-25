@@ -13,9 +13,11 @@ import {
   getVaultPolicy,
   listVaultRules,
   listVaults,
+  setReadLog,
   setVaultDefaultAccess,
   setVaultRule,
 } from "../../api/client";
+import { useVaults } from "../../context/VaultContext";
 import type {
   AccessRole,
   AccountSummary,
@@ -23,6 +25,7 @@ import type {
   VaultPolicy,
   VaultRule,
 } from "../../types/auth";
+import type { VaultInfo } from "../../types/vault";
 import { type AdminLoad, adminLoadFailure, orNullWhenMissing } from "./adminLoad";
 import { EmergencyAccess } from "./EmergencyAccess";
 import { SettingRowShell } from "./SettingRow";
@@ -69,6 +72,8 @@ export interface VaultBlock {
   served: boolean;
   /** An admin manages it but may not read it. */
   hidden?: boolean;
+  /** Whether reads are logged; only an admin is given the switch for it. */
+  logsReads?: boolean;
 }
 
 interface AccessData {
@@ -104,15 +109,13 @@ async function loadPolicies(
 
 /** Every vault the server serves, main first as `GET /api/vaults` lists
  * them for an admin, then any vault only a rule still names. */
-function vaultBlocks(
-  listed: { name: string; is_default: boolean; role: AccessRole }[],
-  rules: VaultRule[],
-): VaultBlock[] {
+function vaultBlocks(listed: VaultInfo[], rules: VaultRule[]): VaultBlock[] {
   const blocks: VaultBlock[] = listed.map((v) => ({
     name: v.name,
     isMain: v.is_default,
     served: true,
     hidden: v.role === "none",
+    logsReads: v.logs_reads,
   }));
   const served = new Set(blocks.map((b) => b.name));
   const unserved = [...new Set(rules.map((r) => r.vault))]
@@ -393,6 +396,9 @@ export function VaultRules({
             onRemove={onRemove}
           />
         ))}
+        {vault.logsReads !== undefined && (
+          <ReadLogRow vault={vault.name} logsReads={vault.logsReads} />
+        )}
       </ul>
       {rules.length === 0 && (
         <p className="empty-hint">
@@ -411,6 +417,45 @@ export function VaultRules({
         <VaultGroups vault={vault.name} providerName={providerName} />
       )}
     </section>
+  );
+}
+
+/** Switches the log of who reads which note of a vault. */
+function ReadLogRow({ vault, logsReads }: { vault: string; logsReads: boolean }) {
+  const { refreshVaults } = useVaults();
+  const [isOn, setIsOn] = useState(logsReads);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(next: boolean) {
+    setSaving(true);
+    setError(null);
+    try {
+      await setReadLog(vault, next);
+      setIsOn(next);
+      refreshVaults();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SettingRowShell
+      label={`Log who reads notes in ${vault}`}
+      note="In the activity log, for 90 days at most. Everyone who can read this vault is told. Check first what the law asks for where you are."
+      error={error}
+      control={(aria) => (
+        <input
+          type="checkbox"
+          {...aria}
+          checked={isOn}
+          disabled={saving}
+          onChange={(event) => void save(event.target.checked)}
+        />
+      )}
+    />
   );
 }
 

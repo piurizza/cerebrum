@@ -561,6 +561,14 @@ export function getNote(vault: VaultRef, path: string): Promise<Note> {
   return request<Note>(noteApiPath(vault, path));
 }
 
+/** getNote() for the offline copy, which a vault that logs who reads its notes
+ * tells from a person opening one. */
+export function getNoteForOffline(vault: VaultRef, path: string): Promise<Note> {
+  return request<Note>(noteApiPath(vault, path), {
+    headers: { "X-Offline-Copy": "true" },
+  });
+}
+
 // Rejected by getLiveNote() and the live task lists when the service
 // worker answered from its cache because the server couldn't be reached
 // (`X-SW-Cache-Fallback`).
@@ -1207,6 +1215,15 @@ export function setVaultDefaultAccess(
   });
 }
 
+/** Log who reads which note of a vault, or stop. */
+export function setReadLog(vault: string, logsReads: boolean): Promise<void> {
+  return request<void>(`${vaultAccessPath(vault)}/read-log`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ logs_reads: logsReads }),
+  });
+}
+
 /** `null` turns the period off. */
 export function setReviewPeriod(
   vault: string,
@@ -1305,6 +1322,7 @@ export interface ActivityFilters {
   userId?: number;
   since?: string;
   until?: string;
+  action?: string;
 }
 
 function activityQuery(filters: ActivityFilters, extra: Record<string, string> = {}) {
@@ -1313,6 +1331,7 @@ function activityQuery(filters: ActivityFilters, extra: Record<string, string> =
   if (filters.userId !== undefined) params.set("user_id", String(filters.userId));
   if (filters.since) params.set("since", filters.since);
   if (filters.until) params.set("until", filters.until);
+  if (filters.action) params.set("action", filters.action);
   const query = params.toString();
   return query ? `?${query}` : "";
 }

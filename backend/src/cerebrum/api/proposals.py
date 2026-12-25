@@ -42,6 +42,7 @@ from cerebrum.proposals import (
     ProposalText,
     VaultProposals,
 )
+from cerebrum.read_log import record_read
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultAccess, VaultRuntime
 
@@ -205,10 +206,19 @@ def get_proposal(
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
     store: VaultProposals = Depends(_store),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> ProposalToReview:
     """One proposal with its text, the text it was made from and the note as it
     is now, for whoever proposed it or may write."""
     found = _seen(proposal_id, access, caller, store)
+    record_read(
+        auth_db,
+        caller,
+        rest_channel(caller),
+        access.runtime,
+        found.path,
+        {"proposal": found.id},
+    )
     now: Note | None = None
     problem = None
     try:

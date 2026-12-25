@@ -1122,6 +1122,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vaults/{vault}/read-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Read Log Route
+         * @description Log who reads which note of this vault, or stop. Only an admin may, as
+         *     whoever runs the server answers for watching the people who use it. The
+         *     change itself is always in the activity log.
+         */
+        put: operations["set_read_log_route_api_vaults__vault__read_log_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vaults/{vault}/policy": {
         parameters: {
             query?: never;
@@ -2636,6 +2658,11 @@ export interface components {
             /** Base Version */
             base_version: string;
         };
+        /** SetReadLogRequest */
+        SetReadLogRequest: {
+            /** Logs Reads */
+            logs_reads: boolean;
+        };
         /** SetResponsiblePersonRequest */
         SetResponsiblePersonRequest: {
             /** Responsible User Id */
@@ -2859,6 +2886,11 @@ export interface components {
              * @default false
              */
             history: boolean;
+            /**
+             * Logs Reads
+             * @default false
+             */
+            logs_reads: boolean;
             /** Ok */
             ok: boolean;
             /**
@@ -3369,7 +3401,10 @@ export interface operations {
     get_note_api_v__vault__notes__path__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Set by the web app when it keeps every note for offline. */
+                "x-offline-copy"?: boolean;
+            };
             path: {
                 path: string;
                 vault: string;
@@ -5172,6 +5207,39 @@ export interface operations {
             };
         };
     };
+    set_read_log_route_api_vaults__vault__read_log_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetReadLogRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_policy_route_api_vaults__vault__policy_get: {
         parameters: {
             query?: never;
@@ -5426,7 +5494,7 @@ export interface operations {
                 since?: string | null;
                 /** @description Only entries before this UTC ISO time. */
                 until?: string | null;
-                /** @description Only this action, such as `delete`. */
+                /** @description Only this action, such as `delete`. Reads, where a vault logs them, are given only for `read`. */
                 action?: string | null;
                 /** @description Only entries whose note path starts with this. A move also matches by the path the note had before. */
                 path?: string | null;
@@ -5468,7 +5536,7 @@ export interface operations {
                 since?: string | null;
                 /** @description Only entries before this UTC ISO time. */
                 until?: string | null;
-                /** @description Only this action, such as `delete`. */
+                /** @description Only this action, such as `delete`. Reads, where a vault logs them, are given only for `read`. */
                 action?: string | null;
                 /** @description Only entries whose note path starts with this. A move also matches by the path the note had before. */
                 path?: string | null;

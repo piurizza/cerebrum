@@ -168,6 +168,15 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     };
   }, [anyIndexing]);
   const refreshVaults = useCallback(() => setAttempt((n) => n + 1), []);
+  // What an admin changed meanwhile, such as whether the vault logs its readers,
+  // shows when a tab left open is looked at again.
+  useEffect(() => {
+    function refreshWhenVisible() {
+      if (document.visibilityState === "visible") refreshVaults();
+    }
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => document.removeEventListener("visibilitychange", refreshWhenVisible);
+  }, [refreshVaults]);
 
   const known = loaded ?? cached;
   const { name, rest } = parseVaultPath(pathname);

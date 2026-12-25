@@ -1098,6 +1098,17 @@ reason.
       cells prefixed with `'`) are admin-only and refused to a read-only
       token; Settings shows them under Activity log, and the two
       settings under Instance settings.
+- (admin) log who reads which note of a vault, off by default
+      (`read_logs`, `read_log.py`). Only an admin may switch it, not the
+      vault's owner: whoever runs the server answers for watching its users.
+      `GET /api/vaults` tells every reader (`logs_reads`), and the app says so
+      above each note. It logs where a note's text is handed out whole (note,
+      older version, proposal, attached document, move, restore), once per
+      account, token and note in 10 minutes, and not what search shows of it.
+      The web app's vault sync sends `X-Offline-Copy`, which makes one entry
+      for the vault, without a path.
+      Entries are `read` rows of the activity log, left out of it unless asked
+      for, and kept 90 days at most.
 - sign in with one OpenID Connect provider (Keycloak, Authentik, Pocket
       ID, Google, ...) configured by `OIDC_*` variables. The provider only
       proves identity: Cerebrum still issues its own sessions, and API

@@ -19,6 +19,7 @@ import {
 } from "../api/client";
 import { ConfirmDialog } from "../components/ConfirmDialog/ConfirmDialog";
 import { DiffView, withoutUpdated } from "../components/History/DiffView";
+import { ReadLogNotice } from "../components/ReadLogNotice";
 import { useAuth } from "../context/AuthContext";
 import { useNotes } from "../context/NotesContext";
 import { useOffline } from "../context/OfflineContext";
@@ -247,6 +248,7 @@ export function ProposalPage() {
         {proposal.decided_at !== null && `, ${formatTimestamp(proposal.decided_at)}`}.{" "}
         {!isGone && <Link to={noteRoute(vault, path)}>Open the note</Link>}
       </p>
+      <ReadLogNotice />
       {proposal.reason !== null && (
         <p className="note-notice">Why it was rejected: {proposal.reason}</p>
       )}

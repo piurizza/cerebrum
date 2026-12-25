@@ -176,6 +176,17 @@ describe("ActivitySection", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows who read what", async () => {
+    render(<ActivitySection accounts={[]} />);
+    await userEvent.selectOptions(
+      await screen.findByLabelText("Show"),
+      "Who read what",
+    );
+    await waitFor(() =>
+      expect(mockGetActivity.mock.lastCall?.[0]).toEqual({ action: "read" }),
+    );
+  });
+
   it("loads again with the same filters when the settings were saved", async () => {
     mockGetActivity.mockResolvedValue(page([entry(1)], { enabled: false }));
     const { rerender } = render(<ActivitySection accounts={ACCOUNTS} />);

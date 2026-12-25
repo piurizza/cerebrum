@@ -32,11 +32,15 @@ function valueLabel(field: string, value: unknown): string {
 }
 
 /** What a settings entry changed, or `null` for any other action, or a
- * detail that is not a `{field, old, new}` change. */
+ * detail that is not a `{field, old, new}` change. Also what a `read` without a
+ * path was. */
 export function describeChange(
   action: string,
   detail: Record<string, unknown> | null,
 ): string | null {
+  if (action === "read" && detail?.offline_copy) {
+    return "Every note, kept for offline use";
+  }
   if (!SETTINGS_ACTIONS.has(action) || detail === null) return null;
   const { field } = detail;
   if (typeof field !== "string") return null;

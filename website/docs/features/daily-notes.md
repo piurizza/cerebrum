@@ -16,5 +16,10 @@ the vault's maintainer or owner, changes it in **Settings**, on the
 `CEREBRUM_DAILY_NOTE_FOLDER`, which locks it in the app. See
 [Change settings in the app](../running/settings-in-the-app.md).
 
+The heading is the full date in your device's language, such as "Monday, 26 October
+2026". **Daily note heading**, on the same tab, writes it another way, for example
+`YYYY-MM-DD`: see [date formats](notes-and-templates.md#date-formats). It changes new
+notes only. On the server it is `CEREBRUM_DAILY_HEADING`.
+
 Daily notes work well with [tasks](tasks.md): checkboxes you write in them show
 up in the task list until you tick them off.

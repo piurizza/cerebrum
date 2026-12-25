@@ -129,7 +129,7 @@ const NOT_KEYS = /^\s*(?:-\s|\[|"[^"]*"\s*$|'[^']*'\s*$)/;
 /** The frontmatter block with its `---` lines, or null. As in the backend, a
  * block that holds text or a list is the start of the note's text: only one
  * with keys, or nothing but comments, counts. */
-function frontmatterOf(rawContent: string): string | null {
+export function frontmatterOf(rawContent: string): string | null {
   const block = rawContent.match(FRONTMATTER_PATTERN)?.[0];
   if (block === undefined) return null;
   const inside = block.trim().split("\n").slice(1, -1);

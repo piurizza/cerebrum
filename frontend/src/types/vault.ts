@@ -8,7 +8,12 @@ export type VaultSettings = components["schemas"]["VaultSettings"];
 export type _PinVaultSettings = Expect<
   EqualKeys<
     VaultSettings,
-    "daily_note_folder" | "templates_folder" | "link_format" | "home_note" | "read_only"
+    | "daily_note_folder"
+    | "templates_folder"
+    | "link_format"
+    | "home_note"
+    | "daily_heading"
+    | "read_only"
   >
 >;
 

@@ -3004,7 +3004,8 @@ export interface components {
          *     value stored in the app, so the inherited value or the default applies
          *     again (allowed on a field a variable locks). A blank folder or home note
          *     clears it too. A folder or note path is vault-relative: no `..`, no
-         *     leading slash and no hidden folder such as `.cerebrum`.
+         *     leading slash and no hidden folder such as `.cerebrum`. `daily_heading`
+         *     is a date format such as `YYYY-MM-DD`.
          */
         VaultPreferencesUpdate: {
             /** Daily Note Folder */
@@ -3015,17 +3016,21 @@ export interface components {
             link_format?: ("markdown" | "wikilink") | null;
             /** Home Note */
             home_note?: string | null;
+            /** Daily Heading */
+            daily_heading?: string | null;
         };
         /**
          * VaultPreferencesView
          * @description What applies in one vault now, each field with where it came from.
-         *     `home_note` is `""` when the vault opens on the tag browser.
+         *     `home_note` is `""` when the vault opens on the tag browser, and
+         *     `daily_heading` is `""` when a daily note starts with the full date.
          */
         VaultPreferencesView: {
             daily_note_folder: components["schemas"]["StringSetting"];
             templates_folder: components["schemas"]["StringSetting"];
             link_format: components["schemas"]["LinkFormatSetting"];
             home_note: components["schemas"]["StringSetting"];
+            daily_heading: components["schemas"]["StringSetting"];
         };
         /**
          * VaultRule
@@ -3058,6 +3063,8 @@ export interface components {
             link_format: "markdown" | "wikilink";
             /** Home Note */
             home_note: string;
+            /** Daily Heading */
+            daily_heading: string;
             /** Read Only */
             read_only: boolean;
         };

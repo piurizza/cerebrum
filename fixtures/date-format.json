@@ -1,0 +1,17 @@
+[
+  { "format": "YYYY-MM-DD", "text": "2026-09-05" },
+  { "format": "dddd, D MMMM YYYY", "text": "Saturday, 5 September 2026" },
+  { "format": "ddd D MMM YY", "text": "Sat 5 Sep 26" },
+  { "format": "YYYYMMDD", "text": "20260905" },
+  { "format": "M/D/YYYY", "text": "9/5/2026" },
+  { "format": "YYYY-MM-DD HH:mm", "text": "2026-09-05 08:04" },
+  { "format": "YYYY-MM-DD[T]HH:mm", "text": "2026-09-05T08:04" },
+  { "format": "Daily log of YYYY-MM-DD", "text": "Daily log of 2026-09-05" },
+  { "format": "Made on D MMMM", "text": "Made on 5 September" },
+  { "format": "[D] D", "text": "D 5" },
+  { "format": "Añadido D_M", "text": "Añadido 5_9" },
+  { "format": "[open D", "text": "[open 5" },
+  { "format": "[]YYYY", "text": "2026" },
+  { "format": "yyyy-mm-dd", "text": "yyyy-04-dd" },
+  { "format": "Journal", "text": "Journal" }
+]

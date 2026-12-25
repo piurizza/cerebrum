@@ -263,6 +263,12 @@ def _add_token_limits(conn: sqlite3.Connection) -> None:
         )
 
 
+def _add_daily_heading(conn: sqlite3.Connection) -> None:
+    """Step 5: how a vault's new daily notes write their date."""
+    if "daily_heading" not in _table_columns(conn, "vault_preferences"):
+        conn.execute("ALTER TABLE vault_preferences ADD COLUMN daily_heading TEXT")
+
+
 # Changes to tables that already exist, in order: step N takes the database
 # from `PRAGMA user_version` N - 1 to N. A brand-new database starts at 0
 # and runs every step, so a fresh install and an upgraded one end with the
@@ -275,6 +281,7 @@ _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _rebuild_vault_rules_for_the_ladder,
     _add_account_kind_and_responsible_user,
     _add_token_limits,
+    _add_daily_heading,
 )
 
 

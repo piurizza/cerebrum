@@ -52,6 +52,11 @@ from fastapi import FastAPI
 
 from cerebrum.accounts.vault_access import rule_key
 from cerebrum.accounts.vault_identity import vault_id_for_key
+from cerebrum.preference_rules import (
+    clean_daily_heading,
+    clean_home_note,
+    clean_vault_folder,
+)
 from cerebrum.settings import (
     DEFAULT_DAILY_NOTE_FOLDER,
     DEFAULT_LINK_FORMAT,
@@ -60,8 +65,6 @@ from cerebrum.settings import (
     LinkFormat,
     Settings,
     VaultConfig,
-    clean_home_note,
-    clean_vault_folder,
     get_settings,
 )
 
@@ -131,6 +134,7 @@ class VaultPreferences:
     templates_folder: EffectiveField[str]
     link_format: EffectiveField[LinkFormat]
     home_note: EffectiveField[str]
+    daily_heading: EffectiveField[str]
 
 
 @dataclass(frozen=True)
@@ -151,6 +155,7 @@ class StoredVault:
     templates_folder: str | None = None
     link_format: str | None = None
     home_note: str | None = None
+    daily_heading: str | None = None
 
 
 @dataclass(frozen=True)
@@ -322,6 +327,16 @@ def _usable_folder(value: str | None, field_name: str) -> str | None:
         return None
 
 
+def _usable_daily_heading(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        return clean_daily_heading(value, "the stored daily_heading") or None
+    except ValueError as exc:
+        logger.warning("ignoring a stored vault preference: %s", exc)
+        return None
+
+
 def _usable_home_note(value: str | None) -> str | None:
     if value is None:
         return None
@@ -418,6 +433,12 @@ def resolve_vault(
             inherited=None,
             default="",
         ),
+        daily_heading=_pick(
+            env=env("daily_heading"),
+            stored=_usable_daily_heading(stored.daily_heading),
+            inherited=inherited("daily_heading"),
+            default="",
+        ),
     )
 
 
@@ -480,10 +501,11 @@ def read_stored_settings(auth_db: sqlite3.Connection) -> StoredSettings:
             templates_folder=prefs["templates_folder"],
             link_format=prefs["link_format"],
             home_note=prefs["home_note"],
+            daily_heading=prefs["daily_heading"],
         )
         for prefs in auth_db.execute(
             "SELECT vault_id, daily_note_folder, templates_folder, link_format,"
-            " home_note FROM vault_preferences"
+            " home_note, daily_heading FROM vault_preferences"
         )
     }
     return StoredSettings(instance=instance, vaults=MappingProxyType(vaults))
@@ -533,6 +555,7 @@ def apply_to_config(config: VaultConfig, prefs: VaultPreferences) -> VaultConfig
         templates_folder=prefs.templates_folder.value,
         link_format=prefs.link_format.value,
         home_note=prefs.home_note.value,
+        daily_heading=prefs.daily_heading.value,
     )
 
 

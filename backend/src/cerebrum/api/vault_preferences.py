@@ -33,7 +33,14 @@ from cerebrum.api.setting_fields import (
 from cerebrum.api.vault_access_owner import managed_vault
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
-from cerebrum.settings import LinkFormat, clean_home_note, clean_vault_folder
+from cerebrum.preference_rules import (
+    clean_daily_heading,
+    clean_home_note,
+    clean_vault_folder,
+)
+from cerebrum.settings import (
+    LinkFormat,
+)
 from cerebrum.settings_store import (
     EffectiveSettings,
     StoredVault,
@@ -57,12 +64,14 @@ MAINTAINER_REQUIRED = "Only a maintainer of this vault can change its preference
 
 class VaultPreferencesView(BaseModel):
     """What applies in one vault now, each field with where it came from.
-    `home_note` is `""` when the vault opens on the tag browser."""
+    `home_note` is `""` when the vault opens on the tag browser, and
+    `daily_heading` is `""` when a daily note starts with the full date."""
 
     daily_note_folder: StringSetting
     templates_folder: StringSetting
     link_format: LinkFormatSetting
     home_note: StringSetting
+    daily_heading: StringSetting
 
 
 class VaultPreferencesUpdate(BaseModel):
@@ -70,12 +79,14 @@ class VaultPreferencesUpdate(BaseModel):
     value stored in the app, so the inherited value or the default applies
     again (allowed on a field a variable locks). A blank folder or home note
     clears it too. A folder or note path is vault-relative: no `..`, no
-    leading slash and no hidden folder such as `.cerebrum`."""
+    leading slash and no hidden folder such as `.cerebrum`. `daily_heading`
+    is a date format such as `YYYY-MM-DD`."""
 
     daily_note_folder: str | None = None
     templates_folder: str | None = None
     link_format: LinkFormat | None = None
     home_note: str | None = None
+    daily_heading: str | None = None
 
 
 def _view(prefs: VaultPreferences) -> VaultPreferencesView:
@@ -84,6 +95,7 @@ def _view(prefs: VaultPreferences) -> VaultPreferencesView:
         templates_folder=string_setting(prefs.templates_folder),
         link_format=link_format_setting(prefs.link_format),
         home_note=string_setting(prefs.home_note),
+        daily_heading=string_setting(prefs.daily_heading),
     )
 
 
@@ -129,10 +141,19 @@ def _requested(body: VaultPreferencesUpdate) -> dict[str, str | None]:
     requested: dict[str, str | None] = {}
     # In the model's order, so the activity entries come out the same way.
     for name, value in body.model_dump(exclude_unset=True).items():
-        if value is not None and name != "link_format":
+        if value is not None and name == "daily_heading":
+            value = _clean_heading(value)
+        elif value is not None and name != "link_format":
             value = _clean_path(name, value)
         requested[name] = value or None
     return requested
+
+
+def _clean_heading(value: str) -> str:
+    try:
+        return clean_daily_heading(value, "daily_heading")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _clean_path(name: str, value: str) -> str:

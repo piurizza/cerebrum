@@ -20,6 +20,8 @@ class VaultSettings(BaseModel):
     # Path of the note to open at the vault's front address; "" when the
     # vault has none and the tag browser is the front page.
     home_note: str
+    # The date format of a new daily note's heading; "" for the full date.
+    daily_heading: str
     # True when the server refuses every note and attachment write to this
     # caller in this vault (a read-only vault, or read access); the web app
     # hides its write controls. An account that may propose can still do that.
@@ -38,6 +40,7 @@ def get_vault_settings(
     (`settings_store.py`), served from memory."""
     prefs = current_settings().for_name(access.runtime.config.name)
     return VaultSettings(
+        daily_heading=prefs.daily_heading.value,
         daily_note_folder=prefs.daily_note_folder.value,
         templates_folder=prefs.templates_folder.value,
         link_format=prefs.link_format.value,

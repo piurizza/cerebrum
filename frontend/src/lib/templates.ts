@@ -1,4 +1,6 @@
 import type { NoteMeta } from "../types/note";
+import { formatDate } from "./dateFormat";
+import { frontmatterOf } from "./noteContent";
 import { splitNotePath } from "./noteTree";
 import type { VaultRef } from "./vaultRef";
 import { vaultFolders } from "./vaultSettings";
@@ -79,4 +81,40 @@ export function listTemplateOptions(
  * are still shown, just deprioritized. */
 export function hasRelevantTemplate(options: TemplateOption[]): boolean {
   return options.some((option) => option.tier !== "other-scope");
+}
+
+const PLACEHOLDER = /\{\{[ \t]*(date|time|title)[ \t]*(?::([^{}\n]*))?\}\}/g;
+// In the front matter: a quoted value, where a quote in a title needs escaping,
+// or a placeholder outside one. The quote in "don't" starts no value.
+const QUOTED_OR_BARE = new RegExp(
+  `(?<=[:,[{-][ \\t]*)(?:"(?:[^"\\\\]|\\\\.)*"|'(?:[^']|'')*')|${PLACEHOLDER.source}`,
+  "g",
+);
+
+/** A template's text with `{{title}}`, `{{date}}` and `{{time}}` filled in for
+ * the note `title` made at `now`. A date and a time can have a format,
+ * `{{date:D MMMM YYYY}}` (`lib/dateFormat.ts`). Any other text in braces stays. */
+export function fillPlaceholders(
+  content: string,
+  title: string,
+  now: Date = new Date(),
+): string {
+  const fill = (text: string, name: string) =>
+    text.replace(PLACEHOLDER, (_, field: string, format: string | undefined) => {
+      if (field === "title") return name;
+      return formatDate(
+        format?.trim() || (field === "date" ? "YYYY-MM-DD" : "HH:mm"),
+        now,
+      );
+    });
+  const escaped: Record<string, string> = {
+    '"': JSON.stringify(title).slice(1, -1),
+    "'": title.replaceAll("'", "''"),
+  };
+  const frontmatter = frontmatterOf(content) ?? "";
+  return (
+    frontmatter.replace(QUOTED_OR_BARE, (part) =>
+      fill(part, escaped[part[0]] ?? title),
+    ) + fill(content.slice(frontmatter.length), title)
+  );
 }

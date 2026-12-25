@@ -46,6 +46,9 @@ services:
       # A vault-relative note the web app opens in place of the tag browser
       # (`index.md`). Blank keeps the tag browser as the front page.
       CEREBRUM_HOME_NOTE: ${CEREBRUM_HOME_NOTE:-}
+      # How a new daily note writes its date (`YYYY-MM-DD`). Blank means the
+      # full date.
+      CEREBRUM_DAILY_HEADING: ${CEREBRUM_DAILY_HEADING:-}
       # IANA time zone (e.g. Europe/Rome) whose today the MCP task tools use
       # when an agent gives no date. Empty means the container's zone, UTC.
       CEREBRUM_TIMEZONE: ${CEREBRUM_TIMEZONE:-}

@@ -161,7 +161,7 @@ uses none of it behaves as before, with nothing new to configure.
 - **Several vaults.** The main vault (`CEREBRUM_VAULT_PATH`) can be joined
   by extra vaults listed in `CEREBRUM_VAULTS`, a JSON list of
   `{name, path, read_only?, index_path?, daily_note_folder?,
-  templates_folder?, link_format?, home_note?}` (unknown keys are refused). A key set
+  templates_folder?, link_format?, home_note?, daily_heading?}` (unknown keys are refused). A key set
   here locks that field for that vault in the app. An omitted
   optional key follows the main vault's environment value unless a value is
   stored for the vault in the app (see
@@ -552,9 +552,9 @@ recreates its missing folder.
 | POST | `/api/proposals/{id}/reject` | `{ revision, reason }`. Write access |
 | GET | `/api/tasks` | Every open (unchecked) markdown checkbox across the vault, with its note's title and tags, ordered by note path then line. Each item: `path`, `title`, `tags`, `line` (file line), `text` (without the done marker), `done`, `done_date`. Notes under the templates folder are left out |
 | GET | `/api/tasks/done?since=YYYY-MM-DD` | Ticked tasks whose done marker is dated `since` or later, newest date first, then by path and line; same item shape. A task ticked without a marker isn't listed. Templates are left out |
-| POST | `/api/tasks` | `{ text, date, heading? }` → 201 `{ note, task }`: appends `- [ ] <text>` to the daily note for `date` (the client's today), creating it with `# <heading>` (an English long date when omitted) if missing. The rest of the file is left byte for byte. Text is put on one line; empty text is 422, and a note ending inside an open code block is 409 |
+| POST | `/api/tasks` | `{ text, date, heading? }` → 201 `{ note, task }`: appends `- [ ] <text>` to the daily note for `date` (the client's today), creating it with `# <heading>` (the vault's `daily_heading`, or an English long date, when omitted) if missing. The rest of the file is left byte for byte. Text is put on one line; empty text is 422, and a note ending inside an open code block is 409 |
 | POST | `/api/tasks/done` | `{ path, line, text, done, date? }` → `{ note, task, changed }`: ticks the task on that file line with `✅ <date>` (`date` required to tick) or unticks it, removing the marker. Only that line changes; frontmatter and `updated` are left alone. 409 if the line no longer holds a task with that text (the task is never searched for elsewhere), 404 if the note is gone; either way nothing is written and the note's index rows are refreshed. A task already in the asked-for state is left as it is, with `changed` false and no activity recorded |
-| GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, home_note, read_only }` -- the effective vault conventions (environment, then stored in the app, then inherited or default; see [Settings in the app](#settings-in-the-app)); the web app loads it on start and on login and keeps the last copy for offline use |
+| GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, home_note, daily_heading, read_only }` -- the effective vault conventions (environment, then stored in the app, then inherited or default; see [Settings in the app](#settings-in-the-app)); the web app loads it on start and on login and keeps the last copy for offline use |
 | POST | `/api/attachments?note_path=...` | Upload an image or a document (raw bytes) into the note's `<stem>.attachments/` folder |
 | GET | `/api/attachments/{path:path}` | Serve a file inside a `*.attachments/` folder, or an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) anywhere in the vault; neither from a hidden folder. Checked after symlinks are resolved, so nothing under `.cerebrum/` (the accounts database, the index) or any other hidden folder, and no non-image file outside `*.attachments/`, is ever served |
 | GET | `/api/attachments/find?name=...&from=...` | Where the image an embed like `![[cat.png]]` in note `from` refers to is: `{ path }`, chosen like a wikilink among same-named images; 404 if none |
@@ -594,7 +594,7 @@ The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated wi
 | `delete-note` | Delete a note and its attachments folder, only if still at `base_version` when given; links to it stay, as unresolved links. They go to the [trash](#trash), and the answer names the path there, from which `move-note` restores the note |
 | `move-note` | Rename or move a note to `new_path`, link-aware like the REST move, without the title change; answers with the new path and how many other notes were relinked |
 | `list-tasks` | Open tasks, or (`status: "done"`) tasks ticked in the last `days` days (default 14); filtered by `tags` (`-tag` excludes, nested tags match), `folder` (subfolders included) and `text` (all words), cut to `limit` (at most 500), with the `total` before the cut. Each task carries its `path`, `line`, `text` and `done_date` |
-| `add-task` | Append a task to the daily note for `date` (optional), creating the note with an English heading (`# Monday, 26 October 2026`) if missing |
+| `add-task` | Append a task to the daily note for `date` (optional), creating the note if missing, with the heading of `daily_heading` or `# Monday, 26 October 2026` |
 | `set-task-done` | Tick (`done: true`, done marker for `date`) or untick the task at `path` + `line` whose text is `text`, as `list-tasks` returned them; fails without writing if the line changed. `changed` is false, and no activity recorded, when the task was so already: of several callers ticking it, one gets true |
 
 The task tools take an optional strict `date` (`YYYY-MM-DD`). Without it they use today in the effective time zone (`CEREBRUM_TIMEZONE`, else the one stored in the app, validated with `zoneinfo`; neither means the server's zone, UTC in the Docker image), and results echo the `date_used`. The web app never relies on this: it sends the device's local date.
@@ -1259,8 +1259,9 @@ how consistently each was cited as high-value across that research.
       template exists -- with none, note creation is unchanged. Picking a
       template copies its body and frontmatter into the new note, except
       `title`/`created`, which are stripped so the new note gets its own
-      instead of inheriting the template's. No `{{placeholder}}`/variable
-      substitution (e.g. `{{date}}`) -- content is copied as stored.
+      instead of inheriting the template's. The web app fills in `{{title}}`,
+      `{{date}}` and `{{time}}`, the last two with an optional format
+      (`lib/dateFormat.ts`, the language of `daily_heading` too).
       **Known trade-off:** template notes are ordinary vault notes with no
       exclusion mechanism, so they currently appear like any other note in
       search, tags, the sidebar tree, the Graph view, Backlinks, and MCP

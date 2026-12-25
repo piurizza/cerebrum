@@ -43,6 +43,7 @@ interface CurrentSettings {
   folders: VaultFolders;
   linkFormat: LinkFormat;
   homeNote: string;
+  dailyHeading: string;
   readOnly: boolean;
 }
 
@@ -73,6 +74,8 @@ function toSettings(
     linkFormat: raw?.link_format === "wikilink" ? "wikilink" : "markdown",
     // Blank (none set, an older server) keeps the tag browser as the front page.
     homeNote: text(raw?.home_note) ?? "",
+    // Blank (none set, an older server) is the full date.
+    dailyHeading: text(raw?.daily_heading) ?? "",
     // Unknown (never fetched, an older server, anything but `true`) counts
     // as writable: a failed first request must not lock writes for the
     // session, and the server refuses writes with a 403 regardless.
@@ -115,6 +118,11 @@ export function vaultLinkFormat(vault: VaultRef): LinkFormat {
  * the tag browser, or `""` when the vault has none. */
 export function vaultHomeNote(vault: VaultRef): string {
   return settingsOf(vault).homeNote;
+}
+
+/** The date format of a new daily note's heading, or `""` for the full date. */
+export function vaultDailyHeading(vault: VaultRef): string {
+  return settingsOf(vault).dailyHeading;
 }
 
 /** Whether the server refuses this account's writes to `vault` (a

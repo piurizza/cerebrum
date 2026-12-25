@@ -31,6 +31,7 @@ def test_vault_settings_returns_defaults(authenticated_client: TestClient) -> No
         "templates_folder": "templates",
         "link_format": "markdown",
         "home_note": "",
+        "daily_heading": "",
         "read_only": False,
     }
 
@@ -57,6 +58,7 @@ def test_vault_settings_follows_server_environment(
         "templates_folder": "meta/templates",
         "link_format": "wikilink",
         "home_note": "start/Home.md",
+        "daily_heading": "",
         "read_only": False,
     }
 

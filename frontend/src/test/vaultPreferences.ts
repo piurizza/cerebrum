@@ -28,6 +28,7 @@ export function makeVaultPreferences(
     templates_folder: makeSettingField("templates"),
     link_format: makeSettingField<"markdown" | "wikilink">("markdown"),
     home_note: makeSettingField(""),
+    daily_heading: makeSettingField(""),
     ...overrides,
   };
 }

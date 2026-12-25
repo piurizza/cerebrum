@@ -19,7 +19,13 @@ from tests.mcp_test_support import call_tool_over_http, issue_test_access_token
 from tests.settings_api_support import accounts_db, agent_headers, person_with_role
 
 # The names of the four fields, and the shape of one field's report.
-_FIELDS = {"daily_note_folder", "templates_folder", "link_format", "home_note"}
+_FIELDS = {
+    "daily_note_folder",
+    "templates_folder",
+    "link_format",
+    "home_note",
+    "daily_heading",
+}
 
 
 @pytest.fixture
@@ -555,7 +561,7 @@ def test_a_failed_change_writes_nothing_of_the_same_request(admin: TestClient) -
 # The reads the web app and agents use follow a change at once.
 
 
-def test_vault_settings_serves_the_stored_preferences_with_its_shape_unchanged(
+def test_vault_settings_serves_the_stored_preferences_in_its_shape(
     admin: TestClient,
 ) -> None:
     admin.put(
@@ -574,6 +580,7 @@ def test_vault_settings_serves_the_stored_preferences_with_its_shape_unchanged(
         "templates_folder": "tpl",
         "link_format": "wikilink",
         "home_note": "start.md",
+        "daily_heading": "",
         "read_only": False,
     }
     # The main vault's own read is untouched.
@@ -601,3 +608,21 @@ def test_mcp_list_vaults_reports_the_new_link_format_without_a_restart(
     assert before["support"] == "markdown"
     assert formats() == {**before, "support": "wikilink"}
     assert admin.get("/api/vaults").json()[-1]["link_format"] == "wikilink"
+
+
+def test_the_heading_of_a_daily_note_follows_the_preference(
+    admin: TestClient,
+) -> None:
+    for refused in ("a\nb", "x" * 101, "\ud800"):
+        body = json.dumps({"daily_heading": refused})
+        put = admin.put(_url("default"), content=body)
+        assert put.status_code == 422, refused
+    put = admin.put(_url("default"), json={"daily_heading": " [Log] D MMMM "})
+    assert put.json()["daily_heading"]["value"] == "[Log] D MMMM"
+    task = {"text": "Buy", "date": "2026-10-26"}
+    added = admin.post("/api/tasks", json=task).json()
+    assert added["task"]["heading"] == "Log 26 October"
+    own = {**task, "date": "2026-10-27", "heading": "Mine"}
+    assert admin.post("/api/tasks", json=own).json()["task"]["heading"] == "Mine"
+    cleared = admin.put(_url("default"), json={"daily_heading": ""})
+    assert cleared.json()["daily_heading"]["value"] == ""

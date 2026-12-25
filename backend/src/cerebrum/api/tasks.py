@@ -35,6 +35,7 @@ from cerebrum.tasks.service import (
     EmptyTaskTextError,
     TaskConflictError,
     add_task,
+    default_daily_heading,
     list_done_tasks,
     list_open_tasks,
     page_of_tasks,
@@ -105,7 +106,8 @@ def add_task_endpoint(
             vault.config.daily_note_folder,
             body.date,
             body.text,
-            body.heading,
+            body.heading
+            or default_daily_heading(body.date, vault.config.daily_heading),
         )
     sync_note_in_index(vault.conn, vault.config.root, note.path)
     record_rest_activity(

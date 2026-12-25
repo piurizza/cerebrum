@@ -32,6 +32,7 @@ from cerebrum.tasks.service import (
     TaskConflictError,
     add_task,
     daily_note_path,
+    default_daily_heading,
     list_done_tasks,
     list_open_tasks,
     set_task_done,
@@ -199,7 +200,7 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
                 config.daily_note_folder,
                 day,
                 text,
-                heading=None,
+                heading=default_daily_heading(day, config.daily_heading),
             )
         _sync_index(runtime, note.path)
         record_mcp_activity(app, runtime, "task-add", note.path)

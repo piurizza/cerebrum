@@ -336,7 +336,7 @@ describe("TasksPage adding", () => {
     expect(mockAddTask).toHaveBeenCalledWith({
       text: "Order timber for the shed",
       date: "2026-10-26",
-      heading: getDailyNoteHeading(TODAY),
+      heading: getDailyNoteHeading(MAIN_VAULT, TODAY),
     });
     expect(await screen.findByText("Order timber for the shed")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "2026-10-26" })).toBeInTheDocument();

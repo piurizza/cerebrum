@@ -60,7 +60,11 @@ export type VaultPreferences = components["schemas"]["VaultPreferencesView"];
 export type _PinVaultPreferences = Expect<
   EqualKeys<
     VaultPreferences,
-    "daily_note_folder" | "templates_folder" | "link_format" | "home_note"
+    | "daily_note_folder"
+    | "templates_folder"
+    | "link_format"
+    | "home_note"
+    | "daily_heading"
   >
 >;
 
@@ -68,6 +72,10 @@ export type VaultPreferencesUpdate = components["schemas"]["VaultPreferencesUpda
 export type _PinVaultPreferencesUpdate = Expect<
   EqualKeys<
     VaultPreferencesUpdate,
-    "daily_note_folder" | "templates_folder" | "link_format" | "home_note"
+    | "daily_note_folder"
+    | "templates_folder"
+    | "link_format"
+    | "home_note"
+    | "daily_heading"
   >
 >;

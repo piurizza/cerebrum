@@ -57,7 +57,7 @@ _THEN = "2026-01-01T00:00:00"
 # Ids in the seeded database.
 _ADMIN_1 = 1  # the first admin, signs in with a password
 _ADMIN_2 = 2  # a second admin
-_LATEST = 4  # the accounts database version
+_LATEST = 5  # the accounts database version
 _MEMBER = 3  # a person with a password
 _AGENT_MINTED_LATE_BY_1 = 4  # tokens by admin 2 (earlier), then admin 1
 _AGENT_NO_CREATOR = 5  # its only token has no created_by

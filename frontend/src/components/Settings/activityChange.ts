@@ -12,6 +12,7 @@ const FIELD_LABELS: Record<string, string> = {
   templates_folder: "Templates folder",
   link_format: "Link format",
   home_note: "Home note",
+  daily_heading: "Daily note heading",
 };
 
 const VALUE_LABELS: Record<string, Record<string, string>> = {

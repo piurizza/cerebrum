@@ -2,7 +2,12 @@
 // Pure functions, no DOM -- skip jsdom's window/document bootstrap cost.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeNoteMeta } from "../test/factories";
-import { hasRelevantTemplate, listTemplateOptions, templatesFolder } from "./templates";
+import {
+  fillPlaceholders,
+  hasRelevantTemplate,
+  listTemplateOptions,
+  templatesFolder,
+} from "./templates";
 import { MAIN_VAULT } from "./vaultRef";
 
 // The folder comes from the server via `vaultSettings.ts` (its own tests
@@ -127,5 +132,44 @@ describe("templatesFolder", () => {
   it("returns the folder the server is configured with", () => {
     folders.templatesFolder = "meta/templates";
     expect(templatesFolder(MAIN_VAULT)).toBe("meta/templates");
+  });
+});
+
+describe("fillPlaceholders", () => {
+  const fill = (text: string, title = "Plan") =>
+    fillPlaceholders(text, title, new Date(2026, 9, 5, 8, 4));
+
+  it("fills in the title, the date and the time", () => {
+    expect(fill("# {{title}}\n{{date}} {{ time }}\n")).toBe(
+      "# Plan\n2026-10-05 08:04\n",
+    );
+  });
+
+  it("writes a date in the format given", () => {
+    expect(fill("{{date:YYYY/M/D}} at {{time:HH[h]mm}}")).toBe("2026/10/5 at 08h04");
+  });
+
+  it("leaves other text in braces", () => {
+    const text = "{{name}} {date} {{date\n}} {{ titles }}";
+    expect(fill(text)).toBe(text);
+  });
+
+  it("takes a title as it is", () => {
+    expect(fill("{{title}}", "$& {{date}} $1")).toBe("$& {{date}} $1");
+  });
+
+  it("keeps the front matter readable whatever the title holds", () => {
+    const text = `---\na: "{{title}}"\nb: '{{title}}'\nmade: {{date}}\n---\n"{{title}}"`;
+    expect(fill(text, `Tom's "plan"`)).toBe(
+      `---\na: "Tom's \\"plan\\""\nb: 'Tom''s "plan"'\nmade: 2026-10-05\n---\n"Tom's "plan""`,
+    );
+  });
+
+  it("takes only a quote that starts a value for one", () => {
+    const text =
+      "---\na: Don't forget {{title}}, it's due\nb: [\"x\n  {{title}}\"]\n---\n";
+    expect(fill(text, `Tom's "x"`)).toBe(
+      `---\na: Don't forget Tom's "x", it's due\nb: ["x\n  Tom's \\"x\\""]\n---\n`,
+    );
   });
 });

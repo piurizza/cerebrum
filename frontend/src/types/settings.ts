@@ -51,7 +51,7 @@ export type InstanceSettingsUpdate = components["schemas"]["InstanceSettingsUpda
 export type _PinInstanceSettingsUpdate = Expect<
   EqualKeys<
     InstanceSettingsUpdate,
-    "activity_log" | "activity_retention_days" | "timezone"
+    "token_max_days" | "activity_log" | "activity_retention_days" | "timezone"
   >
 >;
 

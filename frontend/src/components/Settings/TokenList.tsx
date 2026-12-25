@@ -16,6 +16,7 @@ import type { AccountSummary, ApiTokenMeta } from "../../types/auth";
 import { ConfirmDialog } from "../ConfirmDialog/ConfirmDialog";
 import { type AdminLoad, adminLoadFailure } from "./adminLoad";
 import { OneTimeSecret } from "./OneTimeSecret";
+import { limitsOf, NO_LIMITS, TokenLimitFields } from "./TokenLimitFields";
 
 /** A list of API tokens, each with its flags, dates and a Revoke button
  * that asks first. `owner` names the account in each button's accessible
@@ -58,6 +59,9 @@ export function TokenList({
               <span className="settings-list-item-name">{token.name}</span>
               {token.read_only && <span className="tag-pill">Read-only</span>}
               {token.revoked && <span className="tag-pill">Revoked</span>}
+              {token.expired && !token.revoked && (
+                <span className="tag-pill">Expired</span>
+              )}
             </div>
             <div className="settings-list-item-meta">
               <span>Created {formatTimestamp(token.created_at)}</span>
@@ -66,6 +70,25 @@ export function TokenList({
                 Last used{" "}
                 {token.last_used_at ? formatTimestamp(token.last_used_at) : "never"}
               </span>
+              {token.expires_at !== null && (
+                <>
+                  <span className="note-meta-sep">·</span>
+                  <span>
+                    {token.expired ? "Ended" : "Ends"}{" "}
+                    {formatTimestamp(token.expires_at)}
+                  </span>
+                </>
+              )}
+              {token.vaults !== null && (
+                <>
+                  <span className="note-meta-sep">·</span>
+                  <span>
+                    {token.vaults.length === 0
+                      ? "Its vaults are gone"
+                      : `Only for ${token.vaults.join(", ")}`}
+                  </span>
+                </>
+              )}
               {token.created_by !== null && (
                 <>
                   <span className="note-meta-sep">·</span>
@@ -123,6 +146,7 @@ export function AccountTokens({
   });
   const [name, setName] = useState("");
   const [readOnly, setReadOnly] = useState(false);
+  const [limits, setLimits] = useState(NO_LIMITS);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [newToken, setNewToken] = useState<string | null>(null);
@@ -144,10 +168,16 @@ export function AccountTokens({
     setCreating(true);
     setCreateError(null);
     try {
-      const result = await createAccountToken(account.id, trimmed, readOnly);
+      const result = await createAccountToken(
+        account.id,
+        trimmed,
+        readOnly,
+        limitsOf(limits),
+      );
       setNewToken(result.token);
       setName("");
       setReadOnly(false);
+      setLimits(NO_LIMITS);
       refresh();
     } catch (err) {
       setCreateError(errorMessage(err));
@@ -218,6 +248,11 @@ export function AccountTokens({
             />
             Read-only
           </label>
+          <TokenLimitFields
+            value={limits}
+            onChange={setLimits}
+            owner={account.username}
+          />
           <button
             type="submit"
             className="btn btn-sm"

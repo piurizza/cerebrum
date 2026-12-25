@@ -150,7 +150,7 @@ The log lives in the accounts database, so
 ## Over the API
 
 Both routes are for admins only. A [read-only token](agents-and-access.md#read-only-tokens)
-is refused, an admin's too.
+or one for certain vaults is refused, an admin's too.
 
 | Route | What it does |
 |---|---|

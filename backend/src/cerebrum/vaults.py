@@ -12,9 +12,12 @@ from starlette.datastructures import State
 from cerebrum.accounts.vault_access import (
     VaultRole,
     at_least,
+    rule_key,
     vault_role,
 )
+from cerebrum.accounts.vault_identity import vault_id_for_key
 from cerebrum.auth import Caller
+from cerebrum.auth_db import auth_write_lock
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.read_only import (
     VaultFolderMissingError,
@@ -147,7 +150,13 @@ def caller_role(
 ) -> VaultRole | None:
     """What `caller` may do in `runtime`'s vault: the account's role
     (`vault_role`, the one access rule), capped at `read` for a read-only
-    token (KTD3). `None` when the account may not use the vault at all."""
+    token (KTD3). `None` when the account may not use the vault at all, or the
+    token is for others."""
+    if caller.vaults is not None:
+        with auth_write_lock:
+            vault_id = vault_id_for_key(auth_db, rule_key(runtime.config))
+        if vault_id not in caller.vaults:
+            return None
     role = vault_role(auth_db, caller.user_id, runtime.config)
     if role is not None and caller.read_only:
         return "read"

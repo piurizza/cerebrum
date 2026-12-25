@@ -105,6 +105,7 @@ _APP_EDITABLE_FIELDS = (
     "cerebrum_activity_log",
     "cerebrum_activity_retention_days",
     "cerebrum_timezone",
+    "cerebrum_token_max_days",
     "cerebrum_main_vault_access",
 )
 # The names the two folders had when they were baked into the frontend
@@ -315,6 +316,8 @@ class Settings(BaseSettings):
     # Days the activity log keeps an entry; older ones are deleted once a
     # day. Blank keeps everything.
     cerebrum_activity_retention_days: int | None = None
+    # The longest a new API token may last, in days; 0 sets no limit.
+    cerebrum_token_max_days: int = Field(0, ge=0, le=36_500)
     # Days a deleted note stays in the vault's `.trash/` before it is removed
     # for good (`notes/trash.py`). 0 deletes notes for good at once.
     cerebrum_trash_retention_days: int = Field(30, ge=0, le=36_500)
@@ -584,6 +587,11 @@ class Settings(BaseSettings):
         if value is not None and value < 1:
             raise ValueError("must be at least 1 day, or blank to keep everything")
         return value
+
+    @field_validator("cerebrum_token_max_days", mode="before")
+    @classmethod
+    def _blank_token_days_mean_no_limit(cls, value: object) -> object:
+        return value if _is_set(value) else 0
 
     @field_validator("cerebrum_trash_retention_days", mode="before")
     @classmethod

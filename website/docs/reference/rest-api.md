@@ -11,7 +11,9 @@ Except for `/api/health` and the sign-in routes under `/api/auth`, every
 request needs an `Authorization: Bearer <token>` header. The token is either
 the access token returned by `POST /api/auth/login`, or an API token created
 in **Settings**: a person's full token starts with `cbm_pat_`, a read-only
-token with `ro_` and an agent account's token with `ag_`. A read-only token
+token with `ro_`, an agent account's token with `ag_`, and one with an end date
+or for certain vaults with `li_`. A token past its end date gets 401, one for
+certain vaults 404 in any other. A read-only token
 gets 403 on every route except `GET /api/vaults`, `GET /api/search-vaults`,
 `POST /api/recall` and a vault's `GET` routes.
 Agents usually connect through [MCP](../agents/index.md) instead; see
@@ -983,6 +985,9 @@ Returns: [`VersionInfo`](#versioninfo)
 | `revoked` | boolean | yes |
 | `read_only` | boolean | yes |
 | `created_by` | integer or null | yes |
+| `expires_at` | string or null | yes |
+| `expired` | boolean | yes |
+| `vaults` | array of string or null | yes |
 
 ### AttachmentLocation
 
@@ -1027,6 +1032,7 @@ Returns: [`VersionInfo`](#versioninfo)
 
 | Field | Type | Required |
 |---|---|---|
+| `expires_in_days` | integer or null | no |
 | `username` | string | yes |
 | `token_name` | string | yes |
 | `read_only` | boolean | no |
@@ -1044,6 +1050,9 @@ Returns: [`VersionInfo`](#versioninfo)
 | `revoked` | boolean | yes |
 | `read_only` | boolean | yes |
 | `created_by` | integer or null | yes |
+| `expires_at` | string or null | yes |
+| `expired` | boolean | yes |
+| `vaults` | array of string or null | yes |
 | `token` | string | yes |
 | `account` | [`AccountSummary`](#accountsummary) | yes |
 
@@ -1051,8 +1060,10 @@ Returns: [`VersionInfo`](#versioninfo)
 
 | Field | Type | Required |
 |---|---|---|
+| `expires_in_days` | integer or null | no |
 | `name` | string | yes |
 | `read_only` | boolean | no |
+| `vaults` | array of string or null | no |
 
 ### CreateApiTokenResponse
 
@@ -1065,6 +1076,9 @@ Returns: [`VersionInfo`](#versioninfo)
 | `revoked` | boolean | yes |
 | `read_only` | boolean | yes |
 | `created_by` | integer or null | yes |
+| `expires_at` | string or null | yes |
+| `expired` | boolean | yes |
+| `vaults` | array of string or null | yes |
 | `token` | string | yes |
 
 ### CreateInviteResponse
@@ -1145,6 +1159,7 @@ Returns: [`VersionInfo`](#versioninfo)
 
 | Field | Type | Required |
 |---|---|---|
+| `token_max_days` | [`IntSetting`](#intsetting) | yes |
 | `activity_log` | [`BoolSetting`](#boolsetting) | yes |
 | `activity_retention_days` | [`IntSetting`](#intsetting) | yes |
 | `timezone` | [`StringSetting`](#stringsetting) | yes |
@@ -1167,6 +1182,7 @@ Returns: [`VersionInfo`](#versioninfo)
 
 | Field | Type | Required |
 |---|---|---|
+| `token_max_days` | integer or null | no |
 | `activity_log` | boolean or null | no |
 | `activity_retention_days` | integer or null | no |
 | `timezone` | string or null | no |

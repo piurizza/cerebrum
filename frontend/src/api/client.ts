@@ -940,16 +940,23 @@ export function unlinkIdentity(): Promise<void> {
 
 // --- Personal API tokens ---
 
+/** When a new token ends, and the only vaults it is for; null is no limit. */
+export interface TokenLimits {
+  expires_in_days?: number | null;
+  vaults?: string[] | null;
+}
+
 // A read-only token may only read notes: the server refuses it every write,
 // every admin action and these token routes.
 export function createApiToken(
   name: string,
   readOnly = false,
+  limits: TokenLimits = {},
 ): Promise<CreateApiTokenResult> {
   return request<CreateApiTokenResult>("/tokens", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, read_only: readOnly }),
+    body: JSON.stringify({ name, read_only: readOnly, ...limits }),
   });
 }
 
@@ -1081,11 +1088,12 @@ export function createAccountToken(
   accountId: number,
   name: string,
   readOnly = false,
+  limits: TokenLimits = {},
 ): Promise<CreateApiTokenResult> {
   return request<CreateApiTokenResult>(`/accounts/${accountId}/tokens`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, read_only: readOnly }),
+    body: JSON.stringify({ name, read_only: readOnly, ...limits }),
   });
 }
 

@@ -12,6 +12,7 @@ import type { AccountSummary } from "../../types/auth";
 import type { VaultInfo } from "../../types/vault";
 import type { AdminLoad } from "./adminLoad";
 import { OneTimeSecret } from "./OneTimeSecret";
+import { limitsOf, NO_LIMITS, TokenLimitFields } from "./TokenLimitFields";
 import { AccountTokens } from "./TokenList";
 
 /** Agent accounts (KTD6): accounts for a program, such as an AI assistant,
@@ -113,6 +114,7 @@ function NewAgentDialog({
   const [vault, setVault] = useState("");
   const [role, setRole] = useState<Role>("write");
   const [readOnly, setReadOnly] = useState(false);
+  const [limits, setLimits] = useState(NO_LIMITS);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ username: string; token: string } | null>(
@@ -153,6 +155,7 @@ function NewAgentDialog({
         username: name,
         token_name: token,
         read_only: readOnly,
+        expires_in_days: limitsOf(limits).expires_in_days,
         vault,
         role,
       });
@@ -251,6 +254,7 @@ function NewAgentDialog({
               />
               Read-only token
             </label>
+            <TokenLimitFields value={limits} onChange={setLimits} />
             <p className="empty-hint">
               Give the agent other vaults under Vault access. A read-only token can only
               read notes, whatever its vaults allow.

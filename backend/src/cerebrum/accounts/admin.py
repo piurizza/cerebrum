@@ -17,7 +17,12 @@ from cerebrum.accounts.service import (
     has_password,
     other_admin_has_password,
 )
-from cerebrum.accounts.tokens import ApiTokenMeta, insert_api_token, list_api_tokens
+from cerebrum.accounts.tokens import (
+    ApiTokenMeta,
+    TokenLimits,
+    insert_api_token,
+    list_api_tokens,
+)
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
 from cerebrum.accounts.vault_rules import set_vault_rule_locked
 from cerebrum.auth_db import auth_write_lock, hash_token
@@ -197,8 +202,7 @@ class NewAgent:
     username: str
     # The name of its first token.
     token_name: str
-    # Whether that token may only read notes (R8).
-    read_only: bool
+    limits: TokenLimits
     # The `rule_key` of the one vault it is made for, and its role there.
     vault_key: str
     role: AccessRole
@@ -246,7 +250,7 @@ def create_agent_account(
             auth_db,
             user_id,
             agent.token_name,
-            read_only=agent.read_only,
+            agent.limits,
             created_by=admin_user_id,
         )
     account = AccountSummary(
@@ -286,8 +290,7 @@ def create_agent_token(
     target_user_id: int,
     name: str,
     auth_db: sqlite3.Connection,
-    *,
-    read_only: bool,
+    limits: TokenLimits,
 ) -> tuple[str, ApiTokenMeta]:
     """Mint a token for an agent account, with `created_by` set to the
     admin (KTD7). Raises `NotFoundError` for an unknown account and
@@ -305,7 +308,7 @@ def create_agent_token(
             auth_db,
             target_user_id,
             name,
-            read_only=read_only,
+            limits,
             created_by=admin_user_id,
         )
 

@@ -347,6 +347,6 @@ def test_an_agent_with_one_rule_lists_one_vault_and_cannot_name_another(
         "nosuch", "X"
     )
     assert error(None) == (
-        "This account can't use the main vault; pass `vault` "
+        "You can't use the main vault; pass `vault` "
         "(call list-vaults to see the vaults you can use)"
     )

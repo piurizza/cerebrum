@@ -26,6 +26,9 @@ export type _PinApiTokenMeta = Expect<
     | "revoked"
     | "read_only"
     | "created_by"
+    | "expires_at"
+    | "expired"
+    | "vaults"
   >
 >;
 
@@ -40,6 +43,9 @@ export type _PinCreateApiTokenResult = Expect<
     | "revoked"
     | "read_only"
     | "created_by"
+    | "expires_at"
+    | "expired"
+    | "vaults"
     | "token"
   >
 >;
@@ -118,7 +124,7 @@ export type CreateAgentRequest = components["schemas"]["CreateAgentRequest"];
 export type _PinCreateAgentRequest = Expect<
   EqualKeys<
     CreateAgentRequest,
-    "username" | "token_name" | "read_only" | "vault" | "role"
+    "username" | "token_name" | "read_only" | "expires_in_days" | "vault" | "role"
   >
 >;
 
@@ -133,6 +139,9 @@ export type _PinCreateAgentResult = Expect<
     | "revoked"
     | "read_only"
     | "created_by"
+    | "expires_at"
+    | "expired"
+    | "vaults"
     | "token"
     | "account"
   >

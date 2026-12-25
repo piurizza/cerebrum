@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 
 from cerebrum.accounts.oidc import flow_cookie_audience
-from cerebrum.accounts.tokens import create_api_token
+from cerebrum.accounts.tokens import TokenLimits, create_api_token
 from cerebrum.auth import AuthenticationError, Caller, verify_credential
 from cerebrum.auth_db import connect, token_audience
 from cerebrum.mcp.auth import SharedFunctionTokenVerifier
@@ -136,7 +136,9 @@ def test_verify_credential_reports_a_read_only_api_token(
     auth_db: sqlite3.Connection,
 ) -> None:
     user_id = _insert_user(auth_db)
-    token, meta = create_api_token(user_id, "assistant", auth_db, read_only=True)
+    token, meta = create_api_token(
+        user_id, "assistant", auth_db, TokenLimits(read_only=True)
+    )
 
     caller = asyncio.run(verify_credential(token, auth_db))
 
@@ -231,21 +233,33 @@ def test_token_verifier_accepts_valid_credential(
 
     assert result is not None
     assert result.client_id == str(user_id)
-    assert result.claims == {"token_id": None, "read_only": False}
+    assert result.claims == {
+        "token_id": None,
+        "read_only": False,
+        "vaults": None,
+        "expires": False,
+    }
 
 
 def test_token_verifier_carries_a_read_only_api_token_in_its_claims(
     app: FastAPI, auth_db: sqlite3.Connection
 ) -> None:
     user_id = _insert_user(auth_db)
-    token, meta = create_api_token(user_id, "assistant", auth_db, read_only=True)
+    token, meta = create_api_token(
+        user_id, "assistant", auth_db, TokenLimits(read_only=True)
+    )
     verifier = SharedFunctionTokenVerifier(app=app)
 
     result = asyncio.run(verifier.verify_token(token))
 
     assert result is not None
     assert result.client_id == str(user_id)
-    assert result.claims == {"token_id": meta.id, "read_only": True}
+    assert result.claims == {
+        "token_id": meta.id,
+        "read_only": True,
+        "vaults": None,
+        "expires": False,
+    }
 
 
 def test_token_verifier_rejects_wrong_credential(

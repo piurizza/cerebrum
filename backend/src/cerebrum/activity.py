@@ -112,6 +112,12 @@ def record_rest_activity(  # pylint: disable=too-many-arguments,too-many-positio
     record_activity(auth_db, caller, rest_channel(caller), vault, action, path, detail)
 
 
+def token_limits(meta: ApiTokenMeta) -> dict[str, object]:
+    """The end date and vaults of a new token, where it has them."""
+    limits = {"expires_at": meta.expires_at, "vaults": meta.vaults}
+    return {name: value for name, value in limits.items() if value is not None}
+
+
 def record_token_created(
     auth_db: sqlite3.Connection, caller: Caller, account_id: int, meta: ApiTokenMeta
 ) -> None:
@@ -126,6 +132,7 @@ def record_token_created(
             "token_id": meta.id,
             "token_name": meta.name,
             "read_only": meta.read_only,
+            **token_limits(meta),
         },
     )
 

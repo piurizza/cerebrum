@@ -81,6 +81,8 @@ KEEP_FOREVER = 0
 # The most days of retention the app accepts: 100 years. Beyond it a date
 # calculation overflows.
 MAX_RETENTION_DAYS = 36500
+# The same for the days a new API token lasts.
+MAX_TOKEN_DAYS = 36500
 
 # The variable that sets a vault's own preferences in `CEREBRUM_VAULTS`.
 _VAULTS_VARIABLE = "CEREBRUM_VAULTS"
@@ -112,8 +114,10 @@ class EffectiveField[T]:
 @dataclass(frozen=True)
 class InstancePreferences:
     """The instance-wide settings. `activity_retention_days` is days, with
-    0 for "keep forever"; `timezone` is an IANA name or `server`."""
+    0 for "keep forever"; `timezone` is an IANA name or `server`;
+    `token_max_days` is the longest a new API token may last, 0 for any."""
 
+    token_max_days: EffectiveField[int]
     activity_log: EffectiveField[bool]
     activity_retention_days: EffectiveField[int]
     timezone: EffectiveField[str]
@@ -133,6 +137,7 @@ class VaultPreferences:
 class StoredInstance:
     """The `instance_settings` row: `None` is "not set in the app"."""
 
+    token_max_days: int | None = None
     activity_log: bool | None = None
     activity_retention_days: int | None = None
     timezone: str | None = None
@@ -330,6 +335,12 @@ def _usable_home_note(value: str | None) -> str | None:
 def resolve_instance(settings: Settings, stored: StoredInstance) -> InstancePreferences:
     """The instance-wide settings: environment, then stored, then default."""
     return InstancePreferences(
+        token_max_days=_pick(
+            env=_env(settings, "cerebrum_token_max_days"),
+            stored=stored.token_max_days,
+            inherited=None,
+            default=0,
+        ),
         activity_log=_pick(
             env=_env(settings, "cerebrum_activity_log"),
             stored=stored.activity_log,
@@ -450,12 +461,13 @@ def build_effective_settings(
 def read_stored_settings(auth_db: sqlite3.Connection) -> StoredSettings:
     """Both tables. The caller holds `auth_write_lock`."""
     row = auth_db.execute(
-        "SELECT activity_log, activity_retention_days, timezone"
+        "SELECT token_max_days, activity_log, activity_retention_days, timezone"
         " FROM instance_settings WHERE id = 1"
     ).fetchone()
     instance = StoredInstance()
     if row is not None:
         instance = StoredInstance(
+            token_max_days=row["token_max_days"],
             activity_log=None
             if row["activity_log"] is None
             else bool(row["activity_log"]),

@@ -107,16 +107,19 @@ def get_auth_db(app: FastAPI) -> sqlite3.Connection:
 def current_caller() -> Caller | None:
     """Who the current MCP call is made as: the `Caller`
     `SharedFunctionTokenVerifier` put in the verified bearer token (the
-    account as its subject, the API token's id and read-only flag as
-    claims), never anything the caller passes as a tool argument. `None`
-    outside an authenticated request. FastMCP runs the sync tools in a
+    account as its subject, the API token's id and limits as claims), never
+    anything the caller passes as a tool argument. `None` outside an
+    authenticated request. FastMCP runs the sync tools in a
     worker thread, and the token still reaches them there
     (`test_mcp_auth.py` proves it over the mounted HTTP app)."""
     token = get_access_token()
     if token is None:
         return None
+    vaults = token.claims.get("vaults")
     return Caller(
         user_id=token.client_id,
+        vaults=None if vaults is None else frozenset(vaults),
+        expires=bool(token.claims.get("expires", False)),
         token_id=token.claims.get("token_id"),
         read_only=bool(token.claims.get("read_only", False)),
     )
@@ -210,7 +213,7 @@ def resolve_vault_access(
             # leave `vault` out, would send it round in a circle.
             if several:
                 raise ToolError(
-                    "This account can't use the main vault; pass `vault` "
+                    "You can't use the main vault; pass `vault` "
                     "(call list-vaults to see the vaults you can use)"
                 ) from exc
             raise ToolError(

@@ -9,7 +9,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cerebrum.auth import (
     AuthenticationError,
-    ResponsiblePersonError,
+    TokenRefusedError,
     verify_credential,
 )
 from cerebrum.mcp.context import get_auth_db
@@ -59,7 +59,7 @@ class SharedFunctionTokenVerifier(TokenVerifier):
         back."""
         try:
             caller = await verify_credential(token, get_auth_db(self._app))
-        except ResponsiblePersonError as exc:
+        except TokenRefusedError as exc:
             reasons = _refusal_reasons.get()
             if reasons is not None:
                 reasons.append(str(exc))
@@ -70,7 +70,12 @@ class SharedFunctionTokenVerifier(TokenVerifier):
             token=token,
             client_id=caller.user_id,
             scopes=[],
-            claims={"token_id": caller.token_id, "read_only": caller.read_only},
+            claims={
+                "token_id": caller.token_id,
+                "read_only": caller.read_only,
+                "vaults": None if caller.vaults is None else sorted(caller.vaults),
+                "expires": caller.expires,
+            },
         )
 
 

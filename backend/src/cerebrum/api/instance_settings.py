@@ -26,6 +26,7 @@ from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings import DefaultAccessRole, get_settings
 from cerebrum.settings_store import (
     MAX_RETENTION_DAYS,
+    MAX_TOKEN_DAYS,
     EffectiveSettings,
     InstancePreferences,
     apply_effective_settings,
@@ -44,6 +45,8 @@ class InstanceFields(BaseModel):
     Retention 0 is "keep forever" and the timezone `server` is the server's
     own zone, as in a PUT."""
 
+    # The longest a new API token may last, in days; 0 is no limit.
+    token_max_days: IntSetting
     activity_log: BoolSetting
     activity_retention_days: IntSetting
     timezone: StringSetting
@@ -87,6 +90,10 @@ class InstanceSettingsUpdate(BaseModel):
     value stored in the app, so the default applies (allowed on a field a
     variable locks)."""
 
+    # Tokens made before keep the end date they have, or none.
+    token_max_days: int | None = Field(
+        default=None, ge=0, le=MAX_TOKEN_DAYS, strict=True
+    )
     activity_log: StrictBool | None = None
     # Days an entry is kept, up to 100 years; 0 keeps everything.
     activity_retention_days: int | None = Field(
@@ -98,6 +105,7 @@ class InstanceSettingsUpdate(BaseModel):
 
 def _fields(prefs: InstancePreferences) -> InstanceFields:
     return InstanceFields(
+        token_max_days=int_setting(prefs.token_max_days),
         activity_log=bool_setting(prefs.activity_log),
         activity_retention_days=int_setting(prefs.activity_retention_days),
         timezone=string_setting(prefs.timezone),

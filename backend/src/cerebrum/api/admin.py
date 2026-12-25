@@ -23,16 +23,22 @@ from cerebrum.accounts.service import (
     NotFoundError,
     UsernameTakenError,
 )
-from cerebrum.accounts.tokens import ApiTokenMeta, revoke_api_token
+from cerebrum.accounts.tokens import ApiTokenMeta, TokenLimits, revoke_api_token
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY, rule_key
 from cerebrum.accounts.vault_rules import VaultRule, list_vault_rules
 from cerebrum.activity import (
     record_admin_activity,
     record_token_created,
     record_token_revoked,
+    token_limits,
 )
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin
-from cerebrum.api.tokens import CreateApiTokenRequest, CreateApiTokenResponse
+from cerebrum.api.tokens import (
+    CreateApiTokenRequest,
+    CreateApiTokenResponse,
+    TokenLifetime,
+    limits_of,
+)
 from cerebrum.api.vault_access_owner import drop_rule, store_rule
 from cerebrum.auth import Caller
 from cerebrum.settings import AccessRole
@@ -151,7 +157,7 @@ def delete_vault_rule_route(
 # Agent accounts (KTD6) and account-scoped tokens (KTD7).
 
 
-class CreateAgentRequest(BaseModel):
+class CreateAgentRequest(TokenLifetime):
     username: str = Field(min_length=1)
     # The name of the agent's first token.
     token_name: str = Field(min_length=1)
@@ -168,7 +174,11 @@ class CreateAgentResponse(CreateApiTokenResponse):
     account: AccountSummary
 
 
-@router.post("/accounts/agents", response_model=CreateAgentResponse, status_code=201)
+@router.post(
+    "/accounts/agents",
+    response_model=CreateAgentResponse,
+    status_code=201,
+)
 def create_agent_route(
     body: CreateAgentRequest,
     request: Request,
@@ -181,7 +191,7 @@ def create_agent_route(
         agent = NewAgent(
             username=body.username,
             token_name=body.token_name,
-            read_only=body.read_only,
+            limits=TokenLimits(body.read_only, body.expires_at()),
             vault_key=rule_key(runtime.config),
             role=body.role,
         )
@@ -201,6 +211,7 @@ def create_agent_route(
             "token_id": meta.id,
             "token_name": meta.name,
             "read_only": meta.read_only,
+            **token_limits(meta),
             "role": body.role,
         },
     )
@@ -260,16 +271,21 @@ def list_account_tokens_route(
     response_model=CreateApiTokenResponse,
     status_code=201,
 )
-def create_account_token_route(
+def create_account_token_route(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     account_id: int,
     body: CreateApiTokenRequest,
+    request: Request,
     identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> CreateApiTokenResponse:
     try:
         token, meta = create_agent_token(
-            int(identity), account_id, body.name, auth_db, read_only=body.read_only
+            int(identity),
+            account_id,
+            body.name,
+            auth_db,
+            limits_of(body, request.app.state, caller, auth_db),
         )
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=_ACCOUNT_NOT_FOUND) from exc

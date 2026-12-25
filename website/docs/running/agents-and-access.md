@@ -169,7 +169,8 @@ An agent never gets more than **Write**, so it can't be a maintainer or owner,
 and an agent's token can never change access. Access changes work from a
 signed-in session or from an API token owned by a person; the
 [activity log](activity-log.md) records that person and names the token. A
-read-only token can't make them.
+read-only token, or one [with an end date or for certain vaults](#tokens-that-end-or-are-for-some-vaults),
+can't make them.
 
 A vault keeps an owner: an owner who isn't an admin can't remove or lower the
 last owner rule on their vault, not even their own, until another account is
@@ -211,7 +212,8 @@ vault is deleted at the next sync with a connection.
 
 An agent account is an account for a program, such as an AI assistant. It has
 no password and can't sign in: it works through its API tokens only. Its
-tokens start with `ag_`, or `ro_` for a read-only one. Give each agent its own account, with only the
+tokens start with `ag_`, `ro_` for a read-only one, or `li_` for one with an
+end date. Give each agent its own account, with only the
 vaults it needs, rather than a person's token: then a leaked token reaches
 one team's notes, and you can tell the agent apart from the people.
 
@@ -255,8 +257,27 @@ every admin action. An assistant connected with it still sees the writing
 tools, and each call fails without writing.
 
 Use one for an assistant that only needs to read your notes. It reads
-everything your account can, so for less, use an agent account with a
-`read` rule on the vaults it needs.
+everything your account can. For less, tick the vaults it needs as well.
+
+## Tokens that end, or are for some vaults
+
+When you create a token, **Ends after (days)** sets when it stops working; empty
+means never. With several vaults, **Only for these vaults** limits it to the ones
+you tick, whatever else your account may use, now or later. Such a token starts
+with `li_`.
+
+- After its last day every call answers 401 and says that the token expired.
+- A token for certain vaults answers for the others as if they didn't exist, and
+  it can't manage tokens, accounts, vaults or settings, an admin's included.
+- A token with an end date can't change tokens, accounts, access, vaults or
+  settings, as what it set up would outlive it. An admin's can still read them.
+- A vault that is removed, and one made later with the same name, are not reached.
+
+An admin can require an end date: **Longest token lifetime** on the **Server** tab
+is the most days a new token may last. Tokens made before keep working.
+
+A version of Cerebrum before 0.9.0 refuses these tokens, as it doesn't know their
+limits.
 
 ## Over the API
 
@@ -269,7 +290,8 @@ against the ladder, not for equality: "at least write" is `write`,
 0.8.0 it was `read` or `write` only; see [0.8.0](../upgrade/0.8.0.md).
 `read_only` is true when the account can't change notes: below `write`. `manages` is `owner`
 or `maintainer` for a person who manages the vault's access, whatever
-`role` says, and `null` for an agent, a read-only token and anyone else.
+`role` says, and `null` for an agent, a read-only token, one for certain vaults and anyone
+else.
 
 Every screen above has a route in the [REST API](../reference/rest-api.md),
 for admins only, named by vault name, the main vault included:

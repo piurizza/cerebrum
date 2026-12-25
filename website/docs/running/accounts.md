@@ -60,7 +60,8 @@ In **Settings** you can:
 - create and revoke **personal API tokens**, for
   [AI assistants over MCP](../agents/mcp-setup.md) and scripts. A token is
   shown once, when you create it. Tick **Read-only** for a token that may
-  only read notes; it starts with `ro_`, and a full one with `cbm_pat_`. See
+  only read notes; it starts with `ro_`, and a full one with `cbm_pat_`. You can
+  also set when it ends and the vaults it is for. See
   [Read-only tokens](agents-and-access.md#read-only-tokens).
 - link your account to an [identity provider](identity-provider.md), when one
   is set up.

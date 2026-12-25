@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import jwt
 
-from cerebrum.accounts.tokens import api_token_hash
+from cerebrum.accounts.tokens import api_token_hash, has_expired
 from cerebrum.auth_db import auth_write_lock, token_audience
 from cerebrum.settings import get_settings
 
@@ -23,19 +24,38 @@ _LAST_USED_AT_UPDATE_INTERVAL = timedelta(minutes=1)
 @dataclass(frozen=True)
 class Caller:
     """Who a verified credential speaks for (KTD3): the account, the
-    personal API token used (`None` for a browser session), and whether
-    that token may only read notes (R8). A session is never read-only."""
+    personal API token used (`None` for a browser session), and that token's
+    limits: whether it may only read notes (R8), the only vaults it reaches
+    (`vaults.id`; `None` is every vault of the account), and whether it ends
+    one day. A session has none of them."""
 
     user_id: str
     token_id: int | None = None
     read_only: bool = False
+    vaults: frozenset[int] | None = None
+    expires: bool = False
+
+    @property
+    def notes_only(self) -> bool:
+        """Whether the token is for notes, and never for tokens, accounts and
+        settings: those would let it past its own limits."""
+        return self.read_only or self.vaults is not None
 
 
 class AuthenticationError(Exception):
     """Raised by `verify_credential()` when a credential fails verification."""
 
 
-class ResponsiblePersonError(AuthenticationError):
+class TokenRefusedError(AuthenticationError):
+    """A token that is or was valid is refused for a reason the caller may
+    know: whoever holds the token learns nothing about anyone else's."""
+
+
+# What an expired token's holder is told.
+TOKEN_EXPIRED = "This token expired; make a new one in Cerebrum's settings"
+
+
+class ResponsiblePersonError(TokenRefusedError):
     """An agent's token was refused because the agent has no active
     responsible person (R27, KTD8): theirs was deactivated, or it never had
     one. Unlike the plain `AuthenticationError`, its message says why and is
@@ -184,11 +204,9 @@ async def _verify_access_token(credential: str, auth_db: sqlite3.Connection) -> 
 def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
     """The personal-API-token half of `verify_credential()` (U6): hash
     `credential` and look it up against `api_tokens`, joined to `users` so
-    a deactivated account's tokens stop working immediately (R4) rather
-    than staying valid until some separate expiry -- API tokens have no
-    expiry column at all (they're long-lived by design, R6), so this
-    `is_active` check is the *only* thing that can invalidate one short of
-    an explicit revoke.
+    a deactivated account's tokens stop working immediately (R4). A token
+    past its `expires_at` is refused with a `TokenRefusedError`; without one
+    it lasts until it is revoked.
 
     Two separate locked sections, not one: checking validity and recording
     `last_used_at` have no atomicity requirement between them (unlike
@@ -201,7 +219,7 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
     on every single request just to advance a display-only timestamp.
 
     The hash form follows the token's prefix (`api_token_hash()`, KTD17);
-    whether the token is read-only comes from its row.
+    its limits come from its row, on every request.
 
     An agent account (kind `agent`) is refused with a
     `ResponsiblePersonError` when its responsible person is deactivated or
@@ -215,6 +233,8 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
             SELECT api_tokens.id AS token_id, api_tokens.user_id AS user_id,
                    api_tokens.last_used_at AS last_used_at,
                    api_tokens.read_only AS read_only,
+                   api_tokens.expires_at AS expires_at,
+                   api_tokens.vaults AS vaults,
                    users.is_active AS is_active,
                    users.responsible_user_id AS responsible_user_id,
                    responsible.is_active AS responsible_is_active,
@@ -238,6 +258,8 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
             raise ResponsiblePersonError(RESPONSIBLE_PERSON_INACTIVE)
 
     now = datetime.now(UTC)
+    if has_expired(row["expires_at"], now):
+        raise TokenRefusedError(TOKEN_EXPIRED)
     last_used_at = row["last_used_at"]
     stale = (
         last_used_at is None
@@ -254,4 +276,6 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
         user_id=str(row["user_id"]),
         token_id=int(row["token_id"]),
         read_only=bool(row["read_only"]),
+        vaults=None if row["vaults"] is None else frozenset(json.loads(row["vaults"])),
+        expires=row["expires_at"] is not None,
     )

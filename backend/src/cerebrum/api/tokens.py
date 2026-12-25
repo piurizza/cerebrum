@@ -1,31 +1,67 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from starlette.datastructures import State
 
 from cerebrum.accounts.service import NotFoundError
 from cerebrum.accounts.tokens import (
     AgentTokenRefusedError,
     ApiTokenMeta,
+    TokenLimits,
     create_api_token,
     list_api_tokens,
     revoke_api_token,
 )
+from cerebrum.accounts.vault_access import rule_key
+from cerebrum.accounts.vault_identity import require_vault_id
 from cerebrum.activity import record_token_created, record_token_revoked
-from cerebrum.api.deps import get_auth_db, get_caller, require_full_caller
+from cerebrum.api.deps import (
+    get_auth_db,
+    get_caller,
+    refuse_expiring,
+    require_full_caller,
+)
 from cerebrum.auth import Caller
+from cerebrum.auth_db import auth_write_lock
+from cerebrum.settings_store import MAX_TOKEN_DAYS, current_settings
+from cerebrum.vaults import VaultNotFoundError, access_vault
 
-# A read-only token can neither list, mint nor revoke tokens (KTD4): it
-# could otherwise mint itself a full one.
-router = APIRouter(dependencies=[Depends(require_full_caller)])
+# A token only for notes can neither list, mint nor revoke tokens (KTD4): it
+# could otherwise mint itself a full one. One with an end date only lists them.
+router = APIRouter(
+    dependencies=[Depends(require_full_caller), Depends(refuse_expiring)]
+)
 
 
-class CreateApiTokenRequest(BaseModel):
+class TokenLifetime(BaseModel):
+    # Days until it stops working; null is never.
+    expires_in_days: int | None = Field(None, ge=1, le=MAX_TOKEN_DAYS, strict=True)
+
+    def expires_at(self) -> datetime | None:
+        """When the token ends, or 422 when that is later than the instance
+        lets it."""
+        longest = current_settings().instance.token_max_days.value
+        days = self.expires_in_days
+        if longest and (days is None or days > longest):
+            raise HTTPException(
+                status_code=422,
+                detail=f"A token here must end within {longest} days (expires_in_days)",
+            )
+        return None if days is None else datetime.now(UTC) + timedelta(days=days)
+
+
+class CreateApiTokenRequest(TokenLifetime):
     name: str
     # A token that may only read notes (R8).
     read_only: bool = False
+    # The names of the only vaults it is for; null is every vault its account
+    # may use, now and later. Such a token manages no tokens, accounts,
+    # vaults or settings.
+    vaults: list[str] | None = Field(None, min_length=1, max_length=100)
 
 
 class CreateApiTokenResponse(ApiTokenMeta):
@@ -36,16 +72,50 @@ class CreateApiTokenResponse(ApiTokenMeta):
     token: str
 
 
-@router.post("/tokens", response_model=CreateApiTokenResponse, status_code=201)
+def limits_of(
+    body: CreateApiTokenRequest,
+    state: State,
+    caller: Caller,
+    auth_db: sqlite3.Connection,
+) -> TokenLimits:
+    """The limits a new token is asked to have. 404 for a vault the caller
+    may not use, as for one that doesn't exist."""
+    vaults = None
+    if body.vaults is not None:
+        try:
+            keys = [
+                rule_key(
+                    access_vault(state, auth_db, caller, name, "read").runtime.config
+                )
+                for name in dict.fromkeys(body.vaults)
+            ]
+        except VaultNotFoundError as exc:
+            raise HTTPException(
+                status_code=404, detail=f"Vault not found: {exc.name}"
+            ) from exc
+        with auth_write_lock:
+            vaults = tuple(require_vault_id(auth_db, key) for key in keys)
+    return TokenLimits(body.read_only, body.expires_at(), vaults)
+
+
+@router.post(
+    "/tokens",
+    response_model=CreateApiTokenResponse,
+    status_code=201,
+)
 def create_token(
     body: CreateApiTokenRequest,
+    request: Request,
     identity: str = Depends(require_full_caller),
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> CreateApiTokenResponse:
     try:
         token, meta = create_api_token(
-            int(identity), body.name, auth_db, read_only=body.read_only
+            int(identity),
+            body.name,
+            auth_db,
+            limits_of(body, request.app.state, caller, auth_db),
         )
     except AgentTokenRefusedError as exc:
         raise HTTPException(

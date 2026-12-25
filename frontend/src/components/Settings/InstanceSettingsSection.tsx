@@ -39,6 +39,8 @@ const logLabel = (on: boolean) => (on ? "On" : "Off");
 const retentionLabel = (days: number) =>
   days === KEEP_FOREVER ? "Kept forever" : `${days} days`;
 
+const lifetimeLabel = (days: number) => (days === 0 ? "No limit" : `${days} days`);
+
 /** What the retention controls hold while being edited. */
 interface RetentionDraft {
   forever: boolean;
@@ -50,6 +52,8 @@ interface Draft {
   activity_log?: boolean;
   activity_retention_days?: RetentionDraft;
   timezone?: string;
+  /** Days as typed; empty is no limit. */
+  token_max_days?: string;
 }
 
 type FieldName = keyof InstanceSettingsUpdate;
@@ -128,6 +132,16 @@ function plan(draft: Draft, settings: InstanceSettings): Planned {
           `Entries older than ${days} days are deleted at the next prune. They can't be recovered.`,
         );
       }
+    }
+  }
+
+  const lifetime = draft.token_max_days;
+  if (lifetime !== undefined && !fields.token_max_days.locked) {
+    const days = lifetime.trim() === "" ? 0 : Number(lifetime);
+    if (!/^\s*\d*\s*$/.test(lifetime) || days > MAX_RETENTION_DAYS) {
+      planned.invalid = `Enter a whole number of days up to ${MAX_RETENTION_DAYS} for the token lifetime, or leave it empty.`;
+    } else if (days !== fields.token_max_days.value) {
+      planned.change.token_max_days = days;
     }
   }
 
@@ -245,6 +259,7 @@ function InstanceSettingsBody({
     fields.activity_log,
     fields.activity_retention_days,
     fields.timezone,
+    fields.token_max_days,
   ].some((field) => !field.locked);
 
   function edit(change: Draft) {
@@ -323,6 +338,9 @@ function InstanceSettingsBody({
     retentionDraftOf(fields.activity_retention_days.value);
   const zone = draft.timezone ?? fields.timezone.value;
   const retentionDays = retentionOf(retention);
+  const lifetime =
+    draft.token_max_days ??
+    (fields.token_max_days.value === 0 ? "" : String(fields.token_max_days.value));
 
   return (
     <>
@@ -441,6 +459,39 @@ function InstanceSettingsBody({
                   )}
                 />
               )}
+              {!fields.token_max_days.locked && (
+                <SettingRow
+                  label="Longest token lifetime"
+                  field={fields.token_max_days}
+                  display={lifetimeLabel}
+                  help="New API tokens must end within this many days. Tokens made before keep working as they were."
+                  disabled={saving || isOffline}
+                  onReset={() =>
+                    resetField(
+                      "token_max_days",
+                      `${resetAction(fields.token_max_days)}.`,
+                    )
+                  }
+                  control={(aria) => (
+                    <span className="settings-row-field">
+                      <input
+                        // Not a number field: one gives "" for a mistyped "9e",
+                        // and empty means no limit here.
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="none"
+                        {...aria}
+                        value={lifetime}
+                        disabled={saving}
+                        onChange={(event) =>
+                          edit({ token_max_days: event.target.value })
+                        }
+                      />
+                      <span aria-hidden="true">days</span>
+                    </span>
+                  )}
+                />
+              )}
             </ul>
             <div className="settings-inline-form">
               <button
@@ -505,6 +556,16 @@ function InstanceSettingsBody({
               resetDisplay={(value) => timeZoneLabel(value)}
               disabled={saving || isOffline}
               onReset={() => resetField("timezone", "Cleared the saved value.")}
+              control={() => null}
+            />
+          )}
+          {fields.token_max_days.locked && (
+            <SettingRow
+              label="Longest token lifetime"
+              field={fields.token_max_days}
+              display={lifetimeLabel}
+              disabled={saving || isOffline}
+              onReset={() => resetField("token_max_days", "Cleared the saved value.")}
               control={() => null}
             />
           )}

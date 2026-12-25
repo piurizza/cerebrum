@@ -225,6 +225,7 @@ describe("InstanceSettingsSection", () => {
           activity_log: env("CEREBRUM_ACTIVITY_LOG", true as never),
           activity_retention_days: env("CEREBRUM_ACTIVITY_RETENTION_DAYS", 30 as never),
           timezone: env("CEREBRUM_TIMEZONE", "Europe/Rome" as never),
+          token_max_days: env("CEREBRUM_TOKEN_MAX_DAYS", 90 as never),
         }),
       );
       const section = await renderSection();
@@ -238,6 +239,32 @@ describe("InstanceSettingsSection", () => {
   });
 
   describe("saving", () => {
+    it("sets the longest token lifetime, and clears it when emptied", async () => {
+      mockGet.mockResolvedValue(settingsWith({}));
+      mockUpdate.mockResolvedValue(
+        settingsWith({ token_max_days: makeSettingField(90) }),
+      );
+      const section = await renderSection();
+      const days = within(section).getByRole("textbox", {
+        name: "Longest token lifetime",
+      });
+      const save = within(section).getByRole("button", { name: "Save" });
+      await userEvent.type(days, "9e");
+      await userEvent.click(save);
+      expect(mockUpdate).not.toHaveBeenCalled();
+      expect(
+        within(section).getByText(/^Enter a whole number of days up to/),
+      ).toBeVisible();
+      await userEvent.clear(days);
+      await userEvent.type(days, "90");
+      await userEvent.click(save);
+      expect(mockUpdate).toHaveBeenLastCalledWith({ token_max_days: 90 });
+      await waitFor(() => expect(save).toBeDisabled());
+      await userEvent.clear(days);
+      await userEvent.click(save);
+      expect(mockUpdate).toHaveBeenLastCalledWith({ token_max_days: 0 });
+    });
+
     it("sends only what changed, shows Saving..., then confirms with what the server says", async () => {
       let finish: (value: InstanceSettings) => void = () => {};
       mockUpdate.mockReturnValue(

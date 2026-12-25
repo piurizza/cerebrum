@@ -410,6 +410,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/search-vaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Vaults
+         * @description Searches several vaults at once, as `/v/{vault}/search` searches one.
+         *     The hits are the best of each vault, then the second best of each, and so
+         *     on, in the order the vaults are given: a `score` says nothing about the
+         *     hits of another vault. 404 when any of them is missing or not readable by
+         *     the caller, and 503 when one can't be searched now, rather than an answer
+         *     that leaves a vault out.
+         */
+        get: operations["search_vaults_api_search_vaults_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tokens": {
         parameters: {
             query?: never;
@@ -1643,6 +1668,15 @@ export interface components {
             /** Snippet */
             snippet?: string | null;
         };
+        /** SearchedVault */
+        SearchedVault: {
+            /** Name */
+            name: string;
+            /** Mode */
+            mode: ("keyword" | "hybrid" | "meaning") | null;
+            /** Meaning Skipped */
+            meaning_skipped: string | null;
+        };
         /** SetDefaultAccessRequest */
         SetDefaultAccessRequest: {
             /** Access Without Rule */
@@ -1787,6 +1821,29 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** VaultHit */
+        VaultHit: {
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
+            /** Tags */
+            tags: string[];
+            /** Created */
+            created: string | null;
+            /** Updated */
+            updated: string | null;
+            /** Description */
+            description: string | null;
+            /** Score */
+            score?: number | null;
+            /** Match */
+            match?: ("all" | "some" | "meaning") | null;
+            /** Snippet */
+            snippet?: string | null;
+            /** Vault */
+            vault: string;
+        };
         /** VaultInfo */
         VaultInfo: {
             /** Name */
@@ -1889,6 +1946,13 @@ export interface components {
             home_note: string;
             /** Read Only */
             read_only: boolean;
+        };
+        /** VaultsAnswer */
+        VaultsAnswer: {
+            /** Hits */
+            hits: components["schemas"]["VaultHit"][];
+            /** Vaults */
+            vaults: components["schemas"]["SearchedVault"][];
         };
         /** VersionInfo */
         VersionInfo: {
@@ -2738,6 +2802,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreatedVault"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_vaults_api_search_vaults_get: {
+        parameters: {
+            query: {
+                /** @description The vaults to search, by name: `vault=notes&vault=work`. */
+                vault: string[];
+                q?: string;
+                /** @description `keyword`, `hybrid` (keyword and meaning together) or `meaning`. Without it, `hybrid` where search by meaning is set up. */
+                mode?: ("keyword" | "hybrid" | "meaning") | null;
+                /** @description The most to return, in all. */
+                limit?: number;
+                /** @description Only this folder, subfolders included. */
+                folder?: string;
+                /** @description Only notes whose file is dated at this time or later, such as `2026-12-01T08:00:00Z`; UTC when it has no offset. Not for keeping a copy in step: it can't show deletions, and a file restored or synced with an older date doesn't count. */
+                changed_since?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultsAnswer"];
                 };
             };
             /** @description Validation Error */

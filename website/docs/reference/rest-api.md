@@ -12,7 +12,8 @@ request needs an `Authorization: Bearer <token>` header. The token is either
 the access token returned by `POST /api/auth/login`, or an API token created
 in **Settings**: a person's full token starts with `cbm_pat_`, a read-only
 token with `ro_` and an agent account's token with `ag_`. A read-only token
-gets 403 on every route except `GET /api/vaults` and a vault's `GET` routes.
+gets 403 on every route except `GET /api/vaults`, `GET /api/search-vaults` and a
+vault's `GET` routes.
 Agents usually connect through [MCP](../agents/index.md) instead; see
 [Vault access and agents](../running/agents-and-access.md).
 
@@ -62,6 +63,12 @@ server uses `hybrid` where
 `keyword`. The `X-Search-Mode` header names the mode used. When meaning could
 not be used, for example because the embeddings service is down, you get the
 `keyword` hits and an `X-Search-Meaning-Skipped` header that says why.
+
+`GET /api/search-vaults?vault=notes&vault=work&q=budget` searches several vaults
+in one call. It gives the best hit of each vault, then the second best of each,
+and so on, and every hit names its `vault`. `limit` counts the hits of all of
+them. It answers 404 when you can't use one of the vaults, and 503 when one
+can't be searched right now.
 
 ## Account
 
@@ -454,6 +461,23 @@ Search
 | `changed_since` | query | no | string or null |
 
 Returns: array of [`SearchHit`](#searchhit)
+
+## Search vaults
+
+### `GET /api/search-vaults`
+
+Search vaults
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | query | yes | array of string |
+| `q` | query | no | string |
+| `mode` | query | no | `keyword` or `hybrid` or `meaning` or null |
+| `limit` | query | no | integer |
+| `folder` | query | no | string |
+| `changed_since` | query | no | string or null |
+
+Returns: [`VaultsAnswer`](#vaultsanswer)
 
 ## Tasks
 
@@ -1144,6 +1168,14 @@ Returns: [`VersionInfo`](#versioninfo)
 | `match` | `all` or `some` or `meaning` or null | no |
 | `snippet` | string or null | no |
 
+### SearchedVault
+
+| Field | Type | Required |
+|---|---|---|
+| `name` | string | yes |
+| `mode` | `keyword` or `hybrid` or `meaning` or null | yes |
+| `meaning_skipped` | string or null | yes |
+
 ### SetDefaultAccessRequest
 
 | Field | Type | Required |
@@ -1252,6 +1284,21 @@ Returns: [`VersionInfo`](#versioninfo)
 | `input` | any | no |
 | `ctx` | object | no |
 
+### VaultHit
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+| `title` | string | yes |
+| `tags` | array of string | yes |
+| `created` | string or null | yes |
+| `updated` | string or null | yes |
+| `description` | string or null | yes |
+| `score` | number or null | no |
+| `match` | `all` or `some` or `meaning` or null | no |
+| `snippet` | string or null | no |
+| `vault` | string | yes |
+
 ### VaultInfo
 
 | Field | Type | Required |
@@ -1303,6 +1350,13 @@ Returns: [`VersionInfo`](#versioninfo)
 | `link_format` | `markdown` or `wikilink` | yes |
 | `home_note` | string | yes |
 | `read_only` | boolean | yes |
+
+### VaultsAnswer
+
+| Field | Type | Required |
+|---|---|---|
+| `hits` | array of [`VaultHit`](#vaulthit) | yes |
+| `vaults` | array of [`SearchedVault`](#searchedvault) | yes |
 
 ### VersionInfo
 

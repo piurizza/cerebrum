@@ -30,7 +30,8 @@ request needs an `Authorization: Bearer <token>` header. The token is either
 the access token returned by `POST /api/auth/login`, or an API token created
 in **Settings**: a person's full token starts with `cbm_pat_`, a read-only
 token with `ro_` and an agent account's token with `ag_`. A read-only token
-gets 403 on every route except `GET /api/vaults` and a vault's `GET` routes.
+gets 403 on every route except `GET /api/vaults`, `GET /api/search-vaults` and a
+vault's `GET` routes.
 Agents usually connect through [MCP](../agents/index.md) instead; see
 [Vault access and agents](../running/agents-and-access.md).
 
@@ -80,6 +81,12 @@ server uses `hybrid` where
 `keyword`. The `X-Search-Mode` header names the mode used. When meaning could
 not be used, for example because the embeddings service is down, you get the
 `keyword` hits and an `X-Search-Meaning-Skipped` header that says why.
+
+`GET /api/search-vaults?vault=notes&vault=work&q=budget` searches several vaults
+in one call. It gives the best hit of each vault, then the second best of each,
+and so on, and every hit names its `vault`. `limit` counts the hits of all of
+them. It answers 404 when you can't use one of the vaults, and 503 when one
+can't be searched right now.
 """
 
 

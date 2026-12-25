@@ -67,9 +67,8 @@ def test_schema_lists_vault_routes_only_under_their_vault_prefix(
 ) -> None:
     # The bare paths are the main vault's alias, served but not listed.
     paths = base_schema["paths"]
-    assert not any(
-        path.startswith(("/api/notes", "/api/search", "/api/graph")) for path in paths
-    )
+    assert not any(path.startswith(("/api/notes", "/api/graph")) for path in paths)
+    assert "/api/search" not in paths
     vault_param = paths["/api/v/{vault}/notes"]["get"]["parameters"][0]
     assert vault_param["name"] == "vault"
     assert vault_param["in"] == "path"

@@ -7,6 +7,7 @@ const FIELD_LABELS: Record<string, string> = {
   activity_log: "Activity log",
   activity_retention_days: "Activity log retention",
   timezone: "Time zone",
+  token_max_days: "Longest token lifetime",
   daily_note_folder: "Daily note folder",
   templates_folder: "Templates folder",
   link_format: "Link format",
@@ -23,6 +24,9 @@ function valueLabel(field: string, value: unknown): string {
   if (typeof value === "boolean") return value ? "On" : "Off";
   if (field === "activity_retention_days" && typeof value === "number") {
     return value === 0 ? "Kept forever" : `${value} days`;
+  }
+  if (field === "token_max_days" && typeof value === "number") {
+    return value === 0 ? "No limit" : `${value} days`;
   }
   return VALUE_LABELS[field]?.[String(value)] ?? String(value);
 }

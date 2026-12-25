@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
 
 from pydantic import BaseModel
 
 from cerebrum.accounts.service import NotFoundError, can_sign_in
+from cerebrum.accounts.vault_access import name_of_key
 from cerebrum.auth_db import auth_write_lock, hash_token
 
 # Cosmetic only, for log/identification purposes (e.g. spotting a leaked
@@ -26,7 +29,30 @@ _TOKEN_PREFIX = "cbm_pat_"
 # widening them.
 _READ_ONLY_PREFIX = "ro_"
 _AGENT_PREFIX = "ag_"
-_SCOPED_PREFIXES = (_READ_ONLY_PREFIX, _AGENT_PREFIX)
+# A token with an end date or for certain vaults, read-only or not: limits
+# v0.8.0 doesn't know. It hashes this prefix the plain way, so it refuses the
+# token too.
+_LIMITED_PREFIX = "li_"
+_SCOPED_PREFIXES = (_READ_ONLY_PREFIX, _AGENT_PREFIX, _LIMITED_PREFIX)
+
+
+@dataclass(frozen=True)
+class TokenLimits:
+    """What a token may not do that its account may."""
+
+    # It may only read notes (R8).
+    read_only: bool = False
+    # When it stops working; `None` is never.
+    expires_at: datetime | None = None
+    # The only vaults it reaches, by `vaults.id`; `None` is all.
+    vaults: tuple[int, ...] | None = None
+
+
+NO_LIMITS = TokenLimits()
+
+
+def has_expired(expires_at: str | None, now: datetime) -> bool:
+    return expires_at is not None and datetime.fromisoformat(expires_at) <= now
 
 
 class ApiTokenMeta(BaseModel):
@@ -44,6 +70,12 @@ class ApiTokenMeta(BaseModel):
     # The admin who minted the token for this account (KTD7), or None when
     # the account's owner made it.
     created_by: int | None
+    # When it stops working, or None for never.
+    expires_at: str | None
+    expired: bool
+    # The only vaults it reaches, by name, or None for every vault of its
+    # account. A vault that is gone is left out.
+    vaults: list[str] | None
 
 
 def api_token_hash(token: str) -> str:
@@ -68,8 +100,7 @@ def create_api_token(
     user_id: int,
     name: str,
     auth_db: sqlite3.Connection,
-    *,
-    read_only: bool = False,
+    limits: TokenLimits = NO_LIMITS,
 ) -> tuple[str, ApiTokenMeta]:
     """Generate a new personal API token for `user_id`, persist only its
     SHA-256 hash, and return `(plaintext_token, metadata)` -- the owner's
@@ -95,15 +126,15 @@ def create_api_token(
     with auth_write_lock, auth_db:
         if not can_sign_in(auth_db, user_id):
             raise AgentTokenRefusedError
-        return insert_api_token(auth_db, user_id, name, read_only=read_only)
+        return insert_api_token(auth_db, user_id, name, limits)
 
 
 def insert_api_token(
     auth_db: sqlite3.Connection,
     user_id: int,
     name: str,
+    limits: TokenLimits,
     *,
-    read_only: bool,
     created_by: int | None = None,
 ) -> tuple[str, ApiTokenMeta]:
     """Mint a token for `user_id` and return `(plaintext_token, metadata)`,
@@ -111,31 +142,38 @@ def insert_api_token(
     an admin route can check the account and mint in one locked block.
     `created_by` is the admin minting it for another account (KTD7).
 
-    A `read_only` token may only read notes (R8). It, and a full token for
-    an account that cannot sign in, get a prefix of their own (KTD17); the
-    account is checked in the same transaction as the insert.
+    A token with limits, and one for an account that cannot sign in, get a
+    prefix of their own (KTD17); the account is checked in the same
+    transaction as the insert.
     """
     secret = f"{_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
     created_at = datetime.now(UTC).isoformat()
-    if read_only:
+    if limits.expires_at is not None or limits.vaults is not None:
+        token = f"{_LIMITED_PREFIX}{secret}"
+    elif limits.read_only:
         token = f"{_READ_ONLY_PREFIX}{secret}"
     elif not can_sign_in(auth_db, user_id):
         token = f"{_AGENT_PREFIX}{secret}"
     else:
         token = secret
+    expires_at = limits.expires_at.isoformat() if limits.expires_at else None
+    vaults = None if limits.vaults is None else json.dumps(limits.vaults)
     cursor = auth_db.execute(
         """
         INSERT INTO api_tokens
-            (user_id, name, token_hash, created_at, read_only, created_by)
-        VALUES (?, ?, ?, ?, ?, ?)
+            (user_id, name, token_hash, created_at, read_only, created_by,
+             expires_at, vaults)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user_id,
             name,
             api_token_hash(token),
             created_at,
-            int(read_only),
+            int(limits.read_only),
             created_by,
+            expires_at,
+            vaults,
         ),
     )
     meta = ApiTokenMeta(
@@ -144,10 +182,26 @@ def insert_api_token(
         created_at=created_at,
         last_used_at=None,
         revoked=False,
-        read_only=read_only,
+        read_only=limits.read_only,
         created_by=created_by,
+        expires_at=expires_at,
+        expired=False,
+        vaults=_vault_names(auth_db, vaults),
     )
     return token, meta
+
+
+def _vault_names(auth_db: sqlite3.Connection, vaults: str | None) -> list[str] | None:
+    """The names of a token's vaults (its `vaults` column). The caller holds
+    `auth_write_lock`."""
+    if vaults is None:
+        return None
+    rows = auth_db.execute(
+        "SELECT key FROM vaults WHERE removed_at IS NULL"
+        " AND id IN (SELECT value FROM json_each(?)) ORDER BY key",
+        (vaults,),
+    ).fetchall()
+    return [name_of_key(row["key"]) for row in rows]
 
 
 def list_api_tokens(user_id: int, auth_db: sqlite3.Connection) -> list[ApiTokenMeta]:
@@ -155,30 +209,33 @@ def list_api_tokens(user_id: int, auth_db: sqlite3.Connection) -> list[ApiTokenM
     # Locked even though it's a single read -- see `auth_db.py`'s
     # `auth_write_lock` docstring: an unlocked read can race a concurrent
     # thread's locked write against this same shared connection.
+    now = datetime.now(UTC)
     with auth_write_lock:
         rows = auth_db.execute(
             """
             SELECT id, name, created_at, last_used_at, revoked_at, read_only,
-                created_by
+                created_by, expires_at, vaults
             FROM api_tokens
             WHERE user_id = ?
             ORDER BY created_at DESC
             """,
             (user_id,),
         ).fetchall()
-
-    return [
-        ApiTokenMeta(
-            id=row["id"],
-            name=row["name"],
-            created_at=row["created_at"],
-            last_used_at=row["last_used_at"],
-            revoked=row["revoked_at"] is not None,
-            read_only=bool(row["read_only"]),
-            created_by=row["created_by"],
-        )
-        for row in rows
-    ]
+        return [
+            ApiTokenMeta(
+                id=row["id"],
+                name=row["name"],
+                created_at=row["created_at"],
+                last_used_at=row["last_used_at"],
+                revoked=row["revoked_at"] is not None,
+                read_only=bool(row["read_only"]),
+                created_by=row["created_by"],
+                expires_at=row["expires_at"],
+                expired=has_expired(row["expires_at"], now),
+                vaults=_vault_names(auth_db, row["vaults"]),
+            )
+            for row in rows
+        ]
 
 
 def revoke_api_token(user_id: int, token_id: int, auth_db: sqlite3.Connection) -> None:

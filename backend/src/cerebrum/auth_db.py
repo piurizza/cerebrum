@@ -248,18 +248,33 @@ def _add_account_kind_and_responsible_user(conn: sqlite3.Connection) -> None:
     )
 
 
+def _add_token_limits(conn: sqlite3.Connection) -> None:
+    """Step 4: when a token ends and the vaults it is for, and the longest an
+    instance lets a token last (see auth_schema.sql)."""
+    columns = _token_columns(conn)
+    if "expires_at" not in columns:
+        conn.execute("ALTER TABLE api_tokens ADD COLUMN expires_at TEXT")
+    if "vaults" not in columns:
+        conn.execute("ALTER TABLE api_tokens ADD COLUMN vaults TEXT")
+    if "token_max_days" not in _table_columns(conn, "instance_settings"):
+        conn.execute(
+            "ALTER TABLE instance_settings ADD COLUMN token_max_days INTEGER"
+            " CHECK (token_max_days >= 0)"
+        )
+
+
 # Changes to tables that already exist, in order: step N takes the database
 # from `PRAGMA user_version` N - 1 to N. A brand-new database starts at 0
 # and runs every step, so a fresh install and an upgraded one end with the
 # same columns. A new table needs no step -- auth_schema.sql's
 # `CREATE TABLE IF NOT EXISTS` already adds it to an existing database
 # (that is how `vault_policy` and `vaults` arrived).
-# Append only: a step that has shipped never changes. Steps 2 and 3 have not
-# shipped yet, so they still may.
+# Append only: a step that has shipped never changes.
 _MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _add_token_read_only_and_created_by,
     _rebuild_vault_rules_for_the_ladder,
     _add_account_kind_and_responsible_user,
+    _add_token_limits,
 )
 
 

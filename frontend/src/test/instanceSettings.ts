@@ -30,6 +30,15 @@ export function makeInstanceSettings(
         fallback_value: 0,
         fallback_source: "default",
       },
+      token_max_days: {
+        value: 0,
+        source: "default",
+        env_var: null,
+        locked: false,
+        shadowed: null,
+        fallback_value: 0,
+        fallback_source: "default",
+      },
       timezone: {
         value: "server",
         source: "default",

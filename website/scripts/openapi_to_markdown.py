@@ -29,7 +29,9 @@ Except for `/api/health` and the sign-in routes under `/api/auth`, every
 request needs an `Authorization: Bearer <token>` header. The token is either
 the access token returned by `POST /api/auth/login`, or an API token created
 in **Settings**: a person's full token starts with `cbm_pat_`, a read-only
-token with `ro_` and an agent account's token with `ag_`. A read-only token
+token with `ro_`, an agent account's token with `ag_`, and one with an end date
+or for certain vaults with `li_`. A token past its end date gets 401, one for
+certain vaults 404 in any other. A read-only token
 gets 403 on every route except `GET /api/vaults`, `GET /api/search-vaults`,
 `POST /api/recall` and a vault's `GET` routes.
 Agents usually connect through [MCP](../agents/index.md) instead; see

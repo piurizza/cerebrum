@@ -39,8 +39,11 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token_hash ON refresh_tokens(token
 
 -- auth_db.py's migration step 1 adds `read_only` (1 for a token that may
 -- only read notes) and `created_by` (the admin who minted the token for
--- another account; NULL when the owner made it). They are not declared
--- here, so a new database and an upgraded one reach them the same way.
+-- another account; NULL when the owner made it). Step 4 adds `expires_at`
+-- (NULL: never) and `vaults` (a JSON list of the `vaults.id` it is for; NULL:
+-- every vault of its account), and `instance_settings.token_max_days`. They
+-- are not declared here, so a new database and an upgraded one reach them the
+-- same way.
 CREATE TABLE IF NOT EXISTS api_tokens (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id      INTEGER NOT NULL REFERENCES users(id),

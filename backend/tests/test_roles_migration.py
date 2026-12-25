@@ -57,6 +57,7 @@ _THEN = "2026-01-01T00:00:00"
 # Ids in the seeded database.
 _ADMIN_1 = 1  # the first admin, signs in with a password
 _ADMIN_2 = 2  # a second admin
+_LATEST = 4  # the accounts database version
 _MEMBER = 3  # a person with a password
 _AGENT_MINTED_LATE_BY_1 = 4  # tokens by admin 2 (earlier), then admin 1
 _AGENT_NO_CREATOR = 5  # its only token has no created_by
@@ -269,7 +270,7 @@ def test_a_new_database_takes_the_whole_ladder_too(vault: Path) -> None:
             (_THEN,),
         )
         add_rule(conn, 1, "hr", "owner")
-        assert _user_version(conn) == 3
+        assert _user_version(conn) == _LATEST
         assert conn.execute("SELECT COUNT(*) FROM vaults").fetchone()[0] == 1
     finally:
         conn.close()
@@ -321,14 +322,14 @@ def test_with_no_admin_at_all_an_agent_is_left_without_a_responsible_person(
         conn.close()
 
 
-def test_upgraded_database_reaches_version_3_with_empty_vault_policy(
+def test_upgraded_database_reaches_the_latest_version_with_empty_vault_policy(
     vault: Path,
 ) -> None:
     _write_previous_release_db(_db_path(vault))
 
     conn = connect(_db_path(vault))
     try:
-        assert _user_version(conn) == 3
+        assert _user_version(conn) == _LATEST
         assert conn.execute("SELECT COUNT(*) FROM vault_policy").fetchone()[0] == 0
         columns = [row["name"] for row in conn.execute("PRAGMA table_info(users)")]
         assert "responsible_user_id" in columns
@@ -465,7 +466,7 @@ def test_migrating_twice_is_a_no_op(vault: Path) -> None:
     conn = connect(_db_path(vault))
     try:
         assert _snapshot(conn) == before
-        assert _user_version(conn) == 3
+        assert _user_version(conn) == _LATEST
         assert (
             conn.execute(
                 "SELECT sql FROM sqlite_master WHERE name = 'vault_rules'"
@@ -477,7 +478,7 @@ def test_migrating_twice_is_a_no_op(vault: Path) -> None:
         conn.close()
 
 
-def test_database_with_the_new_column_but_version_1_still_reaches_version_3(
+def test_database_with_the_new_column_but_version_1_still_reaches_the_latest_version(
     vault: Path,
 ) -> None:
     """An upgrade cut short outside a transaction leaves the column behind
@@ -492,7 +493,7 @@ def test_database_with_the_new_column_but_version_1_still_reaches_version_3(
 
     conn = connect(_db_path(vault))
     try:
-        assert _user_version(conn) == 3
+        assert _user_version(conn) == _LATEST
         assert _responsible(conn)["agent-late"] == _ADMIN_2
     finally:
         conn.close()

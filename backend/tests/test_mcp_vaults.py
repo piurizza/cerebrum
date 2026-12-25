@@ -348,7 +348,7 @@ def test_leaving_vault_out_when_the_main_vault_is_refused_says_so(
     result = _call(vaults.mcp, "list-notes", {}, raise_on_error=False)
 
     assert _error(result) == (
-        "This account can't use the main vault; pass `vault` "
+        "You can't use the main vault; pass `vault` "
         "(call list-vaults to see the vaults you can use)"
     )
 

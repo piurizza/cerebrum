@@ -1397,6 +1397,12 @@ export interface components {
             read_only: boolean;
             /** Created By */
             created_by: number | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Expired */
+            expired: boolean;
+            /** Vaults */
+            vaults: string[] | null;
         };
         /** AttachmentLocation */
         AttachmentLocation: {
@@ -1456,6 +1462,8 @@ export interface components {
         };
         /** CreateAgentRequest */
         CreateAgentRequest: {
+            /** Expires In Days */
+            expires_in_days?: number | null;
             /** Username */
             username: string;
             /** Token Name */
@@ -1493,12 +1501,20 @@ export interface components {
             read_only: boolean;
             /** Created By */
             created_by: number | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Expired */
+            expired: boolean;
+            /** Vaults */
+            vaults: string[] | null;
             /** Token */
             token: string;
             account: components["schemas"]["AccountSummary"];
         };
         /** CreateApiTokenRequest */
         CreateApiTokenRequest: {
+            /** Expires In Days */
+            expires_in_days?: number | null;
             /** Name */
             name: string;
             /**
@@ -1506,6 +1522,8 @@ export interface components {
              * @default false
              */
             read_only: boolean;
+            /** Vaults */
+            vaults?: string[] | null;
         };
         /**
          * CreateApiTokenResponse
@@ -1528,6 +1546,12 @@ export interface components {
             read_only: boolean;
             /** Created By */
             created_by: number | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Expired */
+            expired: boolean;
+            /** Vaults */
+            vaults: string[] | null;
             /** Token */
             token: string;
         };
@@ -1634,6 +1658,7 @@ export interface components {
          *     own zone, as in a PUT.
          */
         InstanceFields: {
+            token_max_days: components["schemas"]["IntSetting"];
             activity_log: components["schemas"]["BoolSetting"];
             activity_retention_days: components["schemas"]["IntSetting"];
             timezone: components["schemas"]["StringSetting"];
@@ -1676,6 +1701,8 @@ export interface components {
          *     variable locks).
          */
         InstanceSettingsUpdate: {
+            /** Token Max Days */
+            token_max_days?: number | null;
             /** Activity Log */
             activity_log?: boolean | null;
             /** Activity Retention Days */

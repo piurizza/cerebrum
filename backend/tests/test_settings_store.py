@@ -89,6 +89,8 @@ def test_an_upgraded_database_resolves_to_the_defaults_and_the_environment(
         old.execute("DROP INDEX idx_activity_user")
         old.execute("DROP TABLE instance_settings")
         old.execute("DROP TABLE vault_preferences")
+        # The release before had run three of the steps.
+        old.execute("PRAGMA user_version = 3")
     assert not _tables_and_indexes(old) & _NEW
     old.close()
 
@@ -157,7 +159,7 @@ def test_stored_settings_are_read_back_by_vault_id(
         )
     with auth_write_lock:
         stored = read_stored_settings(auth_db)
-    assert stored.instance == StoredInstance(True, 0, "Europe/Rome")
+    assert stored.instance == StoredInstance(None, True, 0, "Europe/Rome")
     assert stored.vaults == {
         cursor.lastrowid: StoredVault(templates_folder="tpl", home_note="start.md")
     }

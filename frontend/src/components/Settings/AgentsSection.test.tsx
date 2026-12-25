@@ -151,6 +151,7 @@ describe("AgentsSection", () => {
       username: "agent-hr",
       token_name: "assistant",
       read_only: true,
+      expires_in_days: null,
       vault: "hr",
       role: "read",
     });

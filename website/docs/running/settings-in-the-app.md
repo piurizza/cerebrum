@@ -5,8 +5,8 @@ restart. A change applies at once on the server.
 
 There are two kinds:
 
-- **Instance settings** are the activity log, how long it is kept and the time
-  zone. Admins change them on the **Server** tab.
+- **Instance settings** are the activity log, how long it is kept, the time
+  zone and the longest an API token may last. Admins change them on the **Server** tab.
 - **Vault preferences** are a vault's daily note folder, templates folder, link
   format and home note. Admins, and each vault's maintainers and owners,
   change them on the **Preferences** tab.
@@ -24,6 +24,7 @@ Under **Instance settings (admin)** on the **Server** tab, an admin sees:
 | **Activity log** | Records note changes and admin actions. See [Activity log](activity-log.md). | `CEREBRUM_ACTIVITY_LOG` |
 | **Activity log retention** | Days an entry is kept. **Keep forever** keeps every entry. | `CEREBRUM_ACTIVITY_RETENTION_DAYS` |
 | **Time zone** | The zone whose "today" an assistant's task tools use when it gives no date. **Server's zone** uses the server's own, and the list shows its name, such as **Server's zone (UTC)**. It is UTC in Docker. | `CEREBRUM_TIMEZONE` |
+| **Longest token lifetime** | The most days a new API token may last. Empty sets no limit. See [Tokens that end](agents-and-access.md#tokens-that-end-or-are-for-some-vaults). | `CEREBRUM_TOKEN_MAX_DAYS` |
 
 The settings you can change are under **Editable here**. Those a variable
 sets are under **Set in the environment (read-only)**. **Save** sends only
@@ -63,8 +64,8 @@ Who may change them:
 - An admin, for every vault.
 - A person who is **Maintainer** or **Owner** of a vault, for that vault. They
   see only the vaults they manage.
-- Nobody else, and never an agent or a read-only token, whatever its
-  access. A person with only **Write** sees no **Preferences** tab.
+- Nobody else, and never an agent or a token that is read-only, has an end date
+  or is for certain vaults, whatever its access. A person with only **Write** sees no **Preferences** tab.
 
 Notes you create after a save use the new folders at once. A device that
 already has the old values, such as the phone app or the desktop app, keeps

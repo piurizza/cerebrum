@@ -44,6 +44,9 @@ whenever Cerebrum is reached over a network; see [HTTPS](https.md).
 - A [read-only token](agents-and-access.md#read-only-tokens) can only read
   notes, even an admin's: it can't write, create tokens or do anything an
   admin can.
+- A token can [end after some days and be for certain vaults
+  only](agents-and-access.md#tokens-that-end-or-are-for-some-vaults), so a leaked
+  one does less harm. An admin can require an end date for every new token.
 - Give assistants a token from an account that isn't an admin: a read-only
   one when they only read, or an
   [agent account](agents-and-access.md#agents) with only the vaults they

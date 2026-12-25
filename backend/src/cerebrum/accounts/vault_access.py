@@ -30,6 +30,13 @@ def rule_key(vault: VaultConfig) -> str:
     return MAIN_VAULT_KEY if vault.is_default else vault.name
 
 
+def name_of_key(key: str) -> str:
+    """The name of the vault with `rule_key` `key`."""
+    if key == MAIN_VAULT_KEY:
+        return get_settings().vault_configs()[0].name
+    return key
+
+
 def at_least(level: AccessRole | None, required: AccessRole) -> bool:
     """Whether `level` is `required` or higher on the ladder. No level at
     all (`None`, an account that may not use the vault) is never enough."""

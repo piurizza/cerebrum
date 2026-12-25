@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from cerebrum.accounts.admin import NewAgent, create_agent_account
 from cerebrum.accounts.service import ForbiddenError
+from cerebrum.accounts.tokens import TokenLimits
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
 from cerebrum.accounts.vault_rules import set_vault_rule_by
 from tests.mcp_test_support import (
@@ -388,7 +389,7 @@ def test_creating_an_agent_as_a_maintainer_is_refused_and_creates_nothing(
     agent = NewAgent(
         username="bot",
         token_name="t",
-        read_only=False,
+        limits=TokenLimits(),
         vault_key=MAIN_VAULT_KEY,
         role="maintainer",
     )

@@ -101,6 +101,15 @@ def test_the_fields_report_value_source_and_lock(
             "fallback_value": 0,
             "fallback_source": "default",
         },
+        "token_max_days": {
+            "value": 0,
+            "source": "default",
+            "env_var": None,
+            "locked": False,
+            "shadowed": None,
+            "fallback_value": 0,
+            "fallback_source": "default",
+        },
         "timezone": {
             "value": "server",
             "source": "default",

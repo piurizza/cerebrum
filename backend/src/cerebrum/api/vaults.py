@@ -94,8 +94,8 @@ def vaults_for(
     everywhere."""
     listed = []
     admin = _is_admin(auth_db, caller)
-    # An agent, or a read-only token, never manages access (KTD20).
-    person = not caller.read_only and _can_sign_in(auth_db, int(caller.user_id))
+    # An agent, or a token only for notes, never manages access (KTD20).
+    person = not caller.notes_only and _can_sign_in(auth_db, int(caller.user_id))
     for runtime in vaults.values():
         role = None if runtime.removed else caller_role(auth_db, caller, runtime)
         if role is None:
@@ -129,9 +129,9 @@ def _can_sign_in(auth_db: sqlite3.Connection, user_id: int) -> bool:
 
 
 def _is_admin(auth_db: sqlite3.Connection, caller: Caller) -> bool:
-    """Whether `caller` is an admin and not a read-only token, the two
+    """Whether `caller` is an admin and not a token only for notes, the two
     things `require_admin` checks."""
-    if caller.read_only:
+    if caller.notes_only:
         return False
     with auth_write_lock:
         row = auth_db.execute(

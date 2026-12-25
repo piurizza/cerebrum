@@ -76,6 +76,8 @@ services:
       # how many days to keep them (empty keeps everything).
       CEREBRUM_ACTIVITY_LOG: ${CEREBRUM_ACTIVITY_LOG:-}
       CEREBRUM_ACTIVITY_RETENTION_DAYS: ${CEREBRUM_ACTIVITY_RETENTION_DAYS:-}
+      # The most days a new API token may last. Empty or 0 sets no limit.
+      CEREBRUM_TOKEN_MAX_DAYS: ${CEREBRUM_TOKEN_MAX_DAYS:-}
       # Days a deleted note stays in the vault's `.trash/`. Empty means 30;
       # 0 deletes notes for good at once.
       CEREBRUM_TRASH_RETENTION_DAYS: ${CEREBRUM_TRASH_RETENTION_DAYS:-}

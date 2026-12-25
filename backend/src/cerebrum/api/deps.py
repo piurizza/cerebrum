@@ -12,7 +12,7 @@ from cerebrum.accounts.service import can_sign_in
 from cerebrum.auth import (
     AuthenticationError,
     Caller,
-    ResponsiblePersonError,
+    TokenRefusedError,
     verify_credential,
 )
 from cerebrum.auth_db import auth_write_lock
@@ -61,6 +61,11 @@ def bearer_credential(request: Request) -> str | None:
 # What a read-only token is told when it reaches anything but a read of
 # notes (R8).
 READ_ONLY_TOKEN_REFUSED = "This token is read-only: it can only read notes"
+# What a token for certain vaults is told outside them.
+SCOPED_TOKEN_REFUSED = (
+    "This token is for the notes of certain vaults: it can't manage tokens, "
+    "accounts, vaults or settings"
+)
 
 
 async def get_caller(
@@ -81,8 +86,8 @@ async def get_caller(
     """
     try:
         return await verify_credential(bearer_credential(request), auth_db)
-    except ResponsiblePersonError as exc:
-        # A valid agent token whose responsible person is gone: say why.
+    except TokenRefusedError as exc:
+        # An expired token, or an agent's whose responsible person is gone.
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except AuthenticationError as exc:
         raise HTTPException(status_code=401, detail="Not authenticated") from exc
@@ -109,16 +114,36 @@ async def refuse_read_only_writes(
         raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
 
 
+def refuse_notes_only(caller: Caller) -> None:
+    """403 for a token that is only for notes (`Caller.notes_only`)."""
+    if caller.notes_only:
+        reason = READ_ONLY_TOKEN_REFUSED if caller.read_only else SCOPED_TOKEN_REFUSED
+        raise HTTPException(status_code=403, detail=reason)
+
+
+def refuse_expiring(request: Request, caller: Caller = Depends(get_caller)) -> None:
+    """403 for a token that ends one day, on whatever would change tokens,
+    accounts, access or settings: a token, an account or an access rule it
+    made would outlive it. It may read them. `require_admin` and
+    `refuse_non_person` ask too, so a route added later is covered."""
+    if caller.expires and request.method not in ("GET", "HEAD"):
+        raise HTTPException(
+            status_code=403,
+            detail="A token with an end date can't change tokens, accounts, access "
+            "or settings; sign in for that",
+        )
+
+
 async def require_full_caller(caller: Caller = Depends(get_caller)) -> str:
-    """The calling account's id, or 403 for a read-only token (KTD4): for
-    the routes a read-only token may not even read, such as the caller's
-    own tokens and account, whatever the method."""
-    if caller.read_only:
-        raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
+    """The calling account's id, or 403 for a token that is only for notes
+    (KTD4): for the routes such a token may not even read, such as the
+    caller's own tokens and account, whatever the method."""
+    refuse_notes_only(caller)
     return caller.user_id
 
 
 def require_admin(
+    request: Request,
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> str:
@@ -129,9 +154,10 @@ def require_admin(
     then this dependency's own `Depends(get_caller)` resolves to the same
     cached result within the request and layers the admin check on top.
 
-    A read-only token is refused here whatever its account (KTD4), so no
-    admin route, of any method and including one added later, is open to
-    an admin's read-only token.
+    A token that is only for notes is refused here whatever its account
+    (KTD4), so no admin route, of any method and including one added later,
+    is open to an admin's read-only token or one for certain vaults. One with
+    an end date may only read (`refuse_expiring`).
 
     Always a fresh `SELECT` against `is_admin`, never a JWT claim --
     `accounts/sessions.py`'s `_mint_access_token()` deliberately excludes
@@ -148,8 +174,8 @@ def require_admin(
     caller could do differently for "doesn't exist" vs. "exists but isn't
     admin" here, and a 500 would leak that distinction for no benefit.
     """
-    if caller.read_only:
-        raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
+    refuse_notes_only(caller)
+    refuse_expiring(request, caller)
     # Locked even though it's a single read -- see `auth_db.py`'s
     # `auth_write_lock` docstring: an unlocked read can race a concurrent
     # thread's locked write against this same shared connection.
@@ -171,13 +197,15 @@ NOT_A_PERSON = (
 )
 
 
-def refuse_non_person(auth_db: sqlite3.Connection, caller: Caller) -> None:
-    """403 for a read-only token and for an agent's token (KTD20). An agent
+def refuse_non_person(
+    request: Request, auth_db: sqlite3.Connection, caller: Caller
+) -> None:
+    """403 for a token only for notes and for an agent's token (KTD20). An agent
     is an account that cannot sign in; `require_admin`'s flag does not
     matter here, so an agent given an admin flag is refused too. Routes that
     change policy or preferences run it before their own permission check."""
-    if caller.read_only:
-        raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
+    refuse_notes_only(caller)
+    refuse_expiring(request, caller)
     # `can_sign_in` asks its caller to hold the lock; see `auth_db.py`.
     with auth_write_lock:
         person = can_sign_in(auth_db, int(caller.user_id))
@@ -186,12 +214,13 @@ def refuse_non_person(auth_db: sqlite3.Connection, caller: Caller) -> None:
 
 
 def require_person(
+    request: Request,
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> None:
     """`refuse_non_person` as a route dependency. List it before
     `require_admin` so an agent with an admin flag is refused first."""
-    refuse_non_person(auth_db, caller)
+    refuse_non_person(request, auth_db, caller)
 
 
 def vault_path_parameter(vault: str) -> None:

@@ -78,7 +78,7 @@ def managed_vault(  # pylint: disable=too-many-arguments,too-many-positional-arg
     at all, is a 404 -- an account learns no names of vaults it can't use;
     one it may use but not manage is a 403, worded `refusal` (by default the
     access routes' own text)."""
-    refuse_non_person(auth_db, caller)
+    refuse_non_person(request, auth_db, caller)
     runtime: VaultRuntime | None = request.app.state.vaults.get(vault)
     if runtime is not None and (runtime.removed or runtime.reason is not None):
         runtime = None
@@ -313,7 +313,7 @@ def account_directory_route(
 ) -> list[AccountDirectoryEntry]:
     """The usernames a vault owner picks from when giving access (KTD17):
     for an owner of any vault, and for admins -- nobody else."""
-    refuse_non_person(auth_db, caller)
+    refuse_non_person(request, auth_db, caller)
     owns_one = any(
         at_least(_role_in(auth_db, caller, runtime), "owner")
         for runtime in request.app.state.vaults.values()

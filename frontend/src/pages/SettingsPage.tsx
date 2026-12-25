@@ -32,6 +32,11 @@ import { OneTimeSecret } from "../components/Settings/OneTimeSecret";
 import { OwnedVaultAccessSection } from "../components/Settings/OwnedVaultAccessSection";
 import { PropertiesSection } from "../components/Settings/PropertiesSection";
 import { SettingsTabList, SettingsTabPanel } from "../components/Settings/SettingsTabs";
+import {
+  limitsOf,
+  NO_LIMITS,
+  TokenLimitFields,
+} from "../components/Settings/TokenLimitFields";
 import { AccountTokens, TokenList } from "../components/Settings/TokenList";
 import { TrashSection } from "../components/Settings/TrashSection";
 import { VaultAccessSection } from "../components/Settings/VaultAccessSection";
@@ -320,6 +325,8 @@ function ApiTokensSection() {
   const [readOnly, setReadOnly] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newToken, setNewToken] = useState<string | null>(null);
+  const [limits, setLimits] = useState(NO_LIMITS);
+  const { vaults } = useVaults();
 
   const refresh = useCallback(() => {
     listApiTokens()
@@ -341,10 +348,11 @@ function ApiTokensSection() {
     setCreating(true);
     setError(null);
     try {
-      const result = await createApiToken(trimmed, readOnly);
+      const result = await createApiToken(trimmed, readOnly, limitsOf(limits));
       setNewToken(result.token);
       setName("");
       setReadOnly(false);
+      setLimits(NO_LIMITS);
       refresh();
     } catch (err) {
       setError(errorMessage(err));
@@ -382,6 +390,11 @@ function ApiTokensSection() {
           />
           Read-only
         </label>
+        <TokenLimitFields
+          value={limits}
+          onChange={setLimits}
+          vaults={(vaults ?? []).map((vault) => vault.name)}
+        />
         <button
           type="submit"
           className="btn btn-primary"
@@ -392,7 +405,8 @@ function ApiTokensSection() {
       </form>
       <p className="empty-hint">
         A read-only token can read notes and nothing else: no writes, no settings, no
-        new tokens.
+        new tokens. A token for certain vaults can't change settings or make tokens
+        either.
       </p>
 
       {error && (

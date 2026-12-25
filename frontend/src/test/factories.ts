@@ -83,6 +83,9 @@ export function makeApiToken(
     revoked: false,
     read_only: false,
     created_by: null,
+    expires_at: null,
+    expired: false,
+    vaults: null,
     ...overrides,
   };
 }

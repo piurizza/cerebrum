@@ -24,7 +24,7 @@ with **In the app.**:
 
 | Where in Settings | Variables |
 |---|---|
-| **Server** tab, **Instance settings (admin)**, for admins | `CEREBRUM_ACTIVITY_LOG`, `CEREBRUM_ACTIVITY_RETENTION_DAYS`, `CEREBRUM_TIMEZONE` |
+| **Server** tab, **Instance settings (admin)**, for admins | `CEREBRUM_ACTIVITY_LOG`, `CEREBRUM_ACTIVITY_RETENTION_DAYS`, `CEREBRUM_TIMEZONE`, `CEREBRUM_TOKEN_MAX_DAYS` |
 | **Preferences** tab, **Vault preferences**, one block per vault | `CEREBRUM_DAILY_NOTE_FOLDER`, `CEREBRUM_TEMPLATES_FOLDER`, `CEREBRUM_LINK_FORMAT`, `CEREBRUM_HOME_NOTE` |
 
 `CEREBRUM_MAIN_VAULT_ACCESS` is not on these tabs. It is the main vault's
@@ -104,6 +104,7 @@ as one worker, as in the shipped image.
 | `CEREBRUM_MAIN_VAULT_ACCESS` | `write` | yes | **In the app.** What a person gets on the main vault when no access rule names them: `write`, `read` or `none`. Admins always get `write`, and a rule on an account overrides this. An agent account gets nothing without a rule. Other vaults give nothing without a rule. Blank means the default an owner saved in the app, else `write`. When set, it wins over the saved default and locks it in the **Access** panels. See [Vault access and agents](../running/agents-and-access.md). |
 | `CEREBRUM_ACTIVITY_LOG` | `false` | yes | **In the app.** `true` records every note change (create, edit, move, delete, attachment upload, task change) and every admin action in the accounts database, with the account, token, channel (web, API or MCP), vault, path and time. Off by default. Changes to settings are recorded even when it is off. **Server** tab. |
 | `CEREBRUM_ACTIVITY_RETENTION_DAYS` | *(unset)* | yes | **In the app.** Days an activity entry is kept; older ones are deleted once a day, and at startup. Blank keeps every entry, and is the only way to keep everything from the variable (`0` is refused). Applies whether or not the log is on. **Server** tab, where `0` means keep forever. |
+| `CEREBRUM_TOKEN_MAX_DAYS` | `0` | yes | **In the app.** The most days a new [API token](../running/agents-and-access.md#tokens-that-end-or-are-for-some-vaults) may last; `0` or blank sets no limit. Tokens made before keep the end they have, or none. **Server** tab. |
 | `CEREBRUM_TRASH_RETENTION_DAYS` | `30` | yes | Days a [deleted note](../features/notes-and-templates.md#deleting-a-note) stays in the vault's `.trash/` before it is removed for good, at startup and then once a day. `0` deletes notes for good at once and leaves what is in the trash. |
 | `CEREBRUM_HISTORY` | `false` | yes | `true` keeps [every version of every note](../running/note-history.md), with the account that saved it, next to the vault's index. A vault's own `history` key in `CEREBRUM_VAULTS` wins over it. A read-only vault never has a history. Needs the `git` program, which the Docker image has. |
 | `CEREBRUM_HISTORY_RETENTION_DAYS` | `365` | yes | Days a replaced version stays in the history. `0` keeps every version. |

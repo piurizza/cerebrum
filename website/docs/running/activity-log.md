@@ -56,6 +56,8 @@ entry.
 | `delete` | A note was deleted. The details name its path in the trash. |
 | `restore` | A deleted note was put back, or an older version of a note, which the details name. |
 | `purge` | A deleted note was removed from the trash for good. What the daily job removes is not logged. |
+| `propose` | A change was [proposed](../features/proposals.md), or a proposal changed. An accepted one is a `create`, `edit` or `delete` by whoever accepted it, whose details name who proposed it. |
+| `withdraw-proposal`, `reject-proposal` | A proposal was withdrawn by its author, or rejected. |
 | `attach` | An image or file was uploaded to a note. |
 | `task-add` | A task was added. |
 | `task-done` | A task was ticked. |

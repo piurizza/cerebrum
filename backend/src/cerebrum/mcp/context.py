@@ -4,7 +4,7 @@ import copy
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Annotated, NoReturn, cast
+from typing import Annotated, cast
 
 import mcp.types as mt
 from fastapi import FastAPI
@@ -19,7 +19,6 @@ from cerebrum.auth import Caller
 from cerebrum.history import recorder as history
 from cerebrum.index.paging import InvalidCursorError, NotePage
 from cerebrum.notes.models import NoteMeta
-from cerebrum.proposals import PROPOSALS_NOT_AVAILABLE
 from cerebrum.read_only import (
     VaultFolderMissingError,
     VaultReadOnlyError,
@@ -33,6 +32,7 @@ from cerebrum.vaults import (
     VaultNotFoundError,
     VaultRuntime,
     access_vault,
+    caller_role,
 )
 
 # The most text one tool answer holds, in characters: about 50,000 tokens. A
@@ -49,8 +49,12 @@ _HOW_TO_NARROW = {
     "search-notes": "other words",
     "get-graph": "`path`, with a lower `depth`",
     "get-backlinks": "a lower `limit`",
+    "list-proposals": "one `id`",
     "list-tasks": "a lower `limit`, or `folder`, `tags` or `text`",
 }
+
+# Said in the tools an account with propose access can't use.
+NEEDS_WRITE = "Needs write access: propose is not enough."
 
 INDEX_LAG_WARNING = "Reads the index, which can lag a just-made write."
 
@@ -184,7 +188,7 @@ def resolve_vault_access(
     it is left out -- and what the caller may do there, after checking the
     caller may use it the way `need` asks: `read`; `propose` for a create,
     edit or delete, which a propose account is routed on (the tool
-    branches on `access.role` and calls `refuse_proposal`); `write` for
+    branches on `access.role` and proposes it); `write` for
     what needs a direct write. The MCP counterpart of `api/deps.py`'s
     `get_vault_access`: both ask `access_vault`, which asks `vault_role`,
     the one access rule, and map its refusals to their own answers.
@@ -229,8 +233,8 @@ def resolve_vault_access(
     except WriteAccessRequiredError as exc:
         raise ToolError(
             f"The vault '{resolved}' needs write access for this. Your access "
-            "there is propose, and proposing changes is not available yet, so "
-            "nothing was written"
+            "there is propose, which covers creating, editing and deleting a note "
+            "only; nothing was written"
         ) from exc
     except VaultReadOnlyError as exc:
         if caller.read_only:
@@ -251,12 +255,6 @@ def resolve_vault_access(
             "retry in a few seconds"
         )
     return access
-
-
-def refuse_proposal(vault_name: str) -> NoReturn:
-    """A propose account's create, edit or delete, until merge requests
-    exist (R6)."""
-    raise ToolError(f"{PROPOSALS_NOT_AVAILABLE} (vault '{vault_name}')")
 
 
 def _read_only_refusal(app: FastAPI, name: str) -> ToolError:
@@ -368,6 +366,30 @@ class OneVaultServer(Middleware):
             _describe_vault_argument(_name_link_format(tool, guidance))
             for tool in await call_next(context)
         ]
+
+
+class ProposalTools(Middleware):
+    """List the tools for proposals only to a caller with propose access
+    somewhere: every tool listed costs each session context."""
+
+    def __init__(self, app: FastAPI, names: Sequence[str]) -> None:
+        self._app = app
+        self._names = names
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        tools = await call_next(context)
+        caller = current_caller()
+        if caller is not None and any(
+            not runtime.removed
+            and caller_role(get_auth_db(self._app), caller, runtime) == "propose"
+            for runtime in self._app.state.vaults.values()
+        ):
+            return tools
+        return [tool for tool in tools if tool.name not in self._names]
 
 
 def _name_link_format(tool: Tool, guidance: str) -> Tool:

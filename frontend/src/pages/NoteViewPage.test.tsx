@@ -8,8 +8,14 @@ import {
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, CachedNoteError, NoteConflictError } from "../api/client";
+import {
+  ApiError,
+  CachedNoteError,
+  NoteConflictError,
+  ProposedError,
+} from "../api/client";
 import type { HistoryDialog as HistoryDialogType } from "../components/History/HistoryDialog";
 import { localIsoDate } from "../lib/dailyNote";
 import { TASK_CHANGED_MESSAGE } from "../lib/tasks";
@@ -17,7 +23,13 @@ import { MAIN_VAULT } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
 import { setCachedVaultReadOnly } from "../test/factories";
 import { makeVaultInfo } from "../test/renderWithVault";
-import type { Note, SetTaskDoneRequest, TaskItem } from "../types/note";
+import type {
+  Note,
+  Proposal,
+  Proposals,
+  SetTaskDoneRequest,
+  TaskItem,
+} from "../types/note";
 import type { VaultRole } from "../types/vault";
 
 const TEST_PATH = "notes/a.md";
@@ -44,6 +56,7 @@ const mockGetLiveNote = vi.fn<(path: string) => Promise<Note>>();
 const mockPutNote =
   vi.fn<(path: string, content: string, options?: PutOptions) => Promise<Note>>();
 const mockGetBacklinks = vi.fn<(path: string) => Promise<unknown[]>>();
+const mockGetProposals = vi.fn<() => Promise<Proposals>>();
 const mockGetVaultSettings = vi.fn<() => Promise<unknown>>();
 const mockSetTaskDone =
   vi.fn<(body: SetTaskDoneRequest) => Promise<{ note: Note; task: TaskItem }>>();
@@ -58,6 +71,7 @@ vi.mock("../api/client", async () => {
       mockPutNote(...args),
     getBacklinks: (_vault: unknown, path: string) => mockGetBacklinks(path),
     getVaultSettings: () => mockGetVaultSettings(),
+    getProposals: () => mockGetProposals(),
     setTaskDone: (_vault: unknown, body: SetTaskDoneRequest) => mockSetTaskDone(body),
   };
 });
@@ -1204,12 +1218,70 @@ describe("NoteViewPage by access level", () => {
 
   const checkbox = () => screen.getByRole("checkbox", { name: "Water the herbs" });
 
-  it("offers a propose account no control the server would refuse", async () => {
+  it("proposes the change of a propose account and keeps the editor", async () => {
     vaultRole = "propose";
-    await openNote();
-
-    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    const made = { id: 5 } as Proposal;
+    mockGetProposals.mockResolvedValue({ total: 0, proposals: [] });
+    mockPutNote.mockRejectedValue(new ProposedError(made));
+    realPreview = true;
+    mockGetNote.mockResolvedValue(makeNote({ content: BASE, version: "v1" }));
+    render(
+      <MemoryRouter>
+        <NoteViewPage />
+      </MemoryRouter>,
+    );
+    await screen.findByTestId("markdown-preview");
     expect(checkbox()).toBeDisabled();
+    expect(screen.getByText(/What you change here is proposed/)).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await screen.findByTestId("markdown-editor");
+    expect(capturedEditorProps.uploads).toBe(false);
+    for (const text of ["first", "second"]) {
+      act(() => capturedEditorProps.onChange?.(text));
+      expect(screen.getByText("Unsaved changes")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Propose" }));
+      expect(await screen.findByText("Proposed")).toBeVisible();
+      // Still against the note, which has not changed.
+      expect(mockPutNote).toHaveBeenLastCalledWith(expect.any(String), text, {
+        baseVersion: "v1",
+      });
+    }
+    expect(screen.getByRole("link", { name: "Your proposal" })).toHaveAttribute(
+      "href",
+      "/proposals/5",
+    );
+  });
+
+  it("goes on from the newer note after a proposal that kept mine", async () => {
+    vaultRole = "propose";
+    mockGetProposals.mockResolvedValue({ total: 0, proposals: [] });
+    mockGetNote.mockResolvedValue(makeNote({ content: BASE, version: "v1" }));
+    mockGetLiveNote.mockResolvedValue(makeNote({ content: "theirs", version: "v2" }));
+    mockPutNote
+      .mockRejectedValueOnce(new NoteConflictError("The note changed"))
+      .mockRejectedValue(new ProposedError({ id: 5 } as Proposal));
+    render(
+      <MemoryRouter>
+        <NoteViewPage />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await screen.findByTestId("markdown-editor");
+    act(() => capturedEditorProps.onChange?.("mine"));
+    fireEvent.click(screen.getByRole("button", { name: "Propose" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keep mine" }));
+    expect(await screen.findByText("Proposed")).toBeVisible();
+
+    act(() => capturedEditorProps.onChange?.("mine, better"));
+    fireEvent.click(screen.getByRole("button", { name: "Propose" }));
+    await waitFor(() => expect(mockPutNote).toHaveBeenCalledTimes(3));
+    expect(mockPutNote.mock.calls.map((call) => call[2]?.baseVersion)).toEqual([
+      "v1",
+      "v2",
+      "v2",
+    ]);
+    expect(await screen.findByText("Proposed")).toBeVisible();
   });
 
   it.each<VaultRole>(["write", "maintainer", "owner"])(

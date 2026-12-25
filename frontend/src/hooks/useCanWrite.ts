@@ -14,34 +14,38 @@ function useVaultRole() {
 
 /** Whether the server refuses this account every write to the current
  * vault: a read-only vault (R10), or one where
- * the vault list gives this account less than write. Re-renders when
+ * the vault list gives this account less than propose. Re-renders when
  * vault settings load; the cached settings until then, `false` when
  * nothing is known. Before the vault list is known only the settings
  * decide, so the main vault works as before without waiting on the list
  * (R2). Controls for creating, editing and deleting notes use it to
  * decide *how* to be unavailable: hidden when the vault is read-only
  * (permanent), disabled when merely offline (temporary). An account that
- * may only propose counts as read-only: the server refuses its changes
- * until proposing exists. */
+ * may only propose has them too: its changes become proposals. */
 export function useVaultReadOnly(): boolean {
   const { vault } = useVaults();
   const readOnly = useSyncExternalStore(subscribeVaultSettings, () =>
     vaultReadOnly(vault),
   );
   const role = useVaultRole();
-  return readOnly || (role !== undefined && !atLeast(role, "write"));
+  return readOnly || (role !== undefined && !atLeast(role, "propose"));
 }
 
 /** Whether this account may not write directly to the current vault: it
  * may only read, or only propose. The controls that need write access --
  * move, task changes, image uploads -- are hidden for it, since a
- * proposal covers creating, editing and deleting a note only. Until
- * proposing exists this equals `useVaultReadOnly`, and `useCanWrite` equals
- * `useCanEdit`: they are kept apart for when it does. */
+ * proposal covers creating, editing and deleting a note only. */
 export function useVaultNoDirectWrite(): boolean {
   const readOnly = useVaultReadOnly();
   const role = useVaultRole();
   return readOnly || (role !== undefined && !atLeast(role, "write"));
+}
+
+/** Whether a change to a note here becomes a proposal. */
+export function useVaultProposesOnly(): boolean {
+  const readOnly = useVaultReadOnly();
+  const noDirectWrite = useVaultNoDirectWrite();
+  return noDirectWrite && !readOnly;
 }
 
 /** Whether a create, edit or delete can be attempted right now: online

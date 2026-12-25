@@ -653,40 +653,20 @@ def test_an_owner_sets_the_default_for_accounts_without_a_rule(
     )
 
 
-def test_propose_can_not_be_given_and_what_is_stored_keeps_working(
-    admin: TestClient,
-) -> None:
-    """Every change of a propose account is refused, so giving the level
-    would only mislead."""
+def test_an_owner_can_give_propose(admin: TestClient) -> None:
     owner = _owner(admin, "olga")
     colleague = _person(admin, "colin")
-    _rule(admin, colleague.id, "hr", "read")
 
-    for url, body, headers in (
-        (f"/api/vault-rules/{colleague.id}/hr", {"role": "propose"}, {}),
-        (
-            f"/api/vaults/hr/rules/{colleague.id}",
-            {"role": "propose"},
-            owner.session,
-        ),
-        (
-            "/api/vaults/hr/access-default",
-            {"access_without_rule": "propose"},
-            owner.session,
-        ),
+    for url, body in (
+        (f"/api/vaults/hr/rules/{colleague.id}", {"role": "propose"}),
+        ("/api/vaults/hr/access-default", {"access_without_rule": "propose"}),
     ):
-        refused = admin.put(url, json=body, headers=headers)
-        assert refused.status_code == 422, refused.text
-        assert "can't be given yet" in refused.json()["detail"]
-    assert _roles(admin, colleague)["hr"] == "read"
-    policy = admin.get("/api/vaults/hr/policy").json()
-    assert policy["access_without_rule"] is None
+        given = admin.put(url, json=body, headers=owner.session)
+        assert given.status_code == 200, given.text
 
-    # A default stored before: the review period can still be changed.
-    set_default(_db(admin), "hr", "propose")
-    response = admin.put("/api/vaults/hr/review-period", json={"review_period_days": 9})
-    assert response.status_code == 200, response.text
-    assert response.json()["access_without_rule"] == "propose"
+    assert _roles(admin, colleague)["hr"] == "propose"
+    policy = admin.get("/api/vaults/hr/policy").json()
+    assert policy["access_without_rule"] == "propose"
 
 
 def test_the_default_and_the_review_period_are_set_independently(

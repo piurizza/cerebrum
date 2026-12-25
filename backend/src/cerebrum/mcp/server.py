@@ -5,9 +5,16 @@ from fastmcp import FastMCP
 
 from cerebrum import __version__
 from cerebrum.mcp.auth import SharedFunctionTokenVerifier
-from cerebrum.mcp.context import AnswerLimit, OneVaultServer, vault_set_can_change
+from cerebrum.mcp.context import (
+    AnswerLimit,
+    OneVaultServer,
+    ProposalTools,
+    offers_writes,
+    vault_set_can_change,
+)
 from cerebrum.mcp.graph_tools import register_graph_tools
 from cerebrum.mcp.notes_tools import register_notes_tools
+from cerebrum.mcp.proposal_tools import PROPOSAL_TOOLS, register_proposal_tools
 from cerebrum.mcp.task_tools import register_task_tools
 from cerebrum.mcp.vault_tools import register_vault_tools
 from cerebrum.settings import get_settings
@@ -64,6 +71,9 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
     register_notes_tools(mcp, app, configs)
     register_graph_tools(mcp, app)
     register_task_tools(mcp, app, configs)
+    if offers_writes(configs):
+        register_proposal_tools(mcp, app)
+        mcp.add_middleware(ProposalTools(app, PROPOSAL_TOOLS))
     mcp.add_middleware(AnswerLimit())
     if len(configs) < 2 and not vault_set_can_change():
         mcp.add_middleware(OneVaultServer(app))

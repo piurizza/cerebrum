@@ -60,6 +60,7 @@ nav = [
     "features/graph.md",
     "features/tasks.md",
     "features/review.md",
+    "features/proposals.md",
     "features/offline.md",
     "features/read-only.md",
   ] },

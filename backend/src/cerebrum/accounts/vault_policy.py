@@ -8,7 +8,6 @@ from pydantic import BaseModel
 
 from cerebrum.accounts.vault_access import (
     at_least,
-    check_can_be_given,
     default_level,
     main_access_lock,
     rule_key,
@@ -112,12 +111,8 @@ def set_access_without_rule(
 ) -> VaultPolicy:
     """Change only the vault's default access (`None` goes back to the
     instance default), keeping its review period. Same refusals as
-    `set_vault_policy`, and `LevelNotAvailableError` for `propose`: checked
-    here and not where it is stored, so a vault that already has it can
-    still change its review period. Returns the settings now stored: vault
+    `set_vault_policy`. Returns the settings now stored: vault
     owners set this one, maintainers the other."""
-    if level is not None:
-        check_can_be_given(level)
     with auth_write_lock, auth_db:
         policy = _read_locked(auth_db, key).model_copy(
             update={"access_without_rule": level}

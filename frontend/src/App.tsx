@@ -26,11 +26,13 @@ import { useFocusTrap } from "./hooks/useFocusTrap";
 import { useHomeNote } from "./hooks/useHomeNote";
 import { MOBILE_QUERY, useMediaQuery } from "./hooks/useMediaQuery";
 import { vaultRoute } from "./lib/routes";
-import { vaultKey } from "./lib/vaultRef";
+import { currentVaultInfo, vaultKey } from "./lib/vaultRef";
 import { GraphViewPage } from "./pages/GraphViewPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { NoteViewPage } from "./pages/NoteViewPage";
+import { ProposalPage } from "./pages/ProposalPage";
+import { ProposalsPage } from "./pages/ProposalsPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ReviewPage } from "./pages/ReviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -60,6 +62,8 @@ const VAULT_PAGES = [
   <Route key="graph" path="graph" element={<GraphViewPage />} />,
   <Route key="tasks" path="tasks" element={<TasksPage />} />,
   <Route key="review" path="review" element={<ReviewPage />} />,
+  <Route key="proposals" path="proposals" element={<ProposalsPage />} />,
+  <Route key="proposal" path="proposals/:id" element={<ProposalPage />} />,
 ];
 
 /** Everything below the vault: keyed by it, so switching vaults starts the
@@ -81,7 +85,10 @@ export function AppShell() {
   const { logout } = useAuth();
   const vault = useVault();
   const homeNote = useHomeNote();
-  const { shownName } = useVaults();
+  const { shownName, vaults } = useVaults();
+  const info = currentVaultInfo(vaults, vault);
+  const waiting = info?.open_proposals ?? 0;
+  const showsProposals = info?.role === "propose" || waiting > 0;
   const { isZen } = useZenMode();
   const isMobile = useMediaQuery(MOBILE_QUERY);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -223,6 +230,14 @@ export function AppShell() {
             >
               Review
             </NavLink>
+            {showsProposals && (
+              <NavLink
+                to={vaultRoute(vault, "/proposals")}
+                className={({ isActive }) => (isActive ? "is-active" : undefined)}
+              >
+                Proposals{waiting > 0 && ` (${waiting})`}
+              </NavLink>
+            )}
             <NavLink
               to="/settings"
               className={({ isActive }) => (isActive ? "is-active" : undefined)}

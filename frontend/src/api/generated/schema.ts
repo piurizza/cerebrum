@@ -408,6 +408,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Proposals
+         * @description The proposed changes, the newest first: everyone's for an account that may
+         *     write, otherwise your own. A decided one is listed for 90 days.
+         */
+        get: operations["list_proposals_api_v__vault__proposals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Proposal
+         * @description One proposal with its text, the text it was made from and the note as it
+         *     is now, for whoever proposed it or may write.
+         */
+        get: operations["get_proposal_api_v__vault__proposals__proposal_id__get"];
+        /**
+         * Revise Proposal
+         * @description Change the text you proposed. 409 when it is decided, or `revision` is not
+         *     its newest, 412 when the note is no longer at `version`.
+         */
+        put: operations["revise_proposal_api_v__vault__proposals__proposal_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/proposals/{proposal_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw Proposal
+         * @description Take back what you proposed.
+         */
+        post: operations["withdraw_proposal_api_v__vault__proposals__proposal_id__withdraw_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/proposals/{proposal_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Proposal
+         * @description Save what was proposed, or delete the note where that was proposed. The
+         *     history names its author. 412 when the note is no longer at `version`, 409 when
+         *     the proposal is no longer at `revision`.
+         */
+        post: operations["accept_proposal_api_v__vault__proposals__proposal_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v/{vault}/proposals/{proposal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Proposal
+         * @description Refuse a proposal, with a reason its author reads.
+         */
+        post: operations["reject_proposal_api_v__vault__proposals__proposal_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/trash": {
         parameters: {
             query?: never;
@@ -905,7 +1014,7 @@ export interface paths {
          * @description Set the default access. An admin counts as an owner, so this is the
          *     one route both Access panels use. A variable that sets the main vault's
          *     default refuses a value (409); `null` still clears the value stored
-         *     under it. `propose` is refused (422) until proposing changes exists.
+         *     under it.
          */
         put: operations["set_default_access_route_api_vaults__vault__access_default_put"];
         post?: never;
@@ -1293,6 +1402,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AcceptRequest */
+        AcceptRequest: {
+            /** Revision */
+            revision: number;
+            /** Version */
+            version: string | null;
+            /** Text */
+            text?: string | null;
+        };
         /**
          * AccountDirectoryEntry
          * @description An account a vault owner may pick: its id and username, and nothing
@@ -1981,6 +2099,103 @@ export interface components {
             /** Notes */
             notes: number;
         };
+        /** Proposal */
+        Proposal: {
+            /** Id */
+            id: number;
+            /** Path */
+            path: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "create" | "edit" | "delete";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "accepted" | "rejected" | "withdrawn";
+            /** Author Id */
+            author_id: number;
+            /** Author */
+            author: string;
+            /** Revision */
+            revision: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Decided By */
+            decided_by: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Reason */
+            reason: string | null;
+        };
+        /** ProposalToReview */
+        ProposalToReview: {
+            /** Id */
+            id: number;
+            /** Path */
+            path: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "create" | "edit" | "delete";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "accepted" | "rejected" | "withdrawn";
+            /** Author Id */
+            author_id: number;
+            /** Author */
+            author: string;
+            /** Revision */
+            revision: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Decided By */
+            decided_by: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Text */
+            text: string | null;
+            /** Base Version */
+            base_version: string | null;
+            /** Base Text */
+            base_text: string | null;
+            /** Current Version */
+            current_version: string | null;
+            /** Current Text */
+            current_text: string | null;
+            /** Problem */
+            problem?: string | null;
+        };
+        /** Proposals */
+        Proposals: {
+            /** Proposals */
+            proposals: components["schemas"]["Proposal"][];
+            /** Total */
+            total: number;
+        };
         /** RecallAnswer */
         RecallAnswer: {
             /** Notes */
@@ -2013,6 +2228,13 @@ export interface components {
             password: string;
             /** Token */
             token: string;
+        };
+        /** RejectRequest */
+        RejectRequest: {
+            /** Revision */
+            revision: number;
+            /** Reason */
+            reason: string;
         };
         /** RemovedVault */
         RemovedVault: {
@@ -2073,6 +2295,15 @@ export interface components {
              * Format: date
              */
             day: string;
+        };
+        /** ReviseRequest */
+        ReviseRequest: {
+            /** Revision */
+            revision: number;
+            /** Version */
+            version: string | null;
+            /** Text */
+            text: string;
         };
         /**
          * SearchHit
@@ -2361,6 +2592,11 @@ export interface components {
              * @default 0
              */
             note_problems: number;
+            /**
+             * Open Proposals
+             * @default 0
+             */
+            open_proposals: number;
             /**
              * History
              * @default false
@@ -2931,6 +3167,15 @@ export interface operations {
                     "application/json": components["schemas"]["Note"];
                 };
             };
+            /** @description Nothing was changed: the change was proposed, for someone with write access to accept */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -2954,6 +3199,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Nothing was changed: the change was proposed, for someone with write access to accept */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
             /** @description Successful Response */
             204: {
                 headers: {
@@ -3312,6 +3566,214 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewLists"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_proposals_api_v__vault__proposals_get: {
+        parameters: {
+            query?: {
+                state?: "open" | "decided";
+                /** @description Only those for the note here. */
+                path?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposals"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_proposal_api_v__vault__proposals__proposal_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalToReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revise_proposal_api_v__vault__proposals__proposal_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_proposal_api_v__vault__proposals__proposal_id__withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_proposal_api_v__vault__proposals__proposal_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_proposal_api_v__vault__proposals__proposal_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
                 };
             };
             /** @description Validation Error */

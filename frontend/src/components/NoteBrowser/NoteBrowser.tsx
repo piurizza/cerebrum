@@ -1,22 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  ApiError,
   errorMessage,
   getNote,
+  getProposals,
   NoteConflictError,
+  ProposedError,
   putNote,
   searchNotes,
 } from "../../api/client";
 import { useNotes } from "../../context/NotesContext";
 import { useOffline } from "../../context/OfflineContext";
 import { useTagSelection } from "../../context/TagSelectionContext";
-import { useVault } from "../../context/VaultContext";
+import { useVault, useVaults } from "../../context/VaultContext";
 import { useCanEdit, useVaultReadOnly } from "../../hooks/useCanWrite";
 import { getDailyNoteDefaultBody, getTodayNotePath } from "../../lib/dailyNote";
 import { findDuplicateTitles } from "../../lib/duplicateTitles";
 import { stripTemplateIdentityFields } from "../../lib/noteContent";
 import { buildNoteTree, splitNotePath } from "../../lib/noteTree";
-import { noteRoute } from "../../lib/routes";
+import { noteRoute, vaultRoute } from "../../lib/routes";
 import {
   collectTagCounts,
   describeChips,
@@ -28,7 +31,7 @@ import {
 import type { TemplateOption } from "../../lib/templates";
 import { hasRelevantTemplate, listTemplateOptions } from "../../lib/templates";
 import type { VaultRef } from "../../lib/vaultRef";
-import type { SearchHit } from "../../types/note";
+import type { Proposal, SearchHit } from "../../types/note";
 import { FolderPickerModal } from "../FolderPicker/FolderPickerModal";
 import { TemplatePickerModal } from "../TemplatePicker/TemplatePickerModal";
 import { NoteTreeList } from "./NoteTreeList";
@@ -38,6 +41,7 @@ const SEARCH_DEBOUNCE_MS = 250;
 
 export function NoteBrowser() {
   const vault = useVault();
+  const { refreshVaults } = useVaults();
   const { notes, error, loading, refreshNotes } = useNotes();
   const { isOffline } = useOffline();
   const canEdit = useCanEdit();
@@ -202,10 +206,33 @@ export function NoteBrowser() {
     // handleTemplateConfirm's own `await getNote(...)` above still trips
     // this guard.
     if (!canEditRef.current) return;
-    await putNote(vault, path, content);
+    try {
+      await putNote(vault, path, content, { createOnly: true });
+    } catch (err) {
+      const proposal = await proposedInstead(err, path);
+      if (proposal === null) throw err;
+      onSuccess();
+      openProposal(proposal);
+      return;
+    }
     await refreshNotes();
     onSuccess();
     navigateIfStillIn(vault, noteRoute(vault, path));
+  }
+
+  // What came of a new note of an account that may only propose: the proposal,
+  // now made or (409) made before.
+  async function proposedInstead(err: unknown, path: string): Promise<Proposal | null> {
+    if (err instanceof ProposedError) return err.proposal;
+    if (!(err instanceof ApiError && err.status === 409)) return null;
+    const { proposals } = await getProposals(vault, "open", path);
+    return proposals[0] ?? null;
+  }
+
+  // Its text is written there.
+  function openProposal(proposal: Proposal) {
+    refreshVaults();
+    navigateIfStillIn(vault, vaultRoute(vault, `/proposals/${proposal.id}`));
   }
 
   // If no template is relevant to this folder (R3's skip rule), this is
@@ -301,6 +328,11 @@ export function NoteBrowser() {
         // the last word on whether the file exists.
         await putNote(vault, path, getDailyNoteDefaultBody(now), { createOnly: true });
       } catch (err) {
+        const proposal = await proposedInstead(err, path);
+        if (proposal !== null) {
+          openProposal(proposal);
+          return;
+        }
         // It exists after all: open it, as if the list had known.
         if (!(err instanceof NoteConflictError)) throw err;
       }

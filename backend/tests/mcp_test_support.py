@@ -302,3 +302,19 @@ def multi_vault_mcp(
     finally:
         for conn in extra_conns:
             conn.close()
+
+
+@contextmanager
+def member_mcp(
+    db: sqlite3.Connection, auth_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[FastMCP, str]]:
+    """`multi_vault_mcp` with a plain account that only its rules give a vault,
+    and that account's id."""
+    monkeypatch.setenv("CEREBRUM_MAIN_VAULT_ACCESS", "none")
+    get_settings.cache_clear()
+    _, member_id = add_accounts(auth_db)
+    try:
+        with multi_vault_mcp(db, auth_db) as mcp:
+            yield mcp, member_id
+    finally:
+        get_settings.cache_clear()

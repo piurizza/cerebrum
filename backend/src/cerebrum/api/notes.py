@@ -5,6 +5,7 @@ import posixpath
 import sqlite3
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from cerebrum.accounts.vault_access import at_least
@@ -15,7 +16,6 @@ from cerebrum.api.deps import (
     get_scope,
     get_vault,
     get_vault_access,
-    refuse_proposal,
     refuse_unknown_query,
     require_proposable_vault,
     require_writable_vault,
@@ -26,6 +26,7 @@ from cerebrum.api.paging import (
     LimitParam,
     set_next_cursor,
 )
+from cerebrum.api.proposals import PROPOSED, propose_delete, propose_save
 from cerebrum.api.trash import (
     check_may_read_trash,
     note_refusals_as_http_errors,
@@ -50,6 +51,7 @@ from cerebrum.notes.service import (
     write_note_reporting_creation,
 )
 from cerebrum.notes.trash import discard_note, in_trash, restore_note, restores_to
+from cerebrum.proposals import Proposal, follow_move
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultAccess, VaultRuntime
 
@@ -136,13 +138,15 @@ def get_note(path: str, access: VaultAccess = Depends(get_vault_access)) -> Note
 
 @router.put(
     "/notes/{path:path}",
-    response_model=Note,
+    response_model=Note | Proposal,
+    responses={200: {"model": Note}, **PROPOSED},
     dependencies=[Depends(require_proposable_vault)],
 )
 # Each argument is a path, header or dependency FastAPI injects.
 async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     path: str,
     request: Request,
+    response: Response,
     vault: VaultRuntime = Depends(get_vault),
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
@@ -160,17 +164,24 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
         alias="X-Create-Only",
         description="`1` to refuse the save with 412 if a note already exists.",
     ),
-) -> Note:
-    if not at_least(access.role, "write"):
-        # The seam for a propose account's create or edit (R6): merge
-        # requests replace this refusal (`proposals.py`).
-        refuse_proposal()
+) -> Note | Proposal:
     # Custom headers rather than If-Match/If-None-Match: nginx's
     # not-modified filter evaluates those itself, and on a proxied 200
     # without an ETag it can turn a save that already happened into a 412.
     if x_create_only not in (None, "1"):
         raise HTTPException(status_code=400, detail="X-Create-Only must be 1")
     raw_content = (await request.body()).decode("utf-8")
+    if not at_least(access.role, "write"):
+        response.status_code = 202
+        return propose_save(
+            auth_db,
+            caller,
+            vault,
+            path,
+            raw_content,
+            must_not_exist=x_create_only == "1",
+            expected_version=x_base_version,
+        )
     try:
         with (
             save_conflicts_as_http_errors(),
@@ -211,6 +222,7 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
 @router.delete(
     "/notes/{path:path}",
     status_code=204,
+    responses=PROPOSED,
     dependencies=[Depends(require_proposable_vault)],
 )
 def delete_note_endpoint(
@@ -221,9 +233,8 @@ def delete_note_endpoint(
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Response:
     if not at_least(access.role, "write"):
-        # The seam for a propose account's delete (R6): merge requests
-        # replace this refusal (`proposals.py`).
-        refuse_proposal()
+        proposed = propose_delete(auth_db, caller, vault, path)
+        return JSONResponse(proposed.model_dump(mode="json"), status_code=202)
     # Links and the index know a note by one spelling of its path.
     path = posixpath.normpath(path)
     with (
@@ -287,6 +298,7 @@ def move_note_endpoint(
             )
 
     move_in_index(vault.conn, vault.config.root, (path, new_path), retargeted_paths)
+    follow_move(auth_db, vault.config, path, new_path)
     # One entry, whatever number of notes had their links retargeted.
     record_rest_activity(
         auth_db,

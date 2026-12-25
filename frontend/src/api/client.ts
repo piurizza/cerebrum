@@ -20,6 +20,7 @@ import type {
   VaultRule,
 } from "../types/auth";
 import type {
+  AcceptRequest,
   AddTaskRequest,
   AttachmentLocation,
   AttachmentUploadResult,
@@ -32,6 +33,9 @@ import type {
   NoteVersion,
   NoteVersionText,
   PropertyKey,
+  Proposal,
+  Proposals,
+  ProposalToReview,
   ReviewLists,
   SearchHit,
   SetTaskDoneRequest,
@@ -216,6 +220,19 @@ export class NoteConflictError extends ApiError {
   }
 }
 
+// Rejected instead of a saved or deleted note when the server made a proposal
+// of the change, which an account with propose access gets. Not an `ApiError`:
+// nothing went wrong. It rejects so that no caller takes it for a saved note.
+export class ProposedError extends Error {
+  readonly proposal: Proposal;
+
+  constructor(proposal: Proposal) {
+    super("Proposed: the note stays as it is until someone accepts the change.");
+    this.name = "ProposedError";
+    this.proposal = proposal;
+  }
+}
+
 // Every backend error response is FastAPI's default `{"detail": "..."}`
 // shape (confirmed across every route in this codebase) -- and that
 // `detail` text is already the right, specific, user-facing message
@@ -256,6 +273,9 @@ async function toResult<T>(
   }
   if (response.status === 204) {
     return undefined as T;
+  }
+  if (response.status === 202) {
+    throw new ProposedError((await response.json()) as Proposal);
   }
   return (await response.json()) as T;
 }
@@ -597,6 +617,66 @@ export async function putNote(
 
 export function deleteNote(vault: VaultRef, path: string): Promise<void> {
   return request<void>(noteApiPath(vault, path), { method: "DELETE" });
+}
+
+/** The proposed changes, the newest first: everyone's for who may write,
+ * otherwise one's own. `path` narrows them to one note. */
+export function getProposals(
+  vault: VaultRef,
+  state: "open" | "decided",
+  path?: string,
+): Promise<Proposals> {
+  const query = new URLSearchParams({ state });
+  if (path !== undefined) query.set("path", path);
+  return request<Proposals>(`${vaultApiBase(vault)}/proposals?${query}`);
+}
+
+export function getProposal(vault: VaultRef, id: number): Promise<ProposalToReview> {
+  return request<ProposalToReview>(`${vaultApiBase(vault)}/proposals/${id}`);
+}
+
+function sendToProposal<T>(
+  vault: VaultRef,
+  id: number,
+  end: string,
+  body?: object,
+  method = "POST",
+): Promise<T> {
+  return request<T>(`${vaultApiBase(vault)}/proposals/${id}${end}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+}
+
+/** Saves what was proposed, or deletes the note. `version` is the note's when
+ * the two were compared, null for none. */
+export function acceptProposal(
+  vault: VaultRef,
+  id: number,
+  body: AcceptRequest,
+): Promise<Proposal> {
+  return sendToProposal(vault, id, "/accept", body);
+}
+
+export function rejectProposal(
+  vault: VaultRef,
+  id: number,
+  body: { revision: number; reason: string },
+): Promise<Proposal> {
+  return sendToProposal(vault, id, "/reject", body);
+}
+
+export function reviseProposal(
+  vault: VaultRef,
+  id: number,
+  body: { revision: number; version: string | null; text: string },
+): Promise<Proposal> {
+  return sendToProposal(vault, id, "", body, "PUT");
+}
+
+export function withdrawProposal(vault: VaultRef, id: number): Promise<Proposal> {
+  return sendToProposal(vault, id, "/withdraw");
 }
 
 /** The deleted notes that can be restored, the last deleted first. */

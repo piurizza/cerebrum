@@ -47,6 +47,7 @@ describe("NotePathHeader offline gating (R3)", () => {
     updated: null,
     onRenamed: vi.fn(),
     onDeleted: vi.fn(),
+    onProposed: vi.fn(),
   };
 
   it("enables Rename and Delete when online (default)", () => {
@@ -75,6 +76,7 @@ describe("NotePathHeader read-only vault", () => {
     updated: null,
     onRenamed: vi.fn(),
     onDeleted: vi.fn(),
+    onProposed: vi.fn(),
   };
 
   it("hides Rename and Delete, keeping Copy path", () => {
@@ -109,6 +111,7 @@ describe("NotePathHeader rename form", () => {
         updated={null}
         onRenamed={vi.fn()}
         onDeleted={vi.fn()}
+        onProposed={vi.fn()}
       />,
     );
 
@@ -138,6 +141,7 @@ describe("NotePathHeader delete", () => {
         updated={null}
         onRenamed={vi.fn()}
         onDeleted={vi.fn()}
+        onProposed={vi.fn()}
       />,
     );
 
@@ -165,6 +169,7 @@ describe("NotePathHeader delete", () => {
         updated={null}
         onRenamed={vi.fn()}
         onDeleted={onDeleted}
+        onProposed={vi.fn()}
       />,
     );
 

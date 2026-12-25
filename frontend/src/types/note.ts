@@ -141,3 +141,44 @@ export type DeletedNote = components["schemas"]["DeletedNote"];
 export type _PinDeletedNote = Expect<
   EqualKeys<DeletedNote, "path" | "deleted_at" | "username" | "version">
 >;
+
+export type Proposal = components["schemas"]["Proposal"];
+export type _PinProposal = Expect<
+  EqualKeys<
+    Proposal,
+    | "id"
+    | "path"
+    | "kind"
+    | "state"
+    | "author_id"
+    | "author"
+    | "revision"
+    | "created_at"
+    | "updated_at"
+    | "decided_by"
+    | "decided_at"
+    | "reason"
+  >
+>;
+
+export type Proposals = components["schemas"]["Proposals"];
+export type _PinProposals = Expect<EqualKeys<Proposals, "proposals" | "total">>;
+
+export type ProposalToReview = components["schemas"]["ProposalToReview"];
+export type _PinProposalToReview = Expect<
+  EqualKeys<
+    ProposalToReview,
+    | keyof Proposal
+    | "text"
+    | "base_version"
+    | "base_text"
+    | "current_version"
+    | "current_text"
+    | "problem"
+  >
+>;
+
+export type AcceptRequest = components["schemas"]["AcceptRequest"];
+export type _PinAcceptRequest = Expect<
+  EqualKeys<AcceptRequest, "revision" | "version" | "text">
+>;

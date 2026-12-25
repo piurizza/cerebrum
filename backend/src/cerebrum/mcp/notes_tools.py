@@ -16,6 +16,7 @@ from mcp.types import TextContent
 from pydantic import Field
 
 from cerebrum.accounts.vault_access import at_least
+from cerebrum.auth import Caller
 from cerebrum.index.indexer import move_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
@@ -24,17 +25,19 @@ from cerebrum.index.relinking import notes_to_relink
 from cerebrum.index.scope import NoteScope
 from cerebrum.mcp.context import (
     INDEX_LAG_WARNING,
+    NEEDS_WRITE,
     CursorArg,
     NoteList,
     PageLimit,
     VaultArg,
     changing,
+    get_auth_db,
     link_guidance,
     note_list,
     offers_writes,
     record_mcp_activity,
-    refuse_proposal,
     refused_cursors,
+    require_caller,
     resolve_vault,
     resolve_vault_access,
 )
@@ -51,6 +54,7 @@ from cerebrum.notes.service import (
     write_note,
 )
 from cerebrum.notes.trash import discard_note, in_trash, restore_note, restores_to
+from cerebrum.proposals import Proposal, ProposalError, VaultProposals, follow_move
 from cerebrum.search import hybrid
 from cerebrum.search.similar import similar_note
 from cerebrum.settings import VaultConfig, get_settings
@@ -368,19 +372,95 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         )
 
 
-def _resolve_for_change(app: FastAPI, vault: str | None) -> VaultRuntime:
+class _Proposing:
+    """What a create, edit or delete tool does for a caller with propose
+    access: nothing to the vault (`proposals.py`)."""
+
+    def __init__(self, app: FastAPI, runtime: VaultRuntime) -> None:
+        self._app = app
+        self._runtime = runtime
+        self._store = VaultProposals(get_auth_db(app), runtime.config)
+
+    def _told(
+        self, path: str, propose: Callable[[Caller], Proposal], *, replaces: bool = True
+    ) -> str:
+        caller = require_caller()
+        try:
+            made = propose(caller)
+        except NoteAlreadyExistsError as exc:
+            raise ToolError(f"A note already exists at '{path}'") from exc
+        except NoteNotFoundError as exc:
+            raise ToolError(f"No note exists at '{path}'") from exc
+        except NoteVersionConflictError as exc:
+            raise _stale_version_error(path) from exc
+        except InvalidNotePathError as exc:
+            raise _invalid_path_error(path, exc) from exc
+        except (InvalidNoteContentError, ProposalError) as exc:
+            raise ToolError(str(exc)) from exc
+        detail: dict[str, object] = {"proposal": made.id, "kind": made.kind}
+        record_mcp_activity(self._app, self._runtime, "propose", made.path, detail)
+        replaced = ""
+        if replaces and made.revision > 1:
+            replaced = ", in place of what you proposed for it before"
+        return (
+            f"Proposed as {made.id}{replaced}: '{made.path}' stays as it is until "
+            "someone with write access accepts it (see list-proposals)"
+        )
+
+    def save(  # pylint: disable=too-many-arguments
+        self,
+        path: str,
+        content: str,
+        *,
+        must_not_exist: bool = False,
+        must_exist: bool = False,
+        expected_version: str | None = None,
+    ) -> str:
+        path = posixpath.normpath(path)
+        return self._told(
+            path,
+            lambda caller: self._store.save(
+                caller,
+                "mcp",
+                path,
+                content,
+                must_not_exist=must_not_exist,
+                must_exist=must_exist,
+                expected_version=expected_version,
+            ),
+        )
+
+    def modify(self, path: str, change: Callable[[str], str]) -> str:
+        path = posixpath.normpath(path)
+        return self._told(
+            path,
+            lambda caller: self._store.modify(caller, "mcp", path, change),
+            replaces=False,
+        )
+
+    def delete(self, path: str, expected_version: str | None) -> str:
+        return self._told(
+            path,
+            lambda caller: self._store.delete(
+                caller, "mcp", path, expected_version=expected_version
+            ),
+        )
+
+
+def _resolve_for_change(
+    app: FastAPI, vault: str | None
+) -> tuple[VaultRuntime, _Proposing | None]:
     """The vault a create, edit or delete tool addresses. A caller with
     write access or more goes on to change the note; one that may only
-    propose reaches the seam merge requests replace (`proposals.py`)."""
+    propose gets the second value to do it with instead."""
     access = resolve_vault_access(app, vault, "propose")
-    if not at_least(access.role, "write"):
-        refuse_proposal(access.runtime.config.name)
-    return access.runtime
+    if at_least(access.role, "write"):
+        return access.runtime, None
+    return access.runtime, _Proposing(app, access.runtime)
 
 
-# Said in every tool that changes a note: until merge requests exist, a
-# caller with propose access is refused (see `refuse_proposal`).
-_PROPOSE_REFUSED = "Refused while your access is propose."
+# Said in every tool that changes a note.
+_PROPOSED_INSTEAD = "With propose access it proposes the change."
 
 
 def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) -> None:
@@ -390,13 +470,15 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         description=(
             "Call this to create a new note at a vault-relative path (e.g. "
             "'projects/cerebrum.md'). Fails if one exists there: use "
-            f"update-note. Returns a short confirmation. {_PROPOSE_REFUSED} "
+            f"update-note. Returns a short confirmation. {_PROPOSED_INSTEAD} "
             f"{link_guidance}"
         ),
         annotations=_CREATE_ANNOTATIONS,
     )
     def create_note(path: str, content: str, vault: VaultArg = None) -> str:
-        runtime = _resolve_for_change(app, vault)
+        runtime, proposing = _resolve_for_change(app, vault)
+        if proposing is not None:
+            return proposing.save(path, content, must_not_exist=True)
         try:
             note = _write_and_sync_index(runtime, path, content, must_not_exist=True)
         except NoteAlreadyExistsError as exc:
@@ -410,14 +492,21 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         description=(
             "Call this to replace an existing note's content. Fails if none "
             f"exists there: use create-note. {_WHOLE_DOCUMENT_WARNING} "
-            f"{_PROPOSE_REFUSED} {link_guidance}"
+            f"{_PROPOSED_INSTEAD} {link_guidance}"
         ),
         annotations=_UPDATE_ANNOTATIONS,
     )
     def update_note(
         path: str, content: str, base_version: _BaseVersion, vault: VaultArg = None
     ) -> str:
-        runtime = _resolve_for_change(app, vault)
+        runtime, proposing = _resolve_for_change(app, vault)
+        if proposing is not None:
+            return proposing.save(
+                path,
+                content,
+                must_exist=True,
+                expected_version=_expected_version(base_version),
+            )
         try:
             note = _write_and_sync_index(
                 runtime,
@@ -438,12 +527,12 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
             "Call this to add markdown at the end of an existing note (a "
             "section, a log entry), after a blank line. The rest is kept and "
             "no concurrent edit is lost. Fails if the note is missing. "
-            f"{_PROPOSE_REFUSED} {link_guidance}"
+            f"{_PROPOSED_INSTEAD} {link_guidance}"
         ),
         annotations=_APPEND_ANNOTATIONS,
     )
     def append_to_note(path: str, content: str, vault: VaultArg = None) -> str:
-        runtime = _resolve_for_change(app, vault)
+        runtime, proposing = _resolve_for_change(app, vault)
         addition = content.strip("\n")
         if not addition.strip():
             raise ToolError("Nothing to append: content is empty")
@@ -451,6 +540,8 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         def append(raw: str) -> str:
             return f"{raw.rstrip()}\n\n{addition}\n"
 
+        if proposing is not None:
+            return proposing.modify(path, append)
         note = _modify_and_sync_index(runtime, path, append)
         record_mcp_activity(app, runtime, "edit", path)
         return _saved_in_part(note)
@@ -464,14 +555,14 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
             "it (frontmatter included): copy it verbatim with enough context "
             "to be unique. To insert, repeat a nearby line in `new_text`. "
             "Changes nothing if it is empty, missing or ambiguous. "
-            f"{_PROPOSE_REFUSED} {link_guidance}"
+            f"{_PROPOSED_INSTEAD} {link_guidance}"
         ),
         annotations=_EDIT_ANNOTATIONS,
     )
     def edit_note(
         path: str, old_text: str, new_text: str, vault: VaultArg = None
     ) -> str:
-        runtime = _resolve_for_change(app, vault)
+        runtime, proposing = _resolve_for_change(app, vault)
         if not old_text:
             raise ToolError("old_text is empty: pass the exact text to replace")
 
@@ -489,6 +580,8 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
                 )
             return raw.replace(old_text, new_text, 1)
 
+        if proposing is not None:
+            return proposing.modify(path, edit)
         note = _modify_and_sync_index(runtime, path, edit)
         record_mcp_activity(app, runtime, "edit", path)
         return _saved_in_part(note)
@@ -509,7 +602,7 @@ def _register_delete_tool(mcp: FastMCP, app: FastAPI) -> None:
         description=(
             f"Call this to delete a note and its attachments. {fate}"
             "Links to it from other notes stay and show as unresolved. "
-            f"{_PROPOSE_REFUSED}"
+            f"{_PROPOSED_INSTEAD}"
         ),
         annotations=_DELETE_ANNOTATIONS,
     )
@@ -518,9 +611,11 @@ def _register_delete_tool(mcp: FastMCP, app: FastAPI) -> None:
         base_version: _DeleteBaseVersion = None,
         vault: VaultArg = None,
     ) -> str:
-        runtime = _resolve_for_change(app, vault)
+        runtime, proposing = _resolve_for_change(app, vault)
         # Links and the index know a note by one spelling of its path.
         path = posixpath.normpath(path)
+        if proposing is not None:
+            return proposing.delete(path, _expected_version(base_version))
         try:
             with changing(runtime, "delete"):
                 trashed = discard_note(
@@ -559,7 +654,7 @@ def _register_move_tool(mcp: FastMCP, app: FastAPI) -> None:
             "its attachments. Links to it in other notes, and its own, are "
             "rewritten to keep working. Fails if a note exists at `new_path`. "
             "The title in its frontmatter stays: change it with edit-note. "
-            f"{_PROPOSE_REFUSED}"
+            f"{NEEDS_WRITE}"
         ),
         annotations=_EDIT_ANNOTATIONS,
     )
@@ -594,6 +689,7 @@ def _register_move_tool(mcp: FastMCP, app: FastAPI) -> None:
         except InvalidNoteContentError as exc:
             raise ToolError(f"Nothing was moved. {exc}") from exc
         move_in_index(runtime.conn, runtime.config.root, (path, new_path), relinked)
+        follow_move(get_auth_db(app), runtime.config, path, new_path)
         record_mcp_activity(app, runtime, "move", new_path, {"from": path})
         return f"Moved to '{new_path}'; notes relinked: {len(relinked)}"
 

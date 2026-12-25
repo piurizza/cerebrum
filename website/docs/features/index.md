@@ -13,6 +13,7 @@ from those files: links, backlinks, the graph, tags, search and the task list.
 | [Graph](graph.md) | See how notes connect, and jump between them. |
 | [Tasks](tasks.md) | Add, tick and find the tasks in every note. |
 | [Review](review.md) | Find the notes to read again before they go out of date. |
+| [Proposals](proposals.md) | Let someone suggest changes that you accept or reject. |
 | [Offline use](offline.md) | Read your notes without a connection. |
 | [Read-only vault](read-only.md) | What changes when the vault can't be edited. |
 

@@ -6,14 +6,22 @@ import {
   useRef,
   useState,
 } from "react";
-import { useBlocker, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useBlocker,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import {
   ApiError,
   CachedNoteError,
   errorMessage,
   getLiveNote,
   getNote,
+  getProposals,
   NoteConflictError,
+  ProposedError,
   putNote,
   setTaskDone,
 } from "../api/client";
@@ -35,6 +43,7 @@ import {
   useCanEdit,
   useCanWrite,
   useVaultNoDirectWrite,
+  useVaultProposesOnly,
   useVaultReadOnly,
 } from "../hooks/useCanWrite";
 import { localIsoDate } from "../lib/dailyNote";
@@ -44,9 +53,12 @@ import { frontmatterLineCount, stripFrontmatter } from "../lib/noteContent";
 import { noteRoute, vaultRoute } from "../lib/routes";
 import { isTaskChangedError, TASK_CHANGED_MESSAGE, taskOnLine } from "../lib/tasks";
 import { currentVaultInfo } from "../lib/vaultRef";
-import type { Note } from "../types/note";
+import type { Note, Proposal } from "../types/note";
 
 type ViewMode = "edit" | "preview";
+
+// The note that a proposal was made from, when not the one loaded.
+type MadeFrom = { content: string; version: string | undefined };
 
 // "conflict" means the save was refused and the conflict dialog is open.
 type SaveOutcome = "saved" | "conflict";
@@ -94,6 +106,10 @@ export function NoteViewPage() {
   // elsewhere (KTD5). No version (a response cached before notes had one)
   // saves unconditionally, as before.
   const [savedContent, setSavedContent] = useState("");
+  // The text as last proposed, while the note itself stays `savedContent`.
+  const [proposedContent, setProposedContent] = useState<string | null>(null);
+  // The account's own open proposal for this note.
+  const [proposal, setProposal] = useState<Proposal | null>(null);
   const [baseVersion, setBaseVersion] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState("");
   // Why the note's frontmatter can't be read, until a save repairs it.
@@ -158,7 +174,8 @@ export function NoteViewPage() {
   const canWrite = useCanWrite();
   const vaultReadOnly = useVaultReadOnly();
   const noDirectWrite = useVaultNoDirectWrite();
-  const { vaults } = useVaults();
+  const proposesOnly = useVaultProposesOnly();
+  const { vaults, refreshVaults } = useVaults();
   const hasHistory = currentVaultInfo(vaults, vault)?.history === true;
 
   useEffect(() => {
@@ -191,6 +208,7 @@ export function NoteViewPage() {
         if (cancelled) return;
         setContent(note.content);
         setSavedContent(note.content);
+        setProposedContent(null);
         setBaseVersion(note.version ?? undefined);
         setTitle(note.title);
         setProblem(note.problem ?? null);
@@ -213,7 +231,23 @@ export function NoteViewPage() {
     };
   }, [currentVault, path]);
 
-  const isDirty = content !== savedContent;
+  const isDirty = content !== (proposedContent ?? savedContent);
+
+  useEffect(() => {
+    setProposal(null);
+    if (!proposesOnly || !path) return;
+    let cancelled = false;
+    getProposals(currentVault, "open", path).then(
+      ({ proposals }) => {
+        if (!cancelled) setProposal(proposals[0] ?? null);
+      },
+      // Only a notice: saving works without it.
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [currentVault, path, proposesOnly]);
 
   useLayoutEffect(() => {
     buffer.current = content;
@@ -244,6 +278,7 @@ export function NoteViewPage() {
       buffer.current = next;
       setContent(next);
       setSavedContent(note.content);
+      setProposedContent(null);
       setUpdated(note.updated);
       setBaseVersion(note.version);
       // A repaired note has its own title and date again.
@@ -357,6 +392,30 @@ export function NoteViewPage() {
     return () => window.clearTimeout(timer);
   }, [highlightLine]);
 
+  // The change waits as a proposal: the editor keeps the text, and a further
+  // save replaces it.
+  const adoptProposal = useCallback(
+    (made: Proposal, sent: string, proposed: string, madeFrom: MadeFrom | null) => {
+      setProposal(made);
+      refreshVaults();
+      // Anything typed meanwhile is put on top of what was proposed. Where that
+      // can't be, the next save finds the newer note again.
+      const next = mergeNote(sent, buffer.current, proposed);
+      if (!next.ok) {
+        setProposedContent(sent);
+        return;
+      }
+      buffer.current = next.text;
+      setContent(next.text);
+      setProposedContent(proposed);
+      if (madeFrom !== null) {
+        setSavedContent(madeFrom.content);
+        setBaseVersion(madeFrom.version);
+      }
+    },
+    [refreshVaults],
+  );
+
   // Every save from the editor goes through here (R16): it names the
   // version the buffer started from, so a file changed elsewhere since is
   // refused rather than overwritten. A refused save is merged with the file
@@ -368,6 +427,9 @@ export function NoteViewPage() {
   const handleSave = useCallback(async (): Promise<SaveOutcome> => {
     setSaving(true);
     const sent = content;
+    // The newer note that the text was merged with, if any.
+    let mergedWith: Note | null = null;
+    let proposedText = sent;
     try {
       let note: Note;
       try {
@@ -393,6 +455,8 @@ export function NoteViewPage() {
           setConflictOpen(true);
           return "conflict";
         }
+        mergedWith = fresh;
+        proposedText = merged.text;
         try {
           note = await putNote(vault, path, merged.text, {
             baseVersion: fresh.version,
@@ -407,10 +471,14 @@ export function NoteViewPage() {
       }
       adoptSavedNote(note, sent);
       return "saved";
+    } catch (err) {
+      if (!(err instanceof ProposedError)) throw err;
+      adoptProposal(err.proposal, sent, proposedText, mergedWith);
+      return "saved";
     } finally {
       setSaving(false);
     }
-  }, [vault, path, content, savedContent, baseVersion, adoptSavedNote]);
+  }, [vault, path, content, savedContent, baseVersion, adoptSavedNote, adoptProposal]);
 
   // The Save button's and Cmd+S's entry point: unlike handleSave (which
   // handleBlockedSave needs to throw), reports a failure inline.
@@ -448,16 +516,44 @@ export function NoteViewPage() {
   const handleConflictKeepMine = useCallback(async () => {
     setConflictError(null);
     setSaving(true);
+    let live: MadeFrom | null = null;
     try {
-      adoptSavedNote(await putNote(vault, path, content), content);
+      // A proposal is made from the note as it is now, and so is the next one.
+      if (proposesOnly) {
+        live = conflictDeleted
+          ? { content: "", version: undefined }
+          : await getLiveNote(vault, path);
+      }
+      adoptSavedNote(
+        await putNote(
+          vault,
+          path,
+          content,
+          ...(live === null ? [] : [{ baseVersion: live.version }]),
+        ),
+        content,
+      );
       setSaveError(null);
       setConflictOpen(false);
     } catch (err) {
-      setConflictError(saveErrorMessage(err));
+      if (err instanceof ProposedError) {
+        adoptProposal(err.proposal, content, content, live);
+        setConflictOpen(false);
+      } else {
+        setConflictError(saveErrorMessage(err));
+      }
     } finally {
       setSaving(false);
     }
-  }, [vault, path, content, adoptSavedNote]);
+  }, [
+    vault,
+    path,
+    content,
+    proposesOnly,
+    conflictDeleted,
+    adoptSavedNote,
+    adoptProposal,
+  ]);
 
   function handleConflictCancel() {
     setConflictError(null);
@@ -655,6 +751,10 @@ export function NoteViewPage() {
             }
           }}
           onDeleted={() => navigate(vaultRoute(vault, "/"))}
+          onProposed={({ id }) => {
+            refreshVaults();
+            navigate(vaultRoute(vault, `/proposals/${id}`));
+          }}
           readOnly={!canEdit}
           onShowHistory={
             hasHistory && !noDirectWrite ? () => setHistoryOpen(true) : undefined
@@ -691,6 +791,22 @@ export function NoteViewPage() {
             <pre>{problem}</pre>
           </div>
         )}
+        {proposesOnly && (
+          <p className="note-notice" role="status">
+            {proposal === null ? (
+              "What you change here is proposed: the note stays as it is until someone accepts it."
+            ) : (
+              <>
+                <Link to={vaultRoute(vault, `/proposals/${proposal.id}`)}>
+                  Your proposal
+                </Link>{" "}
+                for this note is waiting.
+                {proposedContent === null &&
+                  " Proposing another change from here replaces it."}
+              </>
+            )}
+          </p>
+        )}
         {taskNotice && (
           <p className="note-notice" role="status">
             {taskNotice}
@@ -725,11 +841,18 @@ export function NoteViewPage() {
           {/* "Saved" means nothing on a vault that can't be written; an
               edit already in flight when read-only arrives still says so. */}
           {(isDirty || !vaultReadOnly) && (
-            <span className="save-status">{isDirty ? "Unsaved changes" : "Saved"}</span>
+            <span className="save-status">
+              {isDirty
+                ? "Unsaved changes"
+                : proposedContent === null
+                  ? "Saved"
+                  : "Proposed"}
+            </span>
           )}
           {!vaultReadOnly && (
             <span className="shortcut-hint">
-              <kbd>{isMac ? "⌘" : "Ctrl"}</kbd>+<kbd>S</kbd> to save
+              <kbd>{isMac ? "⌘" : "Ctrl"}</kbd>+<kbd>S</kbd> to{" "}
+              {proposesOnly ? "propose" : "save"}
             </span>
           )}
           <span className="chrome-spacer" />
@@ -745,7 +868,7 @@ export function NoteViewPage() {
                   onClick={handleSaveWithError}
                   disabled={saving || isOffline}
                 >
-                  {saving ? "Saving..." : "Save"}
+                  {saving ? "Saving..." : proposesOnly ? "Propose" : "Save"}
                 </button>
               )}
             </>

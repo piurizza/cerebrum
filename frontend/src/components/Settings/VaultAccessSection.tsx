@@ -42,13 +42,18 @@ export function vaultAccessAnchor(name: string): string {
 
 // What a person can be given, lowest first, and what an agent can: never
 // above write (R28). `none` keeps the account out whatever the default is.
-// `propose` is left out until proposing changes exists: the server refuses to
-// set it. A rule or default that already has it still shows it.
-const PERSON_ROLES: AccessRole[] = ["read", "write", "maintainer", "owner", "none"];
-const AGENT_ROLES: AccessRole[] = ["read", "write", "none"];
+const PERSON_ROLES: AccessRole[] = [
+  "read",
+  "propose",
+  "write",
+  "maintainer",
+  "owner",
+  "none",
+];
+const AGENT_ROLES: AccessRole[] = ["read", "propose", "write", "none"];
 
 // What a vault can give accounts without a rule: never above write (R5).
-const DEFAULT_CHOICES: DefaultAccess[] = ["none", "read", "write"];
+const DEFAULT_CHOICES: DefaultAccess[] = ["none", "read", "propose", "write"];
 
 function rolesOf(account: AccountSummary | undefined): AccessRole[] {
   return account && !account.can_sign_in ? AGENT_ROLES : PERSON_ROLES;

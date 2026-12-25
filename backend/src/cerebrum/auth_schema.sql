@@ -207,6 +207,35 @@ CREATE TABLE IF NOT EXISTS instance (
     audience TEXT NOT NULL
 );
 
+-- Changes to notes that wait for someone with write access (`proposals.py`).
+-- `base_version` and `base_text` are the note it was made from, empty for a new
+-- one. The texts go when it is accepted or withdrawn. A decided one is deleted
+-- after a while.
+CREATE TABLE IF NOT EXISTS proposals (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    vault_id     INTEGER NOT NULL REFERENCES vaults(id),
+    path         TEXT NOT NULL,
+    kind         TEXT NOT NULL CHECK (kind IN ('create', 'edit', 'delete')),
+    state        TEXT NOT NULL DEFAULT 'open' CHECK (
+        state IN ('open', 'accepted', 'rejected', 'withdrawn')
+    ),
+    user_id      INTEGER NOT NULL REFERENCES users(id),
+    channel      TEXT NOT NULL,
+    text         TEXT,
+    base_version TEXT,
+    base_text    TEXT,
+    revision     INTEGER NOT NULL DEFAULT 1,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    decided_by   INTEGER REFERENCES users(id),
+    decided_at   TEXT,
+    reason       TEXT
+);
+-- One open proposal per author and note.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_proposals_open
+    ON proposals(vault_id, user_id, path) WHERE state = 'open';
+CREATE INDEX IF NOT EXISTS idx_proposals_vault ON proposals(vault_id, state);
+
 -- The activity log (CEREBRUM_ACTIVITY_LOG): one row per note change or admin
 -- action, written after it succeeded. `token_id` is empty for a browser
 -- session. `vault` and `path` are empty where they do not apply. `detail` is

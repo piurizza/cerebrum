@@ -402,7 +402,17 @@ the main vault. Only the `/v/{vault}` path picks a vault: a bare path
 always means the main vault, and a `?vault=` on it is ignored, so each
 vault has one address. The routes that list (notes, note problems, backlinks,
 graph, search, tasks, activity) answer 422 to any other query parameter they
-don't take (`refuse_unknown_query`), rather than ignore it. Every
+don't take (`refuse_unknown_query`), rather than ignore it. Notes, backlinks,
+tasks, done tasks and a tags-only search answer a page at a time when asked:
+`limit` (1 to 500) and `cursor`, with the next cursor in the `X-Next-Cursor`
+header, which CORS exposes and the last page leaves out. The cursors are the
+keysets of the MCP tools below; a task's is its path and line, a done one's
+its date, path and line. One that is malformed or for
+another kind of list (notes, open tasks, done tasks) answers 422. An edit that
+moves a note's lines between two pages can make one skip or repeat a task of
+that note. Without
+`limit` a list comes whole, because the web app and the offline copy read
+whole lists. Every
 request goes through the same access check (`api/deps.py`'s `get_vault_access`, a dependency of the whole vault-scoped
 router, asking `vaults.py`'s `access_vault`, which asks `vault_role`; MCP's
 `resolve_vault` asks the same function). An unknown vault and one the
@@ -419,15 +429,15 @@ recreates its missing folder.
 | GET | `/api/vaults/removed` | Admin only. The removed runtime vaults, each `{ name, removed_at }` |
 | DELETE | `/api/vaults/{name}` | Admin only, runtime vaults only. Ends access, keeps the folder, the vault's rules and the name. 204; 404 for an unknown name; 400 for the main vault or an env vault |
 | POST | `/api/vaults/{name}/restore` | Admin only. Restores a removed vault with its folder (created empty if gone) and its rules. 200 with `{ vault, adopted }`; 404 for an unknown name; 409 for a vault that isn't removed or a folder that fails the checks |
-| GET | `/api/notes` | List notes (path, title, tags, updated) from the index |
+| GET | `/api/notes` | List notes (path, title, tags, created, updated) from the index, by path; narrowed by `folder` and `changed_since` as `list-notes` is |
 | GET | `/api/note-problems` | List the notes that need repair, with what is wrong (`limit`, 1 to 500, default 100) |
 | GET | `/api/notes/{path:path}` | Fetch one note: raw markdown + parsed metadata + `version` (sha256 of the file's bytes on disk) |
 | PUT | `/api/notes/{path:path}` | Create or update a note (body = raw markdown). Optional conditions, checked under the same per-file lock as the write: `X-Base-Version: <version>` refuses with 412 if the file changed or was deleted since that version was loaded; `X-Create-Only: 1` refuses with 412 if a note already exists. Custom headers rather than `If-Match`/`If-None-Match`, which nginx's not-modified filter evaluates itself. Without them, the save is unconditional as before |
 | DELETE | `/api/notes/{path:path}` | Delete a note file + its index rows |
 | POST | `/api/notes/{path:path}/move` | Relocate a note and/or rename its title (`{"new_path": "...", "title": "..."}` body, `title` optional) and rewrite every note's links that pointed at it (markdown links always, wikilinks only where they would stop resolving to it -- see [Wikilinks](#wikilinks); a move into `.trash/`, the only hidden folder it accepts, leaves both kinds as written, so they work again once the note is restored); `new_path` may equal the current path for a title-only rename; 404 if source missing, 409 if destination exists |
-| GET | `/api/graph` | `{ nodes: [{path, title}], edges: [{source, target}] }` |
+| GET | `/api/graph` | `{ nodes: [{path, title, exists}], edges: [{source, target}], truncated }`. With `path`, and optionally `depth` (1 to 3), the notes around that one, at most 200 with 1,000 links; `truncated` then says what was left out (null otherwise), and an unknown path answers 404 |
 | GET | `/api/notes/{path:path}/backlinks` | Notes that link to this note |
-| GET | `/api/search?q=...` | Full-text search over title, frontmatter `description` and body via `notes_fts`; each word in `q` is a prefix term and a note matches when it has any of them. Ranked by `bm25` with title+description weighted 5:1 over the body, ties broken by `updated`, then file mtime, then path. Each hit is a note's metadata plus its `description` (null when it has none); REST returns every match. `#tag` keeps notes carrying that tag or one nested under it (`#work` matches `work/clientA`, not `workshop`), `-#tag` drops them, `#"two words"` quotes a tag with a space; tags ignore case and must all match. A `#` only starts a tag at the start of `q` or after a space, and a tag needs more than digits (`issue #42` stays words, as in Obsidian). With tags but no words, every note carrying them is listed by path. Empty/whitespace `q` returns `[]` |
+| GET | `/api/search?q=...` | Full-text search over title, frontmatter `description` and body via `notes_fts`; each word in `q` is a prefix term and a note matches when it has any of them. Ranked by `bm25` with title+description weighted 5:1 over the body, ties broken by `updated`, then file mtime, then path. Each hit is a note's metadata plus its `description` (null when it has none); REST returns at most the best 200 for a query with words, or every match for one of tags alone. `#tag` keeps notes carrying that tag or one nested under it (`#work` matches `work/clientA`, not `workshop`), `-#tag` drops them, `#"two words"` quotes a tag with a space; tags ignore case and must all match. A `#` only starts a tag at the start of `q` or after a space, and a tag needs more than digits (`issue #42` stays words, as in Obsidian). With tags but no words, every note carrying them is listed by path. Empty/whitespace `q` returns `[]` |
 | GET | `/api/tasks` | Every open (unchecked) markdown checkbox across the vault, with its note's title and tags, ordered by note path then line. Each item: `path`, `title`, `tags`, `line` (file line), `text` (without the done marker), `done`, `done_date`. Notes under the templates folder are left out |
 | GET | `/api/tasks/done?since=YYYY-MM-DD` | Ticked tasks whose done marker is dated `since` or later, newest date first, then by path and line; same item shape. A task ticked without a marker isn't listed. Templates are left out |
 | POST | `/api/tasks` | `{ text, date, heading? }` → 201 `{ note, task }`: appends `- [ ] <text>` to the daily note for `date` (the client's today), creating it with `# <heading>` (an English long date when omitted) if missing. The rest of the file is left byte for byte. Text is put on one line; empty text is 422, and a note ending inside an open code block is 409 |

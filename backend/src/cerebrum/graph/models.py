@@ -17,3 +17,6 @@ class GraphEdge(BaseModel):
 class GraphResponse(BaseModel):
     nodes: list[GraphNode]
     edges: list[GraphEdge]
+    # None when nothing was left out; otherwise what was, and how to ask for
+    # less.
+    truncated: str | None = None

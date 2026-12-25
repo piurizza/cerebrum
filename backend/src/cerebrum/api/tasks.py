@@ -4,7 +4,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from cerebrum.activity import record_rest_activity
 from cerebrum.api.deps import (
@@ -13,6 +13,12 @@ from cerebrum.api.deps import (
     get_vault,
     refuse_unknown_query,
     require_writable_vault,
+)
+from cerebrum.api.paging import (
+    NEXT_CURSOR_DOC,
+    CursorParam,
+    LimitParam,
+    set_next_cursor,
 )
 from cerebrum.auth import Caller
 from cerebrum.index.indexer import sync_note_in_index
@@ -31,6 +37,7 @@ from cerebrum.tasks.service import (
     add_task,
     list_done_tasks,
     list_open_tasks,
+    page_of_tasks,
     set_task_done,
 )
 from cerebrum.vaults import VaultRuntime
@@ -41,24 +48,40 @@ router = APIRouter()
 @router.get(
     "/tasks",
     response_model=list[TaskItem],
+    responses=NEXT_CURSOR_DOC,
     dependencies=[Depends(refuse_unknown_query)],
 )
-def tasks_endpoint(vault: VaultRuntime = Depends(get_vault)) -> list[TaskItem]:
-    return list_open_tasks(vault.conn, vault.config.templates_folder)
+def tasks_endpoint(
+    response: Response,
+    limit: LimitParam = None,
+    cursor: CursorParam = None,
+    vault: VaultRuntime = Depends(get_vault),
+) -> list[TaskItem]:
+    tasks = list_open_tasks(vault.conn, vault.config.templates_folder)
+    page, next_cursor = page_of_tasks(tasks, limit=limit, cursor=cursor, done=False)
+    set_next_cursor(response, next_cursor)
+    return page
 
 
 @router.get(
     "/tasks/done",
     response_model=list[TaskItem],
+    responses=NEXT_CURSOR_DOC,
     dependencies=[Depends(refuse_unknown_query)],
 )
 def done_tasks_endpoint(
+    response: Response,
     since: IsoDay = Query(
         description="The earliest done date to list, as YYYY-MM-DD.",
     ),
+    limit: LimitParam = None,
+    cursor: CursorParam = None,
     vault: VaultRuntime = Depends(get_vault),
 ) -> list[TaskItem]:
-    return list_done_tasks(vault.conn, since, vault.config.templates_folder)
+    tasks = list_done_tasks(vault.conn, since, vault.config.templates_folder)
+    page, next_cursor = page_of_tasks(tasks, limit=limit, cursor=cursor, done=True)
+    set_next_cursor(response, next_cursor)
+    return page
 
 
 @router.post(

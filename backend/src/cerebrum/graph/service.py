@@ -12,6 +12,10 @@ from cerebrum.notes.wikilinks import NoteLookup, name_key
 # Most links a part of the graph shows. Notes that all link to each other
 # have far more links than notes, and those would fill an agent's context.
 MAX_PART_EDGES = 1_000
+# Most notes the graph around a note shows, and get-graph shows of any.
+# Enough to see how a vault hangs together; the whole graph of 10,000 notes
+# would be a third of a million tokens to an agent.
+MAX_GRAPH_NODES = 200
 
 
 def _ghost_path(target: str) -> str:
@@ -98,7 +102,7 @@ def get_backlinks(conn: sqlite3.Connection, path: str) -> list[NoteMeta]:
 
 
 def get_backlinks_page(
-    conn: sqlite3.Connection, path: str, *, limit: int, cursor: str | None
+    conn: sqlite3.Connection, path: str, *, limit: int | None, cursor: str | None
 ) -> NotePage:
     """`get_backlinks` a page at a time."""
     with write_lock:

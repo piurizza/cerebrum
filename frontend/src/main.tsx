@@ -52,7 +52,7 @@ import { syncOnAppStart } from "./offline/sync";
 // optimization that can silently disable the feature.
 //
 // With no session on record it first deletes other vaults' offline copies,
-// as logout does, and syncs the main vault only -- unless a provider
+// as logout does, and syncs nothing -- unless a provider
 // sign-in lands on this load (`?oidc=1`, read here before AuthContext
 // strips it), which syncs every vault like any login. See syncOnAppStart.
 void syncOnAppStart(

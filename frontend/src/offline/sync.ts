@@ -207,11 +207,12 @@ async function forgetHiddenVaults(
   }
 }
 
-/** On logout: deletes what is kept offline for every vault but the main
- * one -- their cached `/api/v/<name>/` responses, stored settings and
- * last-synced times -- and the vault list, cached and stored. The main
- * vault's offline copy stays, as logout left it in v0.5.0. Also forgets
- * their settings held in memory, and stops any sync still running.
+/** When a session ends: deletes what is kept offline for every vault but the
+ * main one -- their cached `/api/v/<name>/` responses, stored settings and
+ * last-synced times -- and the vault list, cached and stored. With `mainToo`,
+ * an explicit logout, the main vault's goes as well; a session that ended by
+ * itself keeps it. Also forgets their settings held in memory, and stops any
+ * sync still running.
  *
  * Deletes at once, so closing the tab right after logout leaves nothing
  * behind, and storage goes before memory, so a component re-reading
@@ -223,18 +224,24 @@ async function forgetHiddenVaults(
  *
  * Never throws: called fire-and-forget from `AuthContext` when the session
  * ends, by logout or not, and from `syncOnAppStart()`. */
-export async function forgetOtherVaultsOffline(): Promise<void> {
+export async function forgetOtherVaultsOffline({
+  mainToo = false,
+}: {
+  mainToo?: boolean;
+} = {}): Promise<void> {
   syncGeneration += 1;
   const startsBefore = syncStarts;
   const draining = [...runningSyncs];
   removeOtherVaultsStoredData();
+  if (mainToo) removeMainVaultKeys();
   forgetOtherVaultSettings();
-  await deleteOtherVaultsCachedData();
+  await deleteOtherVaultsCachedData(mainToo);
   // Never rejects (see `syncAllVaults()`); `allSettled` only to be sure.
   await Promise.allSettled(draining);
   if (syncStarts !== startsBefore) return;
   removeOtherVaultsStoredData();
-  await deleteOtherVaultsCachedData();
+  if (mainToo) removeMainVaultKeys();
+  await deleteOtherVaultsCachedData(mainToo);
 }
 
 /** Starts the app's sync on load (`main.tsx`).
@@ -242,12 +249,13 @@ export async function forgetOtherVaultsOffline(): Promise<void> {
  * With no session on record (logged out, or never logged in), first deletes
  * what is kept offline for vaults but the main one, as logout does: a
  * request made after logout (a page still open, the login page's own) can
- * have cached another vault's responses again. It then syncs the main
- * vault only, as before there were several vaults: logout can't revoke the
- * refresh cookie, so a sync of every vault here would quietly refresh and
- * cache them all again. The one exception is a provider sign-in landing on
- * this load (`providerLanding`), which is a fresh login and syncs every
- * vault; its forget starts first, so it doesn't stop that sync.
+ * have cached another vault's responses again. Nothing is synced then: the
+ * sync's first request would refresh the session a logout is still ending
+ * (one made offline), and cache the notes it deleted. A session that is
+ * restored without a record syncs from `AuthContext`. The one exception is a
+ * provider sign-in landing on this load (`providerLanding`), which is a fresh
+ * login and syncs every vault; its forget starts first, so it doesn't stop
+ * that sync.
  *
  * Never throws. */
 export async function syncOnAppStart(
@@ -259,10 +267,7 @@ export async function syncOnAppStart(
     return;
   }
   const forgetting = forgetOtherVaultsOffline();
-  await Promise.all([
-    forgetting,
-    providerLanding ? syncAllVaults() : syncVault(MAIN_VAULT),
-  ]);
+  await Promise.all([forgetting, providerLanding ? syncAllVaults() : undefined]);
 }
 
 function removeOtherVaultsStoredData(): void {
@@ -274,9 +279,9 @@ function removeOtherVaultsStoredData(): void {
   }
 }
 
-async function deleteOtherVaultsCachedData(): Promise<void> {
+async function deleteOtherVaultsCachedData(mainToo: boolean): Promise<void> {
   try {
-    await deleteCachedRequests(new Set());
+    await deleteCachedRequests(new Set(), mainToo);
   } catch (err) {
     console.warn("Logout: could not clear other vaults' offline copies", err);
   }

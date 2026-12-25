@@ -18,7 +18,7 @@ from cerebrum.accounts.service import (
     is_first_account,
     register_account,
 )
-from cerebrum.accounts.sessions import issue_session, refresh_session
+from cerebrum.accounts.sessions import end_session, issue_session, refresh_session
 from cerebrum.api.deps import get_auth_db
 from cerebrum.settings import get_settings
 
@@ -32,6 +32,12 @@ from cerebrum.settings import get_settings
 unauthenticated_router = APIRouter()
 
 
+# Scoped to the refresh endpoint and what is under it (logout): the browser
+# sends the cookie on no other request, the login request included. A
+# response that clears it must name the same path, or the browser keeps it.
+_REFRESH_COOKIE_PATH = "/api/auth/refresh"
+
+
 def set_refresh_cookie(response: Response, refresh_token: str) -> None:
     """Shared by `login()`, `refresh()`, and `api/account.py`'s
     change-password route -- all hand the caller a fresh refresh token under
@@ -43,10 +49,7 @@ def set_refresh_cookie(response: Response, refresh_token: str) -> None:
         httponly=True,
         samesite="strict",
         secure=settings.auth_cookie_secure,
-        # Scoped to the refresh endpoint only -- the browser never sends
-        # this cookie on any other request, including the login request
-        # itself.
-        path="/api/auth/refresh",
+        path=_REFRESH_COOKIE_PATH,
         max_age=settings.auth_refresh_token_ttl_days * 24 * 60 * 60,
     )
 
@@ -134,6 +137,32 @@ async def refresh(
 
     set_refresh_cookie(response, new_refresh_token)
     return LoginResponse(access_token=access_token)
+
+
+@unauthenticated_router.post("/refresh/logout", status_code=204)
+def logout(
+    request: Request,
+    response: Response,
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> None:
+    """Ends the session this browser's refresh cookie belongs to and clears
+    the cookie. 204 whatever the cookie holds, none at all included: either
+    way there is no session left. An access token already handed out works
+    until it expires, at most `AUTH_ACCESS_TOKEN_TTL_MINUTES` later."""
+    refresh_token = request.cookies.get("refresh_token")
+    if refresh_token is None:
+        # Nothing to clear either. The browser leaves the cookie out of a
+        # request another site makes (SameSite), and clearing it all the same
+        # would let any site sign people out.
+        return
+    end_session(refresh_token, auth_db)
+    response.delete_cookie(
+        key="refresh_token",
+        path=_REFRESH_COOKIE_PATH,
+        httponly=True,
+        samesite="strict",
+        secure=get_settings().auth_cookie_secure,
+    )
 
 
 class OidcMethod(BaseModel):

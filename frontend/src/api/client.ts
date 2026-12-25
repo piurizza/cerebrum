@@ -719,12 +719,58 @@ export async function fetchAttachmentBlobUrl(
 // --- Auth ---
 
 export async function login(username: string, password: string): Promise<void> {
+  await finishLogout();
   const data = await request<LoginResponse>("/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, password }),
   });
   setAccessToken(data.access_token);
+}
+
+// The logout request in flight. `login()` waits for it: its answer clears the
+// refresh cookie, and landing after a login's it would clear the new one.
+let pendingLogout: Promise<void> = Promise.resolve();
+// The last logout never reached the server, so its session still works.
+let logoutUnconfirmed = false;
+
+/** Run before a sign-in, whose new cookie would replace the old one: after
+ * that, nothing could end the old session any more. Never rejects, so a
+ * failure doesn't stop the sign-in. */
+async function finishLogout(): Promise<void> {
+  await pendingLogout;
+  if (logoutUnconfirmed) await endSession();
+}
+
+/** Ends the session on the server: its refresh cookie works no more, not even
+ * a copy of it. Resolves to whether the server confirmed. Takes the refresh
+ * lock, so a refresh in flight in any tab finishes first and its new cookie
+ * is the one that is ended. `keepalive` lets it finish when the page is
+ * closed or left. A plain HTTP address has no locks: sent without one. */
+export function endSession(): Promise<boolean> {
+  const send = async () => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${API_BASE}/api/auth/refresh/logout`, {
+        method: "POST",
+        credentials: "include",
+        keepalive: true,
+        signal: controller.signal,
+      });
+      return response.ok;
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  };
+  const answer = navigator.locks
+    ? navigator.locks.request("auth-refresh", send)
+    : send();
+  const ended = answer.catch(() => false);
+  pendingLogout = ended.then((confirmed) => {
+    logoutUnconfirmed = !confirmed;
+  });
+  return ended;
 }
 
 // Changing the password revokes every session the account holds, this
@@ -777,7 +823,8 @@ export function getAuthMethods(): Promise<AuthMethods> {
 // `request()` like any authenticated call) and, for an account with a
 // password, `current_password` -- a wrong one is a 403, not a 401, so it
 // never triggers the refresh-and-retry path.
-export function startOidc(body: OidcStartRequest): Promise<OidcStartResult> {
+export async function startOidc(body: OidcStartRequest): Promise<OidcStartResult> {
+  await finishLogout();
   return request<OidcStartResult>("/auth/oidc/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -184,3 +184,19 @@ def refresh_session(refresh_token: str, auth_db: sqlite3.Connection) -> tuple[st
         raise TokenReuseDetectedError("refresh token already used")
 
     raise InvalidTokenError("unknown or expired refresh token")
+
+
+def end_session(refresh_token: str, auth_db: sqlite3.Connection) -> None:
+    """Revokes every token of `refresh_token`'s family, the session a login
+    started. A token already rotated away counts too: the browser may log out
+    with one while a refresh is in flight. An unknown token changes nothing."""
+    with auth_write_lock, auth_db:
+        auth_db.execute(
+            """
+            UPDATE refresh_tokens SET revoked_at = ?
+            WHERE revoked_at IS NULL AND family_id = (
+                SELECT family_id FROM refresh_tokens WHERE token_hash = ?
+            )
+            """,
+            (datetime.now(UTC).isoformat(), hash_token(refresh_token)),
+        )

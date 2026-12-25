@@ -10,8 +10,8 @@
 // writing `lastSyncedAt` when its `listNotes()` fails (sync.ts lines
 // ~42-50) and that write is `try/catch`-guarded, so `lastSyncedAt` can be
 // `null` while a valid session and a partial opened-note cache exist; and
-// `logout()` must be able to clear the session signal without discarding
-// `lastSyncedAt` (the offline banner still shows "notes as of ...").
+// a session that ends by itself clears the session signal without discarding
+// `lastSyncedAt` (the main vault's offline copy stays).
 //
 // `loggedOut` -- a one-shot tombstone written by `logout()` and consumed by
 // `AuthContext`'s mount effect BEFORE it attempts any refresh. Clearing
@@ -19,8 +19,9 @@
 // because a successful mount refresh against the still-valid httpOnly
 // refresh cookie would immediately re-`markSessionEstablished()` and
 // re-authenticate (the gap the current `logout()` docstring calls known).
-// The tombstone is the only client-side mechanism that closes it, given
-// there is no server-side session-revoke endpoint.
+// `logout()` also ends the session on the server, which removes that cookie;
+// the tombstone covers the time until the server confirms, a logout made
+// offline above all.
 
 export const SESSION_ESTABLISHED_KEY = "cerebrum:sessionEstablished";
 export const LOGGED_OUT_KEY = "cerebrum:loggedOut";

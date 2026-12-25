@@ -65,7 +65,12 @@ In **Settings** you can:
   is set up.
 
 Sessions last 30 days (`AUTH_REFRESH_TOKEN_TTL_DAYS`) and survive closing the
-browser. **Log out** ends the session on that device.
+browser. **Log out** ends the session
+on that device: the server refuses its session cookie from then on, and the
+notes kept there for [offline reading](../features/offline.md) are deleted. An
+access token already in use works until it expires, at most 10 minutes later
+(`AUTH_ACCESS_TOKEN_TTL_MINUTES`). Logging out without a connection takes effect
+on the server the next time Cerebrum is opened there with one.
 
 After 5 wrong passwords in a row, an account is locked for 15 minutes.
 

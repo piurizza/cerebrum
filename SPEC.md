@@ -809,6 +809,11 @@ reason.
       via a rotating, hashed, `httpOnly` refresh-token cookie, with a
       short-lived JWT access token held in memory. Reuse of a rotated
       refresh token revokes the whole token family (theft detection).
+      Logging out (`POST /api/auth/refresh/logout`, under the cookie's path
+      so the browser sends it) revokes the family, clears the cookie and,
+      in the web app, deletes every vault's offline copy; it answers 204
+      with or without a cookie. An access token already issued lives out
+      its few minutes.
       An access token must carry an expiry, an issue time and this
       instance's audience: a random id each accounts database generates
       the first time it is opened (`instance` table). So a token another
@@ -1183,7 +1188,7 @@ how consistently each was cited as high-value across that research.
   `CEREBRUM_VAULTS` are configuration and need a restart to add or remove;
   vaults created in the app (`CEREBRUM_VAULTS_DIR`) don't. A removed vault's
   offline copy stays on a device until that device's next online sync
-  deletes it, including after logging out there.
+  deletes it, or until someone logs out there.
 - **The watcher still watches hidden folders.** `watchfiles` filters events
   in Python after its native watcher has seen them, so inotify watches
   (or polling) still cover `.git/objects` in a git checkout; only the

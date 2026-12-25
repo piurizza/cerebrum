@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // signature that `tsc -b` then rejects when the mock is called with args.
 const mockLogin = vi.fn<(username: string, password: string) => Promise<void>>();
 const mockRefreshAccessToken = vi.fn<() => Promise<string | null>>();
+const mockEndSession = vi.fn<() => Promise<boolean>>();
 const mockSetAccessToken = vi.fn<(token: string | null) => void>();
 // Defaults to `false` (not a definitive auth rejection) -- the offline-
 // continuity default. A test that wants "the session really is dead" sets
@@ -22,6 +23,7 @@ const mockSetOnRefreshFailure = vi.fn<(callback: (() => void) | null) => void>(
 
 vi.mock("../api/client", () => ({
   login: (username: string, password: string) => mockLogin(username, password),
+  endSession: () => mockEndSession(),
   refreshAccessToken: () => mockRefreshAccessToken(),
   refreshFailureWasAuthRejection: () => mockRefreshFailureWasAuthRejection(),
   setAccessToken: (token: string | null) => mockSetAccessToken(token),
@@ -39,6 +41,7 @@ const mockClearSessionEstablished = vi.fn<() => void>();
 const mockMarkLoggedOut = vi.fn<() => void>();
 
 vi.mock("../lib/sessionEstablished", () => ({
+  LOGGED_OUT_KEY: "cerebrum:loggedOut",
   wasSessionEstablished: () => mockWasSessionEstablished(),
   consumeLoggedOut: () => mockConsumeLoggedOut(),
   markSessionEstablished: () => mockMarkSessionEstablished(),
@@ -49,12 +52,13 @@ vi.mock("../lib/sessionEstablished", () => ({
 // login()'s own syncAllVaults() call (2026-09-08 fix) is mocked so tests can
 // assert it fires without exercising the real fetch chain.
 const mockSyncAllVaults = vi.fn<() => Promise<void>>(() => Promise.resolve());
-const mockForgetOtherVaultsOffline = vi.fn<() => Promise<void>>(() =>
-  Promise.resolve(),
-);
+const mockForgetOtherVaultsOffline = vi.fn<
+  (options?: { mainToo?: boolean }) => Promise<void>
+>(() => Promise.resolve());
 vi.mock("../offline/sync", () => ({
   syncAllVaults: () => mockSyncAllVaults(),
-  forgetOtherVaultsOffline: () => mockForgetOtherVaultsOffline(),
+  forgetOtherVaultsOffline: (options?: { mainToo?: boolean }) =>
+    mockForgetOtherVaultsOffline(options),
 }));
 
 import { setNavigatorOnLine } from "../test/factories";
@@ -83,6 +87,7 @@ function Consumer() {
 beforeEach(() => {
   mockLogin.mockReset();
   mockRefreshAccessToken.mockReset();
+  mockEndSession.mockReset().mockResolvedValue(true);
   mockSetAccessToken.mockReset();
   mockRefreshFailureWasAuthRejection.mockReset();
   mockRefreshFailureWasAuthRejection.mockReturnValue(false);
@@ -217,6 +222,9 @@ describe("AuthProvider mount restore", () => {
     );
     expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
     expect(mockRefreshAccessToken).not.toHaveBeenCalled();
+    // The logout the server may not have heard of is sent again.
+    expect(mockEndSession).toHaveBeenCalledTimes(1);
+    expect(mockMarkLoggedOut).toHaveBeenCalledTimes(1);
   });
 
   it("restores from cache when offline with a session on record, without calling refreshAccessToken", async () => {
@@ -528,9 +536,62 @@ describe("AuthProvider login / logout", () => {
     expect(mockSetAccessToken).toHaveBeenCalledWith(null);
     expect(mockClearSessionEstablished).toHaveBeenCalled();
     expect(mockMarkLoggedOut).toHaveBeenCalled();
-    // Other vaults' offline copies and the vault list go with the session;
-    // the main vault's stay, as in v0.5.0 (see sync.test.ts).
-    expect(mockForgetOtherVaultsOffline).toHaveBeenCalledTimes(1);
+    expect(mockForgetOtherVaultsOffline).toHaveBeenCalledExactlyOnceWith({
+      mainToo: true,
+    });
+    // The server confirmed, so the tombstone has done its work.
+    expect(mockEndSession).toHaveBeenCalledTimes(1);
+    expect(mockConsumeLoggedOut).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs out when another tab does, without telling the server again", async () => {
+    mockRefreshAccessToken.mockResolvedValue("token");
+    render(
+      <AuthProvider>
+        <Consumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("true"),
+    );
+    const storageEvent = (newValue: string | null) =>
+      act(() => {
+        window.dispatchEvent(
+          new StorageEvent("storage", { key: "cerebrum:loggedOut", newValue }),
+        );
+      });
+
+    // The mark being removed, by a login, is not a logout.
+    storageEvent(null);
+    expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("true");
+
+    storageEvent("1");
+    expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
+    expect(mockSetAccessToken).toHaveBeenLastCalledWith(null);
+    expect(mockForgetOtherVaultsOffline).toHaveBeenCalledExactlyOnceWith({
+      mainToo: true,
+    });
+    expect(mockEndSession).not.toHaveBeenCalled();
+  });
+
+  it("keeps the logout tombstone when the server can't be told", async () => {
+    mockRefreshAccessToken.mockResolvedValue("token");
+    mockEndSession.mockResolvedValue(false);
+    render(
+      <AuthProvider>
+        <Consumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("true"),
+    );
+    mockConsumeLoggedOut.mockClear();
+
+    await userEvent.click(screen.getByRole("button", { name: "logout" }));
+
+    expect(screen.getByTestId("isAuthenticated")).toHaveTextContent("false");
+    expect(mockMarkLoggedOut).toHaveBeenCalledTimes(1);
+    expect(mockConsumeLoggedOut).not.toHaveBeenCalled();
   });
 
   // Regression coverage for review finding #1 (2026-09-07 code review):

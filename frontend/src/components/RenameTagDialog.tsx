@@ -106,6 +106,7 @@ export function RenameTagDialog({
             <label className="rename-field">
               New name
               <input
+                className="text-field"
                 type="text"
                 value={name}
                 autoCapitalize="none"

@@ -107,6 +107,10 @@ uses none of it behaves as before, with nothing new to configure.
     History dialog compares a version with the note as it is; Settings, Trash
     also lists the deleted notes that only the history has. The service worker
     keeps no version for offline use, or removed text would stay in browsers.
+  - **The change feed** (`GET /changes`) reads the same index, in the order of the
+    commits, so a poller misses nothing and gets nothing twice. A cursor names a
+    commit and a note, not a row, and so outlives the index. `changed_since` on
+    the lists stays what it is, a filter by file date.
   - Attachments are left out: they would inflate it. Removing a vault in the app
     keeps its history, as it keeps its notes.
 - **Hidden files and folders are not notes.** Anything whose path has a
@@ -500,6 +504,7 @@ recreates its missing folder.
 | GET | `/api/notes/{path:path}/history` | `{ versions: [{ id, path, at, user_id, username, channel, action, deleted, moved_from, moved_to }], next_cursor }`, the newest first; `limit` (50, at most 200) and `cursor`. `path` is where the note was then. Works for a note that is gone; empty for a path the [history](#history) never saw. 403 without write access, 404 when the vault keeps no history |
 | GET | `/api/notes/{path:path}/history/{id}` | `{ id, path, content }`: the text of one version, at the version's own `path`. 404 when the history doesn't have it (any more) |
 | POST | `/api/notes/{path:path}/history/restore` | `{ id, path?, base_version }` → the note. Saves that version's text (from `path`, when the note was elsewhere then) as a new version of the note. `base_version` is required: the note's `version` now, or null when there is none; 412 otherwise |
+| GET | `/api/changes?after=...` | `{ changes: [{ path, at, channel, action, deleted, moved_from, moved_to, user_id, username }], cursor, more }`: what the [history](#history) recorded after `cursor`, note by note, the oldest first; `limit` (200, at most 1,000). Without `after`, a cursor and no changes. 410 for a cursor from before what is kept, or below write access for the cursor of an empty history once it has changes, so that a reader learns no names of notes deleted before; 404 when the vault keeps no history. Open to every reader, as it gives no text; `user_id` and `username` are null below write access |
 | GET | `/api/deleted-notes` | `{ total, notes: [{ path, deleted_at, username, version }] }`: the deleted notes that are in the [history](#history) and not in the trash, the last deleted first; `limit` (100, at most 500). `version` is the last one with a text. 403 and 404 as above |
 | DELETE | `/api/trash/{path:path}` | Delete one trashed note for good. 204 |
 | POST | `/api/notes/{path:path}/move` | Relocate a note and/or rename its title (`{"new_path": "...", "title": "..."}` body, `title` optional) and rewrite every note's links that pointed at it (markdown links always, wikilinks only where they would stop resolving to it -- see [Wikilinks](#wikilinks); a move into `.trash/`, the only hidden folder it accepts, leaves both kinds as written, so they work again once the note is restored); `new_path` may equal the current path for a title-only rename; 404 if source missing, 409 if destination exists |

@@ -43,6 +43,32 @@ install.
 Copying while Cerebrum runs is usually fine for the notes, but the accounts
 database may be caught mid-write.
 
+## Older versions with git
+
+A backup gives you the notes as they were at one moment. To go back to one note
+of last Tuesday, turn on [note history](note-history.md), which also says who made
+each change and restores a version in the app. Without it, a scheduled git commit
+of the folder gives rough versions and an undo. In the install folder, once:
+
+```sh
+git init --bare notes.git
+printf '.cerebrum/\n.trash/\n' > notes.git/info/exclude
+```
+
+The repository is beside the vault, so the notes stay plain files, and the
+`exclude` keeps the accounts database out of it. Then commit from `cron` or a
+timer, for example every hour, with your own path:
+
+```sh
+cd ~/cerebrum-server &&
+git --git-dir=notes.git --work-tree=vault add -A &&
+git --git-dir=notes.git -c user.name=notes -c user.email=notes@localhost \
+  --work-tree=vault commit -qm "Notes"
+```
+
+When nothing changed, git says so and makes no commit. A vault folder that is a
+git repository already needs only a line `.cerebrum/` in its `.gitignore`.
+
 ## Restoring
 
 1. Stop Cerebrum: `docker compose down`.

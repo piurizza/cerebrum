@@ -16,6 +16,8 @@ from cerebrum.history.repository import HistoryError, Logged, Repository
 
 # A file with another number is made again.
 _FORMAT = 1
+# The cursor of a history without a commit.
+BEGINNING = "0" * 40
 _SCHEMA = """
 CREATE TABLE commits (
     seq INTEGER PRIMARY KEY,
@@ -229,6 +231,48 @@ class Versions:
                     return found
                 at_path = old_path
         return found
+
+    def now(self) -> str:
+        """A cursor for `after`: everything up to now is behind it."""
+        with self._using():
+            last = self._one("SELECT id FROM commits ORDER BY seq DESC LIMIT 1")
+        return last or BEGINNING
+
+    def after(self, cursor: str, limit: int) -> tuple[list[Version], str, bool] | None:
+        """What was done to every note since `cursor`, the oldest first and
+        `limit` at most, with the cursor for what comes next and whether there
+        is more already. None when what came after `cursor` is not all there any
+        more. A cursor names a commit, with the last note given of it when it
+        has more: an index made again still knows it."""
+        commit, _, path = cursor.partition(":")
+        with self._using():
+            first_kept = self._one("SELECT id FROM first_kept")
+            if commit == BEGINNING:
+                seq = None if first_kept else 0
+            elif path and commit == first_kept:
+                # What it deleted is not in it any more.
+                seq = None
+            else:
+                seq = self._db.execute(
+                    "SELECT MAX(seq) FROM commits WHERE id = ?", (commit,)
+                ).fetchone()[0]
+            if seq is None:
+                return None
+            rows = self._db.execute(
+                "SELECT c.id, c.seq, c.at, c.account, c.channel, c.action,"
+                " t.kind, t.other, t.path"
+                " FROM touched AS t JOIN commits AS c USING (seq)"
+                " WHERE seq > ?1 OR (seq = ?1 AND ?2 != x'' AND t.path > ?2)"
+                " ORDER BY seq, t.path LIMIT ?3",
+                (seq, bytes.fromhex(path), limit + 1),
+            ).fetchall()
+        page = rows[:limit]
+        if page:
+            last = page[-1]
+            cursor = str(last[0])
+            if len(rows) > limit and rows[limit][1] == last[1]:
+                cursor += f":{last[8].hex()}"
+        return [_version(row[8], row[:8]) for row in page], cursor, len(rows) > limit
 
     def deleted(self) -> list[Deleted]:
         """The notes that are gone and were not moved, the last deleted

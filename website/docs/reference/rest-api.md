@@ -314,6 +314,20 @@ Request body: `application/json` ([`RegisterRequest`](#registerrequest))
 
 Returns: [`User`](#user)
 
+## Changes
+
+### `GET /api/v/{vault}/changes`
+
+List changes
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+| `after` | query | no | string or null |
+| `limit` | query | no | integer |
+
+Returns: [`NoteChanges`](#notechanges)
+
 ## Deleted notes
 
 ### `GET /api/v/{vault}/deleted-notes`
@@ -1174,6 +1188,28 @@ Returns: [`VersionInfo`](#versioninfo)
 | `content` | string | yes |
 | `problem` | string or null | no |
 | `version` | string | yes |
+
+### NoteChange
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+| `at` | string | yes |
+| `channel` | string | yes |
+| `action` | string | yes |
+| `deleted` | boolean | yes |
+| `moved_from` | string or null | yes |
+| `moved_to` | string or null | yes |
+| `user_id` | integer or null | yes |
+| `username` | string or null | yes |
+
+### NoteChanges
+
+| Field | Type | Required |
+|---|---|---|
+| `changes` | array of [`NoteChange`](#notechange) | yes |
+| `cursor` | string | yes |
+| `more` | boolean | yes |
 
 ### NoteHistory
 

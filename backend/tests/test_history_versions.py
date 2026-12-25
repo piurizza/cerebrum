@@ -446,3 +446,117 @@ def test_notes_gone_from_the_trash_are_listed(
     assert "text of purged" in restored.json()["content"]
     assert request("GET", "deleted-notes").json()["total"] == 1
     assert request("GET", "vaults").json()[0]["history"] is True
+
+
+def _changes(history: VaultHistory, cursor: str, limit: int) -> list[str]:
+    """Every change after `cursor`, read `limit` at a time."""
+    seen: list[str] = []
+    while True:
+        found = history.after(cursor, limit)
+        assert found is not None
+        page, cursor, more = found
+        assert len(page) <= limit
+        seen += [f"{v.action} {v.path}" for v in page]
+        if not more:
+            assert history.after(cursor, limit) == ([], cursor, False)
+            return seen
+
+
+def test_changes_come_once_and_in_order(vault: Path, history: VaultHistory) -> None:
+    beginning = history.now()
+    _save(vault, "1", "a.md", "[l](b.md) one")
+    _save(vault, "1", "b.md", "two")
+    middle = history.now()
+    _move(vault, "2", "b.md", "c.md")
+    discard_note(vault, "a.md", retention_days=30)
+
+    later = ["relink a.md", "move b.md", "move c.md", "delete a.md"]
+    for limit in (1, 2, 3, 100):
+        assert _changes(history, middle, limit) == later
+        assert _changes(history, beginning, limit) == [
+            "create a.md",
+            "create b.md",
+            *later,
+        ]
+
+
+def test_a_cursor_survives_what_the_history_does_to_itself(
+    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 1_700_000_000
+    monkeypatch.setattr(recorder.time, "time", lambda: now - 9 * DAY)
+    beginning = history.now()
+    _save(vault, "1", "a.md", "one")
+    old = history.now()
+    monkeypatch.setattr(recorder.time, "time", lambda: now - 8 * DAY)
+    _save(vault, "1", "b.md", "text")
+    _move(vault, "1", "b.md", "c.md")
+    done = history.now()
+    halfway = history.after(old, 2)
+    assert halfway is not None
+    assert halfway[2]
+    monkeypatch.setattr(recorder.time, "time", lambda: now)
+    _save(vault, "1", "a.md", "two")
+    history.commit()
+    assert history.forget_before(now - DAY)
+
+    # The move it stopped in is the first commit now, without the old path, so
+    # the rest of it can't be told.
+    assert history.after(halfway[1], 10) is None
+    assert _changes(history, done, 1) == ["edit a.md"]
+    assert history.after(old, 10) is None
+    assert history.after(beginning, 10) is None
+
+    recorder.detach(vault)
+    (history.folder / "versions.sqlite3").unlink()
+    recorder.attach(vault, history.folder)
+    again = recorder.history_of(vault)
+    assert again is not None
+    # That commit now lists every note there was.
+    assert _changes(again, done, 1) == ["edit a.md"]
+    assert again.after(beginning, 10) is None
+
+
+def test_the_feed_tells_readers_what_and_writers_who(
+    ask: tuple[TestClient, Ask], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, request = ask
+    request("PUT", "notes/a.md", content="one")
+    started = request("GET", "changes").json()
+    assert (started["changes"], started["more"]) == ([], False)
+    request("PUT", "notes/a.md", content="two")
+
+    url = f"changes?after={started['cursor']}"
+    (change,) = request("GET", url).json()["changes"]
+    assert (change["path"], change["action"]) == ("a.md", "edit")
+    assert (change["user_id"], change["username"]) == (1, "mcp-test-user")
+    assert "content" not in change
+    # A cursor names a note only in the middle of a commit.
+    assert ":" not in request("GET", url).json()["cursor"]
+    monkeypatch.setattr("cerebrum.api.history.at_least", lambda *_: False)
+    (change,) = request("GET", url).json()["changes"]
+    assert (change["user_id"], change["username"]) == (None, None)
+
+    # Not what was there before the reader came.
+    assert request("GET", f"changes?after={'0' * 40}").status_code == 410
+    assert request("GET", f"changes?after={'a' * 40}").status_code == 410
+    for wrong in ("x", "a" * 40 + ":", "a" * 40 + ":abc"):
+        assert request("GET", f"changes?after={wrong}").status_code == 422
+
+
+def test_a_good_cursor_is_not_refused_while_the_index_is_made(
+    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _save(vault, "1", "a.md", "one")
+    cursor = history.now()
+    recorder.detach(vault)
+    (history.folder / "versions.sqlite3").unlink()
+    recorder.attach(vault, history.folder)
+    again = recorder.history_of(vault)
+    assert again is not None
+    monkeypatch.setattr(again, "_catch_up", lambda: None)
+    for ask_it in (again.now, lambda: again.after(cursor, 10)):
+        with pytest.raises(HistoryError):
+            ask_it()
+    monkeypatch.undo()
+    assert again.after(cursor, 10) == ([], cursor, False)

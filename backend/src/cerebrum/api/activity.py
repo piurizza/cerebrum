@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from cerebrum.api.deps import get_auth_db, require_admin
+from cerebrum.api.deps import get_auth_db, refuse_unknown_query, require_admin
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings_store import current_settings
 
@@ -171,7 +171,11 @@ def _entry(row: sqlite3.Row) -> ActivityEntry:
     )
 
 
-@router.get("/activity", response_model=ActivityPage)
+@router.get(
+    "/activity",
+    response_model=ActivityPage,
+    dependencies=[Depends(refuse_unknown_query)],
+)
 def list_activity(
     filters: ActivityFilters = Depends(activity_filters),
     cursor: int | None = Query(
@@ -238,7 +242,7 @@ def _csv_chunks(auth_db: sqlite3.Connection, filters: ActivityFilters) -> Iterat
         cursor = rows[-1]["id"]
 
 
-@router.get("/activity.csv")
+@router.get("/activity.csv", dependencies=[Depends(refuse_unknown_query)])
 def export_activity(
     filters: ActivityFilters = Depends(activity_filters),
     auth_db: sqlite3.Connection = Depends(get_auth_db),

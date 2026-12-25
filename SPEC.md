@@ -400,8 +400,10 @@ attachments, vault settings) is served twice: under `/api/v/{vault}/`, the
 only copy in the OpenAPI schema, and bare, as the paths below, which serve
 the main vault. Only the `/v/{vault}` path picks a vault: a bare path
 always means the main vault, and a `?vault=` on it is ignored, so each
-vault has one address. Every request goes through the same access check
-(`api/deps.py`'s `get_vault_access`, a dependency of the whole vault-scoped
+vault has one address. The routes that list (notes, note problems, backlinks,
+graph, search, tasks, activity) answer 422 to any other query parameter they
+don't take (`refuse_unknown_query`), rather than ignore it. Every
+request goes through the same access check (`api/deps.py`'s `get_vault_access`, a dependency of the whole vault-scoped
 router, asking `vaults.py`'s `access_vault`, which asks `vault_role`; MCP's
 `resolve_vault` asks the same function). An unknown vault and one the
 caller may not use both answer 404, so a caller learns no names of vaults

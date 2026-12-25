@@ -11,6 +11,7 @@ from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
     get_vault,
+    refuse_unknown_query,
     require_writable_vault,
 )
 from cerebrum.auth import Caller
@@ -37,12 +38,20 @@ from cerebrum.vaults import VaultRuntime
 router = APIRouter()
 
 
-@router.get("/tasks", response_model=list[TaskItem])
+@router.get(
+    "/tasks",
+    response_model=list[TaskItem],
+    dependencies=[Depends(refuse_unknown_query)],
+)
 def tasks_endpoint(vault: VaultRuntime = Depends(get_vault)) -> list[TaskItem]:
     return list_open_tasks(vault.conn, vault.config.templates_folder)
 
 
-@router.get("/tasks/done", response_model=list[TaskItem])
+@router.get(
+    "/tasks/done",
+    response_model=list[TaskItem],
+    dependencies=[Depends(refuse_unknown_query)],
+)
 def done_tasks_endpoint(
     since: IsoDay = Query(
         description="The earliest done date to list, as YYYY-MM-DD.",

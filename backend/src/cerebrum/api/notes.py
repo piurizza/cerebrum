@@ -14,6 +14,7 @@ from cerebrum.api.deps import (
     get_vault,
     get_vault_access,
     refuse_proposal,
+    refuse_unknown_query,
     require_proposable_vault,
     require_writable_vault,
 )
@@ -46,12 +47,20 @@ class MoveNoteRequest(BaseModel):
     title: str | None = None
 
 
-@router.get("/notes", response_model=list[NoteMeta])
+@router.get(
+    "/notes",
+    response_model=list[NoteMeta],
+    dependencies=[Depends(refuse_unknown_query)],
+)
 def list_all_notes(vault: VaultRuntime = Depends(get_vault)) -> list[NoteMeta]:
     return list_notes(vault.conn)
 
 
-@router.get("/note-problems", response_model=NoteProblems)
+@router.get(
+    "/note-problems",
+    response_model=NoteProblems,
+    dependencies=[Depends(refuse_unknown_query)],
+)
 def list_problems(
     limit: int = Query(100, ge=1, le=500),
     vault: VaultRuntime = Depends(get_vault),

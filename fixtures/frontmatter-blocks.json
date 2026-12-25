@@ -1,0 +1,132 @@
+[
+  {
+    "name": "keys",
+    "note": "---\ntitle: X\n---\nT\n",
+    "frontmatterLines": 3
+  },
+  {
+    "name": "empty block",
+    "note": "---\n---\nT\n",
+    "frontmatterLines": 2
+  },
+  {
+    "name": "comments only",
+    "note": "---\n# a: b\n---\nT\n",
+    "frontmatterLines": 3
+  },
+  {
+    "name": "comment, then keys",
+    "note": "---\n# mine\ntitle: X\n---\nT\n",
+    "frontmatterLines": 4
+  },
+  {
+    "name": "keys on one line",
+    "note": "---\n{\"title\":\"X\"}\n---\nT\n",
+    "frontmatterLines": 3
+  },
+  {
+    "name": "one line of keys and a comment",
+    "note": "---\n{title: X}  # mine\n---\nT\n",
+    "frontmatterLines": 3
+  },
+  {
+    "name": "quoted key",
+    "note": "---\n\"my key\": 1\n---\nT\n",
+    "frontmatterLines": 3
+  },
+  {
+    "name": "key without a value",
+    "note": "---\ntitle:\n---\nT\n",
+    "frontmatterLines": 3
+  },
+  {
+    "name": "indented keys",
+    "note": "---\n  title: X\n  tags: [a]\n---\nT\n",
+    "frontmatterLines": 4
+  },
+  {
+    "name": "long dashes, spaces",
+    "note": "-----  \ntitle: X\n---- \nT\n",
+    "frontmatterLines": 3
+  },
+  {
+    "name": "blank lines first",
+    "note": "\n\n---\ntitle: X\n---\nT\n",
+    "frontmatterLines": 5
+  },
+  {
+    "name": "broken, meant as keys",
+    "note": "---\ntitle: X\nabout: one: two\n---\nT\n",
+    "frontmatterLines": 4
+  },
+  {
+    "name": "text",
+    "note": "---\nA quote between rules\n---\n# H\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "quoted text with a colon",
+    "note": "---\n\"Life: a journey\"\n---\n# H\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "bracketed text with a colon",
+    "note": "---\n[Note: x]\n---\nT\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "list",
+    "note": "---\n- a\n- b\n---\nT\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "list of keys",
+    "note": "---\n- a: 1\n  b: 2\n---\nT\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "tasks",
+    "note": "---\n- [ ] do\n---\nT\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "bold",
+    "note": "---\n**bold**\n---\nT\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "quotation",
+    "note": "---\n> really: yes\n---\nT\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "number",
+    "note": "---\n2026\n---\nT\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "null",
+    "note": "---\n~\n---\nT\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "no end",
+    "note": "---\ntitle: X\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "not at the top",
+    "note": "T\n---\na: 1\n---\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "JSON",
+    "note": "{\n\"title\": \"X\"\n}\nT\n",
+    "frontmatterLines": 0
+  },
+  {
+    "name": "TOML",
+    "note": "+++\ntitle = \"X\"\n+++\nT\n",
+    "frontmatterLines": 0
+  }
+]

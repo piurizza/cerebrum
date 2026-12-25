@@ -188,6 +188,12 @@ updated: 2026-07-31T10:00:00Z
 See [Related Note](../other-folder/related-note.md) for more.
 ```
 
+Only a leading block of YAML keys (or an empty one) between `---` lines is
+front matter (`notes/frontmatter_block.py`). A block that holds text, a list
+or a number, such as a line between two rules, is the start of the note's
+text, and so are TOML and JSON blocks. One that isn't valid YAML needs repair
+(section 4) when a line in it looks like `key: value`, and is text otherwise.
+
 - `title` — defaults to the filename (without `.md`) if absent.
 - `tags` — list of strings, defaults to `[]`. A value that is not a list
   counts as no tags. Saves never write this key: it stays as the note has
@@ -210,10 +216,12 @@ See [Related Note](../other-folder/related-note.md) for more.
   rewrites. A key the note lacked goes last. Comments, quoting, list style
   and blank lines stay. The result is parsed and must hold every other key
   as before; if it doesn't, or a key can't be found safely (a one-line
-  `{...}` block, a key that appears twice, a value over several lines, TOML
-  or JSON), that save writes the block anew with a YAML dumper, which keeps
+  `{...}` block, a key that appears twice, a value over several lines), that save writes the block anew with a YAML dumper, which keeps
   keys, order and values only, and logs a warning. A save never fails for
   this.
+- **A link rewrite is not a save.** When a move or rename changes the links
+  in a note, `updated` changes if the note has that key, and nothing is
+  added: no key and no block.
 - Every reader sees LF line endings and no byte order mark. A save writes
   back the file's own: CRLF when most of its lines end that way, and the
   mark if it had one. The file always ends with a newline.

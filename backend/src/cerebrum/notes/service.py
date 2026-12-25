@@ -16,7 +16,7 @@ from cerebrum.attachments.service import (
     move_attachment_dir,
 )
 from cerebrum.notes.file_lock import file_lock
-from cerebrum.notes.models import Note
+from cerebrum.notes.models import Note, ParsedNote
 from cerebrum.notes.parser import (
     BYTE_ORDER_MARK,
     InvalidNoteContentError,
@@ -490,6 +490,14 @@ def delete_note(
         delete_attachment_dir(vault_root, path)
 
 
+def _stamp_relink(parsed: ParsedNote) -> None:
+    """Dates a note whose links are rewritten because a note moved. Not a
+    save: `updated` changes where the note has one and is not added where it
+    doesn't, or one rename would add lines to every note that links there."""
+    if "updated" in parsed.metadata:
+        parsed.updated = datetime.now(UTC)
+
+
 def _retarget_other_notes(
     vault_root: Path,
     old_target: str,
@@ -549,7 +557,7 @@ def _retarget_other_notes(
                 if new_body == other_parsed.body:
                     continue
                 other_parsed.body = new_body
-                other_parsed.updated = datetime.now(UTC)
+                _stamp_relink(other_parsed)
                 _write_raw(other_file, render_note(other_parsed))
         except Exception:  # noqa: BLE001 -- one bad note must not abort the move
             # Covers both the read/parse step and the compute-and-write step:
@@ -714,7 +722,7 @@ def move_note(
             changed = True
 
         if changed:
-            parsed.updated = datetime.now(UTC)
+            _stamp_relink(parsed)
             raw_content = render_note(parsed)
             version = _write_raw(destination, raw_content)
 
@@ -816,7 +824,7 @@ def retarget_note_links(
             parsed.body = rebased_body
             changed = True
         if changed:
-            parsed.updated = datetime.now(UTC)
+            _stamp_relink(parsed)
             raw_content = render_note(parsed)
             version = _write_raw(destination, raw_content)
 

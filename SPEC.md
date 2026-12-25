@@ -539,7 +539,7 @@ recreates its missing folder.
 | POST | `/api/tasks` | `{ text, date, heading? }` → 201 `{ note, task }`: appends `- [ ] <text>` to the daily note for `date` (the client's today), creating it with `# <heading>` (an English long date when omitted) if missing. The rest of the file is left byte for byte. Text is put on one line; empty text is 422, and a note ending inside an open code block is 409 |
 | POST | `/api/tasks/done` | `{ path, line, text, done, date? }` → `{ note, task, changed }`: ticks the task on that file line with `✅ <date>` (`date` required to tick) or unticks it, removing the marker. Only that line changes; frontmatter and `updated` are left alone. 409 if the line no longer holds a task with that text (the task is never searched for elsewhere), 404 if the note is gone; either way nothing is written and the note's index rows are refreshed. A task already in the asked-for state is left as it is, with `changed` false and no activity recorded |
 | GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, home_note, read_only }` -- the effective vault conventions (environment, then stored in the app, then inherited or default; see [Settings in the app](#settings-in-the-app)); the web app loads it on start and on login and keeps the last copy for offline use |
-| POST | `/api/attachments?note_path=...` | Upload a pasted image (raw bytes) into the note's `<stem>.attachments/` folder |
+| POST | `/api/attachments?note_path=...` | Upload an image or a document (raw bytes) into the note's `<stem>.attachments/` folder |
 | GET | `/api/attachments/{path:path}` | Serve a file inside a `*.attachments/` folder, or an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) anywhere in the vault; neither from a hidden folder. Checked after symlinks are resolved, so nothing under `.cerebrum/` (the accounts database, the index) or any other hidden folder, and no non-image file outside `*.attachments/`, is ever served |
 | GET | `/api/attachments/find?name=...&from=...` | Where the image an embed like `![[cat.png]]` in note `from` refers to is: `{ path }`, chosen like a wikilink among same-named images; 404 if none |
 
@@ -1189,9 +1189,14 @@ reason.
       clipboard while editing uploads it, saves it under the note's
       sibling `.attachments/` folder (content-addressed by SHA-256 hash,
       so identical pastes dedupe), and inserts `![](relative/path)` at the
-      cursor. Drag-and-drop and an explicit file-picker/upload button
-      remain unscheduled -- paste-from-clipboard covers the common
-      screenshot-into-a-note case.
+      cursor. A file can also be dropped on the text or
+      chosen with **Attach a file**.
+- attach a document -- PDF, Word, Excel, PowerPoint and CSV, checked by
+      content -- as a link. Everything in an `.attachments/` folder but an
+      image is served with `Content-Disposition: attachment`, so an HTML page
+      someone puts there never runs on Cerebrum's address. Outside such a
+      folder only images are served: a spreadsheet lying in the vault may be
+      nobody's to read.
 
 ### Daily workflow & automation
 

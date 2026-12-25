@@ -831,9 +831,9 @@ export function searchNotes(vault: VaultRef, query: string): Promise<SearchHit[]
   );
 }
 
-// Uploads raw image bytes (not `FormData`/multipart) matching the backend's
+// Uploads raw bytes (not `FormData`/multipart) matching the backend's
 // `POST /api/attachments` contract, which reads the request body directly
-// and infers the image type from `Content-Type`. Built on `request()`
+// and infers the type from `Content-Type`. Built on `request()`
 // rather than a bespoke `fetch()` call so a paste that races an expired
 // access token still gets the same 401-refresh-and-retry handling every
 // other authenticated call gets, instead of silently failing.
@@ -841,12 +841,13 @@ export function uploadAttachment(
   vault: VaultRef,
   notePath: string,
   file: File,
+  contentType: string,
 ): Promise<AttachmentUploadResult> {
   return request<AttachmentUploadResult>(
     `${vaultApiBase(vault)}/attachments?note_path=${encodeURIComponent(notePath)}`,
     {
       method: "POST",
-      headers: { "Content-Type": file.type },
+      headers: { "Content-Type": contentType },
       body: file,
     },
   );

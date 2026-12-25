@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -12,7 +14,7 @@ from cerebrum.settings import get_settings
 from tests.mcp_test_support import issue_test_access_token, wait_for_indexing
 
 # Minimal valid PNG signature -- matches test_attachments_service.py's
-# convention: the 8-byte header is all `_magic_bytes_match` inspects, so
+# convention: the 8-byte header is all `_content_matches` inspects, so
 # it doesn't need to be a decodable image.
 _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"rest-of-file-does-not-matter-for-this-test"
 
@@ -134,11 +136,108 @@ def test_upload_with_disallowed_content_type_returns_415(
     upload_response = authenticated_client.post(
         "/api/attachments",
         params={"note_path": "idea.md"},
-        content=b"%PDF-1.4 not a real pdf",
-        headers={"Content-Type": "application/pdf"},
+        content=b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+        headers={"Content-Type": "image/svg+xml"},
     )
 
     assert upload_response.status_code == 415
+
+
+_OFFICE = "application/vnd.openxmlformats-officedocument."
+
+
+def _office_file(part: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr(part, "<x/>")
+    return buffer.getvalue()
+
+
+_DOCX = _office_file("word/document.xml")
+
+
+@pytest.mark.parametrize(
+    ("content_type", "content", "suffix"),
+    [
+        ("application/pdf", b"%PDF-1.4 ...", ".pdf"),
+        (f"{_OFFICE}wordprocessingml.document", _DOCX, ".docx"),
+        (
+            f"{_OFFICE}spreadsheetml.sheet",
+            _office_file("xl/workbook.xml"),
+            ".xlsx",
+        ),
+        (
+            f"{_OFFICE}presentationml.presentation",
+            _office_file("ppt/presentation.xml"),
+            ".pptx",
+        ),
+        ("text/csv", "città;1\n".encode("cp1252"), ".csv"),
+    ],
+)
+def test_a_document_is_a_download(
+    authenticated_client: TestClient, content_type: str, content: bytes, suffix: str
+) -> None:
+    _create_note(authenticated_client)
+    uploaded = authenticated_client.post(
+        "/api/attachments",
+        params={"note_path": "idea.md"},
+        content=content,
+        headers={"Content-Type": content_type},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    path = uploaded.json()["path"]
+    assert path.endswith(suffix)
+
+    got = authenticated_client.get(f"/api/attachments/{path}")
+    assert got.content == content
+    assert got.headers["content-type"].split(";")[0] == content_type
+    assert got.headers["content-disposition"].startswith("attachment;")
+    assert got.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize(
+    ("content_type", "content"),
+    [
+        ("application/pdf", b"<html>"),
+        ("application/pdf", _DOCX),
+        (f"{_OFFICE}spreadsheetml.sheet", _DOCX),
+        (f"{_OFFICE}wordprocessingml.document", b"PK\x03\x04 and no more"),
+        ("text/csv", b"a\0b"),
+    ],
+)
+def test_a_document_that_is_something_else_is_refused(
+    authenticated_client: TestClient, vault: Path, content_type: str, content: bytes
+) -> None:
+    _create_note(authenticated_client)
+    refused = authenticated_client.post(
+        "/api/attachments",
+        params={"note_path": "idea.md"},
+        content=content,
+        headers={"Content-Type": content_type},
+    )
+    assert refused.status_code == 415
+    assert "PDF" in refused.json()["detail"]
+    assert not (vault / "idea.attachments").exists()
+
+
+def test_a_page_put_in_the_folder_by_hand_is_only_downloaded(
+    authenticated_client: TestClient, vault: Path
+) -> None:
+    folder = vault / "idea.attachments"
+    folder.mkdir()
+    (folder / "x.html").write_text("<script>alert(1)</script>")
+    got = authenticated_client.get("/api/attachments/idea.attachments/x.html")
+    assert got.headers["content-type"] == "application/octet-stream"
+    assert got.headers["content-disposition"] == 'attachment; filename="x.html"'
+
+
+def test_a_document_elsewhere_in_the_vault_is_not_served(
+    authenticated_client: TestClient, vault: Path
+) -> None:
+    (vault / "salaries.xlsx").write_bytes(_DOCX)
+    got = authenticated_client.get("/api/attachments/salaries.xlsx")
+    assert got.status_code == 404
 
 
 def test_get_missing_attachment_returns_404(authenticated_client: TestClient) -> None:

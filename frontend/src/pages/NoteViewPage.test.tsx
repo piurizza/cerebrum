@@ -290,6 +290,24 @@ describe("NoteViewPage offline gating", () => {
     );
   });
 
+  it("waits with saving and the preview until a file is uploaded", async () => {
+    mockGetNote.mockResolvedValue(makeNote());
+    mockPutNote.mockResolvedValue(makeNote({ content: "![](b.png)" }));
+    setOffline(false);
+    render(<NoteViewPage />);
+    await screen.findByTestId("markdown-preview");
+    await typeInEditor("![Uploading...](uploading:1-2)");
+    act(() => capturedEditorProps.onUploads(1));
+    pressCtrlS();
+    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Uploading..." })).toBeDisabled();
+    expect(mockPutNote).not.toHaveBeenCalled();
+    act(() => capturedEditorProps.onUploads(-1));
+    await typeInEditor("![](b.png)");
+    pressCtrlS();
+    await waitFor(() => expect(mockPutNote).toHaveBeenCalledTimes(1));
+  });
+
   it("does not call putNote on Ctrl+S while offline", async () => {
     mockGetNote.mockResolvedValue(makeNote());
     setOffline(true);

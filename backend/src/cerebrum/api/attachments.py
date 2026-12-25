@@ -20,6 +20,7 @@ from cerebrum.attachments.service import (
     find_vault_image,
     resolve_attachment_path,
     save_attachment,
+    served_as,
 )
 from cerebrum.auth import Caller
 from cerebrum.notes.service import InvalidNotePathError, resolve_written_note_path
@@ -27,6 +28,11 @@ from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime
 
 router = APIRouter(prefix="/attachments")
+
+UNSUPPORTED = (
+    "Only images (PNG, JPEG, GIF, WebP), PDF, Word, Excel, PowerPoint and CSV files "
+    "can be attached, and the file must be what its name says"
+)
 
 
 class AttachmentUploadResponse(BaseModel):
@@ -52,7 +58,7 @@ async def upload_attachment(
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> AttachmentUploadResponse:
-    """Accept a raw image body (no multipart/`UploadFile`) for an existing
+    """Accept a raw image or document body (no multipart/`UploadFile`) for an existing
     note and persist it via `attachments/service.py`'s `save_attachment`.
 
     Deliberately reads the body as a raw stream rather than binding an
@@ -103,9 +109,7 @@ async def upload_attachment(
             settings,
         )
     except UnsupportedAttachmentTypeError as exc:
-        raise HTTPException(
-            status_code=415, detail="Unsupported attachment type"
-        ) from exc
+        raise HTTPException(status_code=415, detail=UNSUPPORTED) from exc
     except AttachmentTooLargeError as exc:
         raise HTTPException(status_code=413, detail="Attachment too large") from exc
 
@@ -151,9 +155,11 @@ def get_attachment(path: str, vault: VaultRuntime = Depends(get_vault)) -> FileR
     if not resolved.is_file():
         raise HTTPException(status_code=404, detail="Attachment not found")
 
-    # media_type is inferred from the file's extension: server-assigned
-    # inside `*.attachments/` (see _EXTENSION_BY_CONTENT_TYPE in
-    # attachments/service.py), an image extension anywhere else. nosniff
-    # blocks a browser from second-guessing that Content-Type via content
-    # sniffing.
-    return FileResponse(resolved, headers={"X-Content-Type-Options": "nosniff"})
+    # nosniff keeps the browser from second-guessing the content type.
+    content_type, is_shown = served_as(resolved)
+    return FileResponse(
+        resolved,
+        media_type=content_type,
+        filename=None if is_shown else resolved.name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )

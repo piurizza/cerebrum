@@ -52,6 +52,12 @@ describe("resolveLinkTarget", () => {
 });
 
 describe("resolveAttachmentTarget", () => {
+  it("leaves out the page of a PDF", () => {
+    expect(resolveAttachmentTarget("notes/a.md", "a.attachments/b.pdf#page=3")).toBe(
+      "notes/a.attachments/b.pdf",
+    );
+  });
+
   it("returns null for external prefixes", () => {
     expect(
       resolveAttachmentTarget("notes/a.md", "http://example.com/x.png"),

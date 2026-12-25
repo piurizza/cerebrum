@@ -27,6 +27,7 @@ import {
 } from "../api/client";
 import { BacklinksPanel } from "../components/Backlinks/BacklinksPanel";
 import { UnsavedChangesDialog } from "../components/ConfirmDialog/UnsavedChangesDialog";
+import { hasPlaceholder } from "../components/Editor/attachFiles";
 import { MarkdownEditor } from "../components/Editor/MarkdownEditor";
 import { MarkdownPreview, type TaskToggle } from "../components/Editor/MarkdownPreview";
 import { NotePathHeader } from "../components/Editor/NotePathHeader";
@@ -119,6 +120,14 @@ export function NoteViewPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [mode, setMode] = useState<ViewMode>("preview");
+  const [uploads, setUploads] = useState(0);
+  const countUploads = useCallback(
+    (change: 1 | -1) => setUploads((count) => count + change),
+    [],
+  );
+  // Saving or leaving the editor now would keep the placeholder. Deleting it
+  // gives up the file.
+  const isUploading = uploads > 0 && hasPlaceholder(content);
   const [blockerError, setBlockerError] = useState<string | null>(null);
   // Inline and persistent, not a toast: a refused save (a 403 from a
   // read-only vault, say) must stay visible until the next attempt.
@@ -598,6 +607,10 @@ export function NoteViewPage() {
     // is defense in depth for any other caller of this handler. canEdit
     // also covers a read-only vault.
     if (!canEdit) return;
+    if (isUploading) {
+      setBlockerError("A file is still uploading. Try again in a moment.");
+      return;
+    }
     setBlockerError(null);
     try {
       const outcome = await handleSave();
@@ -617,7 +630,7 @@ export function NoteViewPage() {
       // Discard is chosen, or Cancel is chosen (R3).
       setBlockerError(saveErrorMessage(err));
     }
-  }, [handleSave, blocker, canEdit]);
+  }, [handleSave, blocker, canEdit, isUploading]);
 
   function handleBlockedDiscard() {
     setBlockerError(null);
@@ -644,7 +657,8 @@ export function NoteViewPage() {
       // A no-op offline, on a read-only vault, with nothing to save, or
       // while the conflict dialog is asking (still preventDefault'ed above,
       // so the browser's own "Save page" never opens).
-      if (saving || !canEdit || !isDirty || conflictOpen || historyOpen) return;
+      if (saving || !canEdit || !isDirty || conflictOpen || historyOpen || isUploading)
+        return;
       // Route through the dialog's own Save handler while it's blocking
       // navigation, so blocker.proceed()/the dialog's error state stay in
       // sync -- the plain handleSave() never calls blocker.proceed(), so
@@ -666,6 +680,7 @@ export function NoteViewPage() {
     isDirty,
     conflictOpen,
     historyOpen,
+    isUploading,
     handleSaveWithError,
     blocker.state,
     handleBlockedSave,
@@ -826,6 +841,7 @@ export function NoteViewPage() {
             currentPath={path}
             readOnly={!canEdit}
             uploads={!noDirectWrite}
+            onUploads={countUploads}
           />
         ) : (
           <MarkdownPreview
@@ -858,7 +874,12 @@ export function NoteViewPage() {
           <span className="chrome-spacer" />
           {mode === "edit" ? (
             <>
-              <button type="button" className="btn" onClick={() => setMode("preview")}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setMode("preview")}
+                disabled={isUploading}
+              >
                 Preview
               </button>
               {!vaultReadOnly && (
@@ -866,9 +887,15 @@ export function NoteViewPage() {
                   type="button"
                   className="btn btn-primary"
                   onClick={handleSaveWithError}
-                  disabled={saving || isOffline}
+                  disabled={saving || isOffline || isUploading}
                 >
-                  {saving ? "Saving..." : proposesOnly ? "Propose" : "Save"}
+                  {isUploading
+                    ? "Uploading..."
+                    : saving
+                      ? "Saving..."
+                      : proposesOnly
+                        ? "Propose"
+                        : "Save"}
                 </button>
               )}
             </>

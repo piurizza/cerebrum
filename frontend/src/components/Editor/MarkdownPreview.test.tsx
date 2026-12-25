@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -459,5 +460,48 @@ describe("MarkdownPreview task items", () => {
         );
       },
     );
+  });
+});
+
+describe("an attached document", () => {
+  const TEXT = "[sales.csv](a.attachments/f00.csv) and [the site](https://example.com)";
+
+  function clickDownload() {
+    const clicked = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        saved.push(this.download);
+      });
+    const saved: string[] = [];
+    return { saved, clicked };
+  }
+
+  it("is downloaded under the link's text", async () => {
+    mockFetchAttachmentBlobUrl.mockResolvedValue("blob:x");
+    const { saved, clicked } = clickDownload();
+    render(<MarkdownPreview body={TEXT} currentPath="notes/a.md" />);
+    await userEvent.click(screen.getByRole("button", { name: "sales.csv" }));
+    expect(mockFetchAttachmentBlobUrl).toHaveBeenCalledWith(
+      MAIN_VAULT,
+      "notes/a.attachments/f00.csv",
+    );
+    await waitFor(() => expect(saved).toEqual(["sales.csv"]));
+    expect(screen.getByRole("link", { name: "the site" })).toBeVisible();
+    clicked.mockRestore();
+  });
+
+  it("keeps its own name where the text isn't one, and says when it is gone", async () => {
+    mockFetchAttachmentBlobUrl.mockResolvedValueOnce("blob:x");
+    mockFetchAttachmentBlobUrl.mockRejectedValue(new ApiError("Not found", 404));
+    const { saved, clicked } = clickDownload();
+    render(
+      <MarkdownPreview body="[the report](a.attachments/f00.pdf)" currentPath="a.md" />,
+    );
+    const button = screen.getByRole("button", { name: "the report" });
+    await userEvent.click(button);
+    await waitFor(() => expect(saved).toEqual(["f00.pdf"]));
+    await userEvent.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("File unavailable");
+    clicked.mockRestore();
   });
 });

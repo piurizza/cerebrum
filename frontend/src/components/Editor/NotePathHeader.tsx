@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useState } from "react";
-import { deleteNote, errorMessage, moveNote } from "../../api/client";
+import { deleteNote, errorMessage, getTrash, moveNote } from "../../api/client";
 import { useNotes } from "../../context/NotesContext";
 import { useVaultNoDirectWrite, useVaultReadOnly } from "../../hooks/useCanWrite";
 import { formatTimestamp } from "../../lib/formatDate";
@@ -56,6 +56,8 @@ export function NotePathHeader({
   const [renaming, setRenaming] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  // Days a deleted note is kept, `null` until known; 0 makes a delete final.
+  const [keptDays, setKeptDays] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -113,6 +115,15 @@ export function NotePathHeader({
     }
   }
 
+  function startDelete() {
+    setIsConfirmingDelete(true);
+    // Only for how long a deleted note is kept.
+    getTrash(vault, 1).then(
+      (trash) => setKeptDays(trash.retention_days),
+      () => setKeptDays(null),
+    );
+  }
+
   async function handleDelete() {
     setDeleteError(null);
     setDeleting(true);
@@ -133,7 +144,13 @@ export function NotePathHeader({
   if (isConfirmingDelete) {
     return (
       <div className="note-path-header delete-confirm">
-        <span>Delete this note?</span>
+        <span>
+          Delete this note?
+          {keptDays === 0 && " This can't be undone."}
+          {keptDays !== null &&
+            keptDays > 0 &&
+            ` You can restore it for ${keptDays} ${keptDays === 1 ? "day" : "days"} in Settings, Trash.`}
+        </span>
         <button
           type="button"
           className="btn btn-danger"
@@ -242,7 +259,7 @@ export function NotePathHeader({
             <button
               type="button"
               className="btn btn-sm btn-danger-outline"
-              onClick={() => setIsConfirmingDelete(true)}
+              onClick={startDelete}
               disabled={readOnly}
             >
               Delete

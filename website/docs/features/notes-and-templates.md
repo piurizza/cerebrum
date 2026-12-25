@@ -58,10 +58,11 @@ A deleted note, with its images, goes to `.trash/` in the vault and stays there
 for 30 days. It is in no list and no search, and links to it show as unresolved.
 Restoring it puts back the same file, images included, and the links work again.
 
-Over the API, `GET /api/trash` lists the deleted notes, `POST /api/trash/restore`
-restores one and `DELETE /api/trash/{path}` deletes one for good at once, for
-example after a password was pasted into it. All three need write access to the
-vault, and so does reading a deleted note. An assistant can restore a note it
+**Settings**, **Trash** lists the deleted notes of every vault you may write to.
+There you restore one, or delete it for good at once, for example after a
+password was pasted into it. The API has the same as `GET /api/trash`,
+`POST /api/trash/restore` and `DELETE /api/trash/{path}`. All of this needs write
+access to the vault, and so does reading a deleted note. An assistant can restore a note it
 deleted: `delete-note` answers with the path, and `move-note` takes it back.
 Without either, move the file back by hand: the folder in `.trash/` is the time
 of the delete, and the path inside it is the note's own.

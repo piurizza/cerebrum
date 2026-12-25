@@ -30,6 +30,7 @@ import type {
   SetTaskDoneRequest,
   TaskItem,
   TaskWriteResult,
+  TrashedNotes,
 } from "../types/note";
 import type {
   InstanceSettingsUpdate,
@@ -566,6 +567,27 @@ export async function putNote(
 
 export function deleteNote(vault: VaultRef, path: string): Promise<void> {
   return request<void>(noteApiPath(vault, path), { method: "DELETE" });
+}
+
+/** The deleted notes that can be restored, the last deleted first. */
+export function getTrash(vault: VaultRef, limit: number): Promise<TrashedNotes> {
+  return request<TrashedNotes>(`${vaultApiBase(vault)}/trash?limit=${limit}`);
+}
+
+/** Puts a deleted note back. `path` is its path in the trash. */
+export async function restoreNote(vault: VaultRef, path: string): Promise<void> {
+  await request<unknown>(`${vaultApiBase(vault)}/trash/restore`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
+/** Deletes a note in the trash for good. */
+export function purgeNote(vault: VaultRef, path: string): Promise<void> {
+  return request<void>(`${vaultApiBase(vault)}/trash/${encodeNotePath(path)}`, {
+    method: "DELETE",
+  });
 }
 
 export function moveNote(

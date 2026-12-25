@@ -32,6 +32,7 @@ import { OneTimeSecret } from "../components/Settings/OneTimeSecret";
 import { OwnedVaultAccessSection } from "../components/Settings/OwnedVaultAccessSection";
 import { SettingsTabList, SettingsTabPanel } from "../components/Settings/SettingsTabs";
 import { AccountTokens, TokenList } from "../components/Settings/TokenList";
+import { TrashSection } from "../components/Settings/TrashSection";
 import { VaultAccessSection } from "../components/Settings/VaultAccessSection";
 import { VaultPreferencesSection } from "../components/Settings/VaultPreferencesSection";
 import { VaultsSection } from "../components/Settings/VaultsSection";
@@ -39,6 +40,7 @@ import { useAuth } from "../context/AuthContext";
 import { useOffline } from "../context/OfflineContext";
 import { useVaults } from "../context/VaultContext";
 import { useAuthMethods, useOneShotSearchParams } from "../hooks/useAuthMethods";
+import { atLeast } from "../lib/accessLadder";
 import { oidcErrorMessage } from "../lib/oidcErrors";
 import {
   canInstall,
@@ -620,6 +622,8 @@ const ACCOUNT_TAB = { id: "account", label: "Account" };
 const ACCESS_TAB = { id: "access", label: "Access" };
 // A member who maintains or owns a vault sets how its notes work (R2).
 const PREFERENCES_TAB = { id: "preferences", label: "Preferences" };
+// Whoever may write to a vault may restore what was deleted there.
+const TRASH_TAB = { id: "trash", label: "Trash" };
 const ADMIN_TABS = [
   ACCOUNT_TAB,
   ACCESS_TAB,
@@ -687,6 +691,7 @@ export function SettingsPage() {
   const ownedVaults = accounts.status === "hidden" ? vaults.filter(ownsVault) : [];
   const managedVaults = vaults.filter(managesVault);
   const memberManages = accounts.status === "hidden" && managedVaults.length > 0;
+  const writableVaults = vaults.filter((vault) => atLeast(vault.role, "write"));
   let tabs = [ACCOUNT_TAB];
   if (isAdmin) tabs = ADMIN_TABS;
   else if (memberManages) {
@@ -695,6 +700,9 @@ export function SettingsPage() {
       ...(ownedVaults.length > 0 ? [ACCESS_TAB] : []),
       PREFERENCES_TAB,
     ];
+  }
+  if (accounts.status !== "loading" && writableVaults.length > 0) {
+    tabs = [...tabs, TRASH_TAB];
   }
   // The selected tab lives in the URL hash (`/settings#vaults`), so a link
   // opens it; an unknown one, or an admin tab for a member, shows Account.
@@ -751,6 +759,12 @@ export function SettingsPage() {
               <p className="empty-hint">No vaults to show.</p>
             </section>
           )}
+        </SettingsTabPanel>
+      )}
+      {writableVaults.length > 0 && (
+        <SettingsTabPanel id="trash" active={active === "trash"}>
+          {/* Loaded anew each time it is opened. */}
+          {active === "trash" && <TrashSection vaults={writableVaults} />}
         </SettingsTabPanel>
       )}
       {isAdmin && (

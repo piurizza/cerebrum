@@ -791,6 +791,13 @@ describe("vault-scoped URLs (KTD8)", () => {
     ["getLiveNote", (c, v) => c.getLiveNote(v, "a.md"), "/notes/a.md"],
     ["putNote", (c, v) => c.putNote(v, "a.md", "x"), "/notes/a.md"],
     ["deleteNote", (c, v) => c.deleteNote(v, "a.md"), "/notes/a.md"],
+    ["getTrash", (c, v) => c.getTrash(v, 5), "/trash?limit=5"],
+    ["restoreNote", (c, v) => c.restoreNote(v, ".trash/T/a.md"), "/trash/restore"],
+    [
+      "purgeNote",
+      (c, v) => c.purgeNote(v, ".trash/T/a b.md"),
+      "/trash/.trash/T/a%20b.md",
+    ],
     ["moveNote", (c, v) => c.moveNote(v, "a.md", "b.md"), "/notes/a.md/move"],
     ["getGraph", (c, v) => c.getGraph(v), "/graph"],
     ["getTasks", (c, v) => c.getTasks(v), "/tasks"],
@@ -847,8 +854,8 @@ describe("vault-scoped URLs (KTD8)", () => {
     return fetchMock.mock.calls[0][0] as string;
   }
 
-  it("covers all 20 vault-scoped functions", () => {
-    expect(calls).toHaveLength(20);
+  it("covers all 23 vault-scoped functions", () => {
+    expect(calls).toHaveLength(23);
   });
 
   it.each(calls)(

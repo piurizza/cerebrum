@@ -14,12 +14,13 @@ their own.
 
 ## Where things are in Settings
 
-**Settings** has up to five tabs, and a link can open one directly (`/settings#vaults`).
+**Settings** has up to six tabs, and a link can open one directly (`/settings#vaults`).
 Everyone sees **Account**: change password, the sign-in provider, personal
 API tokens and **Appearance**. Admins also see **Access** (accounts, vault access, agents),
 **Preferences** (each vault's note preferences), **Vaults** and **Server**
 (instance settings and the activity log). A person who maintains or owns a
-vault sees **Preferences**, and an owner sees **Access**, for their vaults only.
+vault sees **Preferences**, and an owner sees **Access**, for their vaults only. Anyone who may write to a
+vault sees **Trash**, with its deleted notes.
 See [Change settings in the app](settings-in-the-app.md).
 
 ### Themes

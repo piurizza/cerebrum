@@ -2,15 +2,17 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAIN_VAULT } from "../../lib/vaultRef";
 import { setCachedVaultReadOnly } from "../../test/factories";
+import type { TrashedNotes } from "../../types/note";
 
 // NotePathHeader reads `notes`/`refreshNotes` from NotesContext (used by
 // the rename-path-collision check and the post-mutation refresh) -- these
 // tests never enter the rename/delete flow itself, so a minimal stub is
 // enough, matching NoteBrowser.test.tsx's mocking pattern for the same
 // context.
-const { mockRefreshNotes, mockDeleteNote } = vi.hoisted(() => ({
+const { mockRefreshNotes, mockDeleteNote, mockGetTrash } = vi.hoisted(() => ({
   mockRefreshNotes: vi.fn<() => Promise<void>>(),
   mockDeleteNote: vi.fn<() => Promise<void>>(),
+  mockGetTrash: vi.fn<() => Promise<TrashedNotes>>(),
 }));
 vi.mock("../../context/NotesContext", () => ({
   useNotes: () => ({ notes: [], refreshNotes: mockRefreshNotes }),
@@ -18,6 +20,7 @@ vi.mock("../../context/NotesContext", () => ({
 vi.mock("../../api/client", async () => ({
   ...(await vi.importActual<typeof import("../../api/client")>("../../api/client")),
   deleteNote: mockDeleteNote,
+  getTrash: mockGetTrash,
 }));
 
 import { NotePathHeader } from "./NotePathHeader";
@@ -25,6 +28,7 @@ import { NotePathHeader } from "./NotePathHeader";
 beforeEach(() => {
   mockRefreshNotes.mockReset().mockResolvedValue(undefined);
   mockDeleteNote.mockReset().mockResolvedValue(undefined);
+  mockGetTrash.mockReset().mockRejectedValue(new Error("offline"));
   // Never fetched: counts as writable.
   setCachedVaultReadOnly(null);
 });
@@ -116,6 +120,32 @@ describe("NotePathHeader rename form", () => {
 });
 
 describe("NotePathHeader delete", () => {
+  it.each([
+    [30, "Delete this note? You can restore it for 30 days in Settings, Trash."],
+    [1, "Delete this note? You can restore it for 1 day in Settings, Trash."],
+    [0, "Delete this note? This can't be undone."],
+    [null, "Delete this note?"],
+  ])("with notes kept for %s days, asks: %s", async (days, question) => {
+    if (days !== null) {
+      mockGetTrash.mockResolvedValue({ total: 0, notes: [], retention_days: days });
+    }
+    render(
+      <NotePathHeader
+        vault={MAIN_VAULT}
+        path="a.md"
+        title="A"
+        created={null}
+        updated={null}
+        onRenamed={vi.fn()}
+        onDeleted={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText(question)).toBeInTheDocument();
+  });
+
   it("refreshes the note list before reporting the deletion", async () => {
     // The caller navigates to the vault's front address, which may redirect
     // to a home note: it must not still find the deleted note in the list.

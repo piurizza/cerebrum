@@ -2007,6 +2007,15 @@ a {
   margin-left: 0;
 }
 
+/* The second of two buttons, beside the first. */
+.settings-list-item > .btn.btn-next {
+  margin-left: 0;
+}
+
+.settings-list-item-error {
+  flex: 1 1 100%;
+}
+
 .one-time-secret {
   display: flex;
   flex-direction: column;

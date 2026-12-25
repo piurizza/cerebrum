@@ -39,6 +39,7 @@ from cerebrum.index.db import (
     has_search_words,
     parse_for,
     paths_with_every_word,
+    replaced_notes,
     search_hits_for_paths,
     search_notes,
 )
@@ -107,7 +108,22 @@ def answer(
     Takes the same queries as `search_notes` (words, `#tag`, `key:value`)
     and applies the filters to every list. Without a `mode` it is `hybrid`
     where search by meaning is set up and `keyword` elsewhere. When meaning
-    can't help, the answer is the keyword one and says why."""
+    can't help, the answer is the keyword one and says why. A note that another
+    one replaced (`superseded_by`) comes last."""
+    found = _answer(conn, query, limit, mode, scope)
+    replaced = replaced_notes(conn, [hit.path for hit in found.hits])
+    for hit in found.hits:
+        hit.superseded_by = replaced.get(hit.path)
+    return found
+
+
+def _answer(
+    conn: sqlite3.Connection,
+    query: str,
+    limit: int | None,
+    mode: Mode | None,
+    scope: NoteScope,
+) -> Answer:
     if not has_search_words(conn, query, scope):
         return Answer(search_notes(conn, query, limit, scope=scope), None)
     if mode is None:
@@ -162,7 +178,7 @@ def _by_meaning(
     if mode == "meaning":
         for hit, nearness in nearest:
             hit.score, hit.match = nearness, "meaning"
-        return [hit for hit, _ in nearest][:limit]
+        return _replaced_last(conn, [hit for hit, _ in nearest])[:limit]
 
     every_word = _every_word(conn, query, limit, scope)
     ranked = fuse(every_word[:CANDIDATES], [hit for hit, _ in nearest])
@@ -180,7 +196,12 @@ def _by_meaning(
     for hit in any_word:
         if hit.path not in listed:
             ranked.append(hit)
-    return ranked[:limit]
+    return _replaced_last(conn, ranked)[:limit]
+
+
+def _replaced_last(conn: sqlite3.Connection, hits: list[SearchHit]) -> list[SearchHit]:
+    replaced = replaced_notes(conn, [hit.path for hit in hits])
+    return sorted(hits, key=lambda hit: hit.path in replaced)
 
 
 def _every_word(

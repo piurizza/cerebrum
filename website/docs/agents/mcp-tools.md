@@ -75,7 +75,7 @@ account may only read.
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `create-note` | `path`, `content` | Creates a note. Fails if one already exists at that path. |
+| `create-note` | `path`, `content` | Creates a note. Fails if one already exists at that path. When another note says nearly the same, the answer names it, so the assistant can keep one of the two. |
 | `update-note` | `path`, `content`, `base_version` | Replaces an existing note's whole content, if it hasn't changed since `base_version`; see below. |
 | `append-to-note` | `path`, `content` | Adds text at the end of an existing note, keeping the rest. |
 | `edit-note` | `path`, `old_text`, `new_text` | Replaces one passage. `old_text` must appear exactly once, frontmatter included. |

@@ -194,9 +194,9 @@ def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arg
     """Searches several vaults at once, as `/v/{vault}/search` searches one.
     The hits are the best of each vault, then the second best of each, and so
     on, in the order the vaults are given: a `score` says nothing about the
-    hits of another vault. 404 when any of them is missing or not readable by
-    the caller, and 503 when one can't be searched now, rather than an answer
-    that leaves a vault out."""
+    hits of another vault; replaced notes come last. 404 when any of them is
+    missing or not readable by the caller, and 503 when one can't be searched
+    now, rather than an answer that leaves a vault out."""
     runtimes = searchable_vaults(request.app.state, auth_db, caller, vault)
     # A filter where one of the vaults has the key is one in all of them.
     keys = {
@@ -217,7 +217,9 @@ def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arg
             )
         )
         ranked.append([(runtime, hit) for hit in answer.hits])
-    kept = in_turn(ranked)[:limit]
+    # A replaced note is last here too, whichever vault it is in.
+    kept = sorted(in_turn(ranked), key=lambda found: found[1].superseded_by is not None)
+    kept = kept[:limit]
     for runtime in runtimes:
         _with_snippets(
             runtime, q, [hit for owner, hit in kept if owner is runtime], scope

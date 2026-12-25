@@ -32,6 +32,7 @@ import type {
   NoteVersion,
   NoteVersionText,
   PropertyKey,
+  SearchHit,
   SetTaskDoneRequest,
   TaskItem,
   TaskWriteResult,
@@ -719,8 +720,8 @@ export function getBacklinks(vault: VaultRef, path: string): Promise<NoteMeta[]>
   return request<NoteMeta[]>(`${noteApiPath(vault, path)}/backlinks`);
 }
 
-export function searchNotes(vault: VaultRef, query: string): Promise<NoteMeta[]> {
-  return request<NoteMeta[]>(
+export function searchNotes(vault: VaultRef, query: string): Promise<SearchHit[]> {
+  return request<SearchHit[]>(
     `${vaultApiBase(vault)}/search?q=${encodeURIComponent(query)}`,
   );
 }

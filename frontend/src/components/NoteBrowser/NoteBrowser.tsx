@@ -28,7 +28,7 @@ import {
 import type { TemplateOption } from "../../lib/templates";
 import { hasRelevantTemplate, listTemplateOptions } from "../../lib/templates";
 import type { VaultRef } from "../../lib/vaultRef";
-import type { NoteMeta } from "../../types/note";
+import type { SearchHit } from "../../types/note";
 import { FolderPickerModal } from "../FolderPicker/FolderPickerModal";
 import { TemplatePickerModal } from "../TemplatePicker/TemplatePickerModal";
 import { NoteTreeList } from "./NoteTreeList";
@@ -85,7 +85,7 @@ export function NoteBrowser() {
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   // The search box's typed text, minus the tag still being typed.
   const [queryText, setQueryText] = useState("");
-  const [results, setResults] = useState<NoteMeta[] | null>(null);
+  const [results, setResults] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
   const { chips } = useTagSelection();
   const navigate = useNavigate();

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { NavLink } from "react-router-dom";
 import { useVault } from "../../context/VaultContext";
 import type { TreeNode } from "../../lib/noteTree";
@@ -17,9 +18,10 @@ export function NoteTreeList({
   onToggleFolder,
 }: NoteTreeListProps) {
   const vault = useVault();
+  const listId = useId();
   return (
     <ul className="note-tree">
-      {nodes.map((node) => {
+      {nodes.map((node, index) => {
         if (node.type === "folder") {
           const isCollapsed = collapsedFolders.has(node.folderPath);
           return (
@@ -50,18 +52,36 @@ export function NoteTreeList({
         }
 
         const { note } = node;
+        // The text found describes the link; as part of its name, a screen
+        // reader would read all of it for every result.
+        const nameId = `${listId}-${index}`;
+        const snippet = "snippet" in note ? note.snippet : null;
         return (
           <li key={note.path}>
             <NavLink
               to={noteRoute(vault, note.path)}
               title={note.path}
+              aria-labelledby={snippet ? nameId : undefined}
+              aria-describedby={snippet ? `${nameId}-text` : undefined}
               className={({ isActive }) =>
                 isActive ? "note-link is-active" : "note-link"
               }
             >
-              <span className="note-title">{note.title}</span>
-              {duplicateTitles.has(note.title) && (
-                <span className="note-path-hint">{note.path}</span>
+              <span id={nameId} className="note-link-name">
+                <span className="note-title">{note.title}</span>
+                {duplicateTitles.has(note.title) && (
+                  <span className="note-path-hint">{note.path}</span>
+                )}
+                {"superseded_by" in note && note.superseded_by && (
+                  <span className="note-replaced">
+                    Replaced by {note.superseded_by}
+                  </span>
+                )}
+              </span>
+              {snippet && (
+                <span id={`${nameId}-text`} className="note-snippet">
+                  {snippet}
+                </span>
               )}
             </NavLink>
           </li>

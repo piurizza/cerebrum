@@ -11,7 +11,13 @@ import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from cerebrum.index.db import parse_for, row_to_hit, row_to_note_meta, write_lock
+from cerebrum.index.db import (
+    parse_for,
+    replaced_notes,
+    row_to_hit,
+    row_to_note_meta,
+    write_lock,
+)
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.notes.models import NoteMeta, SearchHit
 
@@ -154,13 +160,18 @@ def filtered_notes_page(
             {**scoped, "after": after},
         ).fetchall()
     hits: list[SearchHit] = []
+    next_cursor = None
     for row in rows:
         if not parsed.matches(json.loads(row["tags"])):
             continue
         if limit is not None and len(hits) == limit:
-            return hits, encode_cursor(_NOTE_CURSOR, hits[-1].path)
+            next_cursor = encode_cursor(_NOTE_CURSOR, hits[-1].path)
+            break
         hits.append(row_to_hit(row))
-    return hits, None
+    replaced = replaced_notes(conn, [hit.path for hit in hits])
+    for hit in hits:
+        hit.superseded_by = replaced.get(hit.path)
+    return hits, next_cursor
 
 
 # The list, its order and cursor kind, and the page: each named at the call.

@@ -185,3 +185,11 @@ def test_a_property_is_a_filter_in_every_vault_when_one_has_it(
     for query in ("status:open", "apple status:open"):
         answer = _search(admin, "work default", q=query)
         assert [hit["path"] for hit in answer["hits"]] == ["o.md"]
+
+
+def test_a_replaced_note_is_last_whichever_vault_it_is_in(admin: TestClient) -> None:
+    text = "---\nsuperseded_by: new.md\n---\napple"
+    assert admin.put("/api/v/empty/notes/old.md", content=text).status_code == 200
+    found = _found(_search(admin, "empty work default"))
+    assert (found[-1], len(found)) == ("empty:old.md", 6)
+    assert _found(_search(admin, "empty work", limit=1)) == ["work:work0.md"]

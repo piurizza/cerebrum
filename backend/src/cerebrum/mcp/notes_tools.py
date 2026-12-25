@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import posixpath
+import sqlite3
 from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, cast
@@ -51,6 +52,7 @@ from cerebrum.notes.service import (
 )
 from cerebrum.notes.trash import discard_note, in_trash, restore_note, restores_to
 from cerebrum.search import hybrid
+from cerebrum.search.similar import similar_note
 from cerebrum.settings import VaultConfig, get_settings
 from cerebrum.vaults import VaultRuntime
 
@@ -135,6 +137,8 @@ def _lean_hit(hit: SearchHit) -> dict[str, Any]:
         lean["updated"] = hit.updated.date().isoformat()
     if hit.description:
         lean["description"] = _shorten(hit.description)
+    if hit.superseded_by:
+        lean["superseded_by"] = hit.superseded_by
     return lean
 
 
@@ -160,6 +164,22 @@ def _saved(note: Note) -> str:
     """The answer of a tool that wrote the whole note: one line, with the
     version the next `base_version` can use without reading the note again."""
     return f"Saved '{note.path}' (version {note.version})"
+
+
+def _warning_of_similar(runtime: VaultRuntime, note: Note) -> str:
+    try:
+        similar = similar_note(runtime.conn, note.path, runtime.config.templates_folder)
+    except sqlite3.Error:  # The note is saved; only the advice is missing.
+        logger.exception("Failed to look for notes similar to %s", note.path)
+        similar = None
+    if similar is None:
+        return ""
+    # `!r`: a file made outside the app can have any name, line breaks included.
+    return (
+        f"\n{similar!r} says nearly the same. If the new note replaces it, set "
+        f"superseded_by: {note.path} in its frontmatter; if one of the two is not "
+        "needed, keep the other."
+    )
 
 
 def _saved_in_part(note: Note) -> str:
@@ -382,7 +402,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         except NoteAlreadyExistsError as exc:
             raise ToolError(f"A note already exists at '{path}'") from exc
         record_mcp_activity(app, runtime, "create", path)
-        return _saved(note)
+        return _saved(note) + _warning_of_similar(runtime, note)
 
     @mcp.tool(
         name="update-note",

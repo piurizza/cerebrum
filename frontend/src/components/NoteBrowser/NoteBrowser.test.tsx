@@ -6,7 +6,7 @@ import { NoteConflictError } from "../../api/client";
 import { MAIN_VAULT } from "../../lib/vaultRef";
 import { loadVaultSettings } from "../../lib/vaultSettings";
 import { makeNoteMeta, setCachedVaultReadOnly } from "../../test/factories";
-import type { NoteMeta } from "../../types/note";
+import type { NoteMeta, SearchHit } from "../../types/note";
 
 // `getTodayNotePath`/`getDailyNoteDefaultBody` have their own dedicated
 // test file (dailyNote.test.ts) -- here they're stubbed to sentinel
@@ -32,7 +32,8 @@ const mockPutNote =
   vi.fn<(path: string, content: string, options?: unknown) => Promise<unknown>>();
 const mockGetNote = vi.fn<(path: string) => Promise<{ content: string }>>();
 const mockGetVaultSettings = vi.fn<() => Promise<unknown>>();
-const mockSearchNotes = vi.fn<(query: string) => Promise<NoteMeta[]>>();
+const mockSearchNotes =
+  vi.fn<(query: string) => Promise<(NoteMeta & Partial<SearchHit>)[]>>();
 vi.mock("../../api/client", async () => {
   const actual =
     await vi.importActual<typeof import("../../api/client")>("../../api/client");
@@ -787,6 +788,18 @@ describe("NoteBrowser tag search", () => {
     renderBrowser();
     await user.type(screen.getByRole("combobox"), "città");
     await waitFor(() => expect(mockSearchNotes).toHaveBeenCalledWith("città"));
+  });
+
+  it("shows the text around the words, and what replaced a note", async () => {
+    mockSearchNotes.mockResolvedValue([
+      { ...tagged("new.md", "home"), snippet: "the bread rises" },
+      { ...tagged("old.md", "home"), superseded_by: "new.md" },
+    ]);
+    renderBrowser();
+    await userEvent.type(screen.getByRole("combobox"), "bread");
+    const link = await screen.findByRole("link", { name: "new.md" });
+    expect(link).toHaveAccessibleDescription("the bread rises");
+    expect(screen.getByText("Replaced by new.md")).toBeVisible();
   });
 
   it("drops a slow response that arrives after a newer one", async () => {

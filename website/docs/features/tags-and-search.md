@@ -109,4 +109,21 @@ as words, so pasting an address or an error message still works. `title:` and
 **Settings**, **Preferences** lists the keys in use, with how many notes have each: a key
 that one note has is often a typo.
 
+## Notes that another one replaced
+
+When a decision or a procedure changes, write a new note and give the old one a
+`superseded_by`:
+
+```yaml
+---
+superseded_by: ops/deploys-2027.md
+---
+```
+
+The old note stays, with its history and links. A search for words
+lists it after all the others, marked *Replaced by*, and an assistant is told
+which note to read instead. A search for only tags or properties keeps the order
+by path. The value is shown as you write it: a path, a title or a `[[wikilink]]`.
+`-superseded_by:*` leaves such notes out.
+
 To browse by tag instead, see the [tag front page](tag-front-page.md).

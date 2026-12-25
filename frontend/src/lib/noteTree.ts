@@ -1,4 +1,4 @@
-import type { NoteMeta } from "../types/note";
+import type { NoteMeta, SearchHit } from "../types/note";
 
 export interface FolderNode {
   type: "folder";
@@ -10,7 +10,7 @@ export interface FolderNode {
 
 export interface NoteTreeLeaf {
   type: "note";
-  note: NoteMeta;
+  note: NoteMeta | SearchHit;
 }
 
 export type TreeNode = FolderNode | NoteTreeLeaf;

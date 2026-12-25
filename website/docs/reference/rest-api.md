@@ -1369,6 +1369,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `score` | number or null | no |
 | `match` | `all` or `some` or `meaning` or null | no |
 | `snippet` | string or null | no |
+| `superseded_by` | string or null | no |
 
 ### SearchedVault
 
@@ -1499,6 +1500,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `score` | number or null | no |
 | `match` | `all` or `some` or `meaning` or null | no |
 | `snippet` | string or null | no |
+| `superseded_by` | string or null | no |
 | `vault` | string | yes |
 
 ### VaultInfo

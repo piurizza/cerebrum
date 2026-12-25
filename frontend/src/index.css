@@ -676,6 +676,12 @@ a {
   gap: 0.15rem;
 }
 
+.note-link-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .note-link {
   display: flex;
   flex-direction: column;
@@ -700,6 +706,21 @@ a {
   color: var(--text-faint);
 }
 
+.note-snippet,
+.note-replaced {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.note-replaced {
+  font-style: italic;
+}
+
 .note-link:hover {
   background: var(--bg);
   color: var(--text);
@@ -710,7 +731,7 @@ a {
   color: var(--accent-fg);
 }
 
-.note-link.is-active .note-path-hint {
+.note-link.is-active :is(.note-path-hint, .note-snippet, .note-replaced) {
   color: inherit;
   opacity: 0.85;
 }

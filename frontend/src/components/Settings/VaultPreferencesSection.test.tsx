@@ -199,6 +199,7 @@ describe("VaultPreferencesSection", () => {
       templates_folder: "templates",
       link_format: "markdown",
       home_note: "",
+      daily_heading: "",
       read_only: false,
     });
     render(<VaultPreferencesSection vaults={[NOTES]} />);
@@ -228,6 +229,7 @@ describe("VaultPreferencesSection", () => {
       templates_folder: "tpl",
       link_format: "markdown",
       home_note: "",
+      daily_heading: "",
       read_only: false,
     });
     render(<VaultPreferencesSection vaults={[HR]} />);

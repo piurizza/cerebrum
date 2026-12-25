@@ -30,7 +30,11 @@ import {
   serializeQuery,
 } from "../../lib/tagQuery";
 import type { TemplateOption } from "../../lib/templates";
-import { hasRelevantTemplate, listTemplateOptions } from "../../lib/templates";
+import {
+  fillPlaceholders,
+  hasRelevantTemplate,
+  listTemplateOptions,
+} from "../../lib/templates";
 import type { VaultRef } from "../../lib/vaultRef";
 import type { Proposal } from "../../types/note";
 import { FolderPickerModal } from "../FolderPicker/FolderPickerModal";
@@ -283,7 +287,10 @@ export function NoteBrowser() {
     setIsCreatingNote(true);
     try {
       const content = templatePath
-        ? stripTemplateIdentityFields((await getNote(vault, templatePath)).content)
+        ? fillPlaceholders(
+            stripTemplateIdentityFields((await getNote(vault, templatePath)).content),
+            splitNotePath(path).filename.replace(/\.md$/, ""),
+          )
         : "";
       await writeNoteAndNavigate(path, content, () => setPendingCreate(null));
     } catch (err) {
@@ -327,7 +334,9 @@ export function NoteBrowser() {
         // Create-only: the notes list can be stale (today's note made on
         // the phone since it loaded), and the server, not the list, has
         // the last word on whether the file exists.
-        await putNote(vault, path, getDailyNoteDefaultBody(now), { createOnly: true });
+        await putNote(vault, path, getDailyNoteDefaultBody(vault, now), {
+          createOnly: true,
+        });
       } catch (err) {
         const proposal = await proposedInstead(err, path);
         if (proposal !== null) {

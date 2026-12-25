@@ -4,14 +4,16 @@ import json
 import re
 import sqlite3
 import unicodedata
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from cerebrum.index.db import write_lock
 from cerebrum.index.paging import page_by_key
+from cerebrum.notes.date_format import format_date
 from cerebrum.notes.models import Note, ParsedTask
 from cerebrum.notes.parser import extract_tasks
 from cerebrum.notes.service import edit_note_text, normalize_newlines
+from cerebrum.settings_store import current_settings
 from cerebrum.tasks.markers import (
     parse_task_line,
     split_done_marker,
@@ -162,11 +164,15 @@ def _task_item(*, path: str, title: str, tags: list[str], task: ParsedTask) -> T
     )
 
 
-def default_daily_heading(day: date) -> str:
+_FULL_DATE = "dddd, D MMMM YYYY"
+
+
+def default_daily_heading(day: date, date_format: str = "") -> str:
     """The heading of a daily note created where no browser supplies one,
-    such as over MCP: an English long date, e.g. "Monday, 26 October
-    2026". Built by hand, as `%-d` isn't portable."""
-    return f"{day:%A}, {day.day} {day:%B %Y}"
+    such as over MCP: `day` as the vault's `daily_heading` says, or an
+    English long date, e.g. "Monday, 26 October 2026"."""
+    now = datetime.now(current_settings().zone).time()
+    return format_date(date_format or _FULL_DATE, datetime.combine(day, now))
 
 
 def daily_heading_line(heading: str) -> str:

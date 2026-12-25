@@ -15,12 +15,17 @@ import { MAIN_VAULT } from "./vaultRef";
 const folders = vi.hoisted(() => ({
   dailyNoteFolder: "daily",
   templatesFolder: "templates",
+  dailyHeading: "",
 }));
-vi.mock("./vaultSettings", () => ({ vaultFolders: () => folders }));
+vi.mock("./vaultSettings", () => ({
+  vaultFolders: () => folders,
+  vaultDailyHeading: () => folders.dailyHeading,
+}));
 
 afterEach(() => {
   vi.unstubAllEnvs();
   folders.dailyNoteFolder = "daily";
+  folders.dailyHeading = "";
 });
 
 describe("getTodayNotePath", () => {
@@ -82,7 +87,7 @@ describe("localDateFromIso", () => {
 
 describe("getDailyNoteDefaultBody", () => {
   it("returns an H1 heading with the formatted date and a trailing blank line", () => {
-    const body = getDailyNoteDefaultBody(new Date(2026, 7, 11));
+    const body = getDailyNoteDefaultBody(MAIN_VAULT, new Date(2026, 7, 11));
     expect(body.startsWith("# ")).toBe(true);
     expect(body.endsWith("\n\n")).toBe(true);
   });
@@ -91,7 +96,16 @@ describe("getDailyNoteDefaultBody", () => {
 describe("getDailyNoteHeading", () => {
   it("is the default body's heading text, without the `# `", () => {
     const date = new Date(2026, 9, 26);
-    expect(getDailyNoteDefaultBody(date)).toBe(`# ${getDailyNoteHeading(date)}\n\n`);
-    expect(getDailyNoteHeading(date)).toMatch(/2026/);
+    expect(getDailyNoteDefaultBody(MAIN_VAULT, date)).toBe(
+      `# ${getDailyNoteHeading(MAIN_VAULT, date)}\n\n`,
+    );
+    expect(getDailyNoteHeading(MAIN_VAULT, date)).toMatch(/2026/);
+  });
+
+  it("writes the date as the vault says", () => {
+    folders.dailyHeading = "[Log] YYYY-MM-DD";
+    expect(getDailyNoteHeading(MAIN_VAULT, new Date(2026, 9, 26))).toBe(
+      "Log 2026-10-26",
+    );
   });
 });

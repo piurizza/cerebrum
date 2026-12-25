@@ -55,6 +55,7 @@ vault first, marked **Main vault**:
 | **Templates folder** | The folder whose notes are offered as templates. | `CEREBRUM_TEMPLATES_FOLDER` |
 | **Link format** | **Markdown links** or **Wikilinks**: what the editor's `[[` picker inserts and what assistants are asked to write. | `CEREBRUM_LINK_FORMAT` |
 | **Home note** | The note the vault opens on. Empty opens the tag browser. | `CEREBRUM_HOME_NOTE` |
+| **Daily note heading** | How a new [daily note](../features/daily-notes.md) writes its date. Empty is the full date. | `CEREBRUM_DAILY_HEADING` |
 
 A folder or note is a path inside the vault, with no leading `/`, no `..`
 and no hidden folder such as `.cerebrum`.

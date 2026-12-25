@@ -427,7 +427,7 @@ export function TasksPage() {
       const { task } = await addTask(vault, {
         text,
         date: localIsoDate(now),
-        heading: getDailyNoteHeading(now),
+        heading: getDailyNoteHeading(vault, now),
       });
       // In the open list at once; a fetch sent before the add is dropped,
       // so the next list applied is one the server made after it.

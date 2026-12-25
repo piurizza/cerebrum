@@ -2070,6 +2070,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `templates_folder` | string or null | no |
 | `link_format` | `markdown` or `wikilink` or null | no |
 | `home_note` | string or null | no |
+| `daily_heading` | string or null | no |
 
 ### VaultPreferencesView
 
@@ -2079,6 +2080,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `templates_folder` | [`StringSetting`](#stringsetting) | yes |
 | `link_format` | [`LinkFormatSetting`](#linkformatsetting) | yes |
 | `home_note` | [`StringSetting`](#stringsetting) | yes |
+| `daily_heading` | [`StringSetting`](#stringsetting) | yes |
 
 ### VaultRule
 
@@ -2096,6 +2098,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `templates_folder` | string | yes |
 | `link_format` | `markdown` or `wikilink` | yes |
 | `home_note` | string | yes |
+| `daily_heading` | string | yes |
 | `read_only` | boolean | yes |
 
 ### VaultsAnswer

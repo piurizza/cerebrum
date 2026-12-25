@@ -91,6 +91,7 @@ Each entry in `CEREBRUM_VAULTS` takes these keys:
 | `templates_folder` | no | Default: the main vault's `CEREBRUM_TEMPLATES_FOLDER`. Set here, it can't be changed in the app. |
 | `link_format` | no | `markdown` or `wikilink`. Default: the main vault's `CEREBRUM_LINK_FORMAT`. Set here, it can't be changed in the app. |
 | `home_note` | no | A note in this vault the web app opens instead of the tag browser, such as `index.md`. Not inherited: default is none. Set here, it can't be changed in the app. |
+| `daily_heading` | no | How a new daily note writes its date. Default: the main vault's `CEREBRUM_DAILY_HEADING`. Set here, it can't be changed in the app. |
 | `history` | no | `true` or `false`: whether [every version of its notes](note-history.md) is kept. Default: `CEREBRUM_HISTORY`. |
 
 A key you leave out can be changed in the app: a vault's maintainers and owners

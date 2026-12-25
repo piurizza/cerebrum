@@ -24,6 +24,12 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from cerebrum.preference_rules import (
+    clean_daily_heading,
+    clean_home_note,
+    clean_vault_folder,
+)
+
 # JWTs and setup tokens are only as strong as the secret they're signed/
 # compared against; 32 bytes (256 bits) matches the minimum HMAC-SHA256
 # needs to be collision/brute-force resistant. Enforced below rather than
@@ -104,6 +110,7 @@ _APP_EDITABLE_FIELDS = (
     "cerebrum_templates_folder",
     "cerebrum_link_format",
     "cerebrum_home_note",
+    "cerebrum_daily_heading",
     "cerebrum_activity_log",
     "cerebrum_activity_retention_days",
     "cerebrum_timezone",
@@ -126,45 +133,6 @@ def _is_set(raw: object) -> bool:
     if isinstance(raw, str):
         return bool(raw.strip())
     return raw is not None
-
-
-def clean_vault_folder(
-    value: str,
-    setting: str,
-    *,
-    example: str = "a plain vault-relative folder like 'daily' or 'journal/daily'",
-) -> str:
-    """Trim whitespace and leading/trailing slashes; an empty result means
-    "use the default". A leading slash would otherwise make every path
-    built from the folder absolute. `.` and `..` segments fail startup
-    loudly instead of producing paths that every note write then rejects."""
-    folder = value.strip().strip("/")
-    if not folder:
-        return ""
-    if any(ord(char) < 32 or ord(char) == 127 for char in folder):
-        raise ValueError(f"{setting} can't contain control characters, got {value!r}")
-    if any(segment in ("", ".", "..") for segment in folder.split("/")):
-        raise ValueError(f"{setting} must be {example}, got {value!r}")
-    # Same rule as `notes/wikilinks.py`'s `is_hidden_path`.
-    if any(segment.startswith(".") for segment in folder.split("/")):
-        raise ValueError(
-            f"{setting} can't be inside a hidden folder, got "
-            f"{value!r}: notes there are never indexed or listed"
-        )
-    return folder
-
-
-def clean_home_note(value: str, setting: str) -> str:
-    """A vault-relative note path for the start page, `.md` added when
-    missing; empty means no start note. Same path rules as a folder."""
-    note = clean_vault_folder(
-        value,
-        setting,
-        example="a plain vault-relative note path like 'index.md' or 'notes/home.md'",
-    )
-    if note and not note.endswith(".md"):
-        note += ".md"
-    return note
 
 
 def _default_index_path(vault: Path) -> Path:
@@ -193,6 +161,7 @@ class ExtraVault(BaseModel):
     # Not inherited: a note path only means something inside its own vault.
     home_note: str | None = None
     history: bool | None = None
+    daily_heading: str | None = None
 
     @staticmethod
     def _label(info: ValidationInfo) -> str:
@@ -233,6 +202,15 @@ class ExtraVault(BaseModel):
             return None
         setting = f"{cls._label(info)} {info.field_name}"
         return clean_vault_folder(value, setting) or None
+
+    @field_validator("daily_heading")
+    @classmethod
+    def _normalize_daily_heading(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
+        if value is None:
+            return None
+        return clean_daily_heading(value, f"{cls._label(info)} daily_heading") or None
 
     @field_validator("home_note")
     @classmethod
@@ -279,6 +257,8 @@ class VaultConfig:  # pylint: disable=too-many-instance-attributes
     access_without_rule: AccessLevel
     # Whether every save is kept (`history/`). Never for a read-only vault.
     history: bool = False
+    # How a new daily note writes its date; empty means the full date.
+    daily_heading: str = ""
 
 
 class Settings(BaseSettings):
@@ -416,6 +396,8 @@ class Settings(BaseSettings):
     # opened (`index.md`); blank keeps the tag browser as the front page.
     # Served by `GET /api/vault-settings`.
     cerebrum_home_note: str = ""
+    # A date format such as "YYYY-MM-DD"; blank means the full date.
+    cerebrum_daily_heading: str = ""
 
     # The IANA time zone (e.g. `Europe/Rome`) whose today the MCP task
     # tools use when an assistant gives no date. Blank means the server's
@@ -494,6 +476,11 @@ class Settings(BaseSettings):
             if info.field_name == "cerebrum_daily_note_folder"
             else DEFAULT_TEMPLATES_FOLDER
         )
+
+    @field_validator("cerebrum_daily_heading")
+    @classmethod
+    def _normalize_daily_heading(cls, value: str) -> str:
+        return clean_daily_heading(value, "CEREBRUM_DAILY_HEADING")
 
     @field_validator("cerebrum_home_note")
     @classmethod
@@ -948,6 +935,7 @@ class Settings(BaseSettings):
             templates_folder=self.cerebrum_templates_folder,
             link_format=self.cerebrum_link_format,
             home_note=self.cerebrum_home_note,
+            daily_heading=self.cerebrum_daily_heading,
             is_default=True,
             access_without_rule=self.cerebrum_main_vault_access,
             history=self.cerebrum_history and not self.cerebrum_vault_read_only,
@@ -962,6 +950,7 @@ class Settings(BaseSettings):
                 templates_folder=extra.templates_folder or main.templates_folder,
                 link_format=extra.link_format or main.link_format,
                 home_note=extra.home_note or "",
+                daily_heading=extra.daily_heading or main.daily_heading,
                 is_default=False,
                 access_without_rule="none",
                 history=not extra.read_only

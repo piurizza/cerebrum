@@ -124,9 +124,35 @@ you already have an unrelated folder with that name, choose another one before
 you start: every note in it becomes a template. See
 [Change settings in the app](../running/settings-in-the-app.md).
 
+In a template, these are filled in for the new note:
+
+| Placeholder | Becomes |
+|---|---|
+| `{{title}}` | The name of the new note |
+| `{{date}}` | Today, such as `2026-10-26` |
+| `{{time}}` | The time, such as `08:04` |
+| `{{date:D MMMM YYYY}}` | Today or the time in a [format](#date-formats), after `date:` or `time:` |
+
+They use your device's date, time and language, and work in the properties too; there,
+put quotes around it, such as `"{{title}}"`: a value can't start with a brace, and
+`10:04` without quotes is read as a number.
+Other text in braces stays as it is.
+
+### Date formats
+
+| Write | For | Example |
+|---|---|---|
+| `YYYY`, `YY` | Year | `2026`, `26` |
+| `MMMM`, `MMM` | Month by name | `October`, `Oct` |
+| `MM`, `M` | Month | `10` |
+| `dddd`, `ddd` | Day of the week | `Monday`, `Mon` |
+| `DD`, `D` | Day | `05`, `5` |
+| `HH`, `mm` | Hour and minute | `08`, `04` |
+
+Other words stay: `Log of D MMMM` becomes "Log of 26 October". Text in square brackets
+always stays, without the brackets: `YYYY-MM-DD[T]HH:mm`.
+
 ## Known limits
 
-- Template placeholders such as `{{date}}` are not filled in; the text is
-  copied as it is.
 - Templates are normal notes, so they also show up in search, tags and the
   graph. Their checkboxes are left out of [Tasks](tasks.md).

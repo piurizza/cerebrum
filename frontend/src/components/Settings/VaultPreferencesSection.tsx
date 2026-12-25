@@ -33,6 +33,7 @@ interface Draft {
   templates_folder?: string;
   link_format?: LinkFormat;
   home_note?: string;
+  daily_heading?: string;
 }
 
 const LINK_FORMAT_LABELS: Record<LinkFormat, string> = {
@@ -40,7 +41,11 @@ const LINK_FORMAT_LABELS: Record<LinkFormat, string> = {
   wikilink: "Wikilinks",
 };
 
-const homeNoteLabel = (note: string) => note || "None: opens on the tag browser";
+/** What an empty field says, and what its reset button calls it. */
+const EMPTY_LABELS: Partial<Record<FieldName, { value: string; reset: string }>> = {
+  home_note: { value: "None: opens on the tag browser", reset: "None" },
+  daily_heading: { value: "The full date", reset: "The full date" },
+};
 
 interface PreferencesData {
   preferences: Record<string, VaultPreferences>;
@@ -261,7 +266,10 @@ function VaultPreferencesPanel({
     "templates_folder",
     "link_format",
     "home_note",
+    "daily_heading",
   ];
+  // An older server doesn't have this one.
+  if (!prefs.daily_heading) names.pop();
 
   // What saving sends: the fields whose edit differs from what applies now,
   // never one a variable locks.
@@ -330,7 +338,7 @@ function VaultPreferencesPanel({
   });
 
   const textRow = (
-    name: "daily_note_folder" | "templates_folder" | "home_note",
+    name: "daily_note_folder" | "templates_folder" | "home_note" | "daily_heading",
     label: string,
     help: string,
     placeholder?: string,
@@ -338,8 +346,8 @@ function VaultPreferencesPanel({
     <SettingRow<string>
       label={label}
       field={prefs[name] as StringSetting}
-      display={name === "home_note" ? homeNoteLabel : (v) => v}
-      resetDisplay={name === "home_note" ? (v) => v || "None" : undefined}
+      display={(v) => v || (EMPTY_LABELS[name]?.value ?? v)}
+      resetDisplay={(v) => v || (EMPTY_LABELS[name]?.reset ?? v)}
       help={help}
       {...rowProps(name)}
       control={(aria) => (
@@ -370,6 +378,13 @@ function VaultPreferencesPanel({
             "Daily note folder",
             "Where Today creates daily notes, inside the vault.",
           )}
+          {names.includes("daily_heading") &&
+            textRow(
+              "daily_heading",
+              "Daily note heading",
+              "How a new daily note writes its date, such as YYYY-MM-DD or dddd, D MMMM YYYY.",
+              "The full date",
+            )}
           {textRow(
             "templates_folder",
             "Templates folder",

@@ -1,5 +1,6 @@
+import { formatDate } from "./dateFormat";
 import type { VaultRef } from "./vaultRef";
-import { vaultFolders } from "./vaultSettings";
+import { vaultDailyHeading, vaultFolders } from "./vaultSettings";
 
 const headingFormatter = new Intl.DateTimeFormat(undefined, {
   dateStyle: "full",
@@ -40,17 +41,20 @@ export function localDateFromIso(isoDay: string): Date {
 }
 
 /** Default body for a newly-created daily note: just a date heading, not
- * an empty file. This is a fixed, single-purpose default for this one
- * feature -- not the general template mechanism (`lib/templates.ts`),
- * which daily notes deliberately don't go through (see that plan's
- * Scope Boundaries). */
-export function getDailyNoteDefaultBody(date: Date = new Date()): string {
-  return `# ${getDailyNoteHeading(date)}\n\n`;
+ * an empty file. Daily notes don't go through the templates
+ * (`lib/templates.ts`). */
+export function getDailyNoteDefaultBody(
+  vault: VaultRef,
+  date: Date = new Date(),
+): string {
+  return `# ${getDailyNoteHeading(vault, date)}\n\n`;
 }
 
-/** The text of a new daily note's heading, without the `# `: the long
- * local date. A task added from the Tasks page sends it, so a daily note
- * the server creates for the task reads like one the Today button made. */
-export function getDailyNoteHeading(date: Date = new Date()): string {
-  return headingFormatter.format(date);
+/** The text of a new daily note's heading, without the `# `: the date as
+ * `vault`'s setting says, or the long local date. A task added from the Tasks
+ * page sends it, so a daily note the server creates for the task reads like
+ * one the Today button made. */
+export function getDailyNoteHeading(vault: VaultRef, date: Date = new Date()): string {
+  const format = vaultDailyHeading(vault);
+  return format ? formatDate(format, date) : headingFormatter.format(date);
 }

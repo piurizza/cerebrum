@@ -93,6 +93,7 @@ def runtime_config(settings: Settings, base: Path, name: str) -> VaultConfig:
         templates_folder=main.templates_folder,
         link_format=main.link_format,
         home_note="",
+        daily_heading=main.daily_heading,
         is_default=False,
         access_without_rule="none",
         history=settings.cerebrum_history,

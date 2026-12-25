@@ -25,7 +25,7 @@ with **In the app.**:
 | Where in Settings | Variables |
 |---|---|
 | **Server** tab, **Instance settings (admin)**, for admins | `CEREBRUM_ACTIVITY_LOG`, `CEREBRUM_ACTIVITY_RETENTION_DAYS`, `CEREBRUM_TIMEZONE`, `CEREBRUM_TOKEN_MAX_DAYS` |
-| **Preferences** tab, **Vault preferences**, one block per vault | `CEREBRUM_DAILY_NOTE_FOLDER`, `CEREBRUM_TEMPLATES_FOLDER`, `CEREBRUM_LINK_FORMAT`, `CEREBRUM_HOME_NOTE` |
+| **Preferences** tab, **Vault preferences**, one block per vault | `CEREBRUM_DAILY_NOTE_FOLDER`, `CEREBRUM_TEMPLATES_FOLDER`, `CEREBRUM_LINK_FORMAT`, `CEREBRUM_HOME_NOTE`, `CEREBRUM_DAILY_HEADING` |
 
 `CEREBRUM_MAIN_VAULT_ACCESS` is not on these tabs. It is the main vault's
 default access, which the main vault's **Access** panel shows and changes, and
@@ -52,7 +52,7 @@ value applies. The same holds for `CEREBRUM_MAIN_VAULT_ACCESS`, which locks the
 main vault's default access in both **Access** panels.
 
 A key in a vault's `CEREBRUM_VAULTS` entry (`daily_note_folder`,
-`templates_folder`, `link_format`, `home_note`) locks that field for that vault
+`templates_folder`, `link_format`, `home_note`, `daily_heading`) locks that field for that vault
 only, and shows as set by `CEREBRUM_VAULTS`. Remove the key to edit the field
 in the app.
 
@@ -79,6 +79,7 @@ as one worker, as in the shipped image.
 | `CEREBRUM_TEMPLATES_FOLDER` | `templates` | yes | **In the app.** Vault folder that holds note templates. Locks and is followed like the daily note folder. Preferences, per vault. |
 | `CEREBRUM_LINK_FORMAT` | `markdown` | yes | **In the app.** `markdown` or `wikilink`: the link form the editor inserts and agents are asked to write. Both forms are always read. Locks and is followed like the daily note folder. Preferences, per vault. |
 | `CEREBRUM_HOME_NOTE` | *(unset)* | yes | **In the app.** A vault-relative note, such as `index.md` (`.md` is added if missing), that the web app opens when you open the main vault, instead of the tag browser. The tag browser stays at `/tags`, with a **Tags** link in the sidebar. If the note does not exist, the tag browser is shown. Locks the main vault's field only; other vaults never follow it. Preferences, per vault. |
+| `CEREBRUM_DAILY_HEADING` | *(unset)* | yes | **In the app.** How a new daily note writes the date in its heading, as a [date format](../features/notes-and-templates.md#date-formats) such as `YYYY-MM-DD`. Unset means the full date. Locks and is followed like the daily note folder. Preferences, per vault. |
 | `CEREBRUM_TIMEZONE` | *(unset)* | yes | **In the app.** IANA time zone, such as `Europe/Rome`, whose today the MCP task tools use when an agent gives no date. Unset means the server's zone, which is UTC in Docker. The web app uses the device's date. **Server** tab. |
 | `VITE_DAILY_NOTE_FOLDER` | *(unset)* | yes | Older name for `CEREBRUM_DAILY_NOTE_FOLDER`, still read as a fallback, and locks the field the same way. |
 | `VITE_TEMPLATES_FOLDER` | *(unset)* | yes | Older name for `CEREBRUM_TEMPLATES_FOLDER`, still read as a fallback, and locks the field the same way. |

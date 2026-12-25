@@ -41,10 +41,12 @@ def test_an_unknown_parameter_is_refused_by_name(
     ]
 
 
-# What `frontend/src/api/client.ts` sends (`activityQuery`), all of it.
+# What `frontend/src/api/client.ts` sends (`activityQuery`), and the
+# filters scripts can add.
 _FILTERS = (
     "vault=default&user_id=1"
     "&since=2026-12-01T00%3A00%3A00.000Z&until=2026-12-25T00%3A00%3A00.000Z"
+    "&action=move&path=daily%2F"
 )
 
 

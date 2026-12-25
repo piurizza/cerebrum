@@ -152,7 +152,7 @@ is refused, an admin's too.
 
 | Route | What it does |
 |---|---|
-| `GET /api/activity` | A page of entries, newest first, with `enabled` and `retention_days`. Filters: `vault`, `user_id`, `since`, `until` (UTC ISO times, `since` included and `until` not), and `cursor` with `limit` for paging. |
+| `GET /api/activity` | A page of entries, newest first, with `enabled` and `retention_days`. Filters: `vault`, `user_id`, `since`, `until` (UTC ISO times, `since` included and `until` not), `action` (such as `delete`), `path` (entries whose note path starts with it; a move also matches by its old path; an upload is logged under `plan.attachments/...`, so use `path=projects/plan`, without `.md`, to include it), and `cursor` with `limit` for paging. |
 | `GET /api/activity.csv` | The same filters, as a CSV stream. |
 
 See the [REST API](../reference/rest-api.md) for the full shapes.

@@ -196,6 +196,34 @@ def test_filters_by_vault_account_and_date_each_narrow_the_list(
     assert len(paths(offset)) == 2
 
 
+def test_filters_by_action_and_path_prefix(admin: TestClient) -> None:
+    _seed(admin, 2, action="delete", path="old_a/x.md")
+    _seed(admin, 1, action="edit", path="old_a/x.md")
+    _seed(admin, 1, action="delete", path="oldXa/x.md")
+    _seed(admin, 1, action="delete", path="Old_a/x.md")
+    _seed(admin, 1, action="move", path="new/x.md", detail='{"from": "old_a/x.md"}')
+    _seed(admin, 1, action="move", path="new/y.md", detail='{"from": "z.md"}')
+    _seed(admin, 1, action="move", path="new/z.md", detail="not json")
+    _seed(admin, 1, action="settings", path=None, detail='{"from": "old_a/"}')
+
+    def rows(query: str) -> list[tuple[str, str]]:
+        entries = admin.get(f"/api/activity?{query}").json()["entries"]
+        return [(e["action"], e["path"]) for e in entries]
+
+    assert {action for action, _ in rows("action=delete")} == {"delete"}
+    assert len(rows("action=delete")) == 4
+    assert rows("action=del") == []
+    # `_` and case are taken literally, and a move is found by its old path.
+    assert rows("path=old_a/") == [
+        ("move", "new/x.md"),
+        ("edit", "old_a/x.md"),
+        ("delete", "old_a/x.md"),
+        ("delete", "old_a/x.md"),
+    ]
+    assert len(rows("path=new/")) == 3
+    assert len(rows("path=old_a/&action=delete")) == 2
+
+
 def test_the_cursor_pages_through_120_rows_in_pages_of_50(admin: TestClient) -> None:
     _seed(admin, 120)
 
@@ -334,6 +362,8 @@ def test_the_csv_follows_the_same_filters(admin: TestClient) -> None:
     assert len(_csv_rows(admin, "?vault=beta")) == 4
     assert len(_csv_rows(admin, "?vault=alpha&user_id=1")) == 3
     assert len(_csv_rows(admin, "?user_id=99")) == 1
+    _seed(admin, 1, action="delete", path="x/a.md")
+    assert len(_csv_rows(admin, "?action=delete&path=x/")) == 2
 
 
 def test_a_csv_of_over_1200_rows_comes_out_complete(admin: TestClient) -> None:
@@ -343,6 +373,13 @@ def test_a_csv_of_over_1200_rows_comes_out_complete(admin: TestClient) -> None:
 
     assert len(rows) == 1302
     assert len({row[0] for row in rows[1:]}) == 1301
+
+
+def test_the_csv_filters_apply_past_its_first_page(admin: TestClient) -> None:
+    _seed(admin, 600, action="delete", path="x/a.md")
+    _seed(admin, 10, action="edit", path="x/a.md", start=_BASE - timedelta(days=1))
+
+    assert len(_csv_rows(admin, "?action=delete&path=x/")) == 601
 
 
 def test_the_csv_lets_go_of_the_accounts_lock_between_pages(

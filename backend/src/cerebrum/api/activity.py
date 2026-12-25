@@ -8,7 +8,7 @@ import io
 import json
 import sqlite3
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
@@ -89,6 +89,8 @@ class ActivityFilters:
     user_id: int | None
     since: str | None
     until: str | None
+    action: str | None = None
+    path: str | None = None
 
 
 def _utc_iso(value: datetime | None) -> str | None:
@@ -101,7 +103,7 @@ def _utc_iso(value: datetime | None) -> str | None:
     return value.astimezone(UTC).isoformat()
 
 
-def activity_filters(
+def activity_filters(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     vault: str | None = Query(default=None, description="Only this vault."),
     user_id: int | None = Query(default=None, description="Only this account."),
     since: datetime | None = Query(
@@ -110,8 +112,28 @@ def activity_filters(
     until: datetime | None = Query(
         default=None, description="Only entries before this UTC ISO time."
     ),
+    action: str | None = Query(
+        default=None, description="Only this action, such as `delete`."
+    ),
+    path: str | None = Query(
+        default=None,
+        description="Only entries whose note path starts with this. A move"
+        " also matches by the path the note had before.",
+    ),
 ) -> ActivityFilters:
-    return ActivityFilters(vault, user_id, _utc_iso(since), _utc_iso(until))
+    return ActivityFilters(
+        vault, user_id, _utc_iso(since), _utc_iso(until), action, path
+    )
+
+
+# An entry about a note whose path starts with `:path`, a move's old path
+# (`{"from": ...}` in its detail) included. `substr` and not `LIKE`, which
+# ignores case and gives `%` and `_` a meaning.
+_PATH_CLAUSE = (
+    "(substr(a.path, 1, length(:path)) = :path OR (a.action = 'move'"
+    " AND substr(CASE WHEN json_valid(a.detail)"
+    " THEN json_extract(a.detail, '$.from') END, 1, length(:path)) = :path))"
+)
 
 
 def _query_page(
@@ -121,23 +143,25 @@ def _query_page(
     limit: int,
 ) -> list[sqlite3.Row]:
     """Up to `limit` entries older than `cursor`, newest first."""
-    clauses: list[str] = []
-    params: list[object] = []
-    for clause, value in (
-        ("a.vault = ?", filters.vault),
-        ("a.user_id = ?", filters.user_id),
-        ("a.at >= ?", filters.since),
-        ("a.at < ?", filters.until),
-        ("a.id < ?", cursor),
-    ):
-        if value is not None:
-            clauses.append(clause)
-            params.append(value)
+    params = {**asdict(filters), "cursor": cursor, "limit": limit}
+    clauses = [
+        clause
+        for name, clause in (
+            ("vault", "a.vault = :vault"),
+            ("user_id", "a.user_id = :user_id"),
+            ("since", "a.at >= :since"),
+            ("until", "a.at < :until"),
+            ("action", "a.action = :action"),
+            ("path", _PATH_CLAUSE),
+            ("cursor", "a.id < :cursor"),
+        )
+        if params[name] is not None
+    ]
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     with auth_write_lock:
         return auth_db.execute(
-            f"{_SELECT}{where} ORDER BY a.id DESC LIMIT ?",  # noqa: S608 -- fixed clauses
-            (*params, limit),
+            f"{_SELECT}{where} ORDER BY a.id DESC LIMIT :limit",  # noqa: S608 -- fixed clauses
+            params,
         ).fetchall()
 
 

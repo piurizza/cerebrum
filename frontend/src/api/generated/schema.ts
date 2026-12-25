@@ -3220,6 +3220,10 @@ export interface operations {
                 since?: string | null;
                 /** @description Only entries before this UTC ISO time. */
                 until?: string | null;
+                /** @description Only this action, such as `delete`. */
+                action?: string | null;
+                /** @description Only entries whose note path starts with this. A move also matches by the path the note had before. */
+                path?: string | null;
             };
             header?: never;
             path?: never;
@@ -3258,6 +3262,10 @@ export interface operations {
                 since?: string | null;
                 /** @description Only entries before this UTC ISO time. */
                 until?: string | null;
+                /** @description Only this action, such as `delete`. */
+                action?: string | null;
+                /** @description Only entries whose note path starts with this. A move also matches by the path the note had before. */
+                path?: string | null;
             };
             header?: never;
             path?: never;

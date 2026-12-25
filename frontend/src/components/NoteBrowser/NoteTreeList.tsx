@@ -9,6 +9,8 @@ interface NoteTreeListProps {
   duplicateTitles: Set<string>;
   collapsedFolders: Set<string>;
   onToggleFolder: (folderPath: string) => void;
+  /** Left out where folders can't be renamed. */
+  onRenameFolder?: (folderPath: string) => void;
 }
 
 export function NoteTreeList({
@@ -16,6 +18,7 @@ export function NoteTreeList({
   duplicateTitles,
   collapsedFolders,
   onToggleFolder,
+  onRenameFolder,
 }: NoteTreeListProps) {
   const vault = useVault();
   const listId = useId();
@@ -26,25 +29,41 @@ export function NoteTreeList({
           const isCollapsed = collapsedFolders.has(node.folderPath);
           return (
             <li key={`folder:${node.folderPath}`}>
-              <button
-                type="button"
-                className="note-folder"
-                onClick={() => onToggleFolder(node.folderPath)}
-                aria-expanded={!isCollapsed}
-              >
-                <span
-                  className={isCollapsed ? "folder-caret" : "folder-caret is-expanded"}
+              <div className="note-folder-row">
+                <button
+                  type="button"
+                  className="note-folder"
+                  onClick={() => onToggleFolder(node.folderPath)}
+                  aria-expanded={!isCollapsed}
                 >
-                  {"▸"}
-                </span>
-                {node.name}
-              </button>
+                  <span
+                    className={
+                      isCollapsed ? "folder-caret" : "folder-caret is-expanded"
+                    }
+                  >
+                    {"▸"}
+                  </span>
+                  {node.name}
+                </button>
+                {onRenameFolder && (
+                  <button
+                    type="button"
+                    className="note-folder-rename"
+                    aria-label={`Rename folder ${node.folderPath}`}
+                    title="Rename folder"
+                    onClick={() => onRenameFolder(node.folderPath)}
+                  >
+                    ✎
+                  </button>
+                )}
+              </div>
               {!isCollapsed && (
                 <NoteTreeList
                   nodes={node.children}
                   duplicateTitles={duplicateTitles}
                   collapsedFolders={collapsedFolders}
                   onToggleFolder={onToggleFolder}
+                  onRenameFolder={onRenameFolder}
                 />
               )}
             </li>

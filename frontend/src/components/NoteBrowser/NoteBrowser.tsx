@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   ApiError,
   errorMessage,
@@ -15,9 +15,10 @@ import { useNotes } from "../../context/NotesContext";
 import { useOffline } from "../../context/OfflineContext";
 import { useTagSelection } from "../../context/TagSelectionContext";
 import { useVault, useVaults } from "../../context/VaultContext";
-import { useCanEdit, useVaultReadOnly } from "../../hooks/useCanWrite";
+import { useCanEdit, useCanWrite, useVaultReadOnly } from "../../hooks/useCanWrite";
 import { getDailyNoteDefaultBody, getTodayNotePath } from "../../lib/dailyNote";
 import { findDuplicateTitles } from "../../lib/duplicateTitles";
+import { getEditorDirty, subscribeEditorDirty } from "../../lib/editorDirty";
 import { stripTemplateIdentityFields } from "../../lib/noteContent";
 import { buildNoteTree, splitNotePath } from "../../lib/noteTree";
 import { noteRoute, vaultRoute } from "../../lib/routes";
@@ -36,10 +37,11 @@ import {
   listTemplateOptions,
 } from "../../lib/templates";
 import type { VaultRef } from "../../lib/vaultRef";
-import type { Proposal } from "../../types/note";
+import type { MovedFolder, Proposal } from "../../types/note";
 import { FolderPickerModal } from "../FolderPicker/FolderPickerModal";
 import { TemplatePickerModal } from "../TemplatePicker/TemplatePickerModal";
 import { NoteTreeList } from "./NoteTreeList";
+import { RenameFolderDialog } from "./RenameFolderDialog";
 import { TagSearchBox } from "./TagSearchBox";
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -91,6 +93,10 @@ export function NoteBrowser() {
   } | null>(null);
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [isCreatingNote, setIsCreatingNote] = useState(false);
+  const canWrite = useCanWrite();
+  const { pathname } = useLocation();
+  const isDirty = useSyncExternalStore(subscribeEditorDirty, getEditorDirty);
+  const [renamedFolder, setRenamedFolder] = useState<string | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   // The search box's typed text, minus the tag still being typed.
   const [queryText, setQueryText] = useState("");
@@ -167,6 +173,22 @@ export function NoteBrowser() {
     () => (results?.hits ?? []).map((note) => ({ type: "note" as const, note })),
     [results],
   );
+
+  const shown = notes.find(
+    (note) =>
+      decodeURIComponent(noteRoute(vault, note.path)) === decodeURIComponent(pathname),
+  );
+  /** The note on screen moved too: go to where it is now, before the list
+   * without its old path arrives. */
+  async function handleFolderMoved(
+    folder: string,
+    { folder: to, failed }: MovedFolder,
+  ) {
+    if (shown?.path.startsWith(`${folder}/`) && !failed.includes(shown.path)) {
+      navigateIfStillIn(vault, noteRoute(vault, to + shown.path.slice(folder.length)));
+    }
+    await refreshNotes();
+  }
 
   function toggleFolder(folderPath: string) {
     setCollapsedFolders((current) => {
@@ -457,6 +479,19 @@ export function NoteBrowser() {
           duplicateTitles={duplicateTitles}
           collapsedFolders={collapsedFolders}
           onToggleFolder={toggleFolder}
+          onRenameFolder={canWrite ? setRenamedFolder : undefined}
+        />
+      )}
+      {renamedFolder !== null && (
+        <RenameFolderDialog
+          vault={vault}
+          folder={renamedFolder}
+          noteCount={
+            notes.filter((note) => note.path.startsWith(`${renamedFolder}/`)).length
+          }
+          isEditing={isDirty && shown?.path.startsWith(`${renamedFolder}/`) === true}
+          onMoved={(result) => handleFolderMoved(renamedFolder, result)}
+          onClose={() => setRenamedFolder(null)}
         />
       )}
     </nav>

@@ -216,3 +216,8 @@ export type RenamedTag = components["schemas"]["RenamedTag"];
 export type _PinRenamedTag = Expect<
   EqualKeys<RenamedTag, "tag" | "changed" | "failed">
 >;
+
+export type MovedFolder = components["schemas"]["MovedFolder"];
+export type _PinMovedFolder = Expect<
+  EqualKeys<MovedFolder, "folder" | "moved" | "failed">
+>;

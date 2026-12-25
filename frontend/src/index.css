@@ -745,6 +745,40 @@ a {
   gap: 0.15rem;
 }
 
+.note-folder-row {
+  display: flex;
+  align-items: center;
+}
+
+.note-folder-row .note-folder {
+  flex: 1;
+  min-width: 0;
+}
+
+.note-folder-rename {
+  flex: none;
+  padding: 0.2rem 0.5rem;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.note-folder-row:hover .note-folder-rename,
+.note-folder-rename:focus-visible {
+  opacity: 0.7;
+}
+
+/* Nothing to hover with: always there. */
+@media (hover: none) {
+  .note-folder-rename {
+    min-width: 44px;
+    min-height: 44px;
+    opacity: 0.7;
+  }
+}
+
 .note-tree .note-tree {
   margin-left: 0.9rem;
   margin-top: 0.15rem;

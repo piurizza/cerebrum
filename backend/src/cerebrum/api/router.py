@@ -8,6 +8,7 @@ from cerebrum.api import (
     admin,
     attachments,
     board,
+    folders,
     graph,
     history,
     instance_settings,
@@ -67,6 +68,7 @@ vault_router.include_router(notes.router)
 vault_router.include_router(attachments.router)
 vault_router.include_router(tasks.router)
 vault_router.include_router(tags.router)
+vault_router.include_router(folders.router)
 vault_router.include_router(reviews.router)
 vault_router.include_router(board.router)
 vault_router.include_router(proposals.router)

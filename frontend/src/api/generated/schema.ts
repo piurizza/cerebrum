@@ -387,6 +387,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/folders/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Folder Route
+         * @description Move a folder with everything in it, folders in it included. Links
+         *     follow, as in a move of a single note.
+         */
+        post: operations["move_folder_route_api_v__vault__folders_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/notes/{path}/properties": {
         parameters: {
             query?: never;
@@ -2270,12 +2291,33 @@ export interface components {
             /** Failed */
             failed: number;
         };
+        /** MoveFolderRequest */
+        MoveFolderRequest: {
+            /** Folder */
+            folder: string;
+            /** New Folder */
+            new_folder: string;
+            /**
+             * Into Existing
+             * @default false
+             */
+            into_existing: boolean;
+        };
         /** MoveNoteRequest */
         MoveNoteRequest: {
             /** New Path */
             new_path: string;
             /** Title */
             title?: string | null;
+        };
+        /** MovedFolder */
+        MovedFolder: {
+            /** Folder */
+            folder: string;
+            /** Moved */
+            moved: number;
+            /** Failed */
+            failed: string[];
         };
         /** Note */
         Note: {
@@ -3962,6 +4004,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RenamedTag"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_folder_route_api_v__vault__folders_move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovedFolder"];
                 };
             };
             /** @description Validation Error */

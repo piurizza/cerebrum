@@ -16,6 +16,7 @@ from cerebrum.index.problems import record_problem
 from cerebrum.index.properties import write_properties
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.index.version import INDEX_VERSION
+from cerebrum.notes import own_moves
 from cerebrum.notes.models import ParsedLink, ParsedNote, ParsedWikilink
 from cerebrum.notes.parser import (
     InvalidNoteContentError,
@@ -664,6 +665,10 @@ def _guarded_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> No
     except PermissionError:
         _mark_unreadable(conn, path)
     except Exception:  # noqa: BLE001 -- one bad file must not abort the batch
+        if not (vault_root / path).exists():
+            # Moved or deleted since: the change after this one says where to.
+            _guarded_remove(conn, path)
+            return
         logger.exception("skipping change for %s", path)
 
 
@@ -742,12 +747,15 @@ def _apply_pairs(
     not moved yet -- every file of a renamed folder is already at its new
     path on disk, and without this, links would be resolved in a vault no
     single step of the move ever produced. So every pair that is known
-    together, whichever batch saw its deletion, goes in one call.
+    together, whichever batch saw its deletion, goes in one call. A move made
+    here is none of them: its links are done (`own_moves`).
 
     Returns the new paths of the pairs that were applied as renames, so the
     caller can exclude them from independent handling.
     """
     applied: set[str] = set()
+    root = vault_root.resolve()
+    pairs = [pair for pair in pairs if not own_moves.is_own(*(root / p for p in pair))]
     for index, pair in enumerate(pairs):
         if not retarget:
             _relinking_declined(pair)

@@ -65,10 +65,9 @@ class PendingRenameCache:
     safe to interleave with a concurrent mutation from the other thread.
 
     `retarget=False` (a read-only vault) still pairs renames but never
-    relinks them: `_apply_pairs` and `_maybe_cross_window_pair` decline, so
-    each side is indexed as a plain delete and create and no note in the
-    vault is rewritten. Carried
-    here because this cache is the one object both the watcher and the
+    relinks them: `_apply_pairs` declines, so each side is indexed as a plain
+    delete and create and no note in the vault is rewritten. Carried here
+    because this cache is the one object both the watcher and the
     backstop rescan already share.
     """
 
@@ -458,35 +457,23 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     # would otherwise hide its gap for good.
     batch: list[_ReadNote] = []
     unmarked = False
-    for path in current_paths:
+    renamed: set[str] = set()
+    if pending_renames is not None and not pending_renames.is_empty():
+        arrivals = _hash_new_arrivals(
+            vault_root, current_paths - existing_mtimes.keys()
+        )
+        pairs = _match_cross_window_arrivals(arrivals, pending_renames)
+        renamed = _apply_pairs(
+            conn, vault_root, pairs, retarget=pending_renames.retarget
+        )
+    for path in current_paths - renamed:
         if stop is not None and stop.is_set():
             return
         try:
             mtime = (vault_root / path).stat().st_mtime
             if not needs_schema_backfill and existing_mtimes.get(path) == mtime:
                 continue
-            raw_content = None
-            if (
-                pending_renames is not None
-                and not pending_renames.is_empty()
-                and path not in existing_mtimes
-            ):
-                # Read once, reuse for both the match attempt and the
-                # eventual upsert on a miss -- avoids reading and
-                # SHA-256-hashing the same file twice.
-                try:
-                    raw_content = read_note_text(resolve_note_path(vault_root, path))
-                except InvalidNoteContentError:  # not UTF-8: no rename to match
-                    raw_content = None
-                if raw_content is not None and _maybe_cross_window_pair(
-                    conn,
-                    vault_root,
-                    path,
-                    _hash_content(raw_content),
-                    pending_renames,
-                ):
-                    continue
-            batch.append(_read_note(vault_root, path, raw_content))
+            batch.append(_read_note(vault_root, path))
         except PermissionError:
             unmarked = not _mark_unreadable(conn, path) or unmarked
         except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
@@ -692,9 +679,7 @@ def _apply_retarget(
     conn: sqlite3.Connection,
     vault_root: Path,
     pair: tuple[str, str],
-    *,
-    remove_old: bool,
-    pending_moves: dict[str, str] | None = None,
+    pending_moves: dict[str, str],
 ) -> bool:
     """Calls `retarget_note_links(old_path, new_path)` for `pair` (with
     `pending_moves`, see `_apply_pairs`) and, on success,
@@ -702,11 +687,8 @@ def _apply_retarget(
     individually-guarded operations (R7); on failure, logs and leaves the
     caller to fall back to independent delete/create handling.
 
-    `remove_old` controls whether `old_path`'s index row is also removed
-    here: a same-batch pair (`_apply_pairs`) needs it, since `old_path`
-    hasn't been removed yet; a cross-window match
-    (`_maybe_cross_window_pair`) doesn't, since that already happened in
-    the earlier batch that deleted it.
+    `old_path`'s row is removed too; a deletion seen in an earlier batch
+    removed it then, and this changes nothing.
 
     Returns whether the pair was applied.
     """
@@ -725,8 +707,7 @@ def _apply_retarget(
         )
         return False
 
-    if remove_old:
-        _guarded_remove(conn, old_path)
+    _guarded_remove(conn, old_path)
     _guarded_upsert(conn, vault_root, new_path)
     for retargeted_path in retargeted:
         _guarded_upsert(conn, vault_root, retargeted_path)
@@ -747,67 +728,27 @@ def _apply_pairs(
     pairs: list[tuple[str, str]],
     *,
     retarget: bool,
-) -> tuple[set[str], set[str]]:
-    """Applies each confirmed same-batch rename pair via
-    `_apply_retarget` (removing `old_path`'s row, since it hasn't been
-    removed yet).
+) -> set[str]:
+    """Applies each confirmed rename pair via `_apply_retarget`.
 
-    The pairs are applied one at a time, each treating the batch's later
-    pairs as not moved yet -- every file of a renamed folder is already at
-    its new path on disk, and without this, wikilink resolution would see
-    a vault no single step of the move ever produced.
+    The pairs are applied one at a time, each treating the later ones as
+    not moved yet -- every file of a renamed folder is already at its new
+    path on disk, and without this, links would be resolved in a vault no
+    single step of the move ever produced. So every pair that is known
+    together, whichever batch saw its deletion, goes in one call.
 
-    Returns the `old_path`/`new_path` sets that were actually applied as
-    renames, so the caller can exclude them from independent handling.
+    Returns the new paths of the pairs that were applied as renames, so the
+    caller can exclude them from independent handling.
     """
-    paired_old: set[str] = set()
-    paired_new: set[str] = set()
-    for index, (old_path, new_path) in enumerate(pairs):
+    applied: set[str] = set()
+    for index, pair in enumerate(pairs):
         if not retarget:
-            _relinking_declined((old_path, new_path))
+            _relinking_declined(pair)
             continue
         pending = {later_new: later_old for later_old, later_new in pairs[index + 1 :]}
-        if _apply_retarget(
-            conn,
-            vault_root,
-            (old_path, new_path),
-            remove_old=True,
-            pending_moves=pending,
-        ):
-            paired_old.add(old_path)
-            paired_new.add(new_path)
-
-    return paired_old, paired_new
-
-
-def _maybe_cross_window_pair(
-    conn: sqlite3.Connection,
-    vault_root: Path,
-    new_path: str,
-    content_hash: str,
-    pending_renames: PendingRenameCache,
-) -> bool:
-    """Checks `pending_renames` for an unambiguous match on
-    `content_hash`; if found, applies the rename via `_apply_retarget`
-    (without removing the old side -- already applied in the batch that
-    deleted it, possibly several batches ago). Shared by both
-    `apply_watch_batch`'s new-arrival matching (U3) and `rebuild_index`'s
-    backstop-rescan path (U4) -- the caller owns any batch-local
-    ambiguity grouping before calling this; the cache's own
-    hash-ambiguity rule (KTD1) always applies regardless.
-
-    Returns whether `new_path` was handled as a cross-window rename. On
-    `False` (no match, or the match's `retarget_note_links` call failed),
-    the caller falls back to an ordinary upsert -- the consumed pending
-    entry, if any, is not restored, so a failed match is not retried on a
-    later batch or rescan tick.
-    """
-    old_path = pending_renames.pop_unambiguous_match(content_hash)
-    if old_path is None:
-        return False
-    if not pending_renames.retarget:
-        return _relinking_declined((old_path, new_path))
-    return _apply_retarget(conn, vault_root, (old_path, new_path), remove_old=False)
+        if _apply_retarget(conn, vault_root, pair, pending):
+            applied.add(pair[1])
+    return applied
 
 
 @dataclass
@@ -880,36 +821,23 @@ def _classify_batch(
 
 
 def _match_cross_window_arrivals(
-    conn: sqlite3.Connection,
-    vault_root: Path,
-    new_hashes: dict[str, str],
-    paired_new: set[str],
-    pending_renames: PendingRenameCache,
-) -> set[str]:
-    """Runs cross-window matching for this batch's unpaired new-arrival
-    paths against `pending_renames`, per R2's batch-level ambiguity rule
-    (KTD2 step 6): a hash shared by more than one new arrival *in this
-    batch* is skipped entirely, mirroring `_match_unambiguous_pairs`'s
-    two-sided grouping rather than a naive per-path lookup.
-
-    Returns the set of new-arrival paths successfully matched and applied
-    via `_maybe_cross_window_pair`, so the caller can exclude them from
-    its ordinary-upsert fallback.
-    """
-    unpaired_new_hashes = {
-        path: h for path, h in new_hashes.items() if path not in paired_new
-    }
-    hash_counts = Counter(unpaired_new_hashes.values())
-
-    matched: set[str] = set()
-    for path, content_hash in unpaired_new_hashes.items():
+    new_hashes: dict[str, str], pending_renames: PendingRenameCache
+) -> list[tuple[str, str]]:
+    """The (old, new) pairs of arrivals whose deletion an earlier batch
+    saw, taken out of `pending_renames`. A hash shared by more than one of
+    the arrivals is skipped entirely (KTD2 step 6), mirroring
+    `_match_unambiguous_pairs`'s two-sided grouping; the cache's own
+    ambiguity rule (KTD1) applies too. A matched entry is not restored if
+    its move then fails, so the failure isn't retried at every rescan."""
+    hash_counts = Counter(new_hashes.values())
+    pairs = []
+    for path, content_hash in new_hashes.items():
         if hash_counts[content_hash] != 1:
             continue
-        if _maybe_cross_window_pair(
-            conn, vault_root, path, content_hash, pending_renames
-        ):
-            matched.add(path)
-    return matched
+        old_path = pending_renames.pop_unambiguous_match(content_hash)
+        if old_path is not None:
+            pairs.append((old_path, path))
+    return pairs
 
 
 def apply_watch_batch(
@@ -938,7 +866,7 @@ def apply_watch_batch(
     as they fall within `pending_renames`'s configured window (R1): an
     unpaired `gone` path's hash is remembered via `pending_renames.add`,
     and a later batch's unpaired new-arrival paths are checked against it
-    via `_maybe_cross_window_pair` before falling back to an ordinary
+    via `_match_cross_window_arrivals` before falling back to an ordinary
     upsert -- but only when a new-arrival hash is unique within *this*
     batch too (R2), mirroring `_match_unambiguous_pairs`'s two-sided
     grouping rather than a naive per-path lookup. A path that reappears
@@ -954,21 +882,17 @@ def apply_watch_batch(
     batch = _classify_batch(conn, vault_root, rel_paths, pending_renames, now)
 
     pairs = _match_unambiguous_pairs(batch.old_hashes, batch.new_hashes)
-    paired_old, paired_new = _apply_pairs(
-        conn, vault_root, pairs, retarget=pending_renames.retarget
-    )
-
     # Cross-window matching runs against `pending_renames` as it stood
-    # BEFORE this batch's own unpaired `gone` paths are added below --
-    # otherwise a same-batch pair that just failed (both sides still
-    # unpaired) would immediately "cross-window" match against itself
-    # within this same call, re-attempting the identical doomed
-    # `retarget_note_links` call for no benefit. Genuine cross-window
-    # pairing is for a LATER batch observing an EARLIER one's leftover
-    # entry, never this batch's own.
-    cross_window_matched = _match_cross_window_arrivals(
-        conn, vault_root, batch.new_hashes, paired_new, pending_renames
+    # BEFORE this batch's own unpaired `gone` paths are added below: it is
+    # for a LATER batch observing an EARLIER one's leftover entry, never
+    # this batch's own.
+    paired = {new for _, new in pairs}
+    pairs += _match_cross_window_arrivals(
+        {path: h for path, h in batch.new_hashes.items() if path not in paired},
+        pending_renames,
     )
+    applied = _apply_pairs(conn, vault_root, pairs, retarget=pending_renames.retarget)
+    paired_old = {old for old, new in pairs if new in applied}
 
     for path in batch.gone - paired_old:
         gone_hash = batch.old_hashes.get(path)
@@ -976,5 +900,5 @@ def apply_watch_batch(
             pending_renames.add(path, gone_hash, now)
         _guarded_remove(conn, path)
 
-    for path in batch.present - paired_new - cross_window_matched:
+    for path in batch.present - applied:
         _guarded_upsert(conn, vault_root, path)

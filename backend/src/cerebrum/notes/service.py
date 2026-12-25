@@ -568,6 +568,10 @@ def _retarget_other_notes(
                 other_raw = read_note_text(other_file)
                 other_parsed = parse_note(other_path, other_raw)
 
+                # A note of the same batch that moved on disk, but whose own
+                # move is applied later, still links from its old place: its
+                # own turn rewrites its links for the new one.
+                source = move.logical_path(other_path)
                 # A note moved into a hidden folder (`.trash/`) is no longer
                 # indexed, so markdown links pointing there would only be
                 # dead. Leave them on the old path, as `retarget_wikilinks`
@@ -576,10 +580,9 @@ def _retarget_other_notes(
                     other_parsed.body
                     if is_hidden_path(new_target)
                     else retarget_links(
-                        other_parsed.body, other_path, old_target, new_target
+                        other_parsed.body, source, old_target, new_target
                     )
                 )
-                source = move.logical_path(other_path)
                 new_body = retarget_wikilinks(new_body, source, source, move)
                 if new_body == other_parsed.body:
                     continue
@@ -643,11 +646,13 @@ def _rebase_own_links(
     pending_moves: Mapping[str, str] | None = None,
 ) -> str:
     """A moved note's own links, rewritten so they still reach the notes
-    they reached before the move: relative markdown links always (they're
-    relative to the note's folder), wikilinks only where the new folder
+    they reached before the move, itself included: relative markdown links
+    always (they're relative to the note's folder), wikilinks only where the new folder
     changes which same-named note they resolve to."""
     old_path, new_path = moved
     body = rebase_links(body, old_path, new_path)
+    # Rebased, a link to the note itself points at where it was.
+    body = retarget_links(body, new_path, old_path, new_path)
     if "[[" not in body:
         return body
     move = NoteMove.from_paths_after(

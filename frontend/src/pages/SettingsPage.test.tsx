@@ -299,6 +299,7 @@ function identity(overrides: Partial<LinkedIdentity> = {}): LinkedIdentity {
     display_name: null,
     has_password: true,
     password_usable: true,
+    group_access_ends: null,
     ...overrides,
   };
 }
@@ -313,6 +314,7 @@ const PROVIDER_ONLY = identity({
   display_name: "bea@example.com",
   has_password: false,
   password_usable: false,
+  group_access_ends: null,
 });
 // A linked non-admin while password login is switched off: the password
 // exists but no longer signs them in.
@@ -321,6 +323,7 @@ const PASSWORD_SWITCHED_OFF = identity({
   display_name: "cal@example.com",
   has_password: true,
   password_usable: false,
+  group_access_ends: null,
 });
 
 function renderSettings(entry = "/settings") {

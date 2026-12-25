@@ -244,6 +244,7 @@ def test_identity_without_a_provider_configured(client: TestClient) -> None:
         "display_name": None,
         "has_password": True,
         "password_usable": True,
+        "group_access_ends": None,
     }
     assert _unlink(client, token).status_code == 204
 
@@ -258,6 +259,7 @@ def test_identity_of_an_unlinked_account(client: TestClient) -> None:
         "display_name": None,
         "has_password": True,
         "password_usable": True,
+        "group_access_ends": None,
     }
 
 
@@ -273,6 +275,7 @@ def test_identity_of_a_linked_account(client: TestClient) -> None:
         "display_name": "alice",
         "has_password": True,
         "password_usable": True,
+        "group_access_ends": None,
     }
 
 

@@ -911,6 +911,37 @@ Request body: `application/json` ([`SetDefaultAccessRequest`](#setdefaultaccessr
 
 Returns: [`EffectiveVaultPolicy`](#effectivevaultpolicy)
 
+### `GET /api/vaults/{vault}/group-rules`
+
+List group rules
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Returns: array of [`GroupRule`](#grouprule)
+
+### `PUT /api/vaults/{vault}/group-rules`
+
+Set group rule
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`SetGroupRuleRequest`](#setgrouprulerequest))
+
+Returns: array of [`GroupRule`](#grouprule)
+
+### `DELETE /api/vaults/{vault}/group-rules`
+
+Delete group rule
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+| `group` | query | yes | string |
+
 ### `GET /api/vaults/{vault}/policy`
 
 Get policy
@@ -1021,6 +1052,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `display_name` | string or null | yes |
 | `has_password` | boolean | yes |
 | `password_usable` | boolean | yes |
+| `group_access_ends` | string or null | yes |
 
 ### AccountSummary
 
@@ -1242,6 +1274,14 @@ Returns: [`VersionInfo`](#versioninfo)
 | `nodes` | array of [`GraphNode`](#graphnode) | yes |
 | `edges` | array of [`GraphEdge`](#graphedge) | yes |
 | `truncated` | string or null | no |
+
+### GroupRule
+
+| Field | Type | Required |
+|---|---|---|
+| `group` | string | yes |
+| `role` | `read` or `propose` or `write` | yes |
+| `members` | integer | yes |
 
 ### HTTPValidationError
 
@@ -1624,6 +1664,13 @@ Returns: [`VersionInfo`](#versioninfo)
 | Field | Type | Required |
 |---|---|---|
 | `access_without_rule` | `none` or `read` or `propose` or `write` or null | yes |
+
+### SetGroupRuleRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `group` | string | yes |
+| `role` | `read` or `propose` or `write` | yes |
 
 ### SetPropertiesRequest
 

@@ -11,6 +11,8 @@ import type {
   CreateApiTokenResult,
   CreateInviteResult,
   DefaultAccess,
+  GroupRole,
+  GroupRule,
   InstanceSettings,
   LinkedIdentity,
   LoginResponse,
@@ -1111,6 +1113,30 @@ export function setRuleOfVault(
 
 export function deleteRuleOfVault(vault: string, userId: number): Promise<void> {
   return request<void>(`${vaultAccessPath(vault)}/rules/${userId}`, {
+    method: "DELETE",
+  });
+}
+
+export function listGroupRules(vault: string): Promise<GroupRule[]> {
+  return request<GroupRule[]>(`${vaultAccessPath(vault)}/group-rules`);
+}
+
+/** Answers with every group rule of the vault. */
+export function setGroupRule(
+  vault: string,
+  group: string,
+  role: GroupRole,
+): Promise<GroupRule[]> {
+  return request<GroupRule[]>(`${vaultAccessPath(vault)}/group-rules`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ group, role }),
+  });
+}
+
+export function deleteGroupRule(vault: string, group: string): Promise<void> {
+  const query = new URLSearchParams({ group });
+  return request<void>(`${vaultAccessPath(vault)}/group-rules?${query}`, {
     method: "DELETE",
   });
 }

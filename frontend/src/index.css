@@ -2255,6 +2255,11 @@ a {
   gap: 0.6rem;
 }
 
+.settings-group-title {
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+}
+
 .settings-subsection-title {
   display: flex;
   align-items: center;

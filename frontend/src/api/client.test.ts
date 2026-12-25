@@ -465,6 +465,7 @@ describe("OIDC sign-in helpers", () => {
       display_name: "ana@example.com",
       has_password: true,
       password_usable: true,
+      group_access_ends: null,
     };
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(identity));
     vi.stubGlobal("fetch", fetchMock);

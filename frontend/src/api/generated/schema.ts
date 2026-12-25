@@ -980,6 +980,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vaults/{vault}/group-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Group Rules Route
+         * @description What the identity provider's groups give on this vault. `members` is how
+         *     many accounts are known to be in the group.
+         */
+        get: operations["list_group_rules_route_api_vaults__vault__group_rules_get"];
+        /**
+         * Set Group Rule Route
+         * @description Give everyone in a group of the identity provider a level on this vault,
+         *     and answer with the vault's group rules. The group's name is in the body,
+         *     as it may hold a slash.
+         */
+        put: operations["set_group_rule_route_api_vaults__vault__group_rules_put"];
+        post?: never;
+        /**
+         * Delete Group Rule Route
+         * @description Remove the rule of `group`. One that is not there is no error.
+         */
+        delete: operations["delete_group_rule_route_api_vaults__vault__group_rules_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vaults/{vault}/policy": {
         parameters: {
             query?: never;
@@ -1435,6 +1466,8 @@ export interface components {
             has_password: boolean;
             /** Password Usable */
             password_usable: boolean;
+            /** Group Access Ends */
+            group_access_ends: string | null;
         };
         /**
          * AccountSummary
@@ -1780,6 +1813,21 @@ export interface components {
             edges: components["schemas"]["GraphEdge"][];
             /** Truncated */
             truncated?: string | null;
+        };
+        /**
+         * GroupRule
+         * @description What everyone in the provider group `group` may do in a vault.
+         */
+        GroupRule: {
+            /** Group */
+            group: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "read" | "propose" | "write";
+            /** Members */
+            members: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2369,6 +2417,16 @@ export interface components {
         SetDefaultAccessRequest: {
             /** Access Without Rule */
             access_without_rule: ("none" | "read" | "propose" | "write") | null;
+        };
+        /** SetGroupRuleRequest */
+        SetGroupRuleRequest: {
+            /** Group */
+            group: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "read" | "propose" | "write";
         };
         /** SetPropertiesRequest */
         SetPropertiesRequest: {
@@ -4597,6 +4655,103 @@ export interface operations {
             header?: never;
             path: {
                 user_id: number;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_group_rules_route_api_vaults__vault__group_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupRule"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_group_rule_route_api_vaults__vault__group_rules_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetGroupRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupRule"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_group_rule_route_api_vaults__vault__group_rules_delete: {
+        parameters: {
+            query: {
+                group: string;
+            };
+            header?: never;
+            path: {
                 vault: string;
             };
             cookie?: never;

@@ -18,7 +18,9 @@ For each account and each vault, Cerebrum asks in this order:
    admin's account (409), and one stored before it became an admin is ignored.
 2. **A rule** on the account and the vault gives its level: **No access**,
    **Read**, **Propose**, **Write**, **Maintainer** or **Owner**.
-3. **Without a rule,** a person gets the vault's default: on the main vault
+3. **Without a rule,** a person gets the higher of what
+   [their groups](identity-provider.md#vaults-for-a-group) at the sign-in provider give
+   and the vault's default: on the main vault
    what `CEREBRUM_MAIN_VAULT_ACCESS` says (`write` unless you set it), and on
    every other vault nothing, unless the vault's owner set one. **An agent
    gets nothing without a rule:** a vault's default is for people, so an agent
@@ -314,6 +316,9 @@ maintainers the review period:
 | `GET /api/vaults/{vault}/rules` | Owner | The vault's rules. |
 | `PUT /api/vaults/{vault}/rules/{user_id}` | Owner | Sets a rule, with `{"role": "read"}` (any level). |
 | `DELETE /api/vaults/{vault}/rules/{user_id}` | Owner | Removes a rule. |
+| `GET /api/vaults/{vault}/group-rules` | Owner | What the sign-in provider's groups give there, and how many accounts are in each. |
+| `PUT /api/vaults/{vault}/group-rules` | Owner | Sets one, with `{"group": "/teams/hr", "role": "read"}` (or `propose`, `write`). |
+| `DELETE /api/vaults/{vault}/group-rules?group=…` | Owner | Removes one. |
 | `GET /api/vaults/{vault}/policy` | Maintainer | The vault's default access and review period, with `locked`, `env_var` and `shadowed` for a default a variable sets. |
 | `PUT /api/vaults/{vault}/access-default` | Owner | Sets what people without a rule get (agents need a rule), with `{"access_without_rule": "read"}` or `null` for the instance default. A value on the main vault is refused with 409 while `CEREBRUM_MAIN_VAULT_ACCESS` is set; `null` still clears a saved one. |
 | `PUT /api/vaults/{vault}/review-period` | Maintainer | Sets the review period, with `{"review_period_days": 30}` or `null`. |
@@ -333,12 +338,7 @@ a read-only first token.
 
 ## Limits
 
-- **Provider groups don't grant vault access yet.** With an
-  [identity provider](identity-provider.md), `OIDC_ADMIN_GROUP` makes admins,
-  and every other rule is set per account in **Settings**.
 - **Invites carry no access.** Invite first, then add the rules once the
   account exists.
-- **A token is full or read-only.** It can't be limited to some of its
-  account's vaults; use an agent account with only those vaults instead.
 - **No per-folder rules.** Use one vault per team, or per agent.
 - **Adding a vault needs a restart,** as in [Several vaults](several-vaults.md).

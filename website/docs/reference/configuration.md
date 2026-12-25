@@ -117,6 +117,7 @@ as one worker, as in the shipped image.
 | `OIDC_SCOPES` | `openid profile email` | yes | Scopes requested from the provider; `openid` is always added. |
 | `OIDC_ADMIN_GROUP` | *(unset)* | yes | Provider group whose members are admins, updated at each provider sign-in. |
 | `OIDC_GROUPS_CLAIM` | `groups` | yes | Token claim that lists the user's groups. |
+| `OIDC_GROUP_ACCESS_DAYS` | `30` | yes | Days that [a group's access to a vault](../running/identity-provider.md#vaults-for-a-group) lasts after a provider sign-in, which renews it. |
 | `OIDC_ALLOW_INSECURE_ISSUER` | `false` | yes | Accepts an `http://` issuer on any host. For test setups only. |
 
 ## Network and ports

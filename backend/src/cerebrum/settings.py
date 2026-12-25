@@ -73,6 +73,8 @@ AGENT_ROLE_CAP: AccessRole = "write"
 # it in SQL, and a test keeps the two equal.
 DefaultAccessRole = Literal["none", "read", "propose", "write"]
 DEFAULT_ACCESS_CAP: AccessRole = "write"
+# What a group of the identity provider can be given on a vault.
+GroupAccessRole = Literal["read", "propose", "write"]
 
 # Defaults for the OpenID Connect settings below, also what a blank value
 # falls back to.
@@ -431,6 +433,9 @@ class Settings(BaseSettings):
     # never grants or removes admin.
     oidc_admin_group: str = ""
     oidc_groups_claim: str = _OIDC_DEFAULTS["oidc_groups_claim"]
+    # How long the groups a sign-in brought give access to vaults. Another
+    # sign-in renews it.
+    oidc_group_access_days: int = Field(30, ge=1, le=3650)
     # Accept an `http://` issuer on any host, not just loopback. For test
     # stacks only: the ID token and client secret cross the network in the
     # clear.
@@ -661,6 +666,13 @@ class Settings(BaseSettings):
         """Trim surrounding spaces; nothing left means the default."""
         assert info.field_name is not None
         return value.strip() or _OIDC_DEFAULTS.get(info.field_name, "")
+
+    @field_validator("oidc_group_access_days", mode="before")
+    @classmethod
+    def _blank_group_days_mean_default(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return 30
+        return value
 
     @field_validator("cerebrum_embeddings_model")
     @classmethod

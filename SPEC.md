@@ -994,7 +994,8 @@ reason.
       one answers 409); the
       account's rule on the vault (`vault_rules(vault_id, user_id, role)`,
       role `read`, `write` or `none`) gives its role, `none` giving nothing;
-      without a rule the vault's `access_without_rule` applies, which on
+      without a rule the higher of what the person's provider groups give and
+      the vault's `access_without_rule` applies, which on
       the main vault is `CEREBRUM_MAIN_VAULT_ACCESS` when set (`write`,
       `read` or `none`), else the default stored in the app, else `write`,
       and on other vaults the stored default or nothing; a read-only vault caps the
@@ -1108,6 +1109,13 @@ reason.
       `http`), so
       every origin people use must be registered at the provider as an
       exact URI.
+- Other provider groups can have a rule on a vault, up to `write`
+      (`accounts/groups.py`, tables `group_rules` and `group_members`). An
+      account's list of groups is replaced at each provider sign-in and good for
+      `OIDC_GROUP_ACCESS_DAYS`, as a token never signs in. A group only adds to the
+      vault's default, and an account's own rule comes before both: if a group could
+      take access away, a list that ran out would give it back. Not copied into
+      `vault_rules`: a copy could not be told from a rule set by hand
 - (optional) `OIDC_ADMIN_GROUP` makes members of a provider group admins
       and removes admin from non-members, at each provider sign-in. A
       demotion that would leave no active admin with a password is skipped
@@ -1324,18 +1332,13 @@ how consistently each was cited as high-value across that research.
   several providers at once, creating accounts on first provider sign-in
   without an invite, single logout at the provider, and an admin view of
   which accounts are linked.
-- **A token is full or read-only, with no vault scope.** A token reaches
-  every vault its account can use, capped at `read` when it is read-only;
-  limiting one to some vaults means an agent account with only those
-  vaults. A second instance with `CEREBRUM_VAULT_READ_ONLY=true` over the
-  same vault folder is still the way to keep a fully separate set of
-  accounts. While the main instance keeps its accounts database in the
-  vault, create the second one's as an empty file first: startup otherwise
-  reads the in-vault database as one that was never moved, and refuses.
-- **Vault access is set by hand, per account and per vault.** Provider
-  (OIDC) groups grant admin only, not vault access; syncing rules from
-  groups would copy them into `vault_rules` at sign-in, as the admin flag
-  is. Invites carry no access: the admin sets rules once the account
+- **A separate set of accounts needs a second instance** with
+  `CEREBRUM_VAULT_READ_ONLY=true` over the same vault folder. While the main
+  instance keeps its accounts database in the vault, create the second one's as an
+  empty file first: startup otherwise reads the in-vault database as one that was
+  never moved, and refuses.
+- **Vault access is set per vault,** for an account or a provider (OIDC) group.
+  Invites carry no access: the admin sets rules once the account
   exists. There are no per-folder rules. The web app, the MCP
   tools, the graph and tasks show one vault at a time; only
   `GET /api/search-vaults` reads several. Vaults in

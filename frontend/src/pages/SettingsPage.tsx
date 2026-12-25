@@ -47,6 +47,7 @@ import { useOffline } from "../context/OfflineContext";
 import { useVaults } from "../context/VaultContext";
 import { useAuthMethods, useOneShotSearchParams } from "../hooks/useAuthMethods";
 import { atLeast } from "../lib/accessLadder";
+import { formatTimestamp } from "../lib/formatDate";
 import { oidcErrorMessage } from "../lib/oidcErrors";
 import {
   canInstall,
@@ -235,6 +236,13 @@ function SignInProviderSection({
           Linked to {providerName} as{" "}
           <strong>{identity.display_name ?? "an account with no name"}</strong>.
         </p>
+        {identity.group_access_ends !== null && (
+          <p className="empty-hint">
+            Your groups at {providerName} give you vaults until{" "}
+            {formatTimestamp(identity.group_access_ends)}. Signing in with{" "}
+            {providerName} again renews it.
+          </p>
+        )}
         <div>
           <button
             type="button"
@@ -758,7 +766,7 @@ export function SettingsPage() {
       </SettingsTabPanel>
       {ownedVaults.length > 0 && (
         <SettingsTabPanel id="access" active={active === "access"}>
-          <OwnedVaultAccessSection vaults={ownedVaults} />
+          <OwnedVaultAccessSection vaults={ownedVaults} providerName={providerName} />
         </SettingsTabPanel>
       )}
       {(memberManages || isAdmin) && (
@@ -790,7 +798,11 @@ export function SettingsPage() {
               <AdminSection accounts={accounts.value} onChanged={reloadAccounts} />
             )}
             {accounts.status === "ready" && (
-              <VaultAccessSection key={vaultsVersion} accounts={accounts.value} />
+              <VaultAccessSection
+                key={vaultsVersion}
+                accounts={accounts.value}
+                providerName={providerName}
+              />
             )}
             <AgentsSection
               accounts={accounts}

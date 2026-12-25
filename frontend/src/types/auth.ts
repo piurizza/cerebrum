@@ -86,9 +86,19 @@ export type LinkedIdentity = components["schemas"]["AccountIdentityResponse"];
 export type _PinLinkedIdentity = Expect<
   EqualKeys<
     LinkedIdentity,
-    "linked" | "provider_name" | "display_name" | "has_password" | "password_usable"
+    | "linked"
+    | "provider_name"
+    | "display_name"
+    | "has_password"
+    | "password_usable"
+    | "group_access_ends"
   >
 >;
+
+/** What a group of the sign-in provider gives on a vault. */
+export type GroupRule = components["schemas"]["GroupRule"];
+export type _PinGroupRule = Expect<EqualKeys<GroupRule, "group" | "role" | "members">>;
+export type GroupRole = GroupRule["role"];
 
 export type VaultRule = components["schemas"]["VaultRule"];
 export type _PinVaultRule = Expect<EqualKeys<VaultRule, "user_id" | "vault" | "role">>;

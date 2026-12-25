@@ -17,6 +17,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from cerebrum.accounts.directory import AccountDirectoryEntry, list_account_directory
+from cerebrum.accounts.groups import (
+    GroupName,
+    GroupRule,
+    delete_group_rule,
+    list_group_rules,
+    set_group_rule,
+)
 from cerebrum.accounts.service import (
     ForbiddenError,
     NoEffectError,
@@ -43,7 +50,12 @@ from cerebrum.api.deps import (
 )
 from cerebrum.api.setting_fields import locked_message
 from cerebrum.auth import Caller
-from cerebrum.settings import AccessRole, DefaultAccessRole, get_settings
+from cerebrum.settings import (
+    AccessRole,
+    DefaultAccessRole,
+    GroupAccessRole,
+    get_settings,
+)
 from cerebrum.vaults import VaultRuntime, management_role
 
 router = APIRouter()
@@ -191,6 +203,62 @@ def delete_rule_route(
     again."""
     vault = (runtime.config.name, rule_key(runtime.config))
     return drop_rule(auth_db, caller, vault, user_id)
+
+
+class SetGroupRuleRequest(BaseModel):
+    group: GroupName
+    role: GroupAccessRole
+
+
+@router.get("/vaults/{vault}/group-rules", response_model=list[GroupRule])
+def list_group_rules_route(
+    runtime: VaultRuntime = Depends(owned_vault),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> list[GroupRule]:
+    """What the identity provider's groups give on this vault. `members` is how
+    many accounts are known to be in the group."""
+    return list_group_rules(auth_db, rule_key(runtime.config))
+
+
+@router.put("/vaults/{vault}/group-rules", response_model=list[GroupRule])
+def set_group_rule_route(
+    body: SetGroupRuleRequest,
+    runtime: VaultRuntime = Depends(owned_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> list[GroupRule]:
+    """Give everyone in a group of the identity provider a level on this vault,
+    and answer with the vault's group rules. The group's name is in the body,
+    as it may hold a slash."""
+    key = rule_key(runtime.config)
+    set_group_rule(auth_db, key, body.group, body.role)
+    record_admin_activity(
+        auth_db,
+        caller,
+        "group-rule-set",
+        runtime.config.name,
+        {"group": body.group, "role": body.role},
+    )
+    return list_group_rules(auth_db, key)
+
+
+@router.delete("/vaults/{vault}/group-rules", status_code=204)
+def delete_group_rule_route(
+    group: str,
+    runtime: VaultRuntime = Depends(owned_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> Response:
+    """Remove the rule of `group`. One that is not there is no error."""
+    if delete_group_rule(auth_db, rule_key(runtime.config), group):
+        record_admin_activity(
+            auth_db,
+            caller,
+            "group-rule-removed",
+            runtime.config.name,
+            {"group": group},
+        )
+    return Response(status_code=204)
 
 
 class EffectiveVaultPolicy(VaultPolicy):

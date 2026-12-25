@@ -26,5 +26,10 @@ COPY src/ src/
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH="/app/src"
 
+# The commit the image is built from, which `GET /api/version` reports. The
+# release workflow passes it. Last, so it never spoils the layers' cache.
+ARG BUILD_COMMIT=""
+ENV CEREBRUM_BUILD_COMMIT="$BUILD_COMMIT"
+
 EXPOSE 8000
 CMD ["uvicorn", "cerebrum.main:app", "--host", "0.0.0.0", "--port", "8000"]

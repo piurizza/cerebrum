@@ -17,6 +17,7 @@ from cerebrum.api import (
     vault_preferences,
     vault_settings,
     vaults,
+    version,
 )
 from cerebrum.api.deps import (
     get_caller,
@@ -90,3 +91,4 @@ api_router.include_router(vault_preferences.router)
 api_router.include_router(instance_settings.router)
 api_router.include_router(activity.router)
 api_router.include_router(account.router)
+api_router.include_router(version.router)

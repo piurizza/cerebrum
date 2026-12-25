@@ -10,6 +10,10 @@
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
         {
+          "type": "generic",
+          "path": "backend/src/cerebrum/__init__.py"
+        },
+        {
           "type": "json",
           "path": "frontend/package.json",
           "jsonpath": "$.version"

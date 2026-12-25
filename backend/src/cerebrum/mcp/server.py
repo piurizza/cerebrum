@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastmcp import FastMCP
 
+from cerebrum import __version__
 from cerebrum.mcp.auth import SharedFunctionTokenVerifier
 from cerebrum.mcp.context import OneVaultServer, vault_set_can_change
 from cerebrum.mcp.graph_tools import register_graph_tools
@@ -52,7 +53,13 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
         if settings.mcp_search_by_meaning
         else SEARCH_INSTRUCTIONS
     )
-    mcp = FastMCP(name=settings.app_name, auth=verifier, instructions=instructions)
+    mcp = FastMCP(
+        name=settings.app_name,
+        # Unset, the library reports its own version as the server's.
+        version=__version__,
+        auth=verifier,
+        instructions=instructions,
+    )
     register_vault_tools(mcp, app, configs)
     register_notes_tools(mcp, app, configs)
     register_graph_tools(mcp, app)

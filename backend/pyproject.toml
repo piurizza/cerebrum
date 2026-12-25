@@ -1,5 +1,7 @@
 [project]
 name = "cerebrum"
+# Not the release version, which is `__version__` in src/cerebrum: uv.lock
+# records this one too, and the release tool can't refresh the lock.
 version = "0.1.0"
 description = "Self-hosted second brain: markdown notes with a traversable link graph."
 license = "MIT"

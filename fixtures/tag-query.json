@@ -20,7 +20,11 @@
     { "name": "quoted digits are a tag", "query": "#\"42\"", "text": "", "include": ["42"], "exclude": [] },
     { "name": "sharp s is lower-cased, not folded", "query": "#Straße", "text": "", "include": ["straße"], "exclude": [] },
     { "name": "outer slashes dropped", "query": "#/work/", "text": "", "include": ["work"], "exclude": [] },
-    { "name": "mixed, in any order", "query": "  -#old  bread #A   butter ", "text": "bread butter", "include": ["a"], "exclude": ["old"] }
+    { "name": "mixed, in any order", "query": "  -#old  bread #A   butter ", "text": "bread butter", "include": ["a"], "exclude": ["old"] },
+    { "name": "quoted words keep their quotes", "query": "\"two words\" #work", "text": "\"two words\"", "include": ["work"], "exclude": [] },
+    { "name": "an id is left as typed", "query": "ABC-123 !245 v0.8.0", "text": "ABC-123 !245 v0.8.0", "include": [], "exclude": [] },
+    { "name": "an id after # is a tag", "query": "#PR-245", "text": "", "include": ["pr-245"], "exclude": [] },
+    { "name": "a tag inside quotes is still a tag", "query": "\"bread #work butter\"", "text": "\"bread butter\"", "include": ["work"], "exclude": [] }
   ],
   "match": [
     { "name": "same tag", "note": "work", "query": "work", "expected": true },

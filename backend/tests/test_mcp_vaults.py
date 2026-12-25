@@ -192,8 +192,8 @@ def test_the_tool_list_stays_small_with_several_vaults(vaults: _Vaults) -> None:
             return sum(len(tool.model_dump_json(exclude_none=True)) for tool in tools)
 
     # list-vaults and what points to it, on top of the one-vault budget in
-    # test_mcp_size.py.
-    assert asyncio.run(size()) < 18_000
+    # test_mcp_size.py. Raised from 18,000 when search-notes got quotes.
+    assert asyncio.run(size()) < 19_000
 
 
 def test_a_call_without_a_signed_in_account_is_refused(vaults: _Vaults) -> None:

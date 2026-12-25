@@ -197,7 +197,8 @@ def _search_description(by_meaning: bool) -> str:
     )
     return (
         "Call this to find notes about a topic, then read one with get-note. "
-        f"{matches}, title and description above body. Returns at most 10 "
+        f"{matches}, title and description above body. Quoted "
+        "words must stand together. Returns at most 10 "
         "hits (path, title, tags, updated, description), best first, no "
         "content. '#tag' keeps notes with that tag or one nested under it "
         "('#work' matches 'work/clientA'), '-#tag' drops them, "

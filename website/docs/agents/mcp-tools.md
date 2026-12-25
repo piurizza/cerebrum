@@ -123,6 +123,8 @@ tomorrow. A daily note created this way gets an English date heading, such as
 | Query | Finds notes |
 |---|---|
 | `garden shed` | Containing either word, or words starting with them; notes with both come first |
+| `"garden shed"` | Containing the words side by side, in that order |
+| `ABC-123` | Containing `ABC` or `123`; notes with the whole id rank higher |
 | `#reading` | Tagged `reading`, or a tag under it such as `reading/fiction` |
 | `#reading -#fiction` | Tagged `reading` but not `fiction` |
 | `bread #cooking` | Tagged `cooking` and containing "bread" |

@@ -26,6 +26,12 @@ a word in a note's title or its `description` (a frontmatter field) counts
 for more than one in the text. Among equal matches the most recently updated
 note comes first.
 
+Put words in quotes to find them side by side, in that order: `"garden shed"`
+finds notes with that phrase and not every note about a garden. Other forms of
+the words count too, as in "garden sheds". An id such as `ABC-123` or `v0.8.0`
+needs no quotes: the notes that hold it rank above those with only a part of
+it.
+
 Results are ranked by relevance. Clear the box to get the folder tree back.
 
 ## Search by meaning

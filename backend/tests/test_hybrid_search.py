@@ -470,3 +470,20 @@ def test_mcp_meaning_is_on_by_default_and_needs_an_endpoint(
     get_settings.cache_clear()
     assert get_settings().mcp_search_by_meaning is False
     get_settings.cache_clear()
+
+
+# --- words in quotes -----------------------------------------------------
+
+
+def test_quoted_words_find_only_the_notes_that_hold_them(
+    indexed: sqlite3.Connection,
+) -> None:
+    """Budget meeting is as near in meaning, without the words side by side."""
+    assert set(_paths(indexed, "quarterly budget")) >= {"budget.md", "budget-notes.md"}
+
+    assert _paths(indexed, '"quarterly budget"') == ["budget.md"]
+    assert _paths(indexed, '"budget quarterly"') == []
+
+
+def test_quoted_words_do_not_lift_the_limit(indexed: sqlite3.Connection) -> None:
+    assert len(_paths(indexed, '"budget" note', limit=1)) == 1

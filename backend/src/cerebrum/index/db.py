@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from cerebrum.index.search_query import parse_query
+from cerebrum.index.search_query import fts_query, parse_query
 from cerebrum.notes.models import NoteMeta, SearchHit
 
 logger = logging.getLogger(__name__)
@@ -236,28 +236,26 @@ def search_notes(
     index/indexer.py), narrowed by the `#tag` / `-#tag` syntax in
     `index/search_query.py`.
 
-    Each word in `query` becomes an FTS5 prefix term, and a note matches
-    when it has any of them. Results are ranked by relevance (`bm25`, title
-    and description above body), the most recently updated note first among
-    equals. A query of only tags lists every note carrying them, by path.
-    `limit` caps the result after the tag filter. With `match_all`, a
-    note must have every word (hybrid search's strong keyword list).
+    A note matches when it has any of the query's words, or words starting
+    with them, or one of its quoted phrases (`fts_query`). Results are ranked
+    by relevance (`bm25`, title and description above body), the most
+    recently updated note first among equals. A query of only tags lists
+    every note carrying them, by path. `limit` caps the result after the tag
+    filter. With `match_all`, a note must have every word and phrase (hybrid
+    search's strong keyword list).
     """
     parsed = parse_query(query)
-    terms = re.findall(r"\w+", parsed.text)
-    if not terms and not parsed.has_tags:
+    words = fts_query(parsed.text, match_all=match_all)
+    if not words and not parsed.has_tags:
         return []
 
     # Without a tag filter the database can stop at `limit`; with one it
     # cannot know how many rows will pass, so the cap is applied below.
     sql_limit = limit if limit is not None and not parsed.has_tags else None
     with write_lock:
-        if terms:
+        if words:
             sql = _RANKED_SEARCH
-            # Each term is quoted so a word like OR, AND or NOT is a plain
-            # word, not an FTS5 operator. Terms are `\w+`: nothing to escape.
-            joiner = " AND " if match_all else " OR "
-            args: list[str | int] = [joiner.join(f'"{term}"*' for term in terms)]
+            args: list[str | int] = [words]
         else:
             sql = (
                 "SELECT path, title, tags, created, updated, description "

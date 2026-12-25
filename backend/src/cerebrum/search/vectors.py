@@ -47,14 +47,14 @@ def from_blob(blob: bytes) -> Vector:
 
 
 def nearest_paths(
-    conn: sqlite3.Connection, query: Vector, model: str, limit: int
+    conn: sqlite3.Connection, query: Vector, model: str, limit: int | None
 ) -> list[tuple[str, float]]:
-    """The `limit` notes whose vector (made by `model`) is closest to
-    `query`, as `(path, cosine distance)`, nearest first. A note with no
+    """The `limit` notes (or all) whose vector (made by `model`) is closest
+    to `query`, as `(path, cosine distance)`, nearest first. A note with no
     vector (not embedded yet, or its embedding failed) or one made by
     another model is not a candidate; a stored vector of another length
     is skipped."""
-    if limit <= 0 or not any(query):
+    if (limit is not None and limit <= 0) or not any(query):
         return []
     if distance_engine(conn) == "sqlite-vec":
         return _nearest_sqlite_vec(conn, query, model, limit)
@@ -62,12 +62,17 @@ def nearest_paths(
 
 
 def _nearest_sqlite_vec(
-    conn: sqlite3.Connection, query: Vector, model: str, limit: int
+    conn: sqlite3.Connection, query: Vector, model: str, limit: int | None
 ) -> list[tuple[str, float]]:
     with write_lock:
         rows = conn.execute(
             _SQL_VEC_NEAREST,
-            (to_blob(query), model, len(query) * query.itemsize, limit),
+            (
+                to_blob(query),
+                model,
+                len(query) * query.itemsize,
+                -1 if limit is None else limit,
+            ),
         ).fetchall()
     return [(row["path"], float(row["distance"])) for row in rows]
 
@@ -82,7 +87,7 @@ def _cosine_distance(a: Vector, b: Vector, norm_a: float) -> float:
 
 
 def _nearest_python(
-    conn: sqlite3.Connection, query: Vector, model: str, limit: int
+    conn: sqlite3.Connection, query: Vector, model: str, limit: int | None
 ) -> list[tuple[str, float]]:
     with write_lock:
         rows = conn.execute(_ROWS, (model,)).fetchall()

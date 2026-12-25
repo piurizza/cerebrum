@@ -163,7 +163,7 @@ in `.env` and run `docker compose up -d`.
 | `CEREBRUM_EMBEDDINGS_QUERY_PREFIX` | `query: ` | yes | Text put before a search query. E5 models need these two prefixes; for a model without them, set both to empty. |
 | `CEREBRUM_EMBEDDINGS_PASSAGE_PREFIX` | `passage: ` | yes | Text put before a note's text. |
 | `CEREBRUM_EMBEDDINGS_TIMEOUT_SECONDS` | `20.0` | yes | How long one request to embed notes may take. A search waits at most 3 seconds for its query, or this long if shorter, then answers by keyword. |
-| `CEREBRUM_MCP_SEARCH_BY_MEANING` | `true` | yes | `false` keeps the MCP `search-notes` tool keyword-only, while the web app and `/api/search` still match by meaning. On recall tests, agents searching for themselves found less with meaning on, and a hook that searched `/api/search` for them found more. Has no effect while `CEREBRUM_EMBEDDINGS_URL` is unset. |
+| `CEREBRUM_MCP_SEARCH_BY_MEANING` | `true` | yes | `false` keeps the MCP `search-notes` tool keyword-only, unless the agent passes a `mode`, while the web app and `/api/search` still match by meaning. On recall tests, agents searching for themselves found less with meaning on, and a hook that searched `/api/search` for them found more. Has no effect while `CEREBRUM_EMBEDDINGS_URL` is unset. |
 | `CEREBRUM_EMBEDDER_THREADS` | half the cores | yes | Threads the bundled embedder uses for one embedding. Lower it to leave more of the machine to everything else. |
 
 ## Install and containers

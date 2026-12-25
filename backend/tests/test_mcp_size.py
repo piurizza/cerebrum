@@ -33,6 +33,10 @@ def test_search_hits_leave_out_what_is_empty_and_the_created_date(
         async with Client(mcp) as client:
             result = await client.call_tool("search-notes", {"query": "keyword"})
             hits = {hit["path"]: hit for hit in result.data}
+            for hit in hits.values():
+                assert hit.pop("match") == "all"
+                # Two digits: more would cost tokens and say nothing.
+                assert len(f"{hit.pop('score'):e}".split("e")[0].rstrip("0")) <= 3
             assert hits["plain.md"] == {"path": "plain.md", "title": "Plain"}
             assert hits["full.md"] == {
                 "path": "full.md",

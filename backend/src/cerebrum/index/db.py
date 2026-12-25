@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.search_query import fts_query, parse_query
 from cerebrum.notes.models import NoteMeta, SearchHit
 
@@ -187,12 +188,13 @@ def list_notes(conn: sqlite3.Connection) -> list[NoteMeta]:
 # DESC. A search row's rowid is its note's
 # `id` (index version 5, see schema.sql), which is what the join goes by.
 _RANKED_SEARCH = """
-    SELECT n.path, n.title, n.tags, n.created, n.updated, n.description
+    SELECT n.path, n.title, n.tags, n.created, n.updated, n.description,
+           bm25(notes_fts, 5.0, 1.0) AS rank_score
     FROM notes_fts
     JOIN notes n ON n.id = notes_fts.rowid
-    WHERE notes_fts MATCH ?
-    ORDER BY bm25(notes_fts, 5.0, 1.0),
-             n.updated DESC, n.mtime DESC, n.path
+    WHERE notes_fts MATCH :words AND {scope}
+    ORDER BY rank_score, n.updated DESC, n.mtime DESC, n.path
+    LIMIT :limit
 """
 
 
@@ -203,20 +205,26 @@ def row_to_hit(row: sqlite3.Row) -> SearchHit:
 
 
 def search_hits_for_paths(
-    conn: sqlite3.Connection, paths: list[str]
+    conn: sqlite3.Connection, paths: list[str], scope: NoteScope = EVERY_NOTE
 ) -> dict[str, SearchHit]:
-    """The search hit of each indexed note among `paths`, by path. A path
-    with no note (deleted since its vector was made) is left out."""
+    """The search hit of each indexed note among `paths` that is in `scope`,
+    by path. A path with no note (deleted since its vector was made) is left
+    out."""
     if not paths:
         return {}
+    where, params = scope.where()
     # One JSON argument, however many paths: no placeholder limit.
     with write_lock:
         rows = conn.execute(
             "SELECT path, title, tags, created, updated, description FROM notes "
-            "WHERE path IN (SELECT value FROM json_each(?))",
-            (json.dumps(paths),),
+            "WHERE path IN (SELECT value FROM json_each(:paths)) "
+            f"AND {where}",  # noqa: S608 -- fixed clauses
+            {**params, "paths": json.dumps(paths)},
         ).fetchall()
     return {row["path"]: row_to_hit(row) for row in rows}
+
+
+SNIPPET_CHARS = 300
 
 
 def has_search_words(query: str) -> bool:
@@ -230,6 +238,7 @@ def search_notes(
     limit: int | None = None,
     *,
     match_all: bool = False,
+    scope: NoteScope = EVERY_NOTE,
 ) -> list[SearchHit]:
     """Full-text search over title, description and body, backed by
     `notes_fts` (kept in sync with `notes` on every upsert/delete -- see
@@ -241,30 +250,32 @@ def search_notes(
     by relevance (`bm25`, title and description above body), the most
     recently updated note first among equals. A query of only tags lists
     every note carrying them, by path. `limit` caps the result after the tag
-    filter. With `match_all`, a note must have every word and phrase (hybrid
-    search's strong keyword list).
+    filter. Only notes in `scope` are searched. A hit's `score` is its `bm25`
+    turned around, so that higher is better. With `match_all`, a note must
+    have every word and phrase (hybrid search's strong keyword list).
     """
     parsed = parse_query(query)
     words = fts_query(parsed.text, match_all=match_all)
     if not words and not parsed.has_tags:
         return []
 
+    where, params = scope.where()
     # Without a tag filter the database can stop at `limit`; with one it
     # cannot know how many rows will pass, so the cap is applied below.
-    sql_limit = limit if limit is not None and not parsed.has_tags else None
+    capped = limit is not None and not parsed.has_tags
+    params["limit"] = limit if capped else -1
+    if words:
+        sql = _RANKED_SEARCH.format(scope=where)
+        params["words"] = words
+    else:
+        sql = (
+            "SELECT path, title, tags, created, updated, description, "
+            "NULL AS rank_score "
+            f"FROM notes WHERE {where} "  # noqa: S608 -- fixed clauses
+            "ORDER BY path LIMIT :limit"
+        )
     with write_lock:
-        if words:
-            sql = _RANKED_SEARCH
-            args: list[str | int] = [words]
-        else:
-            sql = (
-                "SELECT path, title, tags, created, updated, description "
-                "FROM notes ORDER BY path"
-            )
-            args = []
-        if sql_limit is not None:
-            sql, args = f"{sql} LIMIT ?", [*args, sql_limit]
-        rows = conn.execute(sql, args).fetchall()
+        rows = conn.execute(sql, params).fetchall()
     # Build a hit only for a row that passes the tag filter, and stop at the
     # limit, so a capped search over many matches builds at most `limit`.
     matching: list[SearchHit] = []
@@ -272,5 +283,56 @@ def search_notes(
         if limit is not None and len(matching) >= limit:
             break
         if parsed.matches(json.loads(row["tags"])):
-            matching.append(row_to_hit(row))
+            hit = row_to_hit(row)
+            if row["rank_score"] is not None:
+                hit.score = -row["rank_score"]
+            matching.append(hit)
     return matching
+
+
+def paths_with_every_word(
+    conn: sqlite3.Connection, query: str, paths: list[str]
+) -> set[str]:
+    """Those of `paths` whose note has every word and phrase of `query`."""
+    sql = """
+        SELECT n.path
+        FROM notes_fts
+        JOIN notes n ON n.id = notes_fts.rowid
+        WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
+    """
+    words = fts_query(parse_query(query).text, match_all=True)
+    with write_lock:
+        rows = conn.execute(sql, (json.dumps(paths), words)).fetchall()
+    return {row["path"] for row in rows}
+
+
+def snippets(conn: sqlite3.Connection, query: str, paths: list[str]) -> dict[str, str]:
+    """The text around the words of `query` in the body of each of `paths`
+    that has any, on one line, by path."""
+    words = fts_query(parse_query(query).text)
+    if not words or not paths:
+        return {}
+    sql = """
+        SELECT n.path, snippet(notes_fts, 1, char(2), '', '…', 24) AS text
+        FROM notes_fts
+        JOIN notes n ON n.id = notes_fts.rowid
+        WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
+    """
+    with write_lock:
+        rows = conn.execute(sql, (json.dumps(paths), words)).fetchall()
+    # Without a match in the body it would be the start of the note: the mark
+    # says there is one.
+    return {row["path"]: _cut(row["text"]) for row in rows if "\x02" in row["text"]}
+
+
+def _cut(marked: str) -> str:
+    """A snippet on one line and at most about `SNIPPET_CHARS` long: SQLite
+    counts words, and a line of Chinese, a long address or a rule of dashes
+    is one word. `marked` has a \\x02 before each matching word."""
+    text = " ".join(marked.split())
+    if len(text) > SNIPPET_CHARS:
+        start = max(0, text.index("\x02") - SNIPPET_CHARS // 4)
+        end = start + SNIPPET_CHARS
+        cut = text[start:end].strip("…")
+        text = f"{'…' if start else ''}{cut}{'…' if end < len(text) else ''}"
+    return text.replace("\x02", "")

@@ -51,16 +51,35 @@ skip or repeat another one. A task's place is its line, though: an edit that
 moves lines in a note can make the next page skip or repeat a task of it.
 
 `GET /api/search` pages the same way when `q` holds only tags. A search with
-words gives its best 200 notes at most, and takes `limit` but no `cursor`.
+words takes `limit`, 200 at most, and `offset`, but no `cursor`.
 
-`GET /api/notes` can be narrowed with `folder`, subfolders included, and with
-`changed_since`, a UTC time such as `2026-12-01T08:00:00Z`: the notes whose file
-is dated then or later. Don't use it to keep a copy in step: it can't show
-deleted notes, and a file restored or synced with an older date doesn't count.
+`GET /api/notes` and `GET /api/search` can be narrowed with `folder`, subfolders
+included, and with `changed_since`, a UTC time such as `2026-12-01T08:00:00Z`:
+the notes whose file is dated then or later. Don't use it to keep a copy in
+step: it can't show deleted notes, and a file restored or synced with an older
+date doesn't count.
 
 `GET /api/graph` returns the whole vault, or with `path` the notes up to
 `depth` links from that one (1 unless given, at most 3). That is at most 200
 notes and 1,000 links; `truncated` says when more were left out.
+
+## Search
+
+Every hit of a search with words says how it was found:
+
+- `match` is `all` when the note has every word, `some` when it has only some,
+  and `meaning` when it is close in meaning.
+- `score` is higher for a better hit. It compares hits of one answer with the
+  same `match`. Don't compare scores of two queries, vaults or modes, or use one
+  as a fixed threshold.
+- `snippet` is the text around the words, or null when they aren't in the body.
+
+`mode` picks `keyword`, `hybrid` or `meaning` for one search; without it the
+server uses `hybrid` where
+[search by meaning](configuration.md#search-by-meaning) is set up, else
+`keyword`. The `X-Search-Mode` header names the mode used. When meaning could
+not be used, for example because the embeddings service is down, you get the
+`keyword` hits and an `X-Search-Meaning-Skipped` header that says why.
 """
 
 

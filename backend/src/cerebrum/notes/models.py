@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -13,11 +14,22 @@ class NoteMeta(BaseModel):
     updated: datetime | None
 
 
+SearchMatch = Literal["all", "some", "meaning"]
+
+
 class SearchHit(NoteMeta):
     """A search result: the note's metadata and its frontmatter
     `description`, which tells an agent which hit to open."""
 
     description: str | None
+    # The rest is for a search with words; a listing by tag has none.
+    # Higher is better. It compares hits of one answer with the same `match`,
+    # not those of two vaults, queries or modes.
+    score: float | None = None
+    # Whether the note has all of the words, some, or was found by meaning.
+    match: SearchMatch | None = None
+    # The text of the note around the words, None without them there.
+    snippet: str | None = None
 
 
 class Note(NoteMeta):

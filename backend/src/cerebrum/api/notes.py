@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import posixpath
 import sqlite3
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel
@@ -13,6 +12,7 @@ from cerebrum.activity import record_rest_activity
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
+    get_scope,
     get_vault,
     get_vault_access,
     refuse_proposal,
@@ -33,6 +33,7 @@ from cerebrum.index.indexer import upsert_note as upsert_note_in_index
 from cerebrum.index.paging import list_notes_page
 from cerebrum.index.problems import list_note_problems
 from cerebrum.index.relinking import notes_to_relink
+from cerebrum.index.scope import NoteScope
 from cerebrum.notes.models import Note, NoteMeta, NoteProblems
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import (
@@ -63,19 +64,9 @@ class MoveNoteRequest(BaseModel):
     responses=NEXT_CURSOR_DOC,
     dependencies=[Depends(refuse_unknown_query)],
 )
-# The arguments are the filters and the page, each optional.
-def list_all_notes(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def list_all_notes(
     response: Response,
-    folder: str = Query("", description="Only this folder, subfolders included."),
-    changed_since: datetime | None = Query(
-        None,
-        description=(
-            "Only notes whose file is dated at this time or later, such as "
-            "`2026-12-01T08:00:00Z`; UTC when it has no offset. Not for "
-            "keeping a copy in step: it can't show deletions, and a file "
-            "restored or synced with an older date doesn't count."
-        ),
-    ),
+    scope: NoteScope = Depends(get_scope),
     limit: LimitParam = None,
     cursor: CursorParam = None,
     vault: VaultRuntime = Depends(get_vault),
@@ -84,8 +75,7 @@ def list_all_notes(  # pylint: disable=too-many-arguments,too-many-positional-ar
         vault.conn,
         limit=limit,
         cursor=cursor,
-        folder=folder,
-        changed_since=changed_since,
+        scope=scope,
     )
     set_next_cursor(response, page.next_cursor)
     return page.notes

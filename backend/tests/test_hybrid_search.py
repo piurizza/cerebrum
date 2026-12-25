@@ -13,16 +13,19 @@ import asyncio
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from fastmcp import Client
 
-from cerebrum.index.db import search_notes
+from cerebrum.index.db import search_notes, snippets
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
+from cerebrum.index.scope import NoteScope
 from cerebrum.main import create_app
 from cerebrum.mcp.server import create_mcp_server
+from cerebrum.notes.models import SearchHit
 from cerebrum.notes.service import write_note
 from cerebrum.search import embeddings, hybrid
 from cerebrum.search.worker import EmbeddingWorker
@@ -243,7 +246,12 @@ def test_ae3_without_an_endpoint_the_answer_is_the_keyword_search(
 
     embeddings.use_transport(httpx2.MockTransport(record))
 
-    assert hybrid.search(db, query, limit=10) == search_notes(db, query, limit=10)
+    def dumped(hits: list[SearchHit]) -> list[dict[str, object]]:
+        return [hit.model_dump(exclude={"match"}) for hit in hits]
+
+    assert dumped(hybrid.search(db, query, limit=10)) == dumped(
+        search_notes(db, query, limit=10)
+    )
     assert not calls
 
 
@@ -359,7 +367,29 @@ def test_mcp_search_finds_by_meaning_with_the_same_hit_shape(
 
     hits = result["structuredContent"]["result"]
     assert hits[0]["path"] == "rilascio.md"
-    assert set(hits[0]) <= {"path", "title", "tags", "updated", "description"}
+    lean = {"path", "title", "tags", "updated", "description", "score", "match"}
+    assert set(hits[0]) <= lean
+    assert len(result["content"]) == 1
+
+
+def test_mcp_search_says_when_meaning_was_skipped(
+    semantic_client: TestClient, endpoint: TopicEndpoint
+) -> None:
+    token = issue_test_access_token(semantic_client)
+    endpoint.fail = True
+
+    result = call_tool_over_http(
+        semantic_client, token, "search-notes", {"query": "deploy fails"}
+    )
+
+    assert [hit["path"] for hit in result["structuredContent"]["result"]] == [
+        "flaky.md"
+    ]
+    assert "Search by meaning was skipped" in result["content"][1]["text"]
+    asked = {"query": "deploy fails", "mode": "keyword", "folder": "nowhere"}
+    result = call_tool_over_http(semantic_client, token, "search-notes", asked)
+    assert result["structuredContent"]["result"] == []
+    assert not any("skipped" in block["text"] for block in result["content"])
 
 
 def _search_tool_description(client: TestClient) -> str:
@@ -487,3 +517,177 @@ def test_quoted_words_find_only_the_notes_that_hold_them(
 
 def test_quoted_words_do_not_lift_the_limit(indexed: sqlite3.Connection) -> None:
     assert len(_paths(indexed, '"budget" note', limit=1)) == 1
+
+
+# --- scores, modes and filters -------------------------------------------
+
+
+def _answer(db: sqlite3.Connection, query: str, **options: Any) -> hybrid.Answer:
+    return hybrid.answer(db, query, **options)
+
+
+def test_the_hits_say_how_they_matched_and_scores_fall(
+    indexed: sqlite3.Connection,
+) -> None:
+    answer = _answer(indexed, "deploy fails")
+
+    assert answer.mode == "hybrid"
+    groups = [hit.match for hit in answer.hits]
+    assert set(groups) == {"meaning", "some"}
+    assert groups == sorted(groups)  # the partial matches come last
+    for group in ("meaning", "some"):
+        scores = [hit.score or 0 for hit in answer.hits if hit.match == group]
+        assert scores == sorted(scores, reverse=True)
+        assert min(scores) > 0
+    assert [hit.match for hit in _answer(indexed, "quarterly budget").hits][:2] == [
+        "all",
+        "meaning",
+    ]
+
+
+def test_each_mode_finds_its_own_notes(indexed: sqlite3.Connection) -> None:
+    def paths(mode: hybrid.Mode) -> list[str]:
+        answer = _answer(indexed, "deploy fails", mode=mode)
+        assert (answer.mode, answer.skipped) == (mode, None)
+        return [hit.path for hit in answer.hits]
+
+    assert paths("keyword") == ["flaky.md"]
+    assert paths("meaning") == ["rilascio.md"]
+    assert paths("hybrid") == ["rilascio.md", "flaky.md"]
+
+
+@pytest.mark.parametrize("mode", [None, "hybrid", "meaning"])
+def test_meaning_that_was_skipped_is_said(
+    indexed: sqlite3.Connection, endpoint: TopicEndpoint, mode: hybrid.Mode | None
+) -> None:
+    endpoint.fail = True
+
+    answer = _answer(indexed, "deploy fails", mode=mode)
+
+    assert answer.mode == "keyword"
+    assert answer.skipped == "the embeddings service did not answer"
+    assert _answer(indexed, "x", mode=mode).skipped == "the query is too short"
+    assert [hit.path for hit in answer.hits] == ["flaky.md"]
+    assert _answer(indexed, "deploy fails", mode="keyword").skipped is None
+
+
+def test_a_folder_narrows_what_meaning_finds(
+    vault: Path, db: sqlite3.Connection, endpoint: TopicEndpoint
+) -> None:
+    """Even when more notes than are looked at otherwise are nearer."""
+    del endpoint
+    _write(vault, {f"other/{i:03}.md": _note(f"N{i}", "crash") for i in range(80)})
+    _write(vault, {"work/a.md": _note("A", "rilascio"), "work/b.md": _note("B", "x")})
+    rebuild_index(db, vault)
+    _embed_all(db, vault)
+
+    hits = _answer(db, "deploy fails", scope=NoteScope("work")).hits
+
+    assert [hit.path for hit in hits] == ["work/a.md"]
+
+
+def test_a_longer_answer_starts_with_the_shorter_one(
+    vault: Path, db: sqlite3.Connection, endpoint: TopicEndpoint
+) -> None:
+    """`offset` cuts the answer, so its order can't depend on the limit."""
+    del endpoint
+    _write(
+        vault,
+        {
+            f"{i:03}.md": _note(f"N{i}", "budget plan " + "word " * (i * 37 % 90))
+            for i in range(120)
+        },
+    )
+    _write(vault, {f"p{i}.md": _note(f"P{i}", "plan") for i in range(20)})
+    rebuild_index(db, vault)
+    _embed_all(db, vault)
+
+    def found(limit: int | None) -> list[tuple[str, object]]:
+        hits = _answer(db, "budget plan", limit=limit).hits
+        return [(hit.path, hit.match) for hit in hits]
+
+    whole = found(None)
+
+    assert len(whole) == len(set(whole)) == 140
+    assert [match for _, match in whole] == ["all"] * 120 + ["some"] * 20
+    for limit in (1, 49, 50, 51, 75, 130):
+        assert found(limit) == whole[:limit]
+
+
+def test_an_id_ranks_its_note_first_with_meaning_on(
+    vault: Path, db: sqlite3.Connection, endpoint: TopicEndpoint
+) -> None:
+    """Above notes titled with a number that starts the same."""
+    del endpoint
+    _write(vault, {f"{i}.md": _note(f"{i}", "short") for i in range(2450, 2460)})
+    _write(vault, {"mr.md": _note("Notes", "word " * 80 + "see !245 " + "word " * 80)})
+    rebuild_index(db, vault)
+    _embed_all(db, vault)
+
+    assert _paths(db, "!245")[0] == "mr.md"
+
+
+def test_quoted_words_far_from_any_meaning_keep_the_keyword_order(
+    indexed: sqlite3.Connection,
+) -> None:
+    quoted = '"random is" deploy'
+    keyword = _answer(indexed, quoted, mode="keyword").hits
+
+    assert _answer(indexed, quoted, mode="hybrid").hits == keyword != []
+    assert not _answer(indexed, quoted, mode="meaning").hits
+
+
+@pytest.mark.parametrize(
+    ("body", "start"),
+    [
+        ("intro " * 60 + "budget " + "x" * 300_000, "…"),
+        ("-" * 200_000 + " budget", "…"),
+        ("budget" + "预算" * 25_000, "budget预算"),
+        ("budget one\ntwo", "budget one two"),
+    ],
+)
+def test_a_snippet_is_short_and_shows_the_word(
+    vault: Path, db: sqlite3.Connection, body: str, start: str
+) -> None:
+    _write(vault, {"a.md": _note("A", body)})
+    rebuild_index(db, vault)
+
+    snippet = snippets(db, "budget", ["a.md"])["a.md"]
+
+    assert snippet.startswith(start) and "budget" in snippet
+    assert len(snippet) <= 302
+    assert "\x02" not in snippet
+
+
+def test_search_over_rest_takes_a_mode_filters_and_an_offset(
+    vault: Path, monkeypatch: pytest.MonkeyPatch, endpoint: TopicEndpoint
+) -> None:
+    del endpoint
+    _write(vault, {f"work/{i}.md": _note(f"W{i}", "budget") for i in range(3)})
+    _write(vault, {"home.md": _note("H", "First line.\n\nThe *budget*\nof the house.")})
+    set_test_app_env(vault, monkeypatch)
+    with TestClient(create_app()) as client:
+        client.headers["Authorization"] = f"Bearer {issue_test_access_token(client)}"
+        wait_for_indexing(client)
+
+        def get(**params: Any) -> httpx2.Response:
+            return client.get("/api/search", params={"q": "budget", **params})
+
+        found = get(mode="keyword")
+        assert found.headers["X-Search-Mode"] == "keyword"
+        assert "X-Search-Meaning-Skipped" not in found.headers
+        paths = [hit["path"] for hit in found.json()]
+        assert len(paths) == 4
+        home = next(hit for hit in found.json() if hit["path"] == "home.md")
+        assert home["match"] == "all"
+        assert home["score"] > 0
+        assert home["snippet"] == "First line. The *budget* of the house."
+
+        page = get(mode="keyword", limit=2, offset=1).json()
+        assert [hit["path"] for hit in page] == paths[1:3]
+        inside = get(mode="keyword", folder="work").json()
+        assert {hit["path"] for hit in inside} == {f"work/{i}.md" for i in range(3)}
+        assert get(changed_since="2100-01-01T00:00:00Z").json() == []
+        assert get(mode="best").status_code == 422
+        assert get(q="#x", offset=1).status_code == 422
+        assert get(q="#x", folder="work").json() == []

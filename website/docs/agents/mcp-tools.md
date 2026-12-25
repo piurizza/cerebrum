@@ -39,7 +39,7 @@ level. See [0.8.0](../upgrade/0.8.0.md).
 |---|---|---|
 | `list-notes` | `folder`, `changed_since`, `limit`, `cursor`, all optional | Notes by path, each with its path, title, tags, creation date and last update; see [Long lists](#long-lists). `folder` includes its subfolders. |
 | `get-note` | `path`, `max_chars` (optional) | The note's markdown as stored, frontmatter included. A second text block, `version: ...`, gives the note's version; it is not part of the note. When the note [needs repair](../features/notes-and-templates.md#notes-that-need-repair), a third block says why; `edit-note` or `update-note` can then correct it. A note longer than `max_chars` (100,000 characters unless given, at most 190,000) is cut; the second block then says so, and gives no version. |
-| `search-notes` | `query` | Full-text search, and search by meaning when it is on for agents, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out). |
+| `search-notes` | `query`, `mode`, `folder` | Full-text search, and search by meaning when it is on for agents, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out), and how well it matched. |
 | `get-graph` | `path`, `depth`, both optional | How notes are linked, including links to notes that don't exist yet. With `path`, the notes up to `depth` links away from that one (default 1, at most 3), in either direction. Without it, the whole vault. At most 200 notes and 1,000 links: when more match, `truncated` says how many were left out and how to narrow. |
 | `get-backlinks` | `path`, and `limit` and `cursor`, both optional | The notes that link to a note, by path; see [Long lists](#long-lists). |
 | `list-tasks` | `status`, `days`, `tags`, `folder`, `text`, `limit`, all optional | Open tasks, or with `status` `done` the tasks ticked in the last `days` days (default 14). Each comes with its note's path, the task's line and its done date. `limit` is 100 unless given, at most 500, and `total` counts the tasks before it. |
@@ -137,10 +137,13 @@ words if the hits look off. With [search by meaning](../features/tags-and-search
 on, it is told that a short phrase in any language works too. A search by
 meaning always returns the closest notes, even when none is about the query,
 so the tool tells the agent to check the titles before relying on a hit.
+An agent can pick `keyword`, `hybrid` or `meaning` for one search with `mode`,
+and is told when meaning could not be used. Each hit has a `match` (`all` or
+`some` of the words, or `meaning`) and a `score`.
 `CEREBRUM_MCP_SEARCH_BY_MEANING=false` keeps `search-notes` keyword-only, with
-the keyword instructions, while the web app and `/api/search` still match by
-meaning: on recall tests, agents searching for themselves did better with
-keywords, and a hook searching `/api/search` for them did better with meaning
+the keyword instructions, unless the agent passes a `mode`. The web app and
+`/api/search` still match by meaning: on recall tests, agents searching for
+themselves did better with keywords, and a hook searching `/api/search` for them did better with meaning
 ([configuration](../reference/configuration.md#search-by-meaning)).
 
 More in [Tags and search](../features/tags-and-search.md).

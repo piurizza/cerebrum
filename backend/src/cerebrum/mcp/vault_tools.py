@@ -26,8 +26,9 @@ def register_vault_tools(
             "Call this to list the vaults you can use, to pass a name as "
             "another tool's `vault` (the main vault, is_default, is the "
             "default). Gives each one's role (read, propose, write, "
-            "maintainer or owner), link_format, and ok false when its "
-            "folder is missing (writes refused)."
+            "maintainer or owner), link_format, ok false when its "
+            "folder is missing (writes refused), and note_problems, how many "
+            "notes need repair."
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )

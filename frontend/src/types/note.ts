@@ -20,9 +20,24 @@ export type Note = components["schemas"]["Note"];
 export type _PinNote = Expect<
   EqualKeys<
     Note,
-    "path" | "title" | "tags" | "created" | "updated" | "content" | "version"
+    | "path"
+    | "title"
+    | "tags"
+    | "created"
+    | "updated"
+    | "content"
+    | "version"
+    | "problem"
   >
 >;
+
+export type NoteProblem = components["schemas"]["NoteProblem"];
+export type _PinNoteProblem = Expect<
+  EqualKeys<NoteProblem, "path" | "error" | "first_seen">
+>;
+
+export type NoteProblems = components["schemas"]["NoteProblems"];
+export type _PinNoteProblems = Expect<EqualKeys<NoteProblems, "total" | "notes">>;
 
 export type GraphNode = components["schemas"]["GraphNode"];
 export type _PinGraphNode = Expect<EqualKeys<GraphNode, "path" | "title" | "exists">>;

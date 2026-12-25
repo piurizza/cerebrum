@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.notes import frontmatter_edit
-from cerebrum.notes.parser import parse_note, render_note
+from cerebrum.notes.parser import InvalidNoteContentError, parse_note, render_note
 from cerebrum.notes.service import modify_note, move_note, write_note
 
 _NOW = datetime(2026, 12, 24, 10, 30, tzinfo=UTC)
@@ -183,7 +183,7 @@ def test_every_other_key_and_line_survives(shape: str, updated: str) -> None:
     raw = f"---\n{shape.rstrip(' ')}\ncreated: 2020-01-01\n{updated}---\nText\n"
     if shape.startswith("2024"):
         # python-frontmatter can't read such keys: the save is refused.
-        with pytest.raises(TypeError):
+        with pytest.raises(InvalidNoteContentError):
             parse_note("note.md", raw)
         return
     before = parse_note("note.md", raw)

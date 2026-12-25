@@ -372,6 +372,17 @@ directly (vim, sync tools, etc. -- see the `WATCHER_*` settings in the
 [configuration reference](website/docs/reference/configuration.md)). The `.md` file is always written first; the index is
 best-effort and self-heals via the next rescan if it ever drifts.
 
+**Notes that need repair:** a note whose front matter can't be parsed, or
+whose bytes aren't UTF-8, is indexed from what can be read of it (body text,
+file name as title, no tags or dates) and gets a row in `note_problems` with
+the error, logged once per error. A file the server may not open gets the row
+alone, keeps what the index had of it, and is tried again at each rescan. The row goes when the file indexes
+cleanly or is gone. `GET /note-problems` lists them, at most 500 at a time;
+`GET /vaults` and `list-vaults` count them. Reading a note with broken front
+matter answers its text with the error in `problem`, so it can be repaired; a
+write whose result can't be parsed is still refused, and so is reading a file
+that isn't UTF-8.
+
 ## 5. API surface
 
 All endpoints under `/api`.
@@ -399,6 +410,7 @@ recreates its missing folder.
 | DELETE | `/api/vaults/{name}` | Admin only, runtime vaults only. Ends access, keeps the folder, the vault's rules and the name. 204; 404 for an unknown name; 400 for the main vault or an env vault |
 | POST | `/api/vaults/{name}/restore` | Admin only. Restores a removed vault with its folder (created empty if gone) and its rules. 200 with `{ vault, adopted }`; 404 for an unknown name; 409 for a vault that isn't removed or a folder that fails the checks |
 | GET | `/api/notes` | List notes (path, title, tags, updated) from the index |
+| GET | `/api/note-problems` | List the notes that need repair, with what is wrong (`limit`, 1 to 500, default 100) |
 | GET | `/api/notes/{path:path}` | Fetch one note: raw markdown + parsed metadata + `version` (sha256 of the file's bytes on disk) |
 | PUT | `/api/notes/{path:path}` | Create or update a note (body = raw markdown). Optional conditions, checked under the same per-file lock as the write: `X-Base-Version: <version>` refuses with 412 if the file changed or was deleted since that version was loaded; `X-Create-Only: 1` refuses with 412 if a note already exists. Custom headers rather than `If-Match`/`If-None-Match`, which nginx's not-modified filter evaluates itself. Without them, the save is unconditional as before |
 | DELETE | `/api/notes/{path:path}` | Delete a note file + its index rows |
@@ -436,7 +448,7 @@ The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated wi
 | Tool | Purpose |
 |---|---|
 | `list-notes` | Every note's metadata from the index |
-| `get-note` | The note's raw markdown as stored (frontmatter included), as plain text, then `version: <version>` in a second text block |
+| `get-note` | The note's raw markdown as stored (frontmatter included), as plain text, then `version: <version>` in a second text block and, for a note that needs repair (section 4), what is wrong in a third |
 | `search-notes` | Full-text search, same matching as `/api/search` (keyword-only when `CEREBRUM_MCP_SEARCH_BY_MEANING` is `false`), `#tag` / `-#tag` included, cut to 10 hits after the tag filter. Each hit is `path`, `title` and, when set, `tags`, `updated` (a date) and `description` |
 | `get-graph` | The whole link graph, including unresolved links |
 | `get-backlinks` | Notes that link to a note |
@@ -457,7 +469,7 @@ When every vault is read-only, only the read tools (`list-notes`, `get-note`, `s
 
 `append-to-note` and `edit-note` read and write under the same per-file lock (`modify_note` in `notes/service.py`), so a concurrent write to the same note can't be lost between the read and the write; neither needs a version.
 
-`update-note` gets the same guarantee from `base_version`, the version REST's `X-Base-Version` takes, checked under the file lock. It is required because an optional check is skipped by the callers that need it; `*` makes overwriting an explicit choice. A stale version is refused with nothing written, and the refusal names neither the current version nor `*`: with either, a caller could retry without reading and lose the other change anyway. `delete-note` takes it as an option. A note `get-note` can't read (frontmatter that doesn't parse) gives no version, so replacing it takes `*`.
+`update-note` gets the same guarantee from `base_version`, the version REST's `X-Base-Version` takes, checked under the file lock. It is required because an optional check is skipped by the callers that need it; `*` makes overwriting an explicit choice. A stale version is refused with nothing written, and the refusal names neither the current version nor `*`: with either, a caller could retry without reading and lose the other change anyway. `delete-note` takes it as an option. A note `get-note` can't read (bytes that aren't UTF-8) gives no version, so replacing it takes `*`.
 
 `{path:path}` uses FastAPI's path converter since relative vault paths
 contain `/`. Clients must URL-encode path segments appropriately — this is

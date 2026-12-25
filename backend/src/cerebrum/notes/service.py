@@ -32,6 +32,9 @@ from cerebrum.read_only import ensure_vault_writable
 
 logger = logging.getLogger(__name__)
 
+# Said of a file the server may not open: not its path, which is the server's.
+NO_PERMISSION = "the server has no permission to read it"
+
 
 class NoteNotFoundError(Exception):
     pass
@@ -154,8 +157,14 @@ def normalize_newlines(text: str) -> str:
 
 
 def _decode(raw_bytes: bytes) -> str:
-    text = raw_bytes.decode("utf-8").removeprefix(BYTE_ORDER_MARK)
-    return normalize_newlines(text)
+    return normalize_newlines(_decode_utf8(raw_bytes).removeprefix(BYTE_ORDER_MARK))
+
+
+def _decode_utf8(raw_bytes: bytes) -> str:
+    try:
+        return raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise InvalidNoteContentError(f"invalid UTF-8 at byte {exc.start}") from exc
 
 
 def read_note_text(file_path: Path) -> str:
@@ -252,12 +261,31 @@ def _walk_vault_folders(
 
 
 def read_note(vault_root: Path, path: str) -> Note:
+    """The note at `path`. One whose frontmatter can't be read is returned as
+    it is on disk, with the reason in `problem`: refusing it would leave no
+    way to see what to repair. A file that isn't UTF-8 is refused, since a
+    save of its text would destroy what couldn't be shown."""
     file_path = resolve_note_path(vault_root, path)
     try:
         raw_bytes = file_path.read_bytes()
     except FileNotFoundError as exc:
         raise NoteNotFoundError(path) from exc
-    return note_from_bytes(path, raw_bytes)
+    except PermissionError as exc:
+        raise InvalidNoteContentError(NO_PERMISSION) from exc
+    content = _decode(raw_bytes)
+    try:
+        return note_from_bytes(path, raw_bytes)
+    except InvalidNoteContentError as exc:
+        return Note(
+            path=path,
+            title=PurePosixPath(path).stem,
+            tags=[],
+            created=None,
+            updated=None,
+            content=content,
+            problem=str(exc),
+            version=note_version(raw_bytes),
+        )
 
 
 def note_from_bytes(path: str, raw_bytes: bytes) -> Note:
@@ -381,10 +409,7 @@ def edit_note_text(
                 raise NoteNotFoundError(path) from exc
             _render_and_write(vault_root, file_path, path, create_with)
             raw_bytes = file_path.read_bytes()
-        try:
-            text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise InvalidNoteContentError(f"invalid UTF-8 at byte {exc.start}") from exc
+        text = _decode_utf8(raw_bytes)
         # `change` sees the text without a byte order mark, as readers do.
         mark = BYTE_ORDER_MARK if text.startswith(BYTE_ORDER_MARK) else ""
         new_text = change(text.removeprefix(BYTE_ORDER_MARK))
@@ -428,12 +453,10 @@ def _render_and_write(
 
 def _stored_created(file_path: Path, path: str) -> datetime | None:
     """The `created` of the note now at `file_path`, None when there is no
-    note or it can't be read: a save must still be able to repair one. Some
-    frontmatter fails with a plain ValueError or TypeError (`due: 2026-02-30`,
-    a key that is a number)."""
+    note or it can't be read: a save must still be able to repair one."""
     try:
         return parse_note(path, read_note_text(file_path)).created
-    except (FileNotFoundError, ValueError, TypeError, InvalidNoteContentError):
+    except (FileNotFoundError, InvalidNoteContentError):
         return None
 
 
@@ -658,6 +681,10 @@ def move_note(
         if is_relocation and destination.exists():
             raise NoteAlreadyExistsError(new_path)
 
+        # A note that can't be parsed can't have its links rewritten: refuse
+        # before anything has moved.
+        parse_note(path, read_note_text(source))
+
         had_attachment_dir = False
         if is_relocation:
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -756,6 +783,11 @@ def retarget_note_links(
         if not destination.is_file():
             raise NoteNotFoundError(new_path)
 
+        # Before the attachments move: a note that can't be parsed can't have
+        # its references to them rewritten.
+        raw_content, version = _read_raw(destination)
+        parsed = parse_note(new_path, raw_content)
+
         had_attachment_dir = attachment_dir_for_note(vault_root, old_path).exists()
         attachment_moved = False
         if had_attachment_dir:
@@ -768,9 +800,6 @@ def retarget_note_links(
                     old_path,
                     new_path,
                 )
-
-        raw_content, version = _read_raw(destination)
-        parsed = parse_note(new_path, raw_content)
 
         changed = False
         if attachment_moved:

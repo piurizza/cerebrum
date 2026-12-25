@@ -25,6 +25,7 @@ export function makeVaultInfo(
         ? overrides.role
         : null,
     link_format: "markdown",
+    note_problems: 0,
     ok: true,
     status: overrides.ok === false ? "unavailable" : "ready",
     source: "env",

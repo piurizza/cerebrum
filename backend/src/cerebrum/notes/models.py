@@ -22,10 +22,28 @@ class SearchHit(NoteMeta):
 
 class Note(NoteMeta):
     content: str
+    # Why the note's frontmatter can't be read, None when it can. Until it is
+    # repaired the title is the file's name and there are no tags or dates.
+    problem: str | None = None
     # The sha256 of the file's raw bytes as they are on disk. A client
     # sends it back with a save so a file that changed since it loaded
     # the note is refused rather than overwritten.
     version: str
+
+
+class NoteProblem(BaseModel):
+    """A file whose frontmatter, or text, can't be read as it should."""
+
+    path: str
+    error: str
+    first_seen: datetime
+
+
+class NoteProblems(BaseModel):
+    """`notes` holds at most the number asked for; `total` counts all."""
+
+    total: int
+    notes: list[NoteProblem]
 
 
 class ParsedLink(BaseModel):

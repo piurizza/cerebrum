@@ -12,6 +12,7 @@ from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
+from cerebrum.index.problems import count_note_problems
 from cerebrum.runtime_vaults import (
     RemovedVault,
     RuntimeVaultError,
@@ -50,6 +51,9 @@ class VaultInfo(BaseModel):
     # is not, because that cap limits notes, not who manages access.
     manages: Literal["maintainer", "owner"] | None = None
     link_format: LinkFormat
+    # How many notes need repair, such as broken frontmatter: see
+    # `GET /api/note-problems`.
+    note_problems: int = 0
     # False when the vault's folder is missing (or not a folder), or it
     # failed to start: it shows nothing and refuses writes (the health
     # check answers `degraded`). The main vault's write recreates its
@@ -102,6 +106,9 @@ def vaults_for(
                 role=role,
                 manages=managed if managed in ("maintainer", "owner") else None,
                 link_format=runtime.config.link_format,
+                note_problems=(
+                    count_note_problems(runtime.conn) if runtime.available else 0
+                ),
                 ok=runtime.ok,
                 status=runtime.status,
                 source=runtime.source,

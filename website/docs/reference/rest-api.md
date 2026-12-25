@@ -294,6 +294,19 @@ Create invite
 
 Returns: [`CreateInviteResponse`](#createinviteresponse)
 
+## Note problems
+
+### `GET /api/v/{vault}/note-problems`
+
+List problems
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+| `limit` | query | no | integer |
+
+Returns: [`NoteProblems`](#noteproblems)
+
 ## Notes
 
 Read, create, update, move and delete notes, and list backlinks.
@@ -932,6 +945,7 @@ Delete rule
 | `created` | string or null | yes |
 | `updated` | string or null | yes |
 | `content` | string | yes |
+| `problem` | string or null | no |
 | `version` | string | yes |
 
 ### NoteMeta
@@ -943,6 +957,21 @@ Delete rule
 | `tags` | array of string | yes |
 | `created` | string or null | yes |
 | `updated` | string or null | yes |
+
+### NoteProblem
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+| `error` | string | yes |
+| `first_seen` | string | yes |
+
+### NoteProblems
+
+| Field | Type | Required |
+|---|---|---|
+| `total` | integer | yes |
+| `notes` | array of [`NoteProblem`](#noteproblem) | yes |
 
 ### OidcMethod
 
@@ -1092,6 +1121,7 @@ Delete rule
 | `role` | `read` or `propose` or `write` or `maintainer` or `owner` | yes |
 | `manages` | `maintainer` or `owner` or null | no |
 | `link_format` | `markdown` or `wikilink` | yes |
+| `note_problems` | integer | no |
 | `ok` | boolean | yes |
 | `status` | `ready` or `indexing` or `unavailable` | yes |
 | `source` | `env` or `runtime` | yes |

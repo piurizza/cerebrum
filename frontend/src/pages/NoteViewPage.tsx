@@ -94,6 +94,8 @@ export function NoteViewPage() {
   const [savedContent, setSavedContent] = useState("");
   const [baseVersion, setBaseVersion] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState("");
+  // Why the note's frontmatter can't be read, until a save repairs it.
+  const [problem, setProblem] = useState<string | null>(null);
   const [created, setCreated] = useState<string | null>(null);
   const [updated, setUpdated] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -185,6 +187,7 @@ export function NoteViewPage() {
         setSavedContent(note.content);
         setBaseVersion(note.version ?? undefined);
         setTitle(note.title);
+        setProblem(note.problem ?? null);
         setCreated(note.created);
         setUpdated(note.updated);
       })
@@ -224,20 +227,29 @@ export function NoteViewPage() {
   // nothing is adopted: the base stays where it was, so the next save is
   // refused and the conflict dialog asks, instead of that save silently
   // undoing the note's change. Returns whether the note was adopted.
-  const adoptSavedNote = useCallback((note: Note, sent: string): boolean => {
-    let next = note.content;
-    if (buffer.current !== sent) {
-      const merged = mergeNote(sent, buffer.current, note.content);
-      if (!merged.ok) return false;
-      next = merged.text;
-    }
-    buffer.current = next;
-    setContent(next);
-    setSavedContent(note.content);
-    setUpdated(note.updated);
-    setBaseVersion(note.version);
-    return true;
-  }, []);
+  const adoptSavedNote = useCallback(
+    (note: Note, sent: string): boolean => {
+      let next = note.content;
+      if (buffer.current !== sent) {
+        const merged = mergeNote(sent, buffer.current, note.content);
+        if (!merged.ok) return false;
+        next = merged.text;
+      }
+      buffer.current = next;
+      setContent(next);
+      setSavedContent(note.content);
+      setUpdated(note.updated);
+      setBaseVersion(note.version);
+      // A repaired note has its own title and date again.
+      if (problem !== null) {
+        setTitle(note.title);
+        setCreated(note.created);
+      }
+      setProblem(note.problem ?? null);
+      return true;
+    },
+    [problem],
+  );
 
   // A note fetched again replaces the one shown, title included.
   const adoptReloadedNote = useCallback(
@@ -614,6 +626,7 @@ export function NoteViewPage() {
             setBaseVersion(updatedNote.version);
             setTitle(updatedNote.title);
             setUpdated(updatedNote.updated);
+            setProblem(updatedNote.problem ?? null);
             if (updatedNote.path !== path) {
               navigate(noteRoute(vault, updatedNote.path));
             }
@@ -642,6 +655,16 @@ export function NoteViewPage() {
           }
         />
 
+        {problem && (
+          <div className="note-problem" role="status">
+            <p>
+              The block between the <code>---</code> lines at the top of this note can't
+              be read, so its title, tags and dates are missing. Correct it in Edit and
+              save.
+            </p>
+            <pre>{problem}</pre>
+          </div>
+        )}
         {taskNotice && (
           <p className="note-notice" role="status">
             {taskNotice}

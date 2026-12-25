@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import FastAPI
 from fastmcp import FastMCP
+from mcp.types import ServerCapabilities
 
 from cerebrum import __version__
 from cerebrum.mcp.auth import SharedFunctionTokenVerifier
@@ -9,6 +12,7 @@ from cerebrum.mcp.context import (
     AnswerLimit,
     OneVaultServer,
     ProposalTools,
+    RefusedCalls,
     offers_writes,
     vault_set_can_change,
 )
@@ -67,6 +71,8 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
         auth=verifier,
         instructions=instructions,
     )
+    _hide_what_is_empty(mcp)
+    mcp.add_middleware(RefusedCalls(app))
     register_vault_tools(mcp, app, configs)
     register_notes_tools(mcp, app, configs)
     register_graph_tools(mcp, app)
@@ -78,3 +84,16 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
     if len(configs) < 2 and not vault_set_can_change():
         mcp.add_middleware(OneVaultServer(app))
     return mcp
+
+
+def _hide_what_is_empty(mcp: FastMCP) -> None:
+    """Don't say there are resources and prompts, of which there are none: a
+    client would ask for both lists. One that asks all the same gets them, empty."""
+    lowlevel = mcp._mcp_server  # noqa: SLF001  # pylint: disable=protected-access
+    capabilities = lowlevel.get_capabilities
+
+    def without_empty(*args: Any, **options: Any) -> ServerCapabilities:
+        told = capabilities(*args, **options)
+        return told.model_copy(update={"resources": None, "prompts": None})
+
+    lowlevel.get_capabilities = without_empty  # type: ignore[method-assign]

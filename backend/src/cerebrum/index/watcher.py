@@ -86,6 +86,7 @@ async def watch_vault(
             vault_root,
             watch_filter=VaultFilter(vault_root),
             debounce=settings.watcher_debounce_ms,
+            poll_delay_ms=settings.watcher_poll_interval_ms,
             stop_event=stop_event,
         ):
             # `changes` is a set, not chronologically ordered -- a rapid

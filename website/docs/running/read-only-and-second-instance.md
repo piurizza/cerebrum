@@ -56,6 +56,40 @@ Only the accounts and the [note history](note-history.md) move: the index is
 rebuilt from the notes, but its new path still has to be set in step 2. Back up `data/` from now on; see
 [Backups](backups.md).
 
+## Keep the state in a Docker volume on macOS and Windows
+
+Docker Desktop shares your folders with the container through a layer that databases
+don't get on with as well as with a disk. The notes are fine there. To be on the safe
+side, keep the search index, the accounts and the history in a volume of Docker's own.
+
+1. Move the state out of the vault, as above, so that it is in `data/`.
+2. In the override file, use a volume in place of the folder:
+
+    ```yaml
+    services:
+      backend:
+        volumes:
+          - cerebrum-data:/data/cerebrum
+    volumes:
+      cerebrum-data:
+    ```
+
+3. Copy the state into it. Use your own `CEREBRUM_UID` and `CEREBRUM_GID` from `.env`
+   where they aren't 1000:
+
+    ```sh
+    docker compose stop backend
+    docker compose run --rm --no-deps --user 0 -v "$PWD/data:/old:ro" backend \
+      sh -c 'cp -a /old/. /data/cerebrum/ && chown -R 1000:1000 /data/cerebrum'
+    docker compose up -d
+    ```
+
+4. Check that you can sign in, then move the folder `data/` somewhere else.
+
+From then on the accounts are no longer in a folder you can see: back them up with the
+[backup command](backups.md#taking-a-backup). `docker compose down -v` deletes the
+volume, and the accounts with it.
+
 ## Turn on read-only mode
 
 1. Move the state out of the vault, as above.

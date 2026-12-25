@@ -151,7 +151,8 @@ one, see
   note list when it comes back into focus.
 - On Docker Desktop for macOS or Windows, file change events don't reach the
   container reliably. Set `WATCHFILES_FORCE_POLLING=1` in `.env` and run
-  `docker compose up -d`.
+  `docker compose up -d`. If Cerebrum then keeps a processor busy, look less often:
+  `WATCHER_POLL_INTERVAL_MS=2000`.
 - A full rescan runs every 5 minutes regardless
   (`WATCHER_BACKSTOP_INTERVAL_SECONDS`).
 - Files in folders whose name starts with a dot are ignored on purpose.

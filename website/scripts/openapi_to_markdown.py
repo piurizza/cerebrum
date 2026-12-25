@@ -44,6 +44,11 @@ main vault, so `GET /api/notes` lists the main vault's notes. A vault you
 can't use answers 404, the same as a vault that doesn't exist, and a write
 to a vault whose folder is missing answers 503.
 
+## The description for programs
+
+`GET /api/openapi.json` gives the OpenAPI description of all of this, for a signed-in
+caller or a token, to make a client from or to load in an API tool.
+
 ## Errors
 
 A refused request answers with `detail`, a sentence for a person that may be

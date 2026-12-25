@@ -26,19 +26,34 @@ it to `data/` since 0.9.0. Older installs and those made by hand have everything
 
 ## Taking a backup
 
-The notes are plain files, so any backup tool works on them. For a consistent
-copy of the accounts database, stop the backend for the moment of the copy.
-For example, in the install folder:
+This makes one archive while Cerebrum runs. In the install folder:
 
 ```sh
-docker compose stop backend
-(umask 077; tar -czf ~/cerebrum-backup-$(date +%F).tar.gz .env vault data compose.override.yaml)
-docker compose start backend
+(umask 077; cp .env ~/cerebrum-backup-$(date +%F).env &&
+docker compose exec -T backend python -m cerebrum.backup > ~/cerebrum-backup-$(date +%F).tar.gz)
 ```
 
-The `umask 077` keeps the archive readable only by you. Leave out `data` and
-`compose.override.yaml` if you have none. In a hand install the override file is called
-`docker-compose.override.yml`.
+It holds the notes and files of every vault, also those made in the app and those
+removed there but not deleted, the accounts
+database as of one moment, and the note history. The search index is left out. `.env` is
+copied beside it, as Cerebrum can't see that file; copy `compose.override.yaml` (in a
+hand install `docker-compose.override.yml`) too if you have one. The `umask 077` keeps
+both readable only by you.
+
+When something can't be read, the command says what, and ends with an error after it
+has written the rest. So check that it succeeded before you delete an older backup.
+People can go on writing meanwhile: each file is copied whole, as it was at one moment.
+A note moved or renamed during the copy can be in the archive twice, under the old name
+and the new one. A link to a place outside the vault is copied as a link, without what
+it points to.
+
+In the archive the main vault is `vault/`, any other `vaults/<name>/`, and what is kept
+outside the vaults is `data/`: the folders the install script makes. A history kept
+neither in its vault nor beside the accounts database is in `other/<name>/`.
+
+The notes are plain files, so any other backup tool works on them too. Only the accounts
+database and the history need the command, or a stopped backend
+(`docker compose stop backend`) for the moment of the copy.
 
 Copying while Cerebrum runs is usually fine for the notes, but the accounts
 database may be caught mid-write.
@@ -73,13 +88,28 @@ git repository already needs only a line `.cerebrum/` in its `.gitignore`.
 
 1. Stop Cerebrum: `docker compose down`.
 2. Put `.env`, the vault folder, and the data folder and override file back, whichever
-   of them you have. One of them holds `auth.sqlite3`: `data/` or `vault/.cerebrum/`.
+   of them you have. Move what is there aside first: an `auth.sqlite3-wal` of the
+   newer database must not stay next to the older one. An archive of the backup
+   command unpacks with `tar -xzf`. One of them holds `auth.sqlite3`: `data/` or `vault/.cerebrum/`.
 3. Start Cerebrum: `docker compose up -d`. It rebuilds the search index from
    the notes.
 
 Restore the accounts database **before** starting. If Cerebrum starts with no
 accounts database, it creates an empty one, and the setup token in `.env`
 works again for whoever has it.
+
+### With the state in a Docker volume
+
+With `data/` in [a volume](read-only-and-second-instance.md#keep-the-state-in-a-docker-volume-on-macos-and-windows),
+nothing reads the unpacked folder `data/`. Between steps 2 and 3, empty the volume and
+copy the folder into it, with your own `CEREBRUM_UID` and `CEREBRUM_GID` where they
+aren't 1000. This deletes the accounts and the history now in the volume:
+
+```sh
+docker compose run --rm --no-deps --user 0 -v "$PWD/data:/old:ro" backend \
+  sh -c 'test -f /old/auth.sqlite3 && find /data/cerebrum -mindepth 1 -delete &&
+    cp -a /old/. /data/cerebrum/ && chown -R 1000:1000 /data/cerebrum'
+```
 
 ## Moving to another server
 

@@ -386,6 +386,8 @@ class Settings(BaseSettings):
 
     watcher_enabled: bool = True
     watcher_debounce_ms: int = 400
+    # How often to look, with WATCHFILES_FORCE_POLLING.
+    watcher_poll_interval_ms: int = Field(300, ge=50, le=600_000)
     watcher_backstop_interval_seconds: int = 300
     watcher_rename_pairing_window_seconds: int = 30
 

@@ -457,6 +457,15 @@ directly (vim, sync tools, etc. -- see the `WATCHER_*` settings in the
 [configuration reference](website/docs/reference/configuration.md)). The `.md` file is always written first; the index is
 best-effort and self-heals via the next rescan if it ever drifts.
 
+**Backup:** `python -m cerebrum.backup` writes a `tar.gz` to standard output while the
+server runs: every vault, the accounts database as one consistent copy, and each history
+(its journal first, then the repository's refs, then its objects, tried again when git
+rewrites them or clears out old versions meanwhile). A file is read whole before it goes
+into the archive, and again when it changed meanwhile; the folders are read again until
+nothing in them is new, so that a note moved during the copy is there. Without the search
+index and `.env`. It ends with 1 and says
+what is missing when something can't be read.
+
 **Notes that need repair:** a note whose front matter can't be parsed, or
 whose bytes aren't UTF-8, is indexed from what can be read of it (body text,
 file name as title, no tags or dates) and gets a row in `note_problems` with
@@ -552,6 +561,7 @@ Sign-in routes live outside the authenticated API (no bearer token needed unless
 | POST | `/api/auth/oidc/start` | `{ intent: "login" \| "register" \| "link", username?, invite_token?, current_password? }` → `{ authorization_url }`, and sets a ten-minute flow cookie. `register` checks the invite and the username first (400 / 409). `link` needs a browser-session access token (a personal API token gets 403) and, for an account with a password, the current password (403 if wrong, counted toward the wait for wrong ones). 404 with no provider configured |
 | GET | `/api/auth/oidc/callback` | Where the provider sends the browser back. Success redirects to `/?oidc=1` (sign-in and invite sign-up, with the refresh cookie set) or `/settings` (link); a failure redirects to `/login`, `/register` or `/settings` with `?oidc_error=<code>` |
 | GET | `/api/status` | How the server is doing, for an admin: `{ version, commit, status, started_at, embeddings, vaults }`, and per vault its `status` and `reason`, `notes`, `note_problems`, `watching`, `meaning` (`{ embedded, failed }`) and `history`. Read from each index as a request would. `/metrics` (`CEREBRUM_METRICS`, off by default) gives its counts and states to Prometheus, on the backend only: no sign-in, and nginx doesn't forward it. |
+| GET | `/api/openapi.json` | The OpenAPI description, for a signed-in caller. The backend's own `/openapi.json` is open, but nginx doesn't pass it on |
 | GET | `/api/version` | `{ version, commit }` of the running server, for a signed-in caller (authenticated): the release version (`cerebrum.__version__`, bumped by the release tool and also told to MCP clients) and the commit its image was built from, null for other builds. Left off the open `/api/health` |
 | GET | `/api/account/identity` | `{ linked, provider_name, display_name, has_password, password_usable }` for the caller (authenticated) |
 | DELETE | `/api/account/identity` | Unlink the caller's provider identity; 409 when their password can't sign them in, since unlinking would lock them out |

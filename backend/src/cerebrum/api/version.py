@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import os
 
-from fastapi import APIRouter
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from cerebrum import __version__
@@ -18,6 +19,13 @@ class VersionInfo(BaseModel):
     # The git commit the image was built from, set by the release workflow
     # (`backend/Dockerfile`); null for a build made any other way.
     commit: str | None
+
+
+@router.get("/openapi.json", include_in_schema=False)
+def get_api_description(request: Request) -> JSONResponse:
+    """The same as the backend's own `/openapi.json`, which no proxy passes on."""
+    app: FastAPI = request.app
+    return JSONResponse(app.openapi())
 
 
 @router.get("/version", response_model=VersionInfo)

@@ -134,6 +134,7 @@ as one worker, as in the shipped image.
 | `CEREBRUM_TRUSTED_PROXIES` | *(unset)* | yes | Addresses or networks of a proxy of your own in front of Cerebrum, comma-separated. Its `X-Forwarded-For` header then says whose request it is, for the limits. |
 | `CEREBRUM_HSTS` | `false` | yes | Tells browsers to use only HTTPS for this address, for a year. Only with a certificate they trust; see [HTTPS only](../running/https.md#https-only). |
 | `CORS_ORIGINS` | *(unset)* | no | Web origins allowed to call the API from a browser on another origin. Unset, none in production (`APP_ENV=production`, as in Docker) and the Vite dev server otherwise. |
+| `CEREBRUM_METRICS` | `false` | yes | Serves `/metrics` on the backend container, without a sign-in, for Prometheus. The web server doesn't forward it. See [Watching the server](../running/monitoring.md). |
 | `MCP_ENABLED` | `true` | yes | Serves the MCP endpoint for agents at `/api/mcp`. |
 
 ## Index and file watching

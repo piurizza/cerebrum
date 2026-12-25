@@ -269,9 +269,9 @@ def test_a_backoff_whose_work_went_away_ends_at_its_retry(
     endpoint: TextEndpoint,
     clock: Clock,
 ) -> None:
-    # The note waiting when the endpoint went down is gone by the retry:
-    # the pass has nothing to send, and the backoff must end with it, or
-    # the thread, its retry long due, would wake at once again and again.
+    # The note waiting when the endpoint went down is gone by the retry: the
+    # pass only asks whether the endpoint is back. Until it is the wait grows,
+    # or the thread, its retry long due, would wake at once again and again.
     endpoint.handler = _unreachable
     _save(runtime, "a.md", "A", "alpha")
     worker.register(runtime)
@@ -279,6 +279,11 @@ def test_a_backoff_whose_work_went_away_ends_at_its_retry(
     assert worker.backoff_seconds > 0
 
     worker.unregister(runtime)
+    clock.now += worker.backoff_seconds
+    assert worker.run_once() is False
+    assert worker.backoff_seconds == 10
+
+    endpoint.handler = None
     clock.now += worker.backoff_seconds
     assert worker.run_once() is False
     assert worker.backoff_seconds == 0
@@ -353,3 +358,26 @@ def test_a_rejection_does_not_report_the_endpoint_as_down(
     with caplog.at_level(logging.INFO), pytest.raises(EmbeddingsRejectedError):
         embeddings.embed_passages([("T", None, "b")])
     assert not [r for r in caplog.records if r.name.startswith("cerebrum")]
+
+
+def test_a_service_that_a_search_found_down_is_asked_again(
+    worker: EmbeddingWorker, endpoint: TextEndpoint, clock: Clock
+) -> None:
+    """With no note waiting, nothing else would find that it is back."""
+    worker.start()
+    try:
+        assert worker.wait_idle()
+        endpoint.handler = lambda _: httpx2.Response(503)
+        with pytest.raises(embeddings.EmbeddingsUnavailableError):
+            embeddings.embed_query("anything")
+        assert worker.wait_idle()
+        assert embeddings.is_down()
+        assert worker.backoff_seconds > 0
+
+        endpoint.handler = None
+        clock.now += worker.backoff_seconds
+        worker.signal()
+        assert worker.wait_idle()
+        assert not embeddings.is_down()
+    finally:
+        worker.stop()

@@ -14,6 +14,7 @@ from cerebrum.api import (
     recall,
     reviews,
     search,
+    status,
     tasks,
     tokens,
     trash,
@@ -103,3 +104,4 @@ api_router.include_router(instance_settings.router)
 api_router.include_router(activity.router)
 api_router.include_router(account.router)
 api_router.include_router(version.router)
+api_router.include_router(status.router)

@@ -338,6 +338,9 @@ class Settings(BaseSettings):
     cors_origins: list[str] | None = None
 
     mcp_enabled: bool = True
+    # Serve `/metrics`, to anyone who reaches the backend itself: the bundled
+    # proxy doesn't forward it.
+    cerebrum_metrics: bool = False
 
     # Search by meaning next to the keyword search (`search/`). It asks an
     # OpenAI-compatible embeddings endpoint (Cerebrum's own optional embedder

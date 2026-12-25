@@ -363,6 +363,11 @@ def history_of(root: Path) -> VaultHistory | None:
     return _histories.get(root.resolve()) if _histories else None
 
 
+def has_failed(root: Path) -> bool:
+    """Whether the vault at `root` should have a history and could not get one."""
+    return root.resolve() in _failed
+
+
 def attach(root: Path, folder: Path) -> None:
     """Record the changes to the vault at `root` from now on. Never raises:
     without git, or with a damaged repository, the vault is served without a

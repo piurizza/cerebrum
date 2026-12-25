@@ -42,6 +42,7 @@ _CLOSED_TO_READ_ONLY = (
     "/api/vault-rules",
     "/api/instance-settings",
     "/api/activity",
+    "/api/status",
     "/api/vaults/removed",
     "/api/vaults/{vault}/rules",
     "/api/vaults/{vault}/policy",

@@ -11,7 +11,7 @@ way as one that doesn't exist.
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, the account's role in it (`read`, `propose`, `write`, `maintainer` or `owner`), whether it is read-only, its link format as it is now, and whether its folder is there. A vault without its folder refuses writes. |
+| `list-vaults` | none | The vaults the account can use: each one's name, whether it is the main vault, the account's role in it (`read`, `propose`, `write`, `maintainer` or `owner`), whether it is read-only, its link format as it is now, whether its folder is there, and how many of its notes [need repair](../features/notes-and-templates.md#notes-that-need-repair). A vault without its folder refuses writes. |
 
 `list-vaults` appears only when the server has more than one vault, or when
 `CEREBRUM_VAULTS_DIR` is set, so that vaults created later are found. With
@@ -38,7 +38,7 @@ level. See [0.8.0](../upgrade/0.8.0.md).
 | Tool | Arguments | What it does |
 |---|---|---|
 | `list-notes` | none | Every note's path, title, tags and last update. |
-| `get-note` | `path` | The note's markdown as stored, frontmatter included. A second text block, `version: ...`, gives the note's version; it is not part of the note. |
+| `get-note` | `path` | The note's markdown as stored, frontmatter included. A second text block, `version: ...`, gives the note's version; it is not part of the note. When the note [needs repair](../features/notes-and-templates.md#notes-that-need-repair), a third block says why; `edit-note` or `update-note` can then correct it. |
 | `search-notes` | `query` | Full-text search, and search by meaning when it is on for agents, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out). |
 | `get-graph` | none | The whole link graph, including links to notes that don't exist yet. |
 | `get-backlinks` | `path` | The notes that link to a note. |
@@ -80,8 +80,8 @@ can't lose a change someone else saves at the same moment.
 After an append or an edit, the assistant reads the note again first. If the
 note changed since, in Cerebrum or on disk, the call fails and writes nothing,
 and the assistant is told to read the note again and reapply its change. `*` as `base_version` replaces whatever is there. It is
-meant for an assistant told to overwrite, and for a note whose frontmatter is
-broken, which `get-note` can't read.
+meant for an assistant told to overwrite, and for a file that isn't UTF-8
+text, which `get-note` can't read.
 
 ## Tasks
 

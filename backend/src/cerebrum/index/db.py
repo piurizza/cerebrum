@@ -96,7 +96,15 @@ def _prepare(conn: sqlite3.Connection) -> sqlite3.Connection:
 # too, as its notes are no longer known to the scan that follows, which would
 # leave a vector for every note deleted meanwhile. The old `idx_links_source`
 # and `idx_tasks_source` go with their tables.
-_NOTE_TABLES = ("notes_fts", "notes", "links", "wikilinks", "tasks", "note_vectors")
+_NOTE_TABLES = (
+    "notes_fts",
+    "notes",
+    "links",
+    "wikilinks",
+    "tasks",
+    "note_vectors",
+    "note_problems",
+)
 
 
 def _drop_index_without_note_ids(conn: sqlite3.Connection) -> None:

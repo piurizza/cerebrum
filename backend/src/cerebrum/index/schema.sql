@@ -57,6 +57,16 @@ CREATE TABLE IF NOT EXISTS tasks (
     PRIMARY KEY (source_path, line)
 );
 
+-- Files whose frontmatter or text can't be read as it should. Such a note is
+-- indexed all the same, from what can be read of it; one the server can't open
+-- at all has only this row. The row goes when the file is indexed well or is
+-- gone.
+CREATE TABLE IF NOT EXISTS note_problems (
+    path       TEXT PRIMARY KEY,
+    error      TEXT NOT NULL,
+    first_seen TEXT NOT NULL
+);
+
 -- One embedding per note. `content_hash` is the note's hash the vector was
 -- made from, `model` names the model id, revision and dimension. A NULL
 -- `vector` marks a note whose embedding failed: it is skipped until the note

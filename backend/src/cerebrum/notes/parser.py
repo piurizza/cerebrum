@@ -29,6 +29,18 @@ from cerebrum.notes.wikilinks import (
 
 logger = logging.getLogger(__name__)
 
+# What a frontmatter block that can't be read raises. Not only YAML errors: a
+# date such as 2026-02-30 is a ValueError, a key that is a number a TypeError,
+# and a tagged value (`!!int ""`, `!!bool x`) can be any of the others.
+_BLOCK_ERRORS = (
+    yaml.YAMLError,
+    ValueError,
+    TypeError,
+    LookupError,
+    AttributeError,
+    RecursionError,
+)
+
 # A markdown link: `[text](destination "optional title")`. As in CommonMark,
 # the destination is either wrapped in angle brackets, where it may hold
 # spaces, or a run of non-space characters, where a space is written `%20`.
@@ -394,7 +406,7 @@ def parse_note(path: str, raw_content: str) -> ParsedNote:
     raw_content = raw_content.removeprefix(BYTE_ORDER_MARK)
     try:
         post = frontmatter.loads(raw_content)
-    except yaml.YAMLError as exc:
+    except _BLOCK_ERRORS as exc:
         raise InvalidNoteContentError(f"malformed frontmatter: {exc}") from exc
     metadata = post.metadata
 
@@ -417,6 +429,29 @@ def parse_note(path: str, raw_content: str) -> ParsedNote:
         wikilinks=extract_note_wikilinks(post.content),
         metadata=dict(metadata),
         title_in_frontmatter="title" in metadata,
+    )
+
+
+def parse_broken_note(path: str, raw_content: str) -> ParsedNote:
+    """What can be read of a note `parse_note` refuses, so it can still be
+    found and repaired: the text after the frontmatter, titled by the file
+    name, with no tags and no dates. For the index only, never to be
+    rendered: the frontmatter is not in it."""
+    raw_content = raw_content.removeprefix(BYTE_ORDER_MARK)
+    lines = raw_content.split("\n")
+    body = "\n".join(lines[_first_body_line(raw_content) - 1 :]).strip()
+    return ParsedNote(
+        path=path,
+        source=raw_content,
+        title=PurePosixPath(path).stem,
+        tags=[],
+        created=None,
+        updated=None,
+        body=body,
+        links=extract_links(path, body),
+        tasks=extract_tasks(raw_content),
+        wikilinks=extract_note_wikilinks(body),
+        title_in_frontmatter=False,
     )
 
 

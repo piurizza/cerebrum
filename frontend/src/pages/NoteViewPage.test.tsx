@@ -453,6 +453,24 @@ describe("NoteViewPage save errors", () => {
   });
 });
 
+describe("NoteViewPage broken frontmatter", () => {
+  it("says what is wrong until a save repairs the note", async () => {
+    const problem = "malformed frontmatter: mapping values are not allowed here";
+    mockGetNote.mockResolvedValue(makeNote({ title: "a", created: null, problem }));
+    mockPutNote.mockResolvedValue(
+      makeNote({ title: "Real", content: "repaired", version: "version-2" }),
+    );
+    render(<NoteViewPage />);
+    expect(await screen.findByText(problem)).toBeInTheDocument();
+
+    await typeInEditor("repaired");
+    pressCtrlS();
+
+    await waitFor(() => expect(screen.queryByText(problem)).not.toBeInTheDocument());
+    expect(capturedHeaderProps?.title).toBe("Real");
+  });
+});
+
 describe("NoteViewPage guarded save", () => {
   const BASE = "# A\n\nFirst line\nLast line\n";
   const TASK = "- [ ] Water the herbs";

@@ -72,6 +72,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/note-problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Problems
+         * @description The notes that need repair, by path, each with what is wrong: broken
+         *     frontmatter, text that isn't UTF-8, or a file the server may not read.
+         *     Apart from the last, they are listed and searchable by what could be
+         *     read of them.
+         */
+        get: operations["list_problems_api_v__vault__note_problems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/notes/{path}": {
         parameters: {
             query?: never;
@@ -1397,6 +1420,8 @@ export interface components {
             updated: string | null;
             /** Content */
             content: string;
+            /** Problem */
+            problem?: string | null;
             /** Version */
             version: string;
         };
@@ -1412,6 +1437,31 @@ export interface components {
             created: string | null;
             /** Updated */
             updated: string | null;
+        };
+        /**
+         * NoteProblem
+         * @description A file whose frontmatter, or text, can't be read as it should.
+         */
+        NoteProblem: {
+            /** Path */
+            path: string;
+            /** Error */
+            error: string;
+            /**
+             * First Seen
+             * Format: date-time
+             */
+            first_seen: string;
+        };
+        /**
+         * NoteProblems
+         * @description `notes` holds at most the number asked for; `total` counts all.
+         */
+        NoteProblems: {
+            /** Total */
+            total: number;
+            /** Notes */
+            notes: components["schemas"]["NoteProblem"][];
         };
         /** OidcMethod */
         OidcMethod: {
@@ -1610,6 +1660,11 @@ export interface components {
              * @enum {string}
              */
             link_format: "markdown" | "wikilink";
+            /**
+             * Note Problems
+             * @default 0
+             */
+            note_problems: number;
             /** Ok */
             ok: boolean;
             /**
@@ -1811,6 +1866,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NoteMeta"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_problems_api_v__vault__note_problems_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteProblems"];
                 };
             };
             /** @description Validation Error */

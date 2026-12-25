@@ -11,9 +11,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cerebrum.index.db import note_written, write_lock
+from cerebrum.index.problems import record_problem
 from cerebrum.notes.models import ParsedLink, ParsedNote, ParsedWikilink
-from cerebrum.notes.parser import parse_note
+from cerebrum.notes.parser import (
+    InvalidNoteContentError,
+    parse_broken_note,
+    parse_note,
+)
 from cerebrum.notes.service import (
+    NO_PERMISSION,
     iter_note_paths,
     read_note_text,
     resolve_note_path,
@@ -207,6 +213,18 @@ class _ReadNote:
     # file changed since (`_stamp`), where a coarse clock gives a save the
     # same mtime.
     size: int
+    # Why the note could only be read in part, None when all of it was.
+    problem: str | None = None
+
+
+def _parse(path: str, raw_content: str) -> tuple[ParsedNote, str | None]:
+    """The parsed note, and why when only part of it could be read: a note
+    with broken frontmatter stays in lists and search, flagged for repair
+    (`note_problems`), rather than vanishing without a word."""
+    try:
+        return parse_note(path, raw_content), None
+    except InvalidNoteContentError as exc:
+        return parse_broken_note(path, raw_content), str(exc)
 
 
 def _read_note(
@@ -218,11 +236,18 @@ def _read_note(
     is older than the file and the next scan reads it again."""
     file_path = resolve_note_path(vault_root, path)
     stat = file_path.stat()
+    problem = None
     if raw_content is None:
-        raw_content = read_note_text(file_path)
+        try:
+            raw_content = read_note_text(file_path)
+        except InvalidNoteContentError as exc:  # not UTF-8
+            raw_content = file_path.read_bytes().decode("utf-8", errors="replace")
+            problem = str(exc)
+    parsed, parse_problem = _parse(path, raw_content)
     return _ReadNote(
         path=path,
-        parsed=parse_note(path, raw_content),
+        parsed=parsed,
+        problem=problem or parse_problem,
         content_hash=_hash_content(raw_content),
         mtime=stat.st_mtime,
         size=stat.st_size,
@@ -298,6 +323,10 @@ def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
         "INSERT INTO tasks (source_path, line, checked, text) VALUES (?, ?, ?, ?)",
         [(path, task.line, task.checked, task.text) for task in parsed.tasks],
     )
+    if note.problem is None:
+        conn.execute("DELETE FROM note_problems WHERE path = ?", (path,))
+    else:
+        record_problem(conn, path, note.problem)
     # The note's vector, if any, is now stale (its hash may differ): tell
     # the embedding worker, which makes the new one outside this lock.
     note_written()
@@ -323,6 +352,7 @@ def remove_note(conn: sqlite3.Connection, path: str) -> None:
         conn.execute("DELETE FROM wikilinks WHERE source_path = ?", (path,))
         conn.execute("DELETE FROM tasks WHERE source_path = ?", (path,))
         conn.execute("DELETE FROM note_vectors WHERE path = ?", (path,))
+        conn.execute("DELETE FROM note_problems WHERE path = ?", (path,))
 
 
 def sync_note_in_index(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
@@ -396,6 +426,10 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     with write_lock, conn:
         schema_version = conn.execute("PRAGMA user_version").fetchone()[0]
         existing_rows = conn.execute("SELECT path, mtime FROM notes").fetchall()
+        # A file that could never be opened has no row in `notes`.
+        problem_paths = {
+            row[0] for row in conn.execute("SELECT path FROM note_problems")
+        }
     # A database at a version older than _SCHEMA_BACKFILL_VERSION may be
     # missing rows a newer schema derives (the `tasks` table is the first
     # case) for any note whose mtime hasn't changed since it was last
@@ -410,7 +444,7 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     if pending_renames is not None:
         _prepare_pending_renames(pending_renames, current_paths, time.monotonic())
 
-    for path in existing_mtimes:
+    for path in problem_paths | existing_mtimes.keys():
         if stop is not None and stop.is_set():
             return
         if path not in current_paths and not _saved_since(
@@ -449,8 +483,11 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
                 # Read once, reuse for both the match attempt and the
                 # eventual upsert on a miss -- avoids reading and
                 # SHA-256-hashing the same file twice.
-                raw_content = read_note_text(resolve_note_path(vault_root, path))
-                if _maybe_cross_window_pair(
+                try:
+                    raw_content = read_note_text(resolve_note_path(vault_root, path))
+                except InvalidNoteContentError:  # not UTF-8: no rename to match
+                    raw_content = None
+                if raw_content is not None and _maybe_cross_window_pair(
                     conn,
                     vault_root,
                     path,
@@ -459,6 +496,8 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
                 ):
                     continue
             batch.append(_read_note(vault_root, path, raw_content))
+        except PermissionError:
+            unmarked = not _mark_unreadable(conn, path) or unmarked
         except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
             logger.exception("Failed to index note %s; skipping", path)
             unmarked = not _retry_later(conn, path) or unmarked
@@ -485,6 +524,16 @@ def _retry_later(conn: sqlite3.Connection, path: str) -> bool:
         logger.exception("Failed to mark note %s for the next rescan", path)
         return False
     return True
+
+
+def _mark_unreadable(conn: sqlite3.Connection, path: str) -> bool:
+    """`_retry_later` for a file the server may not open, listed for repair."""
+    try:
+        with write_lock, conn:
+            record_problem(conn, path, NO_PERMISSION)
+    except Exception:  # noqa: BLE001 -- the retry below still applies
+        logger.exception("Failed to record that note %s can't be read", path)
+    return _retry_later(conn, path)
 
 
 def _write_batch(
@@ -628,6 +677,8 @@ def _guarded_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> No
     """
     try:
         upsert_note(conn, vault_root, path)
+    except PermissionError:
+        _mark_unreadable(conn, path)
     except Exception:  # noqa: BLE001 -- one bad file must not abort the batch
         logger.exception("skipping change for %s", path)
 
@@ -639,6 +690,8 @@ def _hash_new_arrivals(vault_root: Path, new_arrivals: set[str]) -> dict[str, st
             new_hashes[path] = _hash_content(
                 read_note_text(resolve_note_path(vault_root, path))
             )
+        except (InvalidNoteContentError, PermissionError):
+            continue  # indexing it, next, says what is wrong
         except Exception:  # noqa: BLE001 -- one bad file must not abort the batch
             logger.exception("skipping rename-hash read for %s", path)
     return new_hashes

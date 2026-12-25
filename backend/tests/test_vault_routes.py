@@ -745,6 +745,7 @@ def test_vaults_lists_only_the_main_vault_for_a_non_admin(
             "role": "write",
             "manages": None,
             "link_format": "markdown",
+            "note_problems": 0,
             "ok": True,
             "status": "ready",
             "source": "env",

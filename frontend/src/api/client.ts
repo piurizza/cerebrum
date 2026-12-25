@@ -26,6 +26,7 @@ import type {
   GraphResponse,
   Note,
   NoteMeta,
+  NoteProblems,
   SetTaskDoneRequest,
   TaskItem,
   TaskWriteResult,
@@ -493,6 +494,11 @@ export function listNotes(vault: VaultRef): Promise<NoteMeta[]> {
 
 export function getVaultSettings(vault: VaultRef): Promise<VaultSettings> {
   return request<VaultSettings>(`${vaultApiBase(vault)}/vault-settings`);
+}
+
+/** The notes that need repair, such as broken frontmatter. */
+export function getNoteProblems(vault: VaultRef): Promise<NoteProblems> {
+  return request<NoteProblems>(`${vaultApiBase(vault)}/note-problems`);
 }
 
 export function getNote(vault: VaultRef, path: string): Promise<Note> {

@@ -228,12 +228,22 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
             raise _invalid_path_error(path, exc) from exc
         except InvalidNoteContentError as exc:
             raise ToolError(str(exc)) from exc
-        return ToolResult(
-            content=[
-                TextContent(type="text", text=note.content),
-                TextContent(type="text", text=f"version: {note.version}"),
-            ]
-        )
+        content = [
+            TextContent(type="text", text=note.content),
+            TextContent(type="text", text=f"version: {note.version}"),
+        ]
+        # A block of its own, so an agent that sends the text back repaired
+        # doesn't save it.
+        if note.problem is not None:
+            content.append(
+                TextContent(
+                    type="text",
+                    text="This note needs repair; until then it has no title or "
+                    "tags, and append-to-note and set-task-done are refused. "
+                    f"{note.problem}",
+                )
+            )
+        return ToolResult(content=content)
 
     @mcp.tool(
         name="search-notes",

@@ -27,6 +27,7 @@ import { AgentsSection } from "../components/Settings/AgentsSection";
 import { AppearanceSection } from "../components/Settings/AppearanceSection";
 import { type AdminLoad, adminLoadFailure } from "../components/Settings/adminLoad";
 import { InstanceSettingsSection } from "../components/Settings/InstanceSettingsSection";
+import { NoteProblemsSection } from "../components/Settings/NoteProblemsSection";
 import { OneTimeSecret } from "../components/Settings/OneTimeSecret";
 import { OwnedVaultAccessSection } from "../components/Settings/OwnedVaultAccessSection";
 import { SettingsTabList, SettingsTabPanel } from "../components/Settings/SettingsTabs";
@@ -740,7 +741,10 @@ export function SettingsPage() {
       {(memberManages || isAdmin) && (
         <SettingsTabPanel id="preferences" active={active === "preferences"}>
           {managedVaults.length > 0 ? (
-            <VaultPreferencesSection vaults={managedVaults} />
+            <>
+              <NoteProblemsSection vaults={managedVaults} />
+              <VaultPreferencesSection vaults={managedVaults} />
+            </>
           ) : (
             <section className="settings-section">
               <h2>Vault preferences</h2>

@@ -30,6 +30,28 @@ Choose **+ New note**. Pick a folder, or create one, and type a file name. If
 the vault has [templates](#templates), Cerebrum then asks which one to start
 from. The new note opens; choose **Edit** to write in it.
 
+## Notes that need repair
+
+The block between `---` lines at the top of a note must be valid YAML. A file
+edited outside Cerebrum can break it, most often with an unquoted colon, as in
+`description: one: two`. Cerebrum then treats the note like this:
+
+- it is listed under its file name, without tags or dates, and search finds it
+  by its text;
+- it opens as usual, with what is wrong shown above it. Correct the block in
+  **Edit** and save;
+- a save, a rename, a move or ticking a task is refused while the block is still
+  broken.
+
+A file that isn't UTF-8 text is listed too, and search finds the words it can
+make out, but the file doesn't open: convert it with another editor. A new file
+the server has no permission to read is in no list or search; one it could read
+before stays there as it was.
+
+Whoever maintains a vault sees all three under **Settings**, **Preferences**,
+**Notes that need repair**, each with the reason. The list goes away once they
+are repaired. The server also logs each one, once.
+
 ## Images
 
 Paste an image while editing and Cerebrum uploads it and inserts the link. The

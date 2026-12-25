@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from cerebrum.accounts.vault_access import at_least
@@ -21,7 +21,8 @@ from cerebrum.auth import Caller
 from cerebrum.index.db import list_notes
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
-from cerebrum.notes.models import Note, NoteMeta
+from cerebrum.index.problems import list_note_problems
+from cerebrum.notes.models import Note, NoteMeta, NoteProblems
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import (
     InvalidNotePathError,
@@ -48,6 +49,18 @@ class MoveNoteRequest(BaseModel):
 @router.get("/notes", response_model=list[NoteMeta])
 def list_all_notes(vault: VaultRuntime = Depends(get_vault)) -> list[NoteMeta]:
     return list_notes(vault.conn)
+
+
+@router.get("/note-problems", response_model=NoteProblems)
+def list_problems(
+    limit: int = Query(100, ge=1, le=500),
+    vault: VaultRuntime = Depends(get_vault),
+) -> NoteProblems:
+    """The notes that need repair, by path, each with what is wrong: broken
+    frontmatter, text that isn't UTF-8, or a file the server may not read.
+    Apart from the last, they are listed and searchable by what could be
+    read of them."""
+    return list_note_problems(vault.conn, limit)
 
 
 @router.get("/notes/{path:path}", response_model=Note)

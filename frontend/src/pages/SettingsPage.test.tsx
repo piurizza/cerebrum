@@ -66,6 +66,7 @@ vi.mock("../api/client", async () => {
     updateInstanceSettings: () => mockUpdateInstanceSettings(),
     getActivity: () => mockGetActivity(),
     getVaultPreferences: (vault: string) => mockGetVaultPreferences(vault),
+    getNoteProblems: () => Promise.resolve({ total: 0, notes: [] }),
   };
 });
 

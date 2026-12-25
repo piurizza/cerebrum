@@ -1455,6 +1455,29 @@ a {
   color: var(--text-muted);
 }
 
+.note-problem {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--danger);
+  font-size: 0.85rem;
+}
+
+.note-problem-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note-problem p {
+  margin: 0;
+}
+
+.note-problem pre {
+  margin: 0.25rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Read by screen readers, not shown. */
 .visually-hidden {
   position: absolute;

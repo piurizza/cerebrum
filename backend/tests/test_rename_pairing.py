@@ -749,9 +749,9 @@ def test_apply_watch_batch_malformed_frontmatter_does_not_crash_batch(
 
     apply_watch_batch(db, vault, {"a.md", "b.md"}, pending_renames)
 
-    # The malformed note is skipped (logged), not indexed -- but the
-    # well-formed note in the same batch still is, and nothing raised.
-    assert {note.path for note in list_notes(db)} == {"a.md"}
+    # The malformed note is indexed by its file name and listed for repair,
+    # the well-formed one in the same batch as usual, and nothing raised.
+    assert {note.title for note in list_notes(db)} == {"a", "b"}
 
 
 def test_hash_new_arrivals_transient_read_failure_does_not_crash_batch(

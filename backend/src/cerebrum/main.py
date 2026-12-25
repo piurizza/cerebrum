@@ -22,11 +22,13 @@ from cerebrum.activity import run_activity_prune
 from cerebrum.api import health
 from cerebrum.api.auth import unauthenticated_router
 from cerebrum.api.oidc import oidc_router
+from cerebrum.api.paging import NEXT_CURSOR_HEADER
 from cerebrum.api.router import api_router
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, index_is_current, rebuild_index
+from cerebrum.index.paging import InvalidCursorError
 from cerebrum.index.watcher import watch_vault
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.server import create_mcp_server
@@ -486,6 +488,10 @@ async def _vault_folder_missing(_request: Request, exc: Exception) -> JSONRespon
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
+async def _invalid_cursor(_request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     _configure_logging(settings.log_level)
@@ -497,9 +503,12 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        # Without this a page on another origin can't read the header.
+        expose_headers=[NEXT_CURSOR_HEADER],
     )
     app.include_router(api_router, prefix="/api")
     app.add_exception_handler(VaultFolderMissingError, _vault_folder_missing)
+    app.add_exception_handler(InvalidCursorError, _invalid_cursor)
     # Mounted directly on `app`, not through `api_router` (see api/auth.py):
     # this router carries routes -- register, login, refresh -- that must
     # work with no `Authorization` header, so it must never end up behind

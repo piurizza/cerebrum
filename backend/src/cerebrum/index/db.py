@@ -196,7 +196,7 @@ _RANKED_SEARCH = """
 """
 
 
-def _row_to_hit(row: sqlite3.Row) -> SearchHit:
+def row_to_hit(row: sqlite3.Row) -> SearchHit:
     return SearchHit(
         **row_to_note_meta(row).model_dump(), description=row["description"]
     )
@@ -216,7 +216,7 @@ def search_hits_for_paths(
             "WHERE path IN (SELECT value FROM json_each(?))",
             (json.dumps(paths),),
         ).fetchall()
-    return {row["path"]: _row_to_hit(row) for row in rows}
+    return {row["path"]: row_to_hit(row) for row in rows}
 
 
 def has_search_words(query: str) -> bool:
@@ -274,5 +274,5 @@ def search_notes(
         if limit is not None and len(matching) >= limit:
             break
         if parsed.matches(json.loads(row["tags"])):
-            matching.append(_row_to_hit(row))
+            matching.append(row_to_hit(row))
     return matching

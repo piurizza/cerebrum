@@ -1313,6 +1313,8 @@ export interface components {
             nodes: components["schemas"]["GraphNode"][];
             /** Edges */
             edges: components["schemas"]["GraphEdge"][];
+            /** Truncated */
+            truncated?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1803,6 +1805,10 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
+                /** @description The most to return. Without it, everything for a search of tags alone; a search with words never gives over 200. */
+                limit?: number | null;
+                /** @description The `X-Next-Cursor` header of the previous page. */
+                cursor?: string | null;
             };
             header?: never;
             path: {
@@ -1815,6 +1821,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description Pass as `cursor` for the next page. Left out on the last. */
+                    "X-Next-Cursor"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1834,7 +1842,12 @@ export interface operations {
     };
     graph_endpoint_api_v__vault__graph_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only the notes around this one, at most 200 with 1000 links; `truncated` says when there are more. Without it, the whole vault. */
+                path?: string | null;
+                /** @description With `path`: how many links away to go. 1 unless given. */
+                depth?: number | null;
+            };
             header?: never;
             path: {
                 vault: string;
@@ -1865,7 +1878,12 @@ export interface operations {
     };
     backlinks_endpoint_api_v__vault__notes__path__backlinks_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The most to return. Without it, everything. */
+                limit?: number | null;
+                /** @description The `X-Next-Cursor` header of the previous page. */
+                cursor?: string | null;
+            };
             header?: never;
             path: {
                 path: string;
@@ -1878,6 +1896,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description Pass as `cursor` for the next page. Left out on the last. */
+                    "X-Next-Cursor"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1897,7 +1917,16 @@ export interface operations {
     };
     list_all_notes_api_v__vault__notes_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only this folder, subfolders included. */
+                folder?: string;
+                /** @description Only notes whose file is dated at this time or later, such as `2026-12-01T08:00:00Z`; UTC when it has no offset. Not for keeping a copy in step: it can't show deletions, and a file restored or synced with an older date doesn't count. */
+                changed_since?: string | null;
+                /** @description The most to return. Without it, everything. */
+                limit?: number | null;
+                /** @description The `X-Next-Cursor` header of the previous page. */
+                cursor?: string | null;
+            };
             header?: never;
             path: {
                 vault: string;
@@ -1909,6 +1938,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description Pass as `cursor` for the next page. Left out on the last. */
+                    "X-Next-Cursor"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2195,7 +2226,12 @@ export interface operations {
     };
     tasks_endpoint_api_v__vault__tasks_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The most to return. Without it, everything. */
+                limit?: number | null;
+                /** @description The `X-Next-Cursor` header of the previous page. */
+                cursor?: string | null;
+            };
             header?: never;
             path: {
                 vault: string;
@@ -2207,6 +2243,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description Pass as `cursor` for the next page. Left out on the last. */
+                    "X-Next-Cursor"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2264,6 +2302,10 @@ export interface operations {
             query: {
                 /** @description The earliest done date to list, as YYYY-MM-DD. */
                 since: string;
+                /** @description The most to return. Without it, everything. */
+                limit?: number | null;
+                /** @description The `X-Next-Cursor` header of the previous page. */
+                cursor?: string | null;
             };
             header?: never;
             path: {
@@ -2276,6 +2318,8 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description Pass as `cursor` for the next page. Left out on the last. */
+                    "X-Next-Cursor"?: string;
                     [name: string]: unknown;
                 };
                 content: {

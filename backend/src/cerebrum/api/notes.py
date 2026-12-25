@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel
@@ -18,10 +19,16 @@ from cerebrum.api.deps import (
     require_proposable_vault,
     require_writable_vault,
 )
+from cerebrum.api.paging import (
+    NEXT_CURSOR_DOC,
+    CursorParam,
+    LimitParam,
+    set_next_cursor,
+)
 from cerebrum.auth import Caller
-from cerebrum.index.db import list_notes
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
+from cerebrum.index.paging import list_notes_page
 from cerebrum.index.problems import list_note_problems
 from cerebrum.notes.models import Note, NoteMeta, NoteProblems
 from cerebrum.notes.parser import InvalidNoteContentError
@@ -50,10 +57,35 @@ class MoveNoteRequest(BaseModel):
 @router.get(
     "/notes",
     response_model=list[NoteMeta],
+    responses=NEXT_CURSOR_DOC,
     dependencies=[Depends(refuse_unknown_query)],
 )
-def list_all_notes(vault: VaultRuntime = Depends(get_vault)) -> list[NoteMeta]:
-    return list_notes(vault.conn)
+# The arguments are the filters and the page, each optional.
+def list_all_notes(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    response: Response,
+    folder: str = Query("", description="Only this folder, subfolders included."),
+    changed_since: datetime | None = Query(
+        None,
+        description=(
+            "Only notes whose file is dated at this time or later, such as "
+            "`2026-12-01T08:00:00Z`; UTC when it has no offset. Not for "
+            "keeping a copy in step: it can't show deletions, and a file "
+            "restored or synced with an older date doesn't count."
+        ),
+    ),
+    limit: LimitParam = None,
+    cursor: CursorParam = None,
+    vault: VaultRuntime = Depends(get_vault),
+) -> list[NoteMeta]:
+    page = list_notes_page(
+        vault.conn,
+        limit=limit,
+        cursor=cursor,
+        folder=folder,
+        changed_since=changed_since,
+    )
+    set_next_cursor(response, page.next_cursor)
+    return page.notes
 
 
 @router.get(

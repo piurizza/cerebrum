@@ -9,6 +9,7 @@ from pydantic import Field
 
 from cerebrum.graph.models import GraphResponse
 from cerebrum.graph.service import (
+    MAX_GRAPH_NODES,
     get_backlinks_page,
     get_graph_around,
     get_graph_overview,
@@ -26,14 +27,9 @@ from cerebrum.mcp.context import (
 
 _READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "idempotentHint": True}
 
-# Most notes get-graph shows. Enough to see how a vault hangs together; the
-# whole graph of 10,000 notes would be a third of a million tokens.
-MAX_GRAPH_NODES = 200
-
 
 class PartOfGraph(GraphResponse):
-    # None when nothing was left out; otherwise what was, and how to ask
-    # for less.
+    # Always there, so that an agent sees that nothing was left out.
     truncated: str | None
 
 

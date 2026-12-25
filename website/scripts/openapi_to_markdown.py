@@ -40,6 +40,27 @@ listed under `/api/v/{vault}/`, where `{vault}` is a name from
 main vault, so `GET /api/notes` lists the main vault's notes. A vault you
 can't use answers 404, the same as a vault that doesn't exist, and a write
 to a vault whose folder is missing answers 503.
+
+## Long lists
+
+The routes that list notes, backlinks, tasks and done tasks return everything,
+unless you pass `limit` (at most 500). The answer then has an `X-Next-Cursor`
+header: repeat the call with its value as `cursor` for the next page. The last
+page has no such header. Notes added or deleted in between never make a page
+skip or repeat another one. A task's place is its line, though: an edit that
+moves lines in a note can make the next page skip or repeat a task of it.
+
+`GET /api/search` pages the same way when `q` holds only tags. A search with
+words gives its best 200 notes at most, and takes `limit` but no `cursor`.
+
+`GET /api/notes` can be narrowed with `folder`, subfolders included, and with
+`changed_since`, a UTC time such as `2026-12-01T08:00:00Z`: the notes whose file
+is dated then or later. Don't use it to keep a copy in step: it can't show
+deleted notes, and a file restored or synced with an older date doesn't count.
+
+`GET /api/graph` returns the whole vault, or with `path` the notes up to
+`depth` links from that one (1 unless given, at most 3). That is at most 200
+notes and 1,000 links; `truncated` says when more were left out.
 """
 
 

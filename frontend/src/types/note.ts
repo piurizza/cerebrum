@@ -46,7 +46,9 @@ export type GraphEdge = components["schemas"]["GraphEdge"];
 export type _PinGraphEdge = Expect<EqualKeys<GraphEdge, "source" | "target">>;
 
 export type GraphResponse = components["schemas"]["GraphResponse"];
-export type _PinGraphResponse = Expect<EqualKeys<GraphResponse, "nodes" | "edges">>;
+export type _PinGraphResponse = Expect<
+  EqualKeys<GraphResponse, "nodes" | "edges" | "truncated">
+>;
 
 export type AttachmentUploadResult = components["schemas"]["AttachmentUploadResponse"];
 export type _PinAttachmentUploadResult = Expect<

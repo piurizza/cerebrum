@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from cerebrum.index.db import write_lock
+from cerebrum.index.paging import page_by_key
 from cerebrum.notes.models import Note
 from cerebrum.notes.parser import extract_tasks
 from cerebrum.notes.service import edit_note_text, normalize_newlines
@@ -54,6 +55,35 @@ def list_done_tasks(
     # Stable, so a day's tasks keep their path and line order.
     tasks.sort(key=lambda task: task.done_date or since, reverse=True)
     return tasks
+
+
+def page_of_tasks(
+    tasks: list[TaskItem], *, limit: int | None, cursor: str | None, done: bool
+) -> tuple[list[TaskItem], str | None]:
+    """A page of `list_done_tasks` or `list_open_tasks`, in its order, with
+    the cursor for the next one."""
+    if done:
+        return page_by_key(
+            tasks,
+            # Newest first, so a later day counts lower.
+            lambda task: (
+                -(task.done_date or date.min).toordinal(),
+                task.path,
+                task.line,
+            ),
+            kind="done-task",
+            types=(int, str, int),
+            limit=limit,
+            cursor=cursor,
+        )
+    return page_by_key(
+        tasks,
+        lambda task: (task.path, task.line),
+        kind="task",
+        types=(str, int),
+        limit=limit,
+        cursor=cursor,
+    )
 
 
 def _list_tasks(

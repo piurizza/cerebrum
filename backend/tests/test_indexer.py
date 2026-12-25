@@ -109,7 +109,7 @@ def test_remove_note_drops_its_outgoing_links(
 
     remove_note(db, "a.md")
 
-    assert get_backlinks(db, "b.md") == []
+    assert not get_backlinks(db, "b.md")
     assert {note.path for note in list_notes(db)} == {"b.md"}
 
 
@@ -701,7 +701,7 @@ def test_removing_a_note_removes_its_wikilinks(
     remove_note(db, "a.md")
 
     assert db.execute("SELECT COUNT(*) FROM wikilinks").fetchone()[0] == 0
-    assert get_backlinks(db, "B.md") == []
+    assert not get_backlinks(db, "B.md")
 
 
 def test_rebuild_index_backfills_wikilinks_from_an_older_index(

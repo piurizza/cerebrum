@@ -11,11 +11,13 @@ from fastapi import FastAPI
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools import Tool
-from pydantic import Field
+from fastmcp.tools import Tool, ToolResult
+from pydantic import BaseModel, Field
 
 from cerebrum.activity import record_activity
 from cerebrum.auth import Caller
+from cerebrum.index.paging import InvalidCursorError, NotePage
+from cerebrum.notes.models import NoteMeta
 from cerebrum.proposals import PROPOSALS_NOT_AVAILABLE
 from cerebrum.read_only import (
     VaultFolderMissingError,
@@ -32,6 +34,23 @@ from cerebrum.vaults import (
     access_vault,
 )
 
+# The most text one tool answer holds, in characters: about 50,000 tokens. A
+# list's own limits keep it far below; this catches what they can't, such as
+# 500 very long tasks.
+MAX_ANSWER_CHARS = 200_000
+
+# The tools that read, with what makes each one's answer smaller. Only these
+# are held to the limit: a write that answered at length has still been made,
+# so it must not be reported as failed.
+_HOW_TO_NARROW = {
+    "list-notes": "a lower `limit`, or a `folder`",
+    "get-note": "a lower `max_chars`",
+    "search-notes": "other words",
+    "get-graph": "`path`, with a lower `depth`",
+    "get-backlinks": "a lower `limit`",
+    "list-tasks": "a lower `limit`, or `folder`, `tags` or `text`",
+}
+
 INDEX_LAG_WARNING = "Reads the index, which can lag a just-made write."
 
 # The `vault` argument every vault-scoped tool takes, described for a
@@ -41,6 +60,11 @@ VaultArg = Annotated[
     str | None,
     Field(description="Vault name from list-vaults; omit for the main vault."),
 ]
+
+# How many entries a list tool gives at once. Bounded, not clamped: a caller
+# that asks for more is told, instead of taking a cut list for all of it.
+PageLimit = Annotated[int, Field(ge=1, le=500)]
+CursorArg = Annotated[str | None, Field(description="next_cursor of the previous page")]
 _ONE_VAULT_ARG = "Leave it out; this server has one vault."
 
 # What the note-writing tools tell an assistant about links. The link format
@@ -250,6 +274,53 @@ def folder_refusals_as_tool_errors(runtime: VaultRuntime) -> Iterator[None]:
         yield
     except VaultFolderMissingError as exc:
         raise _folder_missing(runtime.config.name) from exc
+
+
+class NoteList(BaseModel):
+    notes: list[NoteMeta]
+    total: int
+    # Pass as `cursor` for the next page; None on the last.
+    next_cursor: str | None
+
+
+def note_list(page: NotePage) -> NoteList:
+    return NoteList(notes=page.notes, total=page.total, next_cursor=page.next_cursor)
+
+
+@contextmanager
+def refused_cursors() -> Iterator[None]:
+    try:
+        yield
+    except InvalidCursorError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+class AnswerLimit(Middleware):
+    """Refuse an answer too long for an agent to hold (`MAX_ANSWER_CHARS`),
+    naming what makes it shorter. Never cut: a part that looks whole misleads
+    more than a refusal."""
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        result = await call_next(context)
+        narrower = _HOW_TO_NARROW.get(context.message.name)
+        if narrower is None:
+            return result
+        size = sum(
+            len(block.text)
+            for block in result.content
+            if isinstance(block, mt.TextContent)
+        )
+        if size > MAX_ANSWER_CHARS:
+            raise ToolError(
+                f"The answer is {size} characters long, over the limit of "
+                f"{MAX_ANSWER_CHARS}; call {context.message.name} again with "
+                f"{narrower}"
+            )
+        return result
 
 
 class OneVaultServer(Middleware):

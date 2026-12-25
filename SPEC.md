@@ -458,21 +458,23 @@ The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated wi
 
 | Tool | Purpose |
 |---|---|
-| `list-notes` | Every note's metadata from the index |
-| `get-note` | The note's raw markdown as stored (frontmatter included), as plain text, then `version: <version>` in a second text block and, for a note that needs repair (section 4), what is wrong in a third |
+| `list-notes` | Notes' metadata from the index, by path, as `notes`, `total` and `next_cursor`: `limit` (default 100, at most 500), `cursor`, `folder` (subfolders included), `changed_since` (file date, at or after) |
+| `get-note` | The note's raw markdown as stored (frontmatter included), as plain text, then `version: <version>` in a second text block (or, when the note is cut at `max_chars`, that it was, and no version) and, for a note that needs repair (section 4), what is wrong in a third |
 | `search-notes` | Full-text search, same matching as `/api/search` (keyword-only when `CEREBRUM_MCP_SEARCH_BY_MEANING` is `false`), `#tag` / `-#tag` included, cut to 10 hits after the tag filter. Each hit is `path`, `title` and, when set, `tags`, `updated` (a date) and `description` |
-| `get-graph` | The whole link graph, including unresolved links |
-| `get-backlinks` | Notes that link to a note |
+| `get-graph` | The link graph, including unresolved links: the notes within `depth` (1 to 3) links of `path`, or the whole vault; at most 200 nodes and 1,000 links, the closest or the most linked nodes, with `truncated` saying what was left out |
+| `get-backlinks` | Notes that link to a note, paged like `list-notes` |
 | `create-note` | Create a note; fails if one exists at the path |
 | `update-note` | Replace a whole existing note, if it is still the version in the required `base_version`; `*` replaces whatever is there |
 | `append-to-note` | Add markdown at the end of an existing note, keeping the rest |
 | `edit-note` | Replace one passage (`old_text` must match exactly once, frontmatter included) |
 | `delete-note` | Delete a note and its attachments folder, only if still at `base_version` when given; links to it stay, as unresolved links |
-| `list-tasks` | Open tasks, or (`status: "done"`) tasks ticked in the last `days` days (default 14); filtered by `tags` (`-tag` excludes, nested tags match), `folder` (subfolders included) and `text` (all words), cut to `limit`, with the `total` before the cut. Each task carries its `path`, `line`, `text` and `done_date` |
+| `list-tasks` | Open tasks, or (`status: "done"`) tasks ticked in the last `days` days (default 14); filtered by `tags` (`-tag` excludes, nested tags match), `folder` (subfolders included) and `text` (all words), cut to `limit` (at most 500), with the `total` before the cut. Each task carries its `path`, `line`, `text` and `done_date` |
 | `add-task` | Append a task to the daily note for `date` (optional), creating the note with an English heading (`# Monday, 26 October 2026`) if missing |
 | `set-task-done` | Tick (`done: true`, done marker for `date`) or untick the task at `path` + `line` whose text is `text`, as `list-tasks` returned them; fails without writing if the line changed |
 
 The task tools take an optional strict `date` (`YYYY-MM-DD`). Without it they use today in the effective time zone (`CEREBRUM_TIMEZONE`, else the one stored in the app, validated with `zoneinfo`; neither means the server's zone, UTC in the Docker image), and results echo the `date_used`. The web app never relies on this: it sends the device's local date.
+
+Every list is bounded, so that no answer fills an agent's context. A limit above the maximum is refused, not clamped. A cursor is opaque and names the last row given (a keyset on `path`), not a count, so notes added or deleted between two calls never make a page skip or repeat one, and a cursor whose note is gone still works. `changed_since` compares the file's modification time, always includes a note whose last indexing failed, and is not a way to follow changes: dates don't reach the index in order, and deletions don't show, so the answer carries no watermark. As a backstop, a middleware on every server refuses a read tool's answer above 200,000 characters of text and names the arguments that narrow it; a write's answer is never refused, since the write was made.
 
 When every vault is read-only, only the read tools (`list-notes`, `get-note`, `search-notes`, `get-graph`, `get-backlinks`, `list-tasks`, and `list-vaults` with several vaults) are registered, so `tools/list` shows exactly those. With at least one writable vault the write tools are registered and refused per call for a read-only one. A client holding a tool list from before the switch gets "Unknown tool" for the others.
 

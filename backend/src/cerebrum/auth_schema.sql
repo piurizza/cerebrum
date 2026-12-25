@@ -145,6 +145,26 @@ CREATE TABLE IF NOT EXISTS vault_rules (
     PRIMARY KEY (vault_id, user_id)
 );
 
+-- What everyone in a group of the identity provider may do in a vault
+-- (`accounts/groups.py`). It stops at `write`, as a vault's default does.
+CREATE TABLE IF NOT EXISTS group_rules (
+    vault_id   INTEGER NOT NULL REFERENCES vaults(id),
+    group_name TEXT NOT NULL,
+    role       TEXT NOT NULL CHECK (role IN ('read', 'propose', 'write')),
+    PRIMARY KEY (vault_id, group_name)
+);
+
+-- The groups an account's last sign-in with the provider named, at `signed_in_at`.
+CREATE TABLE IF NOT EXISTS group_members (
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    group_name TEXT NOT NULL,
+    issuer     TEXT NOT NULL,
+    signed_in_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, group_name)
+);
+CREATE INDEX IF NOT EXISTS idx_group_members_group
+    ON group_members(group_name, issuer, signed_in_at);
+
 -- The policy of one vault, at most one row per vault. A column left NULL
 -- falls back to the instance default. `access_without_rule` is what an
 -- account without a rule may do there; it stops at `write`, so no vault

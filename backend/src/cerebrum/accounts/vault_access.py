@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 
 from cerebrum.auth_db import auth_write_lock
@@ -70,6 +71,36 @@ def default_level(vault: VaultConfig, stored: str | None) -> AccessRole:
     )
 
 
+# Whether the account of a `group_members` row is still linked to the provider
+# that named the group.
+STILL_LINKED = """EXISTS (SELECT 1 FROM oidc_identities
+    WHERE oidc_identities.user_id = group_members.user_id
+    AND oidc_identities.issuer = group_members.issuer)"""
+
+# The level the groups of `users.id` give on `vaults.id`, or NULL, as a column
+# of a query over both. `group_parameters` holds its two values.
+_GROUP_ROLE = f"""
+(SELECT group_rules.role FROM group_members
+  JOIN group_rules ON group_rules.group_name = group_members.group_name
+  WHERE group_members.user_id = users.id AND users.kind = 'person'
+    AND group_rules.vault_id = vaults.id
+    AND group_members.issuer = ? AND group_members.signed_in_at > ?
+    AND {STILL_LINKED}
+  ORDER BY CASE group_rules.role
+    WHEN 'write' THEN 3 WHEN 'propose' THEN 2 ELSE 1 END DESC
+  LIMIT 1)
+"""
+
+
+def group_parameters() -> tuple[str, str]:
+    """The values of `_GROUP_ROLE`: the configured provider, so that a list from
+    a former one counts for nothing, and the oldest sign-in that still counts."""
+    settings = get_settings()
+    issuer = settings.oidc_issuer if settings.oidc_enabled else None
+    since = datetime.now(UTC) - timedelta(days=settings.oidc_group_access_days)
+    return issuer or "", since.isoformat(timespec="seconds")
+
+
 def vault_role(
     auth_db: sqlite3.Connection, user_id: str, vault: VaultConfig
 ) -> VaultRole | None:
@@ -82,7 +113,8 @@ def vault_role(
     1. An admin acts as the vault's `owner`, and rules on admin accounts
        are ignored.
     2. The account's rule on the vault gives its level; `none` gives nothing.
-    3. Otherwise, for a person, the vault's default applies: the
+    3. Otherwise, for a person, the higher of what the identity provider's
+       groups give (`accounts/groups.py`) and the vault's default: the
        `access_without_rule` in its `vault_policy` row when it has one,
        else `CEREBRUM_MAIN_VAULT_ACCESS` on the main vault and nothing
        elsewhere. On the main vault a non-blank `CEREBRUM_MAIN_VAULT_ACCESS`
@@ -105,14 +137,15 @@ def vault_role(
         row = auth_db.execute(
             "SELECT users.is_admin, vault_rules.role,"
             " vault_policy.access_without_rule AS vault_default,"
-            " users.kind = 'agent' AS is_agent"
+            " users.kind = 'agent' AS is_agent,"
+            f" {_GROUP_ROLE} AS group_role"
             " FROM users"
             " LEFT JOIN vaults ON vaults.key = ? AND vaults.removed_at IS NULL"
             " LEFT JOIN vault_rules ON vault_rules.user_id = users.id"
             " AND vault_rules.vault_id = vaults.id"
             " LEFT JOIN vault_policy ON vault_policy.vault_id = vaults.id"
             " WHERE users.id = ?",
-            (key, user_id),
+            (*group_parameters(), key, user_id),
         ).fetchone()
     if row is None:
         return None
@@ -128,6 +161,8 @@ def vault_role(
         role = "none"
     else:
         role = default_level(vault, row["vault_default"])
+        if row["group_role"] is not None and at_least(row["group_role"], role):
+            role = row["group_role"]
     if role == "none":
         return None
     if row["is_agent"]:

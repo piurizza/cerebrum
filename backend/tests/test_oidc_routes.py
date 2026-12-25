@@ -499,6 +499,7 @@ def test_password_user_links_from_settings(
         "display_name": "alice",
         "has_password": True,
         "password_usable": True,
+        "group_access_ends": None,
     }
     assert _identities(client) == [(fake_provider.subject, _user_id(client, "bob"))]
 

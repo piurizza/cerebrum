@@ -21,6 +21,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
 
+from cerebrum.accounts.groups import (
+    forget_groups,
+    group_access_ends,
+    remember_groups,
+)
 from cerebrum.accounts.oidc import OidcError, VerifiedIdentity
 from cerebrum.accounts.service import (
     NO_PASSWORD_HASH,
@@ -124,6 +129,7 @@ def sign_in(auth_db: sqlite3.Connection, identity: VerifiedIdentity) -> str:
             )
             raise OidcError("inactive")
         _sync_admin(auth_db, account, identity)
+        remember_groups(auth_db, account["id"], identity)
         _, refresh_token = insert_session(auth_db, account["id"])
     return refresh_token
 
@@ -239,6 +245,7 @@ def create_invited_account(
             logger.info("OIDC sign-up refused: the invite was consumed meanwhile")
             raise OidcError("invite_invalid")
 
+        remember_groups(auth_db, user_id, identity)
         _, refresh_token = insert_session(auth_db, user_id)
     return refresh_token
 
@@ -260,6 +267,9 @@ class IdentityStatus:
     display_name: str | None
     has_password: bool
     password_usable: bool
+    # Until when the provider's groups give access without a new sign-in;
+    # `None` when no group rule reaches the account.
+    group_access_ends: str | None
 
 
 def link_identity(
@@ -269,7 +279,8 @@ def link_identity(
     started the flow from Settings. Each account links at most one identity
     per issuer, and each identity at most one account.
 
-    Re-linking the account's own identity is a no-op. Raises `OidcError`
+    Re-linking the account's own identity only brings its groups up to
+    date. Raises `OidcError`
     with `inactive` (the account was deactivated since the flow started) or
     `already_linked` (the identity belongs to another account, or this
     account already has a different identity for this issuer). Neither
@@ -287,6 +298,7 @@ def link_identity(
         linked = _linked_account(auth_db, identity)
         if linked is not None:
             if linked["id"] == user_id:
+                remember_groups(auth_db, user_id, identity)
                 return
             logger.info(
                 "OIDC link refused: %r at %r is already linked to account %s",
@@ -305,6 +317,7 @@ def link_identity(
             raise OidcError("already_linked")
 
         _insert_identity(auth_db, user_id, identity, created_at)
+        remember_groups(auth_db, user_id, identity)
 
 
 def identity_status(auth_db: sqlite3.Connection, user_id: int) -> IdentityStatus:
@@ -333,6 +346,9 @@ def identity_status(auth_db: sqlite3.Connection, user_id: int) -> IdentityStatus
         password_usable=is_password_usable(
             account["password_hash"], bool(account["is_admin"]), linked=linked
         ),
+        group_access_ends=None
+        if account["is_admin"]
+        else group_access_ends(auth_db, user_id),
     )
 
 
@@ -363,6 +379,7 @@ def unlink_identity(auth_db: sqlite3.Connection, user_id: int) -> None:
             "DELETE FROM oidc_identities WHERE user_id = ? AND issuer = ?",
             (user_id, issuer),
         )
+        forget_groups(auth_db, user_id)
 
 
 def is_password_usable(password_hash: str, is_admin: bool, *, linked: bool) -> bool:

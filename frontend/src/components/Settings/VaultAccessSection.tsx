@@ -25,6 +25,7 @@ import type {
 } from "../../types/auth";
 import { type AdminLoad, adminLoadFailure, orNullWhenMissing } from "./adminLoad";
 import { SettingRowShell } from "./SettingRow";
+import { VaultGroups } from "./VaultGroups";
 
 const ROLE_LABELS: Record<AccessRole, string> = {
   read: "Read",
@@ -128,7 +129,14 @@ function sameRule(
  * loaded, and it hides itself on a 403 from the rules, like
  * `AdminSection`. A change saves as soon as it is made; on a failure the
  * row goes back to what the server still has, with the error beside it. */
-export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] }) {
+export function VaultAccessSection({
+  accounts,
+  providerName = null,
+}: {
+  accounts: AccountSummary[];
+  /** The sign-in provider, when there is one: its groups can have rules. */
+  providerName?: string | null;
+}) {
   const headingId = useId();
   const [data, setData] = useState<AdminLoad<AccessData>>({ status: "loading" });
 
@@ -250,6 +258,7 @@ export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] })
         )}
         mainVaultAccess={mainVaultAccess}
         policy={policies[vault.name] ?? null}
+        providerName={providerName}
         onDefaultChange={(level) => changeDefault(vault.name, level)}
         onChange={changeRole}
         onRemove={removeRule}
@@ -262,9 +271,9 @@ export function VaultAccessSection({ accounts }: { accounts: AccountSummary[] })
     <section className="settings-section" aria-labelledby={headingId}>
       <h2 id={headingId}>Vault access (admin)</h2>
       <p className="empty-hint">
-        Admins can use every vault. Anyone else gets what a rule here gives them. A
-        person without a rule gets the default the first line of each vault shows; an
-        agent needs a rule of its own.
+        Admins can use every vault. Anyone else gets what a rule here, or a group of
+        theirs, gives them. A person without either gets the default the first line of
+        each vault shows; an agent needs a rule of its own.
       </p>
       {body}
     </section>
@@ -290,6 +299,7 @@ export function VaultRules({
   rules,
   mainVaultAccess,
   policy,
+  providerName,
   onDefaultChange,
   onChange,
   onRemove,
@@ -303,6 +313,7 @@ export function VaultRules({
   mainVaultAccess: AccessRole | null;
   /** The vault's own settings, `null` while the vault is not served. */
   policy: VaultPolicy | null;
+  providerName: string | null;
   onDefaultChange: (level: DefaultAccess | null) => Promise<void>;
   onChange: (rule: VaultRule, role: AccessRole) => Promise<void>;
   onRemove: (rule: VaultRule) => Promise<void>;
@@ -366,12 +377,16 @@ export function VaultRules({
       </ul>
       {rules.length === 0 && (
         <p className="empty-hint">
-          No rules: only admins, and people the default covers, can use this vault. An
-          agent needs a rule.
+          No rules: only admins, and people the default
+          {providerName !== null && " or a group"} covers, can use this vault. An agent
+          needs a rule.
         </p>
       )}
       {vault.served && candidates.length > 0 && (
         <AddAccessForm vault={vault.name} candidates={candidates} onAdd={onAdd} />
+      )}
+      {providerName !== null && policy !== null && (
+        <VaultGroups vault={vault.name} providerName={providerName} />
       )}
     </section>
   );

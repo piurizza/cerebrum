@@ -65,14 +65,36 @@ tied to an account in one of two ways:
   add a "Group Membership" mapper). A change at the provider takes effect at
   the person's next provider sign-in; to remove someone at once, deactivate
   their account in **Settings**. Admins can use every vault, so group
-  members also reach the [extra vaults](several-vaults.md). Other groups
-  don't grant vault access yet: give it per account in **Settings**, as in
-  [Vault access and agents](agents-and-access.md).
+  members also reach the [extra vaults](several-vaults.md). For other groups, see
+  [Vaults for a group](#vaults-for-a-group).
 - **Provider only.** `AUTH_PASSWORD_LOGIN=false` makes the provider the way
   in: invites can only be redeemed through it, and anyone who has linked can
   no longer use a password. Admins always keep their password, so a provider
   outage never locks you out. Accounts that haven't linked yet can still use
   their password, so they can link: ask everyone to link first.
+
+## Vaults for a group
+
+With a provider set up, each vault under **Vault access** in **Settings** has a
+list of groups. Add a group by its exact name at the provider and choose **Read**,
+**Propose** or **Write**. Everyone in the group gets it when they next sign in with
+the provider. The provider has to put groups in the ID token, as for
+`OIDC_ADMIN_GROUP` above. Some send an id instead of a name: use that. The list says
+how many accounts signed in with each group, so 0 can mean a wrong name.
+
+The claim should be a list. Cerebrum also reads one text with spaces between the
+groups, and then a group called `former hr` counts as `former` and `hr`.
+
+- **A group only adds access.** Someone gets the highest of their groups and the
+  vault's default. To give one person less, or nothing, set a rule for their account:
+  that one comes first.
+- **It has to be renewed.** Cerebrum learns someone's groups only when they sign in
+  with the provider. What a group gives lasts 30 days from there, for the person's API
+  tokens too. Settings shows the day under **Sign-in provider**. Someone taken out of
+  a group keeps the access until then or their next sign-in; to stop it at once, give
+  them the rule **No access** or deactivate the account. `OIDC_GROUP_ACCESS_DAYS`
+  changes the 30 days.
+- Maintainers and owners are always chosen by hand, and agents are in no group.
 
 ## Keep the issuer stable
 

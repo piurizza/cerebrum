@@ -86,6 +86,9 @@ class AccountIdentityResponse(BaseModel):
     # Whether the password signs in: with password login switched off, a
     # linked non-admin's password no longer does (KTD8).
     password_usable: bool
+    # When what the provider's groups give ends, unless the account signs in
+    # with the provider again; `null` when no group gives it a vault.
+    group_access_ends: str | None
 
 
 @router.get("/account/identity", response_model=AccountIdentityResponse)
@@ -102,6 +105,7 @@ async def get_own_identity(
         display_name=status.display_name,
         has_password=status.has_password,
         password_usable=status.password_usable,
+        group_access_ends=status.group_access_ends,
     )
 
 

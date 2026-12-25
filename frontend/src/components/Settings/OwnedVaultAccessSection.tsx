@@ -45,7 +45,13 @@ function asAccount(entry: { id: number; username: string }): AccountSummary {
  * refuses what an owner may not do (an agent above write, the vault's last
  * owner stepping down) and the row shows why. Shown only to an account that
  * owns a vault and is not an admin; the page decides that. */
-export function OwnedVaultAccessSection({ vaults }: { vaults: VaultInfo[] }) {
+export function OwnedVaultAccessSection({
+  vaults,
+  providerName = null,
+}: {
+  vaults: VaultInfo[];
+  providerName?: string | null;
+}) {
   const headingId = useId();
   const [data, setData] = useState<AdminLoad<OwnedData>>({ status: "loading" });
   const names = vaults.map((v) => v.name).join("\n");
@@ -180,6 +186,7 @@ export function OwnedVaultAccessSection({ vaults }: { vaults: VaultInfo[] }) {
           rules={rules[vault.name] ?? []}
           mainVaultAccess={null}
           policy={policies[vault.name] ?? null}
+          providerName={providerName}
           onDefaultChange={(level) => changeDefault(vault.name, level)}
           onChange={changeRole}
           onRemove={removeRule}

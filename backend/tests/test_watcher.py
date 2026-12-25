@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import os
 import sqlite3
+import threading
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -14,8 +16,13 @@ from watchfiles._rust_notify import (  # pylint: disable=no-name-in-module
 
 from cerebrum.graph.service import get_backlinks
 from cerebrum.index import indexer, watcher
-from cerebrum.index.db import list_notes
-from cerebrum.index.indexer import upsert_note
+from cerebrum.index.db import list_notes, write_lock
+from cerebrum.index.indexer import (
+    PendingRenameCache,
+    apply_watch_batch,
+    hash_content,
+    upsert_note,
+)
 from cerebrum.index.watcher import VaultFilter, watch_vault
 from cerebrum.notes.service import read_note, write_note
 from cerebrum.settings import Settings
@@ -453,3 +460,75 @@ def test_external_rename_in_read_only_vault_does_not_relink(
     asyncio.run(_run_and_wait(db, vault, settings, mutate, check))
 
     assert (vault / "linker.md").read_bytes() == linker_bytes
+
+
+def test_a_note_indexed_as_it_is_now_is_not_indexed_again(
+    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = vault / "a.md"
+    file.write_text("one\n", encoding="utf-8")
+    upsert_note(db, vault, "a.md")
+    indexed: list[str] = []
+
+    def upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
+        indexed.append(path)
+        upsert_note(conn, vault_root, path)
+
+    monkeypatch.setattr(indexer, "upsert_note", upsert)
+    cache = PendingRenameCache(window_seconds=30)
+    apply_watch_batch(db, vault, {"a.md"}, cache)
+    assert not indexed
+
+    # Another text with the time of the old one, as a coarse clock gives.
+    before = file.stat()
+    file.write_text("two\n", encoding="utf-8")
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+    apply_watch_batch(db, vault, {"a.md"}, cache)
+    assert indexed == ["a.md"]
+
+    # The same text saved again: the time in the index follows.
+    os.utime(file, (1, 1))
+    apply_watch_batch(db, vault, {"a.md"}, cache)
+    assert indexed == ["a.md", "a.md"]
+
+
+def test_an_indexed_note_that_now_leads_out_of_the_vault_stops_no_batch(
+    vault: Path, tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    outside = tmp_path / "outside.md"
+    outside.write_text("secret\n", encoding="utf-8")
+    for name in ("a.md", "b.md"):
+        (vault / name).write_text("one\n", encoding="utf-8")
+        upsert_note(db, vault, name)
+    (vault / "a.md").unlink()
+    (vault / "a.md").symlink_to(outside)
+    (vault / "b.md").write_text("changed\n", encoding="utf-8")
+
+    apply_watch_batch(db, vault, {"a.md", "b.md"}, PendingRenameCache(30))
+
+    bodies = [row[0] for row in db.execute("SELECT body FROM notes_fts")]
+    assert "changed" in bodies
+    assert not any("secret" in body for body in bodies)
+
+
+def test_a_row_that_is_still_being_written_does_not_count_as_indexed(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    file = vault / "a.md"
+    file.write_text("one\n", encoding="utf-8")
+    upsert_note(db, vault, "a.md")
+    file.write_text("two\n", encoding="utf-8")
+    row = (hash_content("two\n"), file.stat().st_mtime)
+    batch = threading.Thread(
+        target=apply_watch_batch, args=(db, vault, {"a.md"}, PendingRenameCache(30))
+    )
+
+    with suppress(RuntimeError), write_lock, db:
+        db.execute("UPDATE notes SET content_hash = ?, mtime = ?", row)
+        batch.start()
+        batch.join(0.2)
+        assert batch.is_alive()
+        raise RuntimeError  # undoes the update
+
+    batch.join(5)
+    assert db.execute("SELECT body FROM notes_fts").fetchall()[0][0] == "two"

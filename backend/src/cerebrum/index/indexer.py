@@ -651,6 +651,28 @@ def _guarded_remove(conn: sqlite3.Connection, path: str) -> None:
         logger.exception("skipping change for %s", path)
 
 
+def _is_indexed(conn: sqlite3.Connection, vault_root: Path, path: str) -> bool:
+    """Whether the index has `path` as the file is now. The watcher also sees
+    the notes saved here, which are indexed when they are saved, and would
+    index each a second time. The time is read before the text, as in
+    `_read_note`; whatever goes wrong is left to `_guarded_upsert`."""
+    try:
+        # With the lock: a row that another thread is writing may yet be undone.
+        with write_lock:
+            row = conn.execute(
+                "SELECT content_hash, mtime FROM notes WHERE path = ? AND NOT EXISTS"
+                " (SELECT 1 FROM note_problems WHERE note_problems.path = notes.path)",
+                (path,),
+            ).fetchone()
+        if row is None:
+            return False
+        file = resolve_note_path(vault_root, path)
+        same_time = file.stat().st_mtime == row[1]
+        return same_time and hash_content(read_note_text(file)) == str(row[0])
+    except Exception:  # noqa: BLE001 -- one bad file must not abort the batch
+        return False
+
+
 def _guarded_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
     """Runs `upsert_note` for one path, containing any failure -- not just
     the transient-race `FileNotFoundError`/`PermissionError` the watcher
@@ -916,4 +938,5 @@ def apply_watch_batch(
         _guarded_remove(conn, path)
 
     for path in batch.present - applied:
-        _guarded_upsert(conn, vault_root, path)
+        if not _is_indexed(conn, vault_root, path):
+            _guarded_upsert(conn, vault_root, path)

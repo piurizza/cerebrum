@@ -576,6 +576,9 @@ def create_app() -> FastAPI:
         # attach a message to its 401 responses, so the rewrite happens
         # one layer up, in front of the mount, instead.
         app.mount("/api/mcp", DiscoverabilityHintMiddleware(mcp_app))
+        # Asked first: each call of an agent would otherwise be compared with
+        # every route of the REST API before it gets here.
+        app.router.routes.insert(0, app.router.routes.pop())
 
     return app
 

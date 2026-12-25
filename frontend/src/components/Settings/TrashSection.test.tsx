@@ -2,18 +2,23 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeVaultInfo } from "../../test/renderWithVault";
-import type { TrashedNotes } from "../../types/note";
+import type { DeletedNotes, TrashedNotes } from "../../types/note";
 
-const { mockGet, mockRestore, mockPurge } = vi.hoisted(() => ({
-  mockGet: vi.fn<(vault: string | null, limit: number) => Promise<TrashedNotes>>(),
-  mockRestore: vi.fn<(vault: string | null, path: string) => Promise<void>>(),
-  mockPurge: vi.fn<(vault: string | null, path: string) => Promise<void>>(),
-}));
+const { mockGet, mockRestore, mockPurge, mockGetDeleted, mockRestoreVersion } =
+  vi.hoisted(() => ({
+    mockGet: vi.fn<(vault: string | null, limit: number) => Promise<TrashedNotes>>(),
+    mockRestore: vi.fn<(vault: string | null, path: string) => Promise<void>>(),
+    mockPurge: vi.fn<(vault: string | null, path: string) => Promise<void>>(),
+    mockGetDeleted: vi.fn<() => Promise<DeletedNotes>>(),
+    mockRestoreVersion: vi.fn<(...args: unknown[]) => Promise<void>>(),
+  }));
 vi.mock("../../api/client", async () => ({
   ...(await vi.importActual<typeof import("../../api/client")>("../../api/client")),
   getTrash: mockGet,
   restoreNote: mockRestore,
   purgeNote: mockPurge,
+  getDeletedNotes: mockGetDeleted,
+  restoreNoteVersion: mockRestoreVersion,
 }));
 
 import { ApiError } from "../../api/client";
@@ -35,6 +40,8 @@ beforeEach(() => {
   mockGet.mockReset().mockResolvedValue(EMPTY);
   mockRestore.mockReset().mockResolvedValue(undefined);
   mockPurge.mockReset().mockResolvedValue(undefined);
+  mockGetDeleted.mockReset().mockResolvedValue({ total: 0, notes: [] });
+  mockRestoreVersion.mockReset().mockResolvedValue(undefined);
 });
 
 describe("TrashSection", () => {
@@ -147,5 +154,62 @@ describe("TrashSection", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("boom");
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("restores the text of a note that only the history has", async () => {
+    const id = "a".repeat(40);
+    mockGetDeleted.mockResolvedValue({
+      total: 1,
+      notes: [
+        {
+          path: "old.md",
+          deleted_at: "2026-01-01T00:00:00Z",
+          username: "ada",
+          version: id,
+        },
+      ],
+    });
+    render(<TrashSection vaults={[{ ...HR, history: true }]} />);
+    const button = await screen.findByRole("button", {
+      name: "Restore the text of old.md",
+    });
+    expect(button.closest("li")).toHaveTextContent("by ada");
+
+    mockGetDeleted.mockResolvedValue({ total: 0, notes: [] });
+    await userEvent.click(button);
+
+    expect(mockRestoreVersion).toHaveBeenCalledWith(
+      "hr",
+      "old.md",
+      { id, path: "old.md" },
+      null,
+    );
+    expect(await screen.findByText("Restored old.md.")).toBeVisible();
+    await waitFor(() => expect(button).not.toBeInTheDocument());
+  });
+
+  it("asks for no history where none is kept, and says what a purge leaves", async () => {
+    mockGet.mockResolvedValue(ONE);
+    const { rerender } = render(<TrashSection vaults={[MAIN]} />);
+    const purge = { name: "Delete garden/plan.md for good" };
+    await userEvent.click(await screen.findByRole("button", purge));
+    expect(screen.getByRole("dialog")).toHaveTextContent("can't be undone");
+    expect(mockGetDeleted).not.toHaveBeenCalled();
+
+    rerender(<TrashSection vaults={[{ ...MAIN, history: true }]} />);
+    expect(screen.getByRole("dialog")).toHaveTextContent("stay in the history");
+  });
+
+  it("doesn't call a delete final where the history has the text", async () => {
+    mockGet.mockResolvedValue({ ...EMPTY, retention_days: 0 });
+    render(<TrashSection vaults={[MAIN, { ...HR, history: true }]} />);
+    expect(
+      await screen.findByText(
+        "No deleted notes. The trash is off: deleting a note is final.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/^The trash is empty\..*keeps only its text/),
+    ).toBeVisible();
   });
 });

@@ -26,9 +26,10 @@ import {
   SaveConflictDialog,
   UnsavedTextPanel,
 } from "../components/Editor/SaveConflictDialog";
+import { HistoryDialog } from "../components/History/HistoryDialog";
 import { useOffline } from "../context/OfflineContext";
 import { useTheme } from "../context/ThemeContext";
-import { useIsHiddenVaultMiss, useVault } from "../context/VaultContext";
+import { useIsHiddenVaultMiss, useVault, useVaults } from "../context/VaultContext";
 import { useZenMode } from "../context/ZenModeContext";
 import {
   useCanEdit,
@@ -42,6 +43,7 @@ import { mergeNote } from "../lib/mergeNote";
 import { frontmatterLineCount, stripFrontmatter } from "../lib/noteContent";
 import { noteRoute, vaultRoute } from "../lib/routes";
 import { isTaskChangedError, TASK_CHANGED_MESSAGE, taskOnLine } from "../lib/tasks";
+import { currentVaultInfo } from "../lib/vaultRef";
 import type { Note } from "../types/note";
 
 type ViewMode = "edit" | "preview";
@@ -114,6 +116,7 @@ export function NoteViewPage() {
   // connectivity flips mid-fetch -- refetching on every online/offline
   // toggle would fight the in-flight request.
   const [loadError, setLoadError] = useState<unknown>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   // The refused save found the note deleted, not changed.
   const [conflictDeleted, setConflictDeleted] = useState(false);
@@ -155,6 +158,8 @@ export function NoteViewPage() {
   const canWrite = useCanWrite();
   const vaultReadOnly = useVaultReadOnly();
   const noDirectWrite = useVaultNoDirectWrite();
+  const { vaults } = useVaults();
+  const hasHistory = currentVaultInfo(vaults, vault)?.history === true;
 
   useEffect(() => {
     if (!path) return;
@@ -173,6 +178,7 @@ export function NoteViewPage() {
     setLoading(true);
     setLoadError(null);
     setSaveError(null);
+    setHistoryOpen(false);
     setConflictOpen(false);
     setConflictDeleted(false);
     setConflictError(null);
@@ -542,7 +548,7 @@ export function NoteViewPage() {
       // A no-op offline, on a read-only vault, with nothing to save, or
       // while the conflict dialog is asking (still preventDefault'ed above,
       // so the browser's own "Save page" never opens).
-      if (saving || !canEdit || !isDirty || conflictOpen) return;
+      if (saving || !canEdit || !isDirty || conflictOpen || historyOpen) return;
       // Route through the dialog's own Save handler while it's blocking
       // navigation, so blocker.proceed()/the dialog's error state stay in
       // sync -- the plain handleSave() never calls blocker.proceed(), so
@@ -563,6 +569,7 @@ export function NoteViewPage() {
     canEdit,
     isDirty,
     conflictOpen,
+    historyOpen,
     handleSaveWithError,
     blocker.state,
     handleBlockedSave,
@@ -590,6 +597,22 @@ export function NoteViewPage() {
 
   return (
     <div className="note-view">
+      {/* Before the other two dialogs, which may open over it. */}
+      {historyOpen && (
+        <HistoryDialog
+          vault={vault}
+          path={path}
+          content={savedContent}
+          baseVersion={baseVersion ?? null}
+          isDirty={isDirty}
+          isOffline={isOffline}
+          onRestored={(note) => {
+            adoptReloadedNote(note, savedContent);
+            setHistoryOpen(false);
+          }}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
       {blocker.state === "blocked" && (
         <UnsavedChangesDialog
           error={blockerError}
@@ -633,6 +656,9 @@ export function NoteViewPage() {
           }}
           onDeleted={() => navigate(vaultRoute(vault, "/"))}
           readOnly={!canEdit}
+          onShowHistory={
+            hasHistory && !noDirectWrite ? () => setHistoryOpen(true) : undefined
+          }
           actions={
             <>
               <button

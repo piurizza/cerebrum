@@ -12,6 +12,7 @@ from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
+from cerebrum.history.recorder import history_of
 from cerebrum.index.problems import count_note_problems
 from cerebrum.runtime_vaults import (
     RemovedVault,
@@ -54,6 +55,8 @@ class VaultInfo(BaseModel):
     # How many notes need repair, such as broken frontmatter: see
     # `GET /api/note-problems`.
     note_problems: int = 0
+    # Whether older versions of its notes are kept.
+    history: bool = False
     # False when the vault's folder is missing (or not a folder), or it
     # failed to start: it shows nothing and refuses writes (the health
     # check answers `degraded`). The main vault's write recreates its
@@ -109,6 +112,7 @@ def vaults_for(
                 note_problems=(
                     count_note_problems(runtime.conn) if runtime.available else 0
                 ),
+                history=history_of(runtime.config.root) is not None,
                 ok=runtime.ok,
                 status=runtime.status,
                 source=runtime.source,

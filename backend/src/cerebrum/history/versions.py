@@ -60,6 +60,16 @@ class DamagedError(HistoryError):
     """The file could not be read. An empty one is in its place."""
 
 
+@dataclass(frozen=True)
+class Deleted:
+    """A note that is gone, and the last version that had a text."""
+
+    path: str
+    at: int
+    account: str | None
+    last_id: str
+
+
 class Versions:
     """One thread brings it up to date; any may read."""
 
@@ -219,6 +229,22 @@ class Versions:
                     return found
                 at_path = old_path
         return found
+
+    def deleted(self) -> list[Deleted]:
+        """The notes that are gone and were not moved, the last deleted
+        first."""
+        with self._using():
+            rows = self._db.execute(
+                "SELECT gone.path, c.at, c.account, last.id"
+                " FROM touched AS gone JOIN commits AS c ON c.seq = gone.seq"
+                " JOIN commits AS last ON last.seq = ("
+                "  SELECT MAX(seq) FROM touched"
+                "  WHERE path = gone.path AND seq < gone.seq AND kind != 'D')"
+                " WHERE gone.kind = 'D' AND gone.other IS NULL AND NOT EXISTS ("
+                "  SELECT 1 FROM touched WHERE path = gone.path AND seq > gone.seq)"
+                " ORDER BY gone.seq DESC"
+            ).fetchall()
+        return [Deleted(_shown(row[0]), *row[1:]) for row in rows]
 
     def _one(self, query: str, *values: str) -> str | None:
         row = self._db.execute(query, values).fetchone()

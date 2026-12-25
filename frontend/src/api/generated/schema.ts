@@ -55,6 +55,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/deleted-notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deleted Notes
+         * @description The deleted notes that are in the history and not in the trash any
+         *     more, the last deleted first. Needs write access.
+         */
+        get: operations["list_deleted_notes_api_v__vault__deleted_notes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/notes/{path}/history": {
         parameters: {
             query?: never;
@@ -1443,6 +1464,30 @@ export interface components {
             /** Adopted */
             adopted: boolean;
         };
+        /** DeletedNote */
+        DeletedNote: {
+            /** Path */
+            path: string;
+            /**
+             * Deleted At
+             * Format: date-time
+             */
+            deleted_at: string;
+            /** Username */
+            username: string | null;
+            /** Version */
+            version: string;
+        };
+        /**
+         * DeletedNotes
+         * @description `notes` holds at most the number asked for; `total` counts all.
+         */
+        DeletedNotes: {
+            /** Total */
+            total: number;
+            /** Notes */
+            notes: components["schemas"]["DeletedNote"][];
+        };
         /**
          * EffectiveVaultPolicy
          * @description A vault's policy as the app shows it. For the main vault, a non-blank
@@ -2032,6 +2077,11 @@ export interface components {
              * @default 0
              */
             note_problems: number;
+            /**
+             * History
+             * @default false
+             */
+            history: boolean;
             /** Ok */
             ok: boolean;
             /**
@@ -2246,6 +2296,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NoteMeta"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_deleted_notes_api_v__vault__deleted_notes_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedNotes"];
                 };
             };
             /** @description Validation Error */

@@ -314,6 +314,19 @@ Request body: `application/json` ([`RegisterRequest`](#registerrequest))
 
 Returns: [`User`](#user)
 
+## Deleted notes
+
+### `GET /api/v/{vault}/deleted-notes`
+
+List deleted notes
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+| `limit` | query | no | integer |
+
+Returns: [`DeletedNotes`](#deletednotes)
+
 ## Graph
 
 The link graph between notes.
@@ -1020,6 +1033,22 @@ Returns: [`VersionInfo`](#versioninfo)
 | `vault` | [`VaultInfo`](#vaultinfo) | yes |
 | `adopted` | boolean | yes |
 
+### DeletedNote
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+| `deleted_at` | string | yes |
+| `username` | string or null | yes |
+| `version` | string | yes |
+
+### DeletedNotes
+
+| Field | Type | Required |
+|---|---|---|
+| `total` | integer | yes |
+| `notes` | array of [`DeletedNote`](#deletednote) | yes |
+
 ### EffectiveVaultPolicy
 
 | Field | Type | Required |
@@ -1427,6 +1456,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `manages` | `maintainer` or `owner` or null | no |
 | `link_format` | `markdown` or `wikilink` | yes |
 | `note_problems` | integer | no |
+| `history` | boolean | no |
 | `ok` | boolean | yes |
 | `status` | `ready` or `indexing` or `unavailable` | yes |
 | `source` | `env` or `runtime` | yes |

@@ -71,6 +71,8 @@ A note can't be restored while another one has its path. Rename that one first.
 
 `CEREBRUM_TRASH_RETENTION_DAYS` changes the 30 days. `0` turns the trash off, and
 a delete is final; notes already in the trash then stay until you remove them.
+With [note history](../running/note-history.md) on, the text of a deleted note stays
+in the history all the same, also after you delete it for good.
 Files that another program keeps in `.trash/` are left alone.
 
 ## Images

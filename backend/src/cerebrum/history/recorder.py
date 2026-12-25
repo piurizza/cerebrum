@@ -22,7 +22,7 @@ from cerebrum.history.repository import (
     Repository,
     blob_id,
 )
-from cerebrum.history.versions import DamagedError, Version, Versions
+from cerebrum.history.versions import DamagedError, Deleted, Version, Versions
 from cerebrum.notes.wikilinks import is_hidden_path
 
 logger = logging.getLogger(__name__)
@@ -253,13 +253,20 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
     def versions(self, path: str, before: int | None, limit: int) -> list[Version]:
         """The versions of a note, as `Versions.of_note` gives them, with the
         saves of a moment ago."""
+        return self._read(lambda: self._versions.of_note(path, before, limit))
+
+    def deleted(self) -> list[Deleted]:
+        """The notes that are gone, the last deleted first."""
+        return self._read(self._versions.deleted)
+
+    def _read[Found](self, read: Callable[[], Found]) -> Found:
         self._catch_up()
         try:
-            return self._versions.of_note(path, before, limit)
+            return read()
         except DamagedError:
             self._is_behind = True
             self._catch_up()
-            return self._versions.of_note(path, before, limit)
+            return read()
 
     def text(self, version: str, path: str) -> bytes | None:
         """The note at `path` as the commit `version` left it, None when there

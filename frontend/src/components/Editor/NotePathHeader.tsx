@@ -24,6 +24,9 @@ interface NotePathHeaderProps {
    * mid-rename or mid-delete-confirm when connectivity drops is an edge
    * case this doesn't need to solve. Defaults to `false`. */
   readOnly?: boolean;
+  /** Opens the note's older versions; without it they aren't kept, or not
+   * for this account. */
+  onShowHistory?: () => void;
   /** Rendered at the far right of the chrome row (Zen/theme toggles), after
    * a spacer that pushes it away from the de-emphasized path/action
    * cluster -- matches the confirmed visual probe's single combined chrome
@@ -44,6 +47,7 @@ export function NotePathHeader({
   onDeleted,
   actions,
   readOnly = false,
+  onShowHistory,
 }: NotePathHeaderProps) {
   const { notes, refreshNotes } = useNotes();
   const vaultReadOnly = useVaultReadOnly();
@@ -146,7 +150,10 @@ export function NotePathHeader({
       <div className="note-path-header delete-confirm">
         <span>
           Delete this note?
-          {keptDays === 0 && " This can't be undone."}
+          {keptDays === 0 &&
+            (onShowHistory
+              ? " Its images can't be brought back, its text can: in Settings, Trash."
+              : " This can't be undone.")}
           {keptDays !== null &&
             keptDays > 0 &&
             ` You can restore it for ${keptDays} ${keptDays === 1 ? "day" : "days"} in Settings, Trash.`}
@@ -253,6 +260,16 @@ export function NotePathHeader({
               disabled={readOnly}
             >
               Rename
+            </button>
+          )}
+          {onShowHistory && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={onShowHistory}
+              disabled={readOnly}
+            >
+              History
             </button>
           )}
           {!vaultReadOnly && (

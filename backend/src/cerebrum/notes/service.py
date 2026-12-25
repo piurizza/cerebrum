@@ -35,6 +35,7 @@ from cerebrum.notes.parser import (
 from cerebrum.notes.wikilinks import NoteMove, is_hidden_path
 from cerebrum.read_only import ensure_vault_writable
 from cerebrum.symlinks import resolve_links
+from cerebrum.whole_files import write_whole
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +227,7 @@ def _write_raw(file_path: Path, raw_content: str) -> str:
     if current.startswith(BYTE_ORDER_MARK.encode()):
         raw_content = f"{BYTE_ORDER_MARK}{raw_content}"
     raw_bytes = raw_content.encode("utf-8")
-    file_path.write_bytes(raw_bytes)
+    write_whole(file_path, raw_bytes)
     history.saved(file_path, raw_bytes, before)
     return note_version(raw_bytes)
 
@@ -497,7 +498,7 @@ def edit_note_text(
         # Parsed before the write, so a note whose frontmatter can't be
         # read fails without being changed.
         note = note_from_bytes(path, new_bytes)
-        file_path.write_bytes(new_bytes)
+        write_whole(file_path, new_bytes)
         history.saved(file_path, new_bytes, raw_bytes)
         return note
 

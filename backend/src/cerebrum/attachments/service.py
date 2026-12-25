@@ -13,6 +13,7 @@ from cerebrum.notes.wikilinks import closest_path, is_hidden_path, name_key
 from cerebrum.read_only import ensure_vault_writable
 from cerebrum.settings import Settings
 from cerebrum.symlinks import resolve_links
+from cerebrum.whole_files import write_whole
 
 _OFFICE = "application/vnd.openxmlformats-officedocument."
 
@@ -251,7 +252,7 @@ async def save_attachment(
     attachment_dir.mkdir(parents=True, exist_ok=True)
     destination = attachment_dir / filename
     if not destination.exists():
-        destination.write_bytes(bytes(data))
+        write_whole(destination, bytes(data))
 
     return f"{attachment_dir.name}/{filename}"
 

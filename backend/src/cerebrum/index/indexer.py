@@ -45,7 +45,9 @@ logger = logging.getLogger(__name__)
 # earlier build of version 5) is emptied when it is opened (`index/db.py`),
 # then the backfill writes every note again. Version 6 reads the frontmatter
 # of a file that starts with a byte order mark, indexed as body text before.
-_SCHEMA_BACKFILL_VERSION = 6
+# Version 7 takes only YAML keys for frontmatter: text between two rules at
+# the top of a note, or a first line `{`, is body text.
+_SCHEMA_BACKFILL_VERSION = 7
 
 # How many notes a rescan writes per transaction (KTD8).
 _REBUILD_BATCH_SIZE = 200

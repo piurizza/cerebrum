@@ -9,11 +9,15 @@ caller writes the block the plain way instead."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import NamedTuple
 
-import frontmatter
 import yaml
-from frontmatter.default_handlers import YAMLHandler
+
+from cerebrum.notes.frontmatter_block import (
+    BLOCK_ERRORS,
+    Frontmatter,
+    find_frontmatter,
+    load_note,
+)
 
 # Wider than any line, so the YAML dumper never folds a long value in two.
 # An int, not infinity: a C dumper takes nothing else.
@@ -22,16 +26,6 @@ NEVER_FOLD = 2**31 - 1
 
 class _CannotEditError(Exception):
     """The block has a shape these edits don't handle."""
-
-
-class _Parts(NamedTuple):
-    """A note's text in three: up to and including the opening `---` line,
-    the YAML, and the rest from the closing `---` line on."""
-
-    opening: str
-    block: str
-    closing: str
-    after: str
 
 
 def edit_note_source(
@@ -49,57 +43,27 @@ def edit_note_source(
     always ends with a newline, so text appended later can't join the
     closing `---`."""
     try:
-        parts = _split(source)
+        parts = find_frontmatter(source) or Frontmatter("", "", "", source, {})
         block = _edit_block(parts.block, metadata, changes)
         after = _replace_body(parts.after, body)
         if not (block or parts.opening):
             edited = after
         else:
             edited = f"{parts.opening or '---\n'}{block}{parts.closing or '---\n'}"
+            if not edited.endswith("\n"):
+                edited += "\n"
             # A blank line between a block made here and the text.
             gap = "\n" if not parts.opening and after[:1] not in ("", "\n") else ""
             edited = f"{edited}{gap}{after}"
         if not edited.endswith("\n"):
             edited += "\n"
-        post = frontmatter.loads(edited)
+        post, _ = load_note(edited)
         intended = {**metadata, **changes}
         if post.metadata != intended or post.content != body:
             return None
-    except (_CannotEditError, yaml.YAMLError, ValueError, TypeError, RecursionError):
+    except (_CannotEditError, *BLOCK_ERRORS):
         return None
     return edited
-
-
-def _split(source: str) -> _Parts:
-    """Finds the block as python-frontmatter does: same detection, same
-    boundary pattern, on the text without the blank space around it."""
-    start = len(source) - len(source.lstrip())
-    text = source.strip()
-    handler = frontmatter.detect_format(text, frontmatter.handlers)
-    if handler is None:
-        return _Parts("", "", "", source)
-    if not isinstance(handler, YAMLHandler):
-        raise _CannotEditError("not YAML")
-    boundaries = handler.FM_BOUNDARY.finditer(text)
-    next(boundaries)  # the opening one, which detection matched
-    closing = next(boundaries, None)
-    if closing is None:
-        # python-frontmatter reads a lone opening boundary as body text.
-        return _Parts("", "", "", source)
-    # A boundary's match can run on over blank lines, so each line's end is
-    # looked up. The closing line may be the last, with no newline.
-    block_start = source.index("\n", start) + 1
-    closing_start = start + closing.start()
-    closing_end = source.find("\n", closing_start) + 1 or len(source)
-    closing_line = source[closing_start:closing_end]
-    if not closing_line.endswith("\n"):
-        closing_line += "\n"
-    return _Parts(
-        source[:block_start],
-        source[block_start:closing_start],
-        closing_line,
-        source[closing_end:],
-    )
 
 
 def _replace_body(after: str, body: str) -> str:
@@ -115,6 +79,8 @@ def _replace_body(after: str, body: str) -> str:
 def _edit_block(
     block: str, metadata: Mapping[str, object], changes: Mapping[str, str]
 ) -> str:
+    if not changes:  # a rewritten link only: the block stays as it is
+        return block
     root = yaml.compose(block, Loader=yaml.SafeLoader)
     if root is None:  # empty, or only comments
         entries: list[tuple[yaml.Node, yaml.Node]] = []

@@ -113,9 +113,34 @@ export function resolveAttachmentTarget(
   return normalizeRelativePath(sourcePath, decodeLinkPath(written));
 }
 
+/** A line that looks like `key: value`: not a comment, a list item or a
+ * quotation. */
+const KEY_LINE = /^\s*[^\s#>*-].*?:(?:\s|$)/;
+
+/** Keys on one line: `{title: X}`. */
+const ONE_LINE_KEYS = /^\s*\{.*\}\s*(?:#.*)?$/;
+
+/** A first line that makes the block a list or a quoted text, even with a
+ * `key: value` in it: `- a: 1`, `[a: 1]`, `"Life: a journey"`. */
+const NOT_KEYS = /^\s*(?:-\s|\[|"[^"]*"\s*$|'[^']*'\s*$)/;
+
+/** The frontmatter block with its `---` lines, or null. As in the backend, a
+ * block that holds text or a list is the start of the note's text: only one
+ * with keys, or nothing but comments, counts. */
+function frontmatterOf(rawContent: string): string | null {
+  const block = rawContent.match(FRONTMATTER_PATTERN)?.[0];
+  if (block === undefined) return null;
+  const inside = block.trim().split("\n").slice(1, -1);
+  const lines = inside.filter((line) => /^\s*[^\s#]/.test(line));
+  if (lines.length === 0) return block;
+  if (ONE_LINE_KEYS.test(lines[0])) return block;
+  if (NOT_KEYS.test(lines[0])) return null;
+  return lines.some((line) => KEY_LINE.test(line)) ? block : null;
+}
+
 /** Strip the leading YAML frontmatter block, leaving just the note body. */
 export function stripFrontmatter(rawContent: string): string {
-  return rawContent.replace(FRONTMATTER_PATTERN, "");
+  return rawContent.slice(frontmatterOf(rawContent)?.length ?? 0);
 }
 
 /** How many lines `stripFrontmatter` removes from the top of
@@ -123,8 +148,7 @@ export function stripFrontmatter(rawContent: string): string {
  * The block it removes always ends with a line break, so counting `\n`
  * counts its lines, a CRLF once. */
 export function frontmatterLineCount(rawContent: string): number {
-  const match = rawContent.match(FRONTMATTER_PATTERN);
-  return match ? match[0].split("\n").length - 1 : 0;
+  return (frontmatterOf(rawContent)?.split("\n").length ?? 1) - 1;
 }
 
 /** A `title` or `created` key with its whole value: the rest of its line, and
@@ -141,10 +165,9 @@ const IDENTITY_FIELD =
  * like any note, has one. Without this, a note created from it would
  * inherit the *template's* creation date and title. */
 export function stripTemplateIdentityFields(rawContent: string): string {
-  const match = rawContent.match(FRONTMATTER_PATTERN);
-  if (!match) return rawContent;
+  const frontmatter = frontmatterOf(rawContent);
+  if (frontmatter === null) return rawContent;
 
-  const frontmatter = match[0];
   const body = rawContent.slice(frontmatter.length);
   return frontmatter.replace(IDENTITY_FIELD, "") + body;
 }

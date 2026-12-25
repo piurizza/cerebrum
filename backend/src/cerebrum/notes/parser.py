@@ -10,9 +10,9 @@ from datetime import datetime
 from pathlib import PurePosixPath
 
 import frontmatter
-import yaml
 
 from cerebrum.notes.code_regions import code_ranges, fence_states
+from cerebrum.notes.frontmatter_block import BLOCK_ERRORS, first_body_line, load_note
 from cerebrum.notes.frontmatter_edit import NEVER_FOLD, edit_note_source
 from cerebrum.notes.models import (
     ParsedLink,
@@ -28,18 +28,6 @@ from cerebrum.notes.wikilinks import (
 )
 
 logger = logging.getLogger(__name__)
-
-# What a frontmatter block that can't be read raises. Not only YAML errors: a
-# date such as 2026-02-30 is a ValueError, a key that is a number a TypeError,
-# and a tagged value (`!!int ""`, `!!bool x`) can be any of the others.
-_BLOCK_ERRORS = (
-    yaml.YAMLError,
-    ValueError,
-    TypeError,
-    LookupError,
-    AttributeError,
-    RecursionError,
-)
 
 # A markdown link: `[text](destination "optional title")`. As in CommonMark,
 # the destination is either wrapped in angle brackets, where it may hold
@@ -193,35 +181,7 @@ def extract_note_wikilinks(body: str) -> list[ParsedWikilink]:
     ]
 
 
-def _first_body_line(raw_content: str) -> int:
-    """The 1-based file line the body starts on: 1 without frontmatter,
-    else the line after the frontmatter's closing boundary.
-
-    Finds the block exactly as python-frontmatter does when `parse_note`
-    loads the note -- same handlers, same boundary patterns, on the same
-    normalized and stripped text -- so the lines skipped here are the
-    ones `parse_note` reads as metadata. Its normalizing turns `\r\n`
-    into `\n` and its strip drops leading blank lines, so the count adds
-    back the line breaks that strip removed.
-    """
-    normalized = raw_content.replace("\r\n", "\n")
-    text = normalized.strip()
-    handler = frontmatter.detect_format(text, frontmatter.handlers)
-    if handler is None or handler.FM_BOUNDARY is None:
-        return 1
-    boundaries = handler.FM_BOUNDARY.finditer(text)
-    next(boundaries)  # the opening boundary, which detection matched
-    closing = next(boundaries, None)
-    if closing is None:
-        # python-frontmatter reads a lone opening boundary as body text.
-        return 1
-    stripped_breaks = normalized[: len(normalized) - len(normalized.lstrip())].count(
-        "\n"
-    )
-    return stripped_breaks + text.count("\n", 0, closing.end()) + 2
-
-
-def extract_tasks(raw_content: str) -> list[ParsedTask]:
+def extract_tasks(raw_content: str, body_line: int | None = None) -> list[ParsedTask]:
     """Extract every open/closed markdown checkbox line from a note's raw
     file content, skipping the frontmatter and any line inside a fenced
     (```/~~~) code block -- a note can legitimately document checkbox
@@ -233,13 +193,15 @@ def extract_tasks(raw_content: str) -> list[ParsedTask]:
     between `\n` characters, so a `\r` before the `\n` stays part of it;
     `str.splitlines` isn't used, as it also splits on characters such as
     U+2028 and form feed that the editor and the line writer don't.
+
+    `body_line` is the line the text starts on, when the caller knows it.
     """
     lines = raw_content.split("\n")
-    first_body_line = _first_body_line(raw_content)
-    body_lines = lines[first_body_line - 1 :]
+    start = body_line or first_body_line(raw_content)
+    body_lines = lines[start - 1 :]
     tasks: list[ParsedTask] = []
     for line_number, (line, fenced) in enumerate(
-        zip(body_lines, fence_states(body_lines), strict=True), start=first_body_line
+        zip(body_lines, fence_states(body_lines), strict=True), start=start
     ):
         if fenced:
             continue
@@ -405,8 +367,8 @@ def _description(value: object) -> str | None:
 def parse_note(path: str, raw_content: str) -> ParsedNote:
     raw_content = raw_content.removeprefix(BYTE_ORDER_MARK)
     try:
-        post = frontmatter.loads(raw_content)
-    except _BLOCK_ERRORS as exc:
+        post, body_line = load_note(raw_content)
+    except BLOCK_ERRORS as exc:
         raise InvalidNoteContentError(f"malformed frontmatter: {exc}") from exc
     metadata = post.metadata
 
@@ -425,7 +387,7 @@ def parse_note(path: str, raw_content: str) -> ParsedNote:
         body=post.content,
         description=_description(metadata.get("description")),
         links=extract_links(path, post.content),
-        tasks=extract_tasks(raw_content),
+        tasks=extract_tasks(raw_content, body_line),
         wikilinks=extract_note_wikilinks(post.content),
         metadata=dict(metadata),
         title_in_frontmatter="title" in metadata,
@@ -439,7 +401,7 @@ def parse_broken_note(path: str, raw_content: str) -> ParsedNote:
     rendered: the frontmatter is not in it."""
     raw_content = raw_content.removeprefix(BYTE_ORDER_MARK)
     lines = raw_content.split("\n")
-    body = "\n".join(lines[_first_body_line(raw_content) - 1 :]).strip()
+    body = "\n".join(lines[first_body_line(raw_content) - 1 :]).strip()
     return ParsedNote(
         path=path,
         source=raw_content,
@@ -497,6 +459,8 @@ def _render_anew(parsed: ParsedNote) -> str:
     if parsed.updated is not None:
         metadata["updated"] = parsed.updated.isoformat()
 
+    if not metadata:
+        return f"{parsed.body}\n"
     post = frontmatter.Post(parsed.body)
     post.metadata = metadata
     # frontmatter.dumps() never leaves a trailing newline (it strips the

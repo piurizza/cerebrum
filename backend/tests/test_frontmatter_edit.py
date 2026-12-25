@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.notes import frontmatter_edit
+from cerebrum.notes.frontmatter_block import first_body_line
 from cerebrum.notes.parser import InvalidNoteContentError, parse_note, render_note
-from cerebrum.notes.service import modify_note, move_note, write_note
+from cerebrum.notes.service import (
+    modify_note,
+    move_note,
+    retarget_note_links,
+    write_note,
+)
 
 _NOW = datetime(2026, 12, 24, 10, 30, tzinfo=UTC)
 _STAMP = "'2026-12-24T10:30:00+00:00'"
@@ -226,11 +234,117 @@ def test_a_block_that_cant_be_edited_in_place_is_written_anew(
     assert "note.md can't be edited in place" in caplog.text
 
 
-def test_a_json_block_is_still_saved() -> None:
-    after = parse_note("note.md", _render('{\n"title": "J",\n"a": 1\n}\n\nText\n'))
+@pytest.mark.parametrize(
+    "text",
+    [
+        "---\nA quote between rules\n---\n# Heading\n",
+        "---\n- one\n- two\n---\nText\n",
+        "---\n2026\n---\nText\n",
+        "---\n**bold** and `code`\n---\nText\n",
+        "---\n> a quote: really\n---\nText\n",
+        "---\n- [ ] a task\n- [x] done: yes\n---\nText\n",
+        '{\n"title": "J"\n}\n\nText\n',
+        "{\nnot JSON\n}\n",
+        '+++\ntitle = "T"\n+++\nText\n',
+    ],
+    ids=["text", "list", "number", "bold", "quote", "tasks", "json", "brace", "toml"],
+)
+def test_a_leading_block_without_yaml_keys_is_text_and_survives_saves(
+    vault: Path, text: str
+) -> None:
+    parsed = parse_note("n.md", text)
+    assert (parsed.title, parsed.metadata, parsed.body) == ("n", {}, text.strip())
 
-    assert (after.title, after.metadata["a"], after.body) == ("J", 1, "Text")
-    assert after.updated == _NOW
+    write_note(vault, "n.md", text)
+    first = (vault / "n.md").read_text(encoding="utf-8")
+    assert first.endswith(f"---\n\n{text}")
+
+    write_note(vault, "n.md", first)
+    again = (vault / "n.md").read_text(encoding="utf-8")
+    assert again.endswith(f"---\n\n{text}")
+    assert again.count("created:") == 1
+
+
+# The web app's preview runs the same cases (`noteContent.test.ts`).
+_BLOCKS = json.loads(
+    (Path(__file__).parents[2] / "fixtures" / "frontmatter-blocks.json").read_text(
+        encoding="utf-8"
+    )
+)
+
+
+@pytest.mark.parametrize("case", _BLOCKS, ids=lambda case: case["name"])
+def test_what_counts_as_frontmatter(vault: Path, case: dict[str, Any]) -> None:
+    note, lines = case["note"], case["frontmatterLines"]
+
+    assert first_body_line(note) == lines + 1
+    if case["name"].startswith("broken"):
+        return
+    body = "".join(note.splitlines(keepends=True)[lines:])
+    assert parse_note("n.md", note).body == body.strip()
+    write_note(vault, "n.md", note)
+    assert (vault / "n.md").read_text(encoding="utf-8").endswith(body)
+
+
+def test_task_lines_count_from_the_top_when_a_note_opens_with_rules() -> None:
+    parsed = parse_note("n.md", "---\n- [ ] in it\n---\n- [ ] after it\n")
+
+    assert [(task.line, task.text) for task in parsed.tasks] == [
+        (2, "in it"),
+        (4, "after it"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "[x](old.md)\n",
+        "---\nfoo: 1  # mine\n---\n[x](old.md)\n",
+        "---\n{status: 'draft'}  # mine\n---\n[x](old.md)\n",
+        "---\nstatus:\tdraft  # mine\n---\n[x](old.md)\n",
+        "---\n{}\n---\n[x](old.md)\n",
+        "  [x](old.md)\n\n",
+    ],
+)
+@pytest.mark.parametrize("on_disk", [False, True], ids=["move", "watcher"])
+def test_a_rename_adds_no_lines_to_a_linking_note(
+    vault: Path, note: str, on_disk: bool
+) -> None:
+    (vault / "n.md").write_text(note, encoding="utf-8")
+    (vault / "old.md").write_text("Old\n", encoding="utf-8")
+
+    if on_disk:
+        (vault / "old.md").rename(vault / "new.md")
+        retarget_note_links(vault, "old.md", "new.md")
+    else:
+        move_note(vault, "old.md", "new.md")
+
+    after = (vault / "n.md").read_text(encoding="utf-8")
+    assert after == note.replace("old.md", "new.md")
+
+
+def test_a_moved_note_keeps_having_no_frontmatter(vault: Path) -> None:
+    (vault / "n.md").write_text("[x](b.md)\n", encoding="utf-8")
+
+    move_note(vault, "n.md", "sub/n.md")
+
+    after = (vault / "sub" / "n.md").read_text(encoding="utf-8")
+    assert after == "[x](../b.md)\n"
+
+
+def test_an_empty_created_is_filled_in_its_place(vault: Path) -> None:
+    text = "---\ntitle: T\ncreated:\nfoo: 1\n---\nText\n"
+
+    write_note(vault, "n.md", text)
+
+    lines = (vault / "n.md").read_text(encoding="utf-8").splitlines()
+    assert [line.split(":")[0] for line in lines[1:5]] == [
+        "title",
+        "created",
+        "foo",
+        "updated",
+    ]
+    assert lines[2].startswith("created: '20")
 
 
 def test_mixed_line_endings_become_the_more_common_kind(vault: Path) -> None:

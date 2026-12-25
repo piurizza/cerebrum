@@ -12,6 +12,13 @@ import {
   stripTemplateIdentityFields,
 } from "./noteContent";
 
+const blockCases = JSON.parse(
+  readFileSync(
+    new URL("../../../fixtures/frontmatter-blocks.json", import.meta.url),
+    "utf-8",
+  ),
+) as { name: string; note: string; frontmatterLines: number }[];
+
 describe("resolveLinkTarget", () => {
   it("returns null for an http:// link", () => {
     expect(resolveLinkTarget("notes/a.md", "http://example.com/b.md")).toBeNull();
@@ -84,19 +91,34 @@ describe("frontmatter blocks as the backend finds them", () => {
     ["longer dashes", "-----\ntitle: X\n-----\n", 3],
     ["CRLF", "---\r\ntitle: X\r\n---\r\n", 3],
     ["nothing in it", "---\n---\n", 2],
+    ["a comment first", "---\n# mine: x\ntitle: X\n---\n", 4],
+    ["keys on one line", "---\n{title: X}\n---\n", 3],
   ])("strips and counts one with %s", (_, block, lines) => {
     const raw = `${block}# Body\n\n---\n\nMore`;
     expect(stripFrontmatter(raw)).toBe("# Body\n\n---\n\nMore");
     expect(frontmatterLineCount(raw)).toBe(lines);
   });
 
-  it.each(["---\nno end\n", "text\n---\na\n---\n", "---\na: 1\n---b\n"])(
-    "finds none in %j",
-    (raw) => {
-      expect(stripFrontmatter(raw)).toBe(raw);
-      expect(frontmatterLineCount(raw)).toBe(0);
-    },
-  );
+  it.each([
+    "---\nno end\n",
+    "text\n---\na\n---\n",
+    "---\na: 1\n---b\n",
+    "---\nA quote between rules\n---\n# Heading\n",
+    "---\n- a: 1\n  b: 2\n---\nText\n",
+    "---\n**bold**\n> a quote: really\n---\nText\n",
+  ])("finds none in %j", (raw) => {
+    expect(stripFrontmatter(raw)).toBe(raw);
+    expect(frontmatterLineCount(raw)).toBe(0);
+  });
+});
+
+describe("what counts as frontmatter, as in the backend", () => {
+  it.each(blockCases)("$name", ({ note, frontmatterLines }) => {
+    expect(frontmatterLineCount(note)).toBe(frontmatterLines);
+    expect(stripFrontmatter(note)).toBe(
+      note.split("\n").slice(frontmatterLines).join("\n"),
+    );
+  });
 });
 
 describe("frontmatterLineCount", () => {

@@ -37,12 +37,13 @@ from typing import Literal
 
 from cerebrum.index.db import (
     has_search_words,
+    parse_for,
     paths_with_every_word,
     search_hits_for_paths,
     search_notes,
 )
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
-from cerebrum.index.search_query import has_phrase, parse_query
+from cerebrum.index.search_query import has_phrase
 from cerebrum.notes.models import SearchHit
 from cerebrum.search import embeddings, vectors
 from cerebrum.search.embeddings import EmbeddingsUnavailableError
@@ -75,7 +76,7 @@ Skipped = Literal[
 @dataclass(frozen=True)
 class Answer:
     hits: list[SearchHit]
-    # How the hits were found; None for a listing by tag.
+    # How the hits were found; None for a listing by filters.
     mode: Mode | None
     # Why meaning, asked for or on by default, had no part in it.
     skipped: Skipped | None = None
@@ -103,11 +104,11 @@ def answer(
     scope: NoteScope = EVERY_NOTE,
 ) -> Answer:
     """The notes in `scope` matching `query`, best first, at most `limit`.
-    Takes the same queries as `search_notes` (words, `#tag`, `-#tag`) and
-    applies the tag filters to every list. Without a `mode` it is `hybrid`
+    Takes the same queries as `search_notes` (words, `#tag`, `key:value`)
+    and applies the filters to every list. Without a `mode` it is `hybrid`
     where search by meaning is set up and `keyword` elsewhere. When meaning
     can't help, the answer is the keyword one and says why."""
-    if not has_search_words(query):
+    if not has_search_words(conn, query, scope):
         return Answer(search_notes(conn, query, limit, scope=scope), None)
     if mode is None:
         mode = "hybrid" if embeddings.configured() else "keyword"
@@ -116,20 +117,20 @@ def answer(
         try:
             hits = _by_meaning(conn, query, limit, mode, scope)
             if mode == "hybrid":
-                _say_which_have_every_word(conn, query, hits)
+                _say_which_have_every_word(conn, query, hits, scope)
             return Answer(hits, mode)
         except _MeaningSkippedError as exc:
             skipped = exc.reason
     hits = search_notes(conn, query, limit, scope=scope)
-    _say_which_have_every_word(conn, query, hits)
+    _say_which_have_every_word(conn, query, hits, scope)
     return Answer(hits, "keyword", skipped)
 
 
 def _say_which_have_every_word(
-    conn: sqlite3.Connection, query: str, hits: list[SearchHit]
+    conn: sqlite3.Connection, query: str, hits: list[SearchHit], scope: NoteScope
 ) -> None:
     """Set each hit's `match`, unless only its meaning brought it here."""
-    whole = paths_with_every_word(conn, query, [hit.path for hit in hits])
+    whole = paths_with_every_word(conn, query, [hit.path for hit in hits], scope)
     for hit in hits:
         if hit.path in whole:
             hit.match = "all"
@@ -148,7 +149,7 @@ def _by_meaning(
     nearest = _nearest(conn, query, scope)
     # Words in quotes ask for those words: meaning then orders the notes
     # keyword search finds, all of them, and adds none.
-    quoted = has_phrase(parse_query(query).text)
+    quoted = has_phrase(parse_for(conn, query, scope).text)
     any_word: list[SearchHit] = []
     if quoted or mode == "hybrid":
         any_word = search_notes(conn, query, None if quoted else limit, scope=scope)
@@ -191,7 +192,7 @@ def _every_word(
     on `limit`."""
     # One word is all of them, and the any-word search ranks it better when it
     # is an id such as `!245`.
-    several = len(re.findall(r"\w+", parse_query(query).text)) > 1
+    several = len(re.findall(r"\w+", parse_for(conn, query, scope).text)) > 1
     enough = None if limit is None else max(limit, CANDIDATES)
     return search_notes(conn, query, enough, match_all=several, scope=scope)
 
@@ -201,7 +202,8 @@ def _nearest(
 ) -> list[tuple[SearchHit, float]]:
     """The notes nearest `query` in meaning, nearest first, within
     `MEANING_BAND` of the nearest, each with its cosine similarity."""
-    parsed = parse_query(query)
+    parsed = parse_for(conn, query, scope)
+    scope = scope.narrowed(parsed.filters)
     text = " ".join(re.findall(r"\w+", parsed.text))
     if not embeddings.configured():
         raise _MeaningSkippedError("it is not set up")

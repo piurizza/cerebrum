@@ -70,6 +70,7 @@ vi.mock("../api/client", async () => {
     getVaultPreferences: (vault: string) => mockGetVaultPreferences(vault),
     getTrash: (vault: string | null) => mockGetTrash(vault),
     getNoteProblems: () => Promise.resolve({ total: 0, notes: [] }),
+    getProperties: () => Promise.resolve([]),
   };
 });
 

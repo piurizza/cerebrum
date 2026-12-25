@@ -23,8 +23,9 @@ from cerebrum.index.db import write_lock
 # then the backfill writes every note again. Version 6 reads the frontmatter
 # of a file that starts with a byte order mark, indexed as body text before.
 # Version 7 takes only YAML keys for frontmatter: text between two rules at
-# the top of a note, or a first line `{`, is body text.
-INDEX_VERSION = 7
+# the top of a note, or a first line `{`, is body text. Version 8 adds the
+# `properties` table.
+INDEX_VERSION = 8
 
 
 def index_is_current(conn: sqlite3.Connection) -> bool:

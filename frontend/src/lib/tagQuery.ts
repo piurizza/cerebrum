@@ -4,6 +4,8 @@
 // carrying that tag (or a tag nested under it, `#work` -> `work/clientA`),
 // `-#tag` drops them, and `#"two words"` quotes a tag with a space. Both
 // sides run the cases in fixtures/tag-query.json, so they can't drift apart.
+// `status:open` filters by frontmatter, only where a note has the key: it
+// stays in the text, for the server to tell.
 //
 // Words are never split here: JavaScript's `\w` is ASCII-only even with
 // the `u` flag (`città` would become `citt`), so the text left once the

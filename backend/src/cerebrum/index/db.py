@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
-from cerebrum.index.search_query import fts_query, parse_query
+from cerebrum.index.search_query import ParsedQuery, fts_query, parse_query
 from cerebrum.notes.models import NoteMeta, SearchHit
 
 logger = logging.getLogger(__name__)
@@ -103,6 +103,7 @@ _NOTE_TABLES = (
     "links",
     "wikilinks",
     "tasks",
+    "properties",
     "note_vectors",
     "note_problems",
 )
@@ -227,9 +228,28 @@ def search_hits_for_paths(
 SNIPPET_CHARS = 300
 
 
-def has_search_words(query: str) -> bool:
-    """Whether `query` has words to match, not only `#tag` filters."""
-    return bool(re.findall(r"\w+", parse_query(query).text))
+def parse_for(
+    conn: sqlite3.Connection, query: str, scope: NoteScope = EVERY_NOTE
+) -> ParsedQuery:
+    """`query` as this index reads it: `status:open` is a filter when a note
+    has a `status`, and words otherwise."""
+
+    def is_key(key: str) -> bool:
+        if key in scope.keys:
+            return True
+        with write_lock:
+            found = conn.execute("SELECT 1 FROM properties WHERE key = ?", (key,))
+            return found.fetchone() is not None
+
+    # A half character is no text to SQLite.
+    return parse_query(query.encode(errors="replace").decode(), is_key)
+
+
+def has_search_words(
+    conn: sqlite3.Connection, query: str, scope: NoteScope = EVERY_NOTE
+) -> bool:
+    """Whether `query` has words to match, not only filters."""
+    return bool(re.search(r"\w", parse_for(conn, query, scope).text))
 
 
 def search_notes(
@@ -242,24 +262,24 @@ def search_notes(
 ) -> list[SearchHit]:
     """Full-text search over title, description and body, backed by
     `notes_fts` (kept in sync with `notes` on every upsert/delete -- see
-    index/indexer.py), narrowed by the `#tag` / `-#tag` syntax in
-    `index/search_query.py`.
+    index/indexer.py), narrowed by the `#tag` and `key:value`
+    filters of `index/search_query.py`.
 
     A note matches when it has any of the query's words, or words starting
     with them, or one of its quoted phrases (`fts_query`). Results are ranked
     by relevance (`bm25`, title and description above body), the most
-    recently updated note first among equals. A query of only tags lists
-    every note carrying them, by path. `limit` caps the result after the tag
+    recently updated note first among equals. A query of only filters lists
+    every note they keep, by path. `limit` caps the result after the tag
     filter. Only notes in `scope` are searched. A hit's `score` is its `bm25`
     turned around, so that higher is better. With `match_all`, a note must
     have every word and phrase (hybrid search's strong keyword list).
     """
-    parsed = parse_query(query)
+    parsed = parse_for(conn, query, scope)
     words = fts_query(parsed.text, match_all=match_all)
-    if not words and not parsed.has_tags:
+    if not words and not parsed.is_listing:
         return []
 
-    where, params = scope.where()
+    where, params = scope.narrowed(parsed.filters).where()
     # Without a tag filter the database can stop at `limit`; with one it
     # cannot know how many rows will pass, so the cap is applied below.
     capped = limit is not None and not parsed.has_tags
@@ -291,7 +311,10 @@ def search_notes(
 
 
 def paths_with_every_word(
-    conn: sqlite3.Connection, query: str, paths: list[str]
+    conn: sqlite3.Connection,
+    query: str,
+    paths: list[str],
+    scope: NoteScope = EVERY_NOTE,
 ) -> set[str]:
     """Those of `paths` whose note has every word and phrase of `query`."""
     sql = """
@@ -300,7 +323,7 @@ def paths_with_every_word(
         JOIN notes n ON n.id = notes_fts.rowid
         WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    words = fts_query(parse_query(query).text, match_all=True)
+    words = fts_query(parse_for(conn, query, scope).text, match_all=True)
     with write_lock:
         rows = conn.execute(sql, (json.dumps(paths), words)).fetchall()
     return {row["path"] for row in rows}
@@ -340,10 +363,15 @@ def ranked_notes(conn: sqlite3.Connection, match: str, limit: int) -> list[Searc
     return hits
 
 
-def snippets(conn: sqlite3.Connection, query: str, paths: list[str]) -> dict[str, str]:
+def snippets(
+    conn: sqlite3.Connection,
+    query: str,
+    paths: list[str],
+    scope: NoteScope = EVERY_NOTE,
+) -> dict[str, str]:
     """The text around the words of `query` in the body of each of `paths`
     that has any, on one line, by path."""
-    return snippets_of(conn, fts_query(parse_query(query).text), paths)
+    return snippets_of(conn, fts_query(parse_for(conn, query, scope).text), paths)
 
 
 def snippets_of(

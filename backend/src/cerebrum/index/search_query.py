@@ -2,20 +2,39 @@
 `search-notes` tool and the sidebar search box
 (frontend/src/lib/tagQuery.ts): `#tag` keeps notes carrying that tag (or a
 tag nested under it, `#work` -> `work/clientA`), `-#tag` drops them, and
-`#"two words"` quotes a tag with a space. Everything else is left as text
-for the full-text search, which `fts_query` writes. Both sides run the cases in
-fixtures/tag-query.json, so they can't drift apart."""
+`#"two words"` quotes a tag with a space. `status:open` and `due<2027-01-15`
+keep notes by their frontmatter, `-status:open` drops them; only where a note
+has the key, so that a time or an address in the text stays one, and so only
+the server can tell (the search box sends them as they are). Everything else is
+left as text for the full-text search, which `fts_query` writes. Both sides run
+the cases in fixtures/tag-query.json, so they can't drift apart."""
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Iterable
+import unicodedata
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
+
+import yaml
 
 # A tag starts the query or follows whitespace, so `pre#fix` stays a word,
 # and needs something besides digits, so `issue #42` stays words (as in
 # Obsidian). An unterminated quote runs to the end of the query.
 _TAG_TOKEN = re.compile(r'(?<!\S)(-?)#(?:"([^"]*)"?|([^\s"]*[^\s"\d][^\s"]*))')
+_PROPERTY_TOKEN = re.compile(
+    r'(?<!\S)(-?)([^\s":<>#-][^\s":<>]*)(<=|>=|[:<>])(?:"([^"]*)"?|([^\s"]+))'
+)
+# Their text is searched already, by its words. As filters they would need the
+# whole of it.
+_TEXT_KEYS = frozenset({"title", "description"})
+# What YAML reads as true, false or a number though it is written another way:
+# `yes`, `10:30`, `01234`. A note's value is indexed as YAML read it.
+_YAML_SCALAR = re.compile(r"yes|no|on|off|[-+]?[0-9][0-9_:.a-fox]{0,40}")
+# More filters than anyone types: SQLite takes only so many in one query.
+_MOST_FILTERS = 20
 # Words in quotes, of any language's kind. The quotes must stand outside a
 # word: those of `6" and 8" pipes` are inch marks.
 _QUOTED = re.compile(r'(?<!\w)["“”„«»]([^"“”„«»]*)["“”„«»](?!\w)')
@@ -98,11 +117,74 @@ def has_phrase(text: str) -> bool:
     return any(re.search(r"\w", phrase) for phrase in _QUOTED.findall(text))
 
 
+def property_key(key: str) -> str:
+    """A key as it is searched: lower-cased, spaces as `-`, since a filter is
+    one word."""
+    return _same_form("-".join(key.split()))
+
+
+def property_text(text: str) -> str:
+    return _same_form(" ".join(text.split()))
+
+
+def _same_form(text: str) -> str:
+    """Lower-cased, and an accent is part of its letter, however it was typed."""
+    return unicodedata.normalize("NFC", text.lower())
+
+
+def as_yaml(text: str) -> str:
+    """A value typed in a search, as YAML reads it in a note."""
+    if not _YAML_SCALAR.fullmatch(text):
+        return text
+    try:
+        value = yaml.safe_load(text)
+        return str(value).lower() if isinstance(value, (bool, int, float)) else text
+    except (yaml.YAMLError, ValueError):
+        return text
+
+
+def as_number(text: str) -> float | None:
+    if not re.fullmatch(r"[+-]?[0-9]+(\.[0-9]+)?", text):
+        return None
+    number = float(text)
+    return number if math.isfinite(number) else None
+
+
+def as_day(text: str) -> str | None:
+    """The day of a date or a time, that of UTC when it has an offset."""
+    if not re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        return None
+    try:
+        moment = datetime.fromisoformat(text.upper())
+        if moment.tzinfo is not None:
+            moment = moment.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+    return moment.date().isoformat()
+
+
+@dataclass(frozen=True)
+class PropertyFilter:
+    """The notes one of whose values for `key` is `value`, lower-cased, or
+    before or after it, a number or a day. `*` is any value."""
+
+    key: str
+    operator: str
+    value: str
+    excluded: bool = False
+
+
 @dataclass(frozen=True)
 class ParsedQuery:
     text: str
     include: tuple[str, ...]
     exclude: tuple[str, ...]
+    filters: tuple[PropertyFilter, ...] = ()
+
+    @property
+    def is_listing(self) -> bool:
+        """Whether it has no words to rank by and still asks for notes."""
+        return not re.search(r"\w", self.text) and (self.has_tags or bool(self.filters))
 
     @property
     def has_tags(self) -> bool:
@@ -117,7 +199,11 @@ class ParsedQuery:
         )
 
 
-def parse_query(query: str) -> ParsedQuery:
+def parse_query(
+    query: str, is_key: Callable[[str], bool] = lambda key: False
+) -> ParsedQuery:
+    """`is_key` says whether a note has a property of that name; without it
+    `key:value` stays text. `key:*` is a filter all the same, as it is no text."""
     include: list[str] = []
     exclude: list[str] = []
 
@@ -129,5 +215,33 @@ def parse_query(query: str) -> ParsedQuery:
             (exclude if match.group(1) else include).append(tag)
         return " "
 
-    text = " ".join(_TAG_TOKEN.sub(take, query).split())
-    return ParsedQuery(text=text, include=tuple(include), exclude=tuple(exclude))
+    filters: list[PropertyFilter] = []
+
+    untagged = _TAG_TOKEN.sub(take, query)
+    quoted_words = [match.span() for match in _QUOTED.finditer(untagged)]
+
+    def take_filter(match: re.Match[str]) -> str:
+        minus, key, operator, quoted, plain = match.groups()
+        key = property_key(key)
+        value = property_text(quoted if quoted is not None else plain)
+        in_quotes = any(start < match.start() < end for start, end in quoted_words)
+        compares = operator == ":" or (
+            as_number(as_yaml(value)) is not None or as_day(value) is not None
+        )
+        could_be = value and compares and not in_quotes and key not in _TEXT_KEYS
+        if (
+            not could_be
+            or len(filters) == _MOST_FILTERS
+            or not (operator == ":" and value == "*" or is_key(key))
+        ):
+            return match.group(0)
+        filters.append(PropertyFilter(key, operator, value, bool(minus)))
+        return " "
+
+    text = _PROPERTY_TOKEN.sub(take_filter, untagged)
+    return ParsedQuery(
+        text=" ".join(text.split()),
+        include=tuple(include),
+        exclude=tuple(exclude),
+        filters=tuple(filters),
+    )

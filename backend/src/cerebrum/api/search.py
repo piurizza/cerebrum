@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from itertools import zip_longest
 from typing import Annotated, Any
 
@@ -21,9 +22,9 @@ from cerebrum.api.paging import (
     set_next_cursor,
 )
 from cerebrum.auth import Caller
-from cerebrum.index.db import has_search_words, snippets
-from cerebrum.index.paging import tagged_notes_page
-from cerebrum.index.scope import NoteScope
+from cerebrum.index.db import has_search_words, parse_for, snippets
+from cerebrum.index.paging import filtered_notes_page
+from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.notes.models import SearchHit
 from cerebrum.search import hybrid
 from cerebrum.vaults import VaultNotFoundError, VaultRuntime, access_vault
@@ -34,7 +35,7 @@ several_vaults_router = APIRouter()
 
 # The most ranked hits a word search returns. Any-word matching means a
 # common word can match most of a large vault; past this many, the rest are
-# the weakest matches. A query of only tags is a listing, by path, and keeps
+# the weakest matches. A query of only filters is a listing, by path, and keeps
 # every note unless the caller asks for a page.
 SEARCH_LIMIT = 200
 
@@ -94,7 +95,7 @@ def search(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             le=500,
             description=(
                 "The most to return. Without it, everything for a search of "
-                f"tags alone; a search with words never gives over {SEARCH_LIMIT}."
+                f"filters alone; a search with words never gives over {SEARCH_LIMIT}."
             ),
         ),
     ] = None,
@@ -112,13 +113,13 @@ def search(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     scope: NoteScope = Depends(get_scope),
     vault: VaultRuntime = Depends(get_vault),
 ) -> list[SearchHit]:
-    if not has_search_words(q):
+    if not has_search_words(vault.conn, q):
         if offset:
             raise HTTPException(
                 status_code=422,
-                detail="A search of tags alone takes a cursor, not an offset",
+                detail="A search of filters alone takes a cursor, not an offset",
             )
-        hits, next_cursor = tagged_notes_page(
+        hits, next_cursor = filtered_notes_page(
             vault.conn, q, limit=limit, cursor=cursor, scope=scope
         )
         set_next_cursor(response, next_cursor)
@@ -126,7 +127,7 @@ def search(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     if cursor is not None:
         # Ranked hits have no fixed place to go on from.
         raise HTTPException(
-            status_code=422, detail="Only a search of tags alone takes a cursor"
+            status_code=422, detail="Only a search of filters alone takes a cursor"
         )
     most = min(limit or SEARCH_LIMIT, SEARCH_LIMIT)
     answer = hybrid.answer(vault.conn, q, offset + most, mode=mode, scope=scope)
@@ -137,9 +138,12 @@ def search(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 
 
 def _with_snippets(
-    vault: VaultRuntime, query: str, hits: list[SearchHit]
+    vault: VaultRuntime,
+    query: str,
+    hits: list[SearchHit],
+    scope: NoteScope = EVERY_NOTE,
 ) -> list[SearchHit]:
-    around = snippets(vault.conn, query, [hit.path for hit in hits])
+    around = snippets(vault.conn, query, [hit.path for hit in hits], scope)
     for hit in hits:
         hit.snippet = around.get(hit.path)
     return hits
@@ -152,7 +156,7 @@ class VaultHit(SearchHit):
 
 class SearchedVault(BaseModel):
     name: str
-    # How it was searched, None for a search of tags alone.
+    # How it was searched, None for a search of filters alone.
     mode: hybrid.Mode | None
     # Why meaning, asked for or on by default, had no part in it.
     meaning_skipped: str | None
@@ -194,6 +198,13 @@ def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arg
     the caller, and 503 when one can't be searched now, rather than an answer
     that leaves a vault out."""
     runtimes = searchable_vaults(request.app.state, auth_db, caller, vault)
+    # A filter where one of the vaults has the key is one in all of them.
+    keys = {
+        wanted.key
+        for runtime in runtimes
+        for wanted in parse_for(runtime.conn, q).filters
+    }
+    scope = replace(scope, keys=frozenset(keys))
     searched: list[SearchedVault] = []
     ranked: list[list[tuple[VaultRuntime, SearchHit]]] = []
     for runtime in runtimes:
@@ -208,7 +219,9 @@ def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arg
         ranked.append([(runtime, hit) for hit in answer.hits])
     kept = in_turn(ranked)[:limit]
     for runtime in runtimes:
-        _with_snippets(runtime, q, [hit for owner, hit in kept if owner is runtime])
+        _with_snippets(
+            runtime, q, [hit for owner, hit in kept if owner is runtime], scope
+        )
     return VaultsAnswer(
         hits=[in_vault(owner, hit) for owner, hit in kept], vaults=searched
     )

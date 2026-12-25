@@ -11,9 +11,8 @@ import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from cerebrum.index.db import row_to_hit, row_to_note_meta, write_lock
+from cerebrum.index.db import parse_for, row_to_hit, row_to_note_meta, write_lock
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
-from cerebrum.index.search_query import parse_query
 from cerebrum.notes.models import NoteMeta, SearchHit
 
 
@@ -132,7 +131,7 @@ def page_of_paths(
     return _page(rows, limit, len(paths))
 
 
-def tagged_notes_page(
+def filtered_notes_page(
     conn: sqlite3.Connection,
     query: str,
     *,
@@ -140,13 +139,13 @@ def tagged_notes_page(
     cursor: str | None,
     scope: NoteScope = EVERY_NOTE,
 ) -> tuple[list[SearchHit], str | None]:
-    """The notes a query of only tags lists, by path, with the cursor for
-    the next page. Without tags it lists none, as `search_notes` does."""
-    parsed = parse_query(query)
+    """The notes a query of only filters lists, by path, with the cursor for
+    the next page. Without any it lists none, as `search_notes` does."""
+    parsed = parse_for(conn, query, scope)
     after = _after(cursor)
-    if not parsed.has_tags:
+    if not parsed.is_listing:
         return [], None
-    where, scoped = scope.where()
+    where, scoped = scope.narrowed(parsed.filters).where()
     with write_lock:
         rows = conn.execute(
             "SELECT path, title, tags, created, updated, description"

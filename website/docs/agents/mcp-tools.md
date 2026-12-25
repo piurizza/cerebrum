@@ -128,6 +128,7 @@ tomorrow. A daily note created this way gets an English date heading, such as
 | `#reading` | Tagged `reading`, or a tag under it such as `reading/fiction` |
 | `#reading -#fiction` | Tagged `reading` but not `fiction` |
 | `bread #cooking` | Tagged `cooking` and containing "bread" |
+| `status:open due<2027-01-15` | With these [properties](../features/tags-and-search.md#filtering-by-property) in the frontmatter |
 
 A note's `description` frontmatter counts like its title, and every hit
 carries it, so an agent can pick the right note without opening several.

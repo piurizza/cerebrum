@@ -13,6 +13,7 @@ from pathlib import Path
 from cerebrum.history import recorder as history
 from cerebrum.index.db import note_written, write_lock
 from cerebrum.index.problems import record_problem
+from cerebrum.index.properties import write_properties
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.index.version import INDEX_VERSION
 from cerebrum.notes.models import ParsedLink, ParsedNote, ParsedWikilink
@@ -295,6 +296,7 @@ def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
         "INSERT INTO tasks (source_path, line, checked, text) VALUES (?, ?, ?, ?)",
         [(path, task.line, task.checked, task.text) for task in parsed.tasks],
     )
+    write_properties(conn, path, parsed.metadata)
     if note.problem is None:
         conn.execute("DELETE FROM note_problems WHERE path = ?", (path,))
     else:
@@ -323,6 +325,7 @@ def remove_note(conn: sqlite3.Connection, path: str) -> None:
         conn.execute("DELETE FROM links WHERE source_path = ?", (path,))
         conn.execute("DELETE FROM wikilinks WHERE source_path = ?", (path,))
         conn.execute("DELETE FROM tasks WHERE source_path = ?", (path,))
+        conn.execute("DELETE FROM properties WHERE source_path = ?", (path,))
         conn.execute("DELETE FROM note_vectors WHERE path = ?", (path,))
         conn.execute("DELETE FROM note_problems WHERE path = ?", (path,))
 

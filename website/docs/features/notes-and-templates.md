@@ -99,6 +99,13 @@ A file is limited to 10 MB. To change the limit, set
 
 - **Rename** changes a note's title, its file name, its folder, or all three.
   Every link to it in other notes is updated, and its attached files move with it.
+- **Rename folder**, the pencil beside a folder in the list, renames it or, with
+  another path, moves it. Everything in it goes along and links are updated as for a
+  single note, but not those to files that aren't notes. When a folder is at the new
+  path already, the app asks whether to move the notes into it. A note whose front matter can't be read
+  stays behind, and the app names it. In a large vault it takes a while: about 15
+  seconds for 100 notes in a vault of 4,000. When the folder is the one for daily notes
+  or templates, change that setting too.
 - **Copy path** copies the note's path, for linking from elsewhere.
 - **Delete** asks once, then removes the note and its attached files. Links to it in
   other notes stay, shown as unresolved.

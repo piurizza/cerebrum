@@ -3,10 +3,17 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NoteConflictError, ProposedError } from "../../api/client";
+import { setEditorDirty } from "../../lib/editorDirty";
 import { MAIN_VAULT } from "../../lib/vaultRef";
 import { loadVaultSettings } from "../../lib/vaultSettings";
 import { makeNoteMeta, setCachedVaultReadOnly } from "../../test/factories";
-import type { NoteMeta, Proposal, Proposals, SearchHit } from "../../types/note";
+import type {
+  MovedFolder,
+  NoteMeta,
+  Proposal,
+  Proposals,
+  SearchHit,
+} from "../../types/note";
 
 // `getTodayNotePath`/`getDailyNoteDefaultBody` have their own dedicated
 // test file (dailyNote.test.ts) -- here they're stubbed to sentinel
@@ -30,6 +37,10 @@ vi.mock("react-router-dom", async () => {
 
 const mockPutNote =
   vi.fn<(path: string, content: string, options?: unknown) => Promise<unknown>>();
+const mockMoveFolder =
+  vi.fn<
+    (folder: string, newFolder: string, intoExisting: boolean) => Promise<MovedFolder>
+  >();
 const mockGetProposals = vi.fn<() => Promise<Proposals>>();
 const mockGetNote = vi.fn<(path: string) => Promise<{ content: string }>>();
 const mockGetVaultSettings = vi.fn<() => Promise<unknown>>();
@@ -56,6 +67,8 @@ vi.mock("../../api/client", async () => {
     },
     getVaultSettings: () => mockGetVaultSettings(),
     getProposals: () => mockGetProposals(),
+    moveFolder: (_vault: unknown, ...args: [string, string, boolean]) =>
+      mockMoveFolder(...args),
   };
 });
 
@@ -94,9 +107,9 @@ function setNotesState(notes: NoteMeta[], overrides: { loading?: boolean } = {})
 
 // NoteBrowser renders NoteTreeList, which uses NavLink -- that needs a
 // Router context to render, matching BacklinksPanel.test.tsx's pattern.
-function renderBrowser() {
+function renderBrowser(at = "/") {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <TagSelectionProvider>
         <NoteBrowser />
       </TagSelectionProvider>
@@ -924,5 +937,84 @@ describe("NoteBrowser tag search", () => {
     expect(box).toHaveAttribute("aria-expanded", "false");
     expect(onDocumentKeyDown).not.toHaveBeenCalled();
     document.removeEventListener("keydown", onDocumentKeyDown);
+  });
+});
+
+describe("NoteBrowser Rename folder", () => {
+  beforeEach(() => {
+    mockNavigate.mockReset();
+    mockMoveFolder.mockReset();
+    refreshNotes.mockClear();
+    setNotesState([
+      makeNoteMeta("daily/a b.md"),
+      makeNoteMeta("daily/sub/b.md"),
+      makeNoteMeta("c.md"),
+    ]);
+  });
+
+  async function rename(at: string, name: string) {
+    const user = userEvent.setup();
+    renderBrowser(at);
+    await user.click(screen.getByRole("button", { name: "Rename folder daily" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename folder" });
+    expect(dialog).toHaveTextContent("Its 2 notes move along");
+    expect(dialog).toHaveTextContent("Daily note folder");
+    const field = screen.getByRole("textbox", { name: "Path" });
+    await user.clear(field);
+    await user.type(field, `${name}{Enter}`);
+    return user;
+  }
+
+  it("moves it, and follows the note on screen", async () => {
+    mockMoveFolder.mockResolvedValue({ folder: "x/log", moved: 2, failed: [] });
+    await rename("/notes/daily/a%20b.md", "/x/log/");
+    expect(mockMoveFolder).toHaveBeenCalledWith("daily", "x/log", false);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mockNavigate).toHaveBeenCalledWith("/notes/x/log/a%20b.md");
+    expect(refreshNotes).toHaveBeenCalled();
+  });
+
+  it("names the notes that stayed, and stays on such a note", async () => {
+    mockMoveFolder.mockResolvedValue({
+      folder: "log",
+      moved: 1,
+      failed: ["daily/a b.md"],
+    });
+    await rename("/notes/daily/a%20b.md", "log");
+    expect(await screen.findByRole("alert")).toHaveTextContent("had to stay");
+    expect(screen.getByRole("dialog")).toHaveTextContent("daily/a b.md");
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("shows a refusal", async () => {
+    mockMoveFolder.mockRejectedValue(new Error("log is there already"));
+    await rename("/", "log");
+    expect(await screen.findByRole("alert")).toHaveTextContent("log is there already");
+  });
+
+  it("offers to move into a folder that is there", async () => {
+    mockMoveFolder.mockRejectedValueOnce(new ApiError("log is there already", 409));
+    mockMoveFolder.mockResolvedValue({ folder: "log", moved: 2, failed: [] });
+    const user = await rename("/", "log");
+    await user.click(await screen.findByRole("button", { name: "Move into it" }));
+    expect(mockMoveFolder).toHaveBeenLastCalledWith("daily", "log", true);
+  });
+
+  it("waits for the text being written in the folder", async () => {
+    setEditorDirty(true);
+    try {
+      await rename("/notes/daily/a%20b.md", "log");
+      expect(screen.getByText(/Save the note you are editing first/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Rename" })).toBeDisabled();
+      expect(mockMoveFolder).not.toHaveBeenCalled();
+    } finally {
+      setEditorDirty(false);
+    }
+  });
+
+  it("isn't offered in a read-only vault", () => {
+    setCachedVaultReadOnly(true);
+    renderBrowser();
+    expect(screen.queryByRole("button", { name: /Rename folder/ })).toBeNull();
   });
 });

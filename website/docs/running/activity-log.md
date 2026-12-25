@@ -88,6 +88,7 @@ entry.
 | `create` | A note was created. |
 | `edit` | A note was saved, appended to or changed by an assistant. |
 | `move` | A note was moved or renamed. One entry, with the new path. The links it rewrote in other notes are not logged. |
+| `folder-move` | A folder was moved or renamed. One entry, with the new path, the old one and the number of notes. |
 | `delete` | A note was deleted. The details name its path in the trash. |
 | `restore` | A deleted note was put back, or an older version of a note, which the details name. |
 | `purge` | A deleted note was removed from the trash for good. What the daily job removes is not logged. |

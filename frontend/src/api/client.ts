@@ -31,6 +31,7 @@ import type {
   Board,
   DeletedNotes,
   GraphResponse,
+  MovedFolder,
   Note,
   NoteHistory,
   NoteMeta,
@@ -845,6 +846,25 @@ export function setTaskDone(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+  });
+}
+
+/** Moves a folder with everything in it; the links to its notes follow. */
+export function moveFolder(
+  vault: VaultRef,
+  folder: string,
+  newFolder: string,
+  intoExisting: boolean,
+): Promise<MovedFolder> {
+  return request<MovedFolder>(`${vaultApiBase(vault)}/folders/move`, {
+    method: "POST",
+    timeoutMs: LONG_TIMEOUT_MS,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      folder,
+      new_folder: newFolder,
+      into_existing: intoExisting,
+    }),
   });
 }
 

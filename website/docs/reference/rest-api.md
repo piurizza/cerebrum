@@ -434,6 +434,20 @@ List deleted notes
 
 Returns: [`DeletedNotes`](#deletednotes)
 
+## Folders
+
+### `POST /api/v/{vault}/folders/move`
+
+Move folder
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`MoveFolderRequest`](#movefolderrequest))
+
+Returns: [`MovedFolder`](#movedfolder)
+
 ## Graph
 
 The link graph between notes.
@@ -1581,12 +1595,28 @@ Returns: [`VersionInfo`](#versioninfo)
 | `embedded` | integer | yes |
 | `failed` | integer | yes |
 
+### MoveFolderRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `folder` | string | yes |
+| `new_folder` | string | yes |
+| `into_existing` | boolean | no |
+
 ### MoveNoteRequest
 
 | Field | Type | Required |
 |---|---|---|
 | `new_path` | string | yes |
 | `title` | string or null | no |
+
+### MovedFolder
+
+| Field | Type | Required |
+|---|---|---|
+| `folder` | string | yes |
+| `moved` | integer | yes |
+| `failed` | array of string | yes |
 
 ### Note
 

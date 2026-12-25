@@ -183,9 +183,10 @@ describe("fetchWithToken() network classification", () => {
         return new Promise(() => {});
       }),
     );
+    void client.moveFolder(MAIN_VAULT, "a", "b", false);
     void client.renameTag(MAIN_VAULT, "a", "b");
     await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(signals.map((signal) => signal?.aborted)).toEqual([false]);
+    expect(signals.map((signal) => signal?.aborted)).toEqual([false, false]);
   });
 });
 

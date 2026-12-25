@@ -17,6 +17,7 @@ from cerebrum.attachments.service import (
     move_attachment_dir,
 )
 from cerebrum.history import recorder as history
+from cerebrum.notes import own_moves
 from cerebrum.notes.file_lock import file_lock
 from cerebrum.notes.frontmatter_edit import Scalar
 from cerebrum.notes.models import Note, ParsedNote
@@ -806,7 +807,12 @@ def move_note(
         had_attachment_dir = False
         if is_relocation:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            source.rename(destination)
+            own_moves.remember(source, destination)
+            try:
+                source.rename(destination)
+            except OSError:
+                own_moves.forget(source, destination)
+                raise
             history.moved(source, destination)
             had_attachment_dir = attachment_dir_for_note(vault_root, path).exists()
             move_attachment_dir(vault_root, path, new_path)

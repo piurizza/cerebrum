@@ -6,6 +6,7 @@ that carry all of them are listed, most recently updated first.
 
 ![The front page with the cooking tag selected](../assets/screenshots/tag-front-page.webp)
 
+- **Rename tag**, with one tag picked, [renames it](tags-and-search.md#tags) in every note.
 - **Filter tags** narrows a long list.
 - Once a tag is selected, the counts show what picking another would leave,
   and tags that would leave nothing are dimmed.

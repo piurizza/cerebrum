@@ -126,7 +126,7 @@ def _replacement(
     """The part of the block to replace so that `name` has `value`, or is gone
     with None, and the text to put there. What follows the old value on its
     line, such as a comment, stays with a new one."""
-    end = _content_end(node)
+    end = content_end(node)
     if end < name.end_mark.index:
         raise _CannotEditError("an alias of a value elsewhere")
     if value is None:
@@ -152,12 +152,12 @@ def _ends_a_line(block: str, end: int) -> bool:
     return end > 0 and block[end - 1] == "\n"
 
 
-def _content_end(node: yaml.Node) -> int:
+def content_end(node: yaml.Node) -> int:
     """Where the text of a value ends. A list or mapping written over several
     lines ends for YAML at the next key, after any comment there."""
     if isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value:
         last = node.value[-1]
-        return _content_end(last[1] if isinstance(last, tuple) else last)
+        return content_end(last[1] if isinstance(last, tuple) else last)
     return int(node.end_mark.index)
 
 

@@ -479,10 +479,16 @@ def with_properties(parsed: ParsedNote, changes: Mapping[str, Scalar | None]) ->
         for key, value in {**parsed.metadata, **changes}.items()
         if key not in changes or value is not None
     }
-    found = find_frontmatter(parsed.source)
-    after = parsed.source if found is None else found.after
+    return with_metadata(parsed.source, metadata)
+
+
+def with_metadata(source: str, metadata: Mapping[str, object]) -> str:
+    """The note's text with a frontmatter block written anew, without its
+    comments."""
+    found = find_frontmatter(source)
+    after = source if found is None else found.after
     block = yaml.safe_dump(
-        metadata, sort_keys=False, allow_unicode=True, width=NEVER_FOLD
+        dict(metadata), sort_keys=False, allow_unicode=True, width=NEVER_FOLD
     )
     return f"---\n{block if metadata else ''}---\n{after}"
 

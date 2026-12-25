@@ -131,6 +131,40 @@ def test_a_renamed_folder_relinks_the_same_with_the_index_as_without(
     assert _files(narrow) == _files(full)
 
 
+@pytest.mark.parametrize("seen", ["at once", "in two batches", "by a rescan"])
+def test_a_renamed_folder_keeps_the_links_between_its_notes(
+    vault: Path, seen: str
+) -> None:
+    # They link to each other: whichever is taken first, the other is
+    # already at its new place on disk while its own move is still to come.
+    names = ("One", "Two", "Three")
+    text = "\n".join(f"[{name}]({name}.md) [[{name}]]" for name in names)
+    for name in names:
+        _write(vault, f"a/{name}.md", f"{name}: [Out](../Out.md)\n{text}\n")
+    _write(vault, "a/deep/Four.md", "[One](../One.md) [Out](../../Out.md)\n")
+    _write(vault, "Out.md", "[One](a/One.md) [Four](a/deep/Four.md)\n")
+    before = _files(vault)
+    conn = _indexed(vault)
+
+    (vault / "a").rename(vault / "renamed")
+    moved = [path for path in before if path.startswith("a/")]
+    arrived = {path.replace("a/", "renamed/", 1) for path in moved}
+    pending = PendingRenameCache(60)
+    if seen == "at once":
+        apply_watch_batch(conn, vault, {*moved, *arrived}, pending)
+    else:
+        apply_watch_batch(conn, vault, set(moved), pending)
+        if seen == "by a rescan":
+            rebuild_index(conn, vault, pending)
+        else:
+            apply_watch_batch(conn, vault, arrived, pending)
+
+    after = _files(vault)
+    assert after.pop("Out.md") == "[One](renamed/One.md) [Four](renamed/deep/Four.md)\n"
+    # Nothing else had to change: the notes moved together.
+    assert after == {path.replace("a/", "renamed/", 1): before[path] for path in moved}
+
+
 def _read_for_move(
     vault: Path, conn: sqlite3.Connection, old: str, new: str
 ) -> list[str]:

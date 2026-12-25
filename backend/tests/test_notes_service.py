@@ -103,6 +103,26 @@ def test_iter_note_paths_skips_hidden_folders_and_files(vault: Path) -> None:
     assert list(iter_note_paths(vault)) == ["a.md"]
 
 
+@pytest.mark.parametrize(
+    ("new_path", "link"),
+    [
+        ("a/new.md", "new.md#Part"),
+        ("b/old.md", "old.md#Part"),
+        ("b/new.md", "new.md#Part"),
+    ],
+)
+def test_a_moved_notes_link_to_itself_follows_it(
+    vault: Path, new_path: str, link: str
+) -> None:
+    (vault / "a").mkdir()
+    (vault / "a" / "old.md").write_text("[Part](old.md#Part) [Other](other.md)\n")
+    (vault / "a" / "other.md").write_text("x\n")
+
+    note, _ = move_note(vault, "a/old.md", new_path)
+
+    assert f"[Part]({link})" in note.content
+
+
 def test_iter_note_paths_skips_symlinks_resolving_outside_the_vault(
     vault: Path, tmp_path: Path
 ) -> None:

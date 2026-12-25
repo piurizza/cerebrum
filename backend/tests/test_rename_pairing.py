@@ -9,7 +9,7 @@ import pytest
 
 from cerebrum.graph.service import get_backlinks
 from cerebrum.index import indexer
-from cerebrum.index.db import list_notes
+from cerebrum.index.db import list_notes, search_notes
 from cerebrum.index.indexer import (
     PendingRenameCache,
     apply_watch_batch,
@@ -74,38 +74,37 @@ def test_rebuild_index_empty_pending_renames_short_circuits(
     assert {note.path for note in list_notes(db)} == {"a.md"}
 
 
-def test_rebuild_index_cache_miss_reads_new_file_only_once(
+def test_a_new_note_saved_after_the_rename_check_is_indexed_as_it_is_now(
     vault: Path,
     db: sqlite3.Connection,
     pending_renames: PendingRenameCache,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Regression: rebuild_index's cache-aware branch reads a new file
-    once to compute its hash for the match attempt, then reuses that
-    content for the upsert on a miss -- not a second disk read."""
+    """A rescan reads a new note once to see if it is a renamed one, and
+    again to index it. Indexing the text of the first read under the date of
+    a later save would hide that save from every later rescan."""
     (vault / "unrelated.md").write_text("some other content", encoding="utf-8")
     upsert_note(db, vault, "unrelated.md")
     (vault / "unrelated.md").unlink()
     apply_watch_batch(db, vault, {"unrelated.md"}, pending_renames)
-
-    (vault / "new.md").write_text("brand new content", encoding="utf-8")
+    (vault / "new.md").write_text("first", encoding="utf-8")
 
     real_read_bytes = Path.read_bytes
-    read_counts: dict[str, int] = {}
+    reads: list[Path] = []
 
-    def counting_read_bytes(self: Path) -> bytes:
-        if self.name == "new.md":
-            read_counts["new.md"] = read_counts.get("new.md", 0) + 1
-        return real_read_bytes(self)
+    def read_then_save(self: Path) -> bytes:
+        content = real_read_bytes(self)
+        if self.name == "new.md" and not reads:
+            self.write_text("second", encoding="utf-8")
+        reads.append(self)
+        return content
 
-    monkeypatch.setattr(Path, "read_bytes", counting_read_bytes)
+    monkeypatch.setattr(Path, "read_bytes", read_then_save)
 
-    # pending_renames is non-empty (holds "unrelated.md"'s hash) but
-    # doesn't match "new.md"'s content -- this exercises the miss path.
     rebuild_index(db, vault, pending_renames)
 
-    assert read_counts["new.md"] == 1
-    assert {note.path for note in list_notes(db)} == {"new.md"}
+    assert reads
+    assert [hit.path for hit in search_notes(db, "second")] == ["new.md"]
 
 
 def test_backstop_rescan_pairs_rename_split_across_watcher_and_backstop(

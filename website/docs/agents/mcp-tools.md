@@ -82,7 +82,7 @@ account may only read.
 | `delete-note` | `path`, `base_version` (optional) | Deletes a note and its images. With `base_version`, only if the note hasn't changed since. Links to it stay, as unresolved links. |
 | `move-note` | `path`, `new_path` | Renames a note or moves it to another folder, with its images. Links to it in other notes, and its own, are rewritten so they keep working; the answer says how many notes that changed. Fails if a note already exists at `new_path`. The title in the note's frontmatter stays as it is. |
 | `add-task` | `text`, `date` (optional) | Adds a task at the end of that day's daily note, creating the note if needed. |
-| `set-task-done` | `path`, `line`, `text`, `done`, `date` (optional) | Ticks a task, adding its done date, or unticks it. Changes only that line. |
+| `set-task-done` | `path`, `line`, `text`, `done`, `date` (optional) | Ticks a task, adding its done date, or unticks it. Changes only that line, and says whether it did: `changed` is false when the task was so already. |
 
 The four tools that change a note's content answer with a short confirmation,
 not the note: the assistant just wrote it, so repeating it would only cost

@@ -1168,6 +1168,7 @@ Returns: [`VersionInfo`](#versioninfo)
 |---|---|---|
 | `note` | [`Note`](#note) | yes |
 | `task` | [`TaskItem`](#taskitem) | yes |
+| `changed` | boolean | yes |
 
 ### User
 

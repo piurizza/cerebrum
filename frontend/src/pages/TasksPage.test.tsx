@@ -114,7 +114,7 @@ function deferred<T>() {
 }
 
 function written(result: TaskItem): TaskWriteResult {
-  return { note: { path: result.path } as Note, task: result };
+  return { note: { path: result.path } as Note, task: result, changed: true };
 }
 
 // Picks a tag the way the front page or the sidebar search box would:
@@ -462,6 +462,19 @@ describe("TasksPage ticking", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     await act(async () => vi.advanceTimersByTime(6000));
     expect(screen.getByText("Water the herbs")).toBeInTheDocument();
+  });
+
+  it("leaves a tick that someone else made first alone on Undo", async () => {
+    mockGetTasks.mockResolvedValue([herbs]);
+    mockSetTaskDone.mockResolvedValueOnce({ ...written(herbsDone), changed: false });
+    const { user } = renderPage();
+
+    await user.click(await screen.findByRole("checkbox", { name: "Water the herbs" }));
+    mockGetTasks.mockResolvedValue([]);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+
+    await waitFor(() => expect(screen.queryByText("Water the herbs")).toBeNull());
+    expect(mockSetTaskDone).toHaveBeenCalledTimes(1);
   });
 
   it("drops a ticked row from the open list once its 5 seconds are up", async () => {

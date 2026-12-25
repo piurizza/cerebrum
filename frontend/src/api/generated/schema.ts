@@ -1661,6 +1661,8 @@ export interface components {
         TaskWriteResponse: {
             note: components["schemas"]["Note"];
             task: components["schemas"]["TaskItem"];
+            /** Changed */
+            changed: boolean;
         };
         /** User */
         User: {

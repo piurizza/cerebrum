@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
@@ -71,7 +72,7 @@ def test_tick_changes_only_the_task_line(vault: Path) -> None:
     ).encode()
     file_path = _write(vault, "garden.md", before)
 
-    note, task = set_task_done(
+    note, task, _ = set_task_done(
         vault, "garden.md", 10, "Water the herbs", done=True, day=_DAY
     )
 
@@ -105,7 +106,7 @@ def test_tick_on_a_note_without_frontmatter_adds_none(vault: Path) -> None:
 def test_tick_keeps_crlf_indent_bullet_and_block_id(vault: Path) -> None:
     file_path = _write(vault, "crlf.md", b"Intro\r\n  * [ ] Rake ^abc\r\nOutro\r\n")
 
-    note, task = set_task_done(vault, "crlf.md", 2, "Rake ^abc", done=True, day=_DAY)
+    note, task, _ = set_task_done(vault, "crlf.md", 2, "Rake ^abc", done=True, day=_DAY)
 
     assert file_path.read_bytes() == (
         "Intro\r\n  * [x] Rake ✅ 2026-10-26 ^abc\r\nOutro\r\n".encode()
@@ -118,7 +119,9 @@ def test_tick_keeps_crlf_indent_bullet_and_block_id(vault: Path) -> None:
 def test_untick_removes_the_done_marker(vault: Path) -> None:
     file_path = _write(vault, "a.md", "- [x] Water the herbs ✅ 2026-10-20\n".encode())
 
-    _, task = set_task_done(vault, "a.md", 1, "Water the herbs", done=False, day=None)
+    _, task, _ = set_task_done(
+        vault, "a.md", 1, "Water the herbs", done=False, day=None
+    )
 
     assert file_path.read_bytes() == b"- [ ] Water the herbs\n"
     assert (task.done, task.done_date, task.text) == (False, None, "Water the herbs")
@@ -129,7 +132,7 @@ def test_the_text_may_be_sent_with_its_done_marker(vault: Path) -> None:
     # rather than parsing the marker itself.
     file_path = _write(vault, "a.md", "- [x] Water ✅ 2026-10-20 ^w\n".encode())
 
-    _, task = set_task_done(
+    _, task, _ = set_task_done(
         vault, "a.md", 1, "Water ✅ 2026-10-20 ^w", done=False, day=None
     )
 
@@ -142,8 +145,9 @@ def test_ticking_an_already_ticked_task_writes_nothing(vault: Path) -> None:
     file_path = _write(vault, "a.md", content)
     mtime = file_path.stat().st_mtime_ns
 
-    note, task = set_task_done(vault, "a.md", 1, "Water", done=True, day=_DAY)
+    note, task, changed = set_task_done(vault, "a.md", 1, "Water", done=True, day=_DAY)
 
+    assert not changed
     assert file_path.read_bytes() == content
     assert file_path.stat().st_mtime_ns == mtime
     assert note.version == note_version(content)
@@ -432,3 +436,13 @@ def test_add_to_an_unreadable_note_is_refused_and_writes_nothing(
         add_task(vault, "daily", _DAY, "New", "Heading")
 
     assert file_path.read_bytes() == content
+
+
+def test_one_of_many_ticking_a_task_at_once_changed_it(vault: Path) -> None:
+    _write(vault, "a.md", b"- [ ] Water\n")
+
+    def tick(_: int) -> bool:
+        return set_task_done(vault, "a.md", 1, "Water", done=True, day=_DAY)[2]
+
+    with ThreadPoolExecutor(10) as pool:
+        assert sorted(pool.map(tick, range(10))) == [False] * 9 + [True]

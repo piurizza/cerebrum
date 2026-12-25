@@ -524,3 +524,18 @@ def test_a_filtered_listing_uses_its_index(
 
     steps = " ".join(row["detail"] for row in plan)
     assert f"USING INDEX {index}" in steps or f"USING COVERING INDEX {index}" in steps
+
+
+def test_a_tick_that_changes_nothing_is_not_recorded(admin: TestClient) -> None:
+    admin.put("/api/notes/a.md", content="- [ ] Buy")
+    [task] = admin.get("/api/tasks").json()
+    where = {"path": "a.md", "line": task["line"], "text": "Buy"}
+    tick = {**where, "done": True, "date": "2026-10-26"}
+
+    answers = [admin.post("/api/tasks/done", json=tick).json() for _ in range(3)]
+    token = issue_test_access_token(admin)
+    result = call_tool_over_http(admin, token, "set-task-done", tick)
+
+    assert [answer["changed"] for answer in answers] == [True, False, False]
+    assert result["structuredContent"]["changed"] is False
+    assert [action for action, _ in _actions(admin)].count("task-done") == 1

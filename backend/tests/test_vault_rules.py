@@ -227,6 +227,7 @@ def test_instance_settings_report_the_default_main_vault_access(
         "activity_retention_days": None,
         "vaults_dir": "",
         "vaults_dir_not_mounted": False,
+        "admins_use_every_vault": True,
     }
 
 
@@ -255,6 +256,7 @@ def test_instance_settings_report_the_configured_main_vault_access(
         "activity_retention_days": None,
         "vaults_dir": "",
         "vaults_dir_not_mounted": False,
+        "admins_use_every_vault": True,
     }
 
 

@@ -94,7 +94,7 @@ export function ActivitySection({
   const loadKey = JSON.stringify({ filters, settingsVersion });
 
   useEffect(() => {
-    listVaults()
+    listVaults(true)
       .then(setVaults)
       .catch(() => setVaults([]));
   }, []);

@@ -3,11 +3,12 @@ from __future__ import annotations
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from cerebrum.accounts.service import can_sign_in
-from cerebrum.accounts.vault_access import VaultRole, at_least, rule_key
+from cerebrum.accounts.vault_access import admins_use_every_vault, at_least, rule_key
+from cerebrum.accounts.vault_rules import set_vault_rule_locked
 from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin
 from cerebrum.auth import Caller
@@ -23,7 +24,7 @@ from cerebrum.runtime_vaults import (
     remove_vault,
     restore_vault,
 )
-from cerebrum.settings import LinkFormat
+from cerebrum.settings import AccessRole, LinkFormat
 from cerebrum.vaults import (
     VaultRuntime,
     VaultSource,
@@ -43,8 +44,8 @@ class VaultInfo(BaseModel):
     read_only: bool
     # What the caller may do in this vault (`vault_role`, capped for a
     # read-only token): its level on the ladder, `read`, `propose`,
-    # `write`, `maintainer` or `owner`.
-    role: VaultRole
+    # `write`, `maintainer` or `owner`. `none` is only listed with `all`.
+    role: AccessRole
     # What the caller may do about this vault's access, whatever `role`
     # says: `owner` or `maintainer` for a person who manages it (an admin is
     # an owner everywhere), `null` for anyone else, an agent and a read-only
@@ -80,16 +81,26 @@ class VaultInfo(BaseModel):
 @router.get("/vaults", response_model=list[VaultInfo])
 def list_vaults(
     request: Request,
+    every: bool = Query(
+        False,
+        alias="all",
+        description="For an admin: also the vaults it manages but may not read, "
+        "with the role `none`.",
+    ),
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> list[VaultInfo]:
     """The vaults the caller may use, the main vault first. Vaults the
     caller may not use are left out, so their names never reach it."""
-    return vaults_for(auth_db, caller, request.app.state.vaults)
+    return vaults_for(auth_db, caller, request.app.state.vaults, every=every)
 
 
 def vaults_for(
-    auth_db: sqlite3.Connection, caller: Caller, vaults: dict[str, VaultRuntime]
+    auth_db: sqlite3.Connection,
+    caller: Caller,
+    vaults: dict[str, VaultRuntime],
+    *,
+    every: bool = False,
 ) -> list[VaultInfo]:
     """The vaults in `vaults` `caller` may use, in order, as
     `GET /api/vaults` and MCP's `list-vaults` both report them -- each
@@ -101,11 +112,13 @@ def vaults_for(
     # An agent, or a token only for notes, never manages access (KTD20).
     person = not caller.notes_only and _can_sign_in(auth_db, int(caller.user_id))
     for runtime in vaults.values():
-        role = None if runtime.removed else caller_role(auth_db, caller, runtime)
-        if role is None:
+        if runtime.removed:
+            continue
+        role: AccessRole = caller_role(auth_db, caller, runtime) or "none"
+        if role == "none" and not (every and admin and not caller.notes_only):
             continue
         managed = management_role(auth_db, caller.user_id, runtime) if person else None
-        every, own = waiting.get(rule_key(runtime.config), (0, 0))
+        everyones, own = waiting.get(rule_key(runtime.config), (0, 0))
         listed.append(
             VaultInfo(
                 name=runtime.config.name,
@@ -117,7 +130,7 @@ def vaults_for(
                 note_problems=(
                     count_note_problems(runtime.conn) if runtime.available else 0
                 ),
-                open_proposals=every if at_least(role, "write") else own,
+                open_proposals=everyones if at_least(role, "write") else own,
                 history=history_of(runtime.config.root) is not None,
                 ok=runtime.ok,
                 status=runtime.status,
@@ -168,7 +181,7 @@ def _refusal(exc: RuntimeVaultError) -> HTTPException:
 def _created(
     auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime, adopted: bool
 ) -> CreatedVault:
-    listed = vaults_for(auth_db, caller, {runtime.config.name: runtime})
+    listed = vaults_for(auth_db, caller, {runtime.config.name: runtime}, every=True)
     return CreatedVault(vault=listed[0], adopted=adopted)
 
 
@@ -186,6 +199,12 @@ async def create_vault_route(
         runtime, adopted = await create_vault(request.app, auth_db, caller, body.name)
     except RuntimeVaultError as exc:
         raise _refusal(exc) from exc
+    if not admins_use_every_vault() and _can_sign_in(auth_db, int(caller.user_id)):
+        # Or nobody could use it until another admin gave somebody a rule.
+        with auth_write_lock, auth_db:
+            set_vault_rule_locked(
+                auth_db, int(caller.user_id), rule_key(runtime.config), "owner"
+            )
     record_admin_activity(
         auth_db,
         caller,

@@ -27,6 +27,7 @@ vi.mock("../../api/client", async () => {
     await vi.importActual<typeof import("../../api/client")>("../../api/client");
   return {
     ...actual,
+    listEmergencyAccess: async () => [],
     listVaultRules: () => mockListVaultRules(),
     listVaults: () => mockListVaults(),
     getInstanceSettings: () => mockGetInstanceSettings(),
@@ -136,6 +137,27 @@ describe("VaultAccessSection", () => {
     expect(
       within(mainDefault).queryByRole("option", { name: "Instance default (Read)" }),
     ).toBeNull();
+  });
+
+  it("lists admins like others where they need a rule", async () => {
+    mockGetInstanceSettings.mockResolvedValue(
+      makeInstanceSettings({ admins_use_every_vault: false }),
+    );
+    mockListVaults.mockResolvedValue([
+      makeVaultInfo("notes", { is_default: true }),
+      { ...makeVaultInfo("hr"), role: "none" },
+    ]);
+    mockListVaultRules.mockResolvedValue([
+      { user_id: 1, vault: "notes", role: "read" },
+    ]);
+    render(<VaultAccessSection accounts={ACCOUNTS} />);
+
+    expect(await screen.findByText(/read one only with a rule/)).toBeVisible();
+    expect(screen.queryByText("Write everywhere")).toBeNull();
+    expect(within(await vaultBlock("notes")).getAllByText("Remove")).toHaveLength(1);
+    const hr = await vaultBlock("hr");
+    expect(within(hr).getByText(/You can't read this vault/)).toBeVisible();
+    expect(within(await vaultBlock("notes")).queryByText(/You can't read/)).toBeNull();
   });
 
   it("offers a person every rung and an agent none above write", async () => {
@@ -412,7 +434,7 @@ describe("VaultAccessSection", () => {
     const hr = await vaultBlock("hr");
     expect(
       within(hr).getByText(
-        "No rules: only admins, and people the default covers, can use this vault. An agent needs a rule.",
+        "No rules: only admins, and people the default covers can use this vault. An agent needs a rule.",
       ),
     ).toBeInTheDocument();
     const sales = await vaultBlock("sales");

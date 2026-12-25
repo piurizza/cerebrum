@@ -312,6 +312,9 @@ class Settings(BaseSettings):
     # Admins always get `write`, and the other vaults give nothing without
     # a rule. Blank means `write`.
     cerebrum_main_vault_access: AccessLevel = "write"
+    # Off: an admin reads a vault through a rule like others, or with emergency
+    # access for some hours. It still manages every vault.
+    cerebrum_admins_use_every_vault: bool = True
     # Record every note change and admin action in the accounts database
     # (`activity.py`). Off by default.
     cerebrum_activity_log: bool = False

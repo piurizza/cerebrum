@@ -42,7 +42,7 @@ from cerebrum.settings_store import (
     read_stored_settings,
     resolve_effective_settings,
 )
-from cerebrum.vaults import VaultRuntime, caller_role
+from cerebrum.vaults import VaultRuntime, caller_role, management_role
 
 router = APIRouter()
 
@@ -86,6 +86,18 @@ def _view(prefs: VaultPreferences) -> VaultPreferencesView:
     )
 
 
+def _may_look(
+    auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime
+) -> bool:
+    """Whoever may use the vault, and an admin who only manages it."""
+    if caller_role(auth_db, caller, runtime) is not None:
+        return True
+    return (
+        not caller.notes_only
+        and management_role(auth_db, caller.user_id, runtime) is not None
+    )
+
+
 def readable_vault(
     vault: str,
     request: Request,
@@ -98,7 +110,7 @@ def readable_vault(
     runtime: VaultRuntime | None = request.app.state.vaults.get(vault)
     if runtime is not None and (runtime.removed or runtime.reason is not None):
         runtime = None
-    if runtime is None or caller_role(auth_db, caller, runtime) is None:
+    if runtime is None or not _may_look(auth_db, caller, runtime):
         raise HTTPException(status_code=404, detail=_VAULT_NOT_FOUND)
     return runtime
 

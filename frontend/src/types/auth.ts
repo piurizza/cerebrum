@@ -95,6 +95,21 @@ export type _PinLinkedIdentity = Expect<
   >
 >;
 
+/** An admin who reads a vault for some hours without a rule. */
+export type EmergencyAccess = components["schemas"]["EmergencyAccess"];
+export type _PinEmergencyAccess = Expect<
+  EqualKeys<
+    EmergencyAccess,
+    | "user_id"
+    | "username"
+    | "is_mine"
+    | "reason"
+    | "granted_at"
+    | "expires_at"
+    | "is_active"
+  >
+>;
+
 /** What a group of the sign-in provider gives on a vault. */
 export type GroupRule = components["schemas"]["GroupRule"];
 export type _PinGroupRule = Expect<EqualKeys<GroupRule, "group" | "role" | "members">>;
@@ -164,6 +179,7 @@ export type _PinInstanceSettings = Expect<
     | "main_vault_access"
     | "main_vault_access_env_var"
     | "main_vault_access_fallback"
+    | "admins_use_every_vault"
     | "activity_log"
     | "activity_retention_days"
     | "fields"

@@ -14,9 +14,16 @@ import sqlite3
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from cerebrum.accounts.directory import AccountDirectoryEntry, list_account_directory
+from cerebrum.accounts.emergency import (
+    MOST_HOURS,
+    EmergencyAccess,
+    end_emergency_access,
+    recent_emergency_access,
+    take_emergency_access,
+)
 from cerebrum.accounts.groups import (
     GroupName,
     GroupRule,
@@ -29,7 +36,12 @@ from cerebrum.accounts.service import (
     NoEffectError,
     NotFoundError,
 )
-from cerebrum.accounts.vault_access import at_least, main_access_lock, rule_key
+from cerebrum.accounts.vault_access import (
+    admins_use_every_vault,
+    at_least,
+    main_access_lock,
+    rule_key,
+)
 from cerebrum.accounts.vault_policy import (
     VaultPolicy,
     get_vault_policy,
@@ -47,6 +59,7 @@ from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
     refuse_non_person,
+    require_admin,
 )
 from cerebrum.api.setting_fields import locked_message
 from cerebrum.auth import Caller
@@ -258,6 +271,55 @@ def delete_group_rule_route(
             runtime.config.name,
             {"group": group},
         )
+    return Response(status_code=204)
+
+
+class EmergencyAccessRequest(BaseModel):
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+    ]
+    hours: int = Field(1, ge=1, le=MOST_HOURS)
+
+
+@router.get("/vaults/{vault}/emergency-access", response_model=list[EmergencyAccess])
+def list_emergency_access_route(
+    runtime: VaultRuntime = Depends(owned_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> list[EmergencyAccess]:
+    """The admins who read this vault without a rule, now or in the last 30 days,
+    and why."""
+    return recent_emergency_access(auth_db, caller, rule_key(runtime.config))
+
+
+@router.post("/vaults/{vault}/emergency-access", response_model=list[EmergencyAccess])
+def take_emergency_access_route(
+    body: EmergencyAccessRequest,
+    runtime: VaultRuntime = Depends(owned_vault),
+    caller: Caller = Depends(get_caller),
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> list[EmergencyAccess]:
+    """Read this vault for some hours without a rule, as an admin. Its owners see
+    who does and why, and it is always in the activity log. 409 where admins use
+    every vault anyway."""
+    if admins_use_every_vault():
+        raise HTTPException(status_code=409, detail="Admins can use every vault here")
+    name, key = runtime.config.name, rule_key(runtime.config)
+    take_emergency_access(auth_db, caller, name, key, body.reason, body.hours)
+    return recent_emergency_access(auth_db, caller, key)
+
+
+@router.delete("/vaults/{vault}/emergency-access/{user_id}", status_code=204)
+def end_emergency_access_route(
+    user_id: int,
+    runtime: VaultRuntime = Depends(owned_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> Response:
+    """End it before its time, as that admin or an owner of the vault."""
+    name, key = runtime.config.name, rule_key(runtime.config)
+    end_emergency_access(auth_db, caller, name, key, user_id)
     return Response(status_code=204)
 
 

@@ -11,13 +11,21 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from cerebrum.api.deps import get_auth_db, refuse_unknown_query, require_admin
+from cerebrum.accounts.vault_access import admins_use_every_vault
+from cerebrum.api.deps import (
+    get_auth_db,
+    get_caller,
+    refuse_unknown_query,
+    require_admin,
+)
+from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings_store import current_settings
+from cerebrum.vaults import VaultRuntime, caller_role
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
@@ -51,6 +59,33 @@ _SELECT = (
 )
 
 
+# The log without the paths of notes in vaults that aren't in `:readable`, for
+# the filter by path too.
+_HIDDEN = "path IS NOT NULL AND vault NOT IN (SELECT value FROM json_each(:readable))"
+_WITHOUT_PATHS = (
+    "SELECT id, at, user_id, token_id, channel, vault, action,"
+    f" CASE WHEN {_HIDDEN} THEN NULL ELSE path END AS path,"
+    f" CASE WHEN {_HIDDEN} THEN NULL ELSE detail END AS detail"
+    " FROM activity"
+)
+
+
+def readable_vaults(
+    request: Request,
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> list[str] | None:
+    """The vaults whose notes the admin may read, or `None` for every one."""
+    if admins_use_every_vault():
+        return None
+    vaults: dict[str, VaultRuntime] = request.app.state.vaults
+    return [
+        name
+        for name, runtime in vaults.items()
+        if caller_role(auth_db, caller, runtime) is not None
+    ]
+
+
 class ActivityEntry(BaseModel):
     id: int
     # UTC ISO timestamp.
@@ -67,6 +102,7 @@ class ActivityEntry(BaseModel):
     channel: str
     vault: str | None
     action: str
+    # None too where the admin may not read the vault.
     path: str | None
     # What the action recorded besides the path, such as `{field, old, new}`
     # for a settings change; None when nothing was, or it can't be read.
@@ -141,9 +177,19 @@ def _query_page(
     filters: ActivityFilters,
     cursor: int | None,
     limit: int,
+    readable: list[str] | None,
 ) -> list[sqlite3.Row]:
-    """Up to `limit` entries older than `cursor`, newest first."""
-    params = {**asdict(filters), "cursor": cursor, "limit": limit}
+    """Up to `limit` entries older than `cursor`, newest first. With `readable`,
+    entries about a note in another vault say nothing about it."""
+    params = {
+        **asdict(filters),
+        "cursor": cursor,
+        "limit": limit,
+        "readable": json.dumps(readable),
+    }
+    select = _SELECT
+    if readable is not None:
+        select = select.replace("FROM activity a", f"FROM ({_WITHOUT_PATHS}) a")
     clauses = [
         clause
         for name, clause in (
@@ -160,7 +206,7 @@ def _query_page(
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     with auth_write_lock:
         return auth_db.execute(
-            f"{_SELECT}{where} ORDER BY a.id DESC LIMIT :limit",  # noqa: S608 -- fixed clauses
+            f"{select}{where} ORDER BY a.id DESC LIMIT :limit",  # noqa: S608 -- fixed clauses
             params,
         ).fetchall()
 
@@ -206,9 +252,10 @@ def list_activity(
         default=None, description="`next_cursor` of the previous page."
     ),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    readable: list[str] | None = Depends(readable_vaults),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> ActivityPage:
-    rows = _query_page(auth_db, filters, cursor, limit + 1)
+    rows = _query_page(auth_db, filters, cursor, limit + 1, readable)
     page = rows[:limit]
     settings = current_settings()
     return ActivityPage(
@@ -246,7 +293,9 @@ def _csv_cells(row: sqlite3.Row) -> list[str]:
     return [neutralise_formula(cell) for cell in cells]
 
 
-def _csv_chunks(auth_db: sqlite3.Connection, filters: ActivityFilters) -> Iterator[str]:
+def _csv_chunks(
+    auth_db: sqlite3.Connection, filters: ActivityFilters, readable: list[str] | None
+) -> Iterator[str]:
     """The export as text, one chunk per page of rows, newest first. Each
     page is read under the accounts lock and the lock is let go before the
     chunk is sent, so a slow client never holds it."""
@@ -255,7 +304,7 @@ def _csv_chunks(auth_db: sqlite3.Connection, filters: ActivityFilters) -> Iterat
     writer.writerow(CSV_HEADER)
     cursor: int | None = None
     while True:
-        rows = _query_page(auth_db, filters, cursor, CSV_PAGE_SIZE)
+        rows = _query_page(auth_db, filters, cursor, CSV_PAGE_SIZE, readable)
         for row in rows:
             writer.writerow(_csv_cells(row))
         yield buffer.getvalue()
@@ -269,10 +318,11 @@ def _csv_chunks(auth_db: sqlite3.Connection, filters: ActivityFilters) -> Iterat
 @router.get("/activity.csv", dependencies=[Depends(refuse_unknown_query)])
 def export_activity(
     filters: ActivityFilters = Depends(activity_filters),
+    readable: list[str] | None = Depends(readable_vaults),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> StreamingResponse:
     return StreamingResponse(
-        _csv_chunks(auth_db, filters),
+        _csv_chunks(auth_db, filters, readable),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="activity.csv"'},
     )

@@ -50,9 +50,9 @@ export const matchTasksRequest = ({ url, request }: MatchOptions): boolean =>
   /^\/api\/(?:v\/[^/]+\/)?tasks(?:\/done)?$/.test(url.pathname);
 
 /** `listVaults()` (`GET /api/vaults`) only, so the vault switcher works
- * offline. Not vault-scoped. */
+ * offline, not the admin's list with `all`. Not vault-scoped. */
 export const matchVaultListRequest = ({ url, request }: MatchOptions): boolean =>
-  request.method === "GET" && url.pathname === "/api/vaults";
+  request.method === "GET" && url.pathname === "/api/vaults" && url.search === "";
 
 /** The vault a cached API URL belongs to: its name for `/api/v/<name>/...`,
  * null for the main vault's bare paths and anything else. */

@@ -285,7 +285,7 @@ def create_account_token_route(  # pylint: disable=too-many-arguments,too-many-p
             account_id,
             body.name,
             auth_db,
-            limits_of(body, request.app.state, caller, auth_db),
+            limits_of(body, request.app.state, caller, auth_db, for_agent=True),
         )
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=_ACCOUNT_NOT_FOUND) from exc

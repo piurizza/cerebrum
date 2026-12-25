@@ -22,6 +22,7 @@ vi.mock("../../api/client", async () => {
     await vi.importActual<typeof import("../../api/client")>("../../api/client");
   return {
     ...actual,
+    listEmergencyAccess: async () => [],
     listAccountDirectory: () => mockDirectory(),
     listRulesOfVault: (vault: string) => mockRules(vault),
     getVaultPolicy: (vault: string) => mockPolicy(vault),

@@ -71,6 +71,8 @@ services:
       # it: `write`, `read` or `none`. Admins always get `write`. Empty
       # means `write`.
       CEREBRUM_MAIN_VAULT_ACCESS: ${CEREBRUM_MAIN_VAULT_ACCESS:-}
+      # false: an admin reads a vault only with a rule (see the docs).
+      CEREBRUM_ADMINS_USE_EVERY_VAULT: ${CEREBRUM_ADMINS_USE_EVERY_VAULT:-true}
       # Record note changes and admin actions in the accounts database
       # (`true` or `false`; empty leaves it off, editable in Settings), and
       # how many days to keep them (empty keeps everything).

@@ -865,6 +865,10 @@ The vaults you can use, the main vault first.
 
 List vaults
 
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `all` | query | no | boolean |
+
 Returns: array of [`VaultInfo`](#vaultinfo)
 
 ### `POST /api/vaults`
@@ -910,6 +914,37 @@ Set default access
 Request body: `application/json` ([`SetDefaultAccessRequest`](#setdefaultaccessrequest))
 
 Returns: [`EffectiveVaultPolicy`](#effectivevaultpolicy)
+
+### `GET /api/vaults/{vault}/emergency-access`
+
+List emergency access
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Returns: array of [`EmergencyAccess`](#emergencyaccess)
+
+### `POST /api/vaults/{vault}/emergency-access`
+
+Take emergency access
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`EmergencyAccessRequest`](#emergencyaccessrequest))
+
+Returns: array of [`EmergencyAccess`](#emergencyaccess)
+
+### `DELETE /api/vaults/{vault}/emergency-access/{user_id}`
+
+End emergency access
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `user_id` | path | yes | integer |
+| `vault` | path | yes | string |
 
 ### `GET /api/vaults/{vault}/group-rules`
 
@@ -1252,6 +1287,25 @@ Returns: [`VersionInfo`](#versioninfo)
 | `env_var` | string or null | yes |
 | `shadowed` | `none` or `read` or `propose` or `write` or null | yes |
 
+### EmergencyAccess
+
+| Field | Type | Required |
+|---|---|---|
+| `user_id` | integer | yes |
+| `username` | string | yes |
+| `is_mine` | boolean | yes |
+| `reason` | string | yes |
+| `granted_at` | string | yes |
+| `expires_at` | string | yes |
+| `is_active` | boolean | yes |
+
+### EmergencyAccessRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `reason` | string | yes |
+| `hours` | integer | no |
+
 ### GraphEdge
 
 | Field | Type | Required |
@@ -1311,6 +1365,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `server_timezone` | string | yes |
 | `vaults_dir` | string | yes |
 | `vaults_dir_not_mounted` | boolean | yes |
+| `admins_use_every_vault` | boolean | yes |
 
 ### InstanceSettingsUpdate
 
@@ -1817,7 +1872,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `name` | string | yes |
 | `is_default` | boolean | yes |
 | `read_only` | boolean | yes |
-| `role` | `read` or `propose` or `write` or `maintainer` or `owner` | yes |
+| `role` | `none` or `read` or `propose` or `write` or `maintainer` or `owner` | yes |
 | `manages` | `maintainer` or `owner` or null | no |
 | `link_format` | `markdown` or `wikilink` | yes |
 | `note_problems` | integer | no |

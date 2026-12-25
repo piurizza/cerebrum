@@ -50,6 +50,11 @@ def lower_of(level: AccessRole, cap: AccessRole) -> AccessRole:
     return level if ROLE_LADDER.index(level) <= ROLE_LADDER.index(cap) else cap
 
 
+def admins_use_every_vault() -> bool:
+    """Whether an admin reads and changes every vault, without a rule."""
+    return get_settings().cerebrum_admins_use_every_vault
+
+
 def main_access_lock() -> str | None:
     """The variable that sets the main vault's default access
     (`CEREBRUM_MAIN_VAULT_ACCESS`) when it is non-blank, `None` when blank or
@@ -102,7 +107,11 @@ def group_parameters() -> tuple[str, str]:
 
 
 def vault_role(
-    auth_db: sqlite3.Connection, user_id: str, vault: VaultConfig
+    auth_db: sqlite3.Connection,
+    user_id: str,
+    vault: VaultConfig,
+    *,
+    to_manage: bool = False,
 ) -> VaultRole | None:
     """What the account `user_id` may do in `vault`: a ladder level, or
     nothing (`None`). The one place that decides an account's vault
@@ -111,7 +120,10 @@ def vault_role(
 
     In this order:
     1. An admin acts as the vault's `owner`, and rules on admin accounts
-       are ignored.
+       are ignored. With `CEREBRUM_ADMINS_USE_EVERY_VAULT` off that is so only
+       `to_manage` the vault (its access and preferences). For its notes an
+       admin is then an account like others, with at least `read` while an
+       emergency access lasts (`accounts/emergency.py`).
     2. The account's rule on the vault gives its level; `none` gives nothing.
     3. Otherwise, for a person, the higher of what the identity provider's
        groups give (`accounts/groups.py`) and the vault's default: the
@@ -131,6 +143,8 @@ def vault_role(
     rule changed, gets the new answer on their next request. A missing
     account gets nothing."""
     key = rule_key(vault)
+    issuer, since = group_parameters()
+    now = datetime.now(UTC).isoformat(timespec="seconds")
     # Locked even though it's a single read -- see `auth_db.py`'s
     # `auth_write_lock` docstring.
     with auth_write_lock:
@@ -138,6 +152,9 @@ def vault_role(
             "SELECT users.is_admin, vault_rules.role,"
             " vault_policy.access_without_rule AS vault_default,"
             " users.kind = 'agent' AS is_agent,"
+            " users.is_admin AND EXISTS (SELECT 1 FROM emergency_access AS e"
+            "  WHERE e.vault_id = vaults.id AND e.user_id = users.id"
+            "  AND e.expires_at > ?) AS in_emergency,"
             f" {_GROUP_ROLE} AS group_role"
             " FROM users"
             " LEFT JOIN vaults ON vaults.key = ? AND vaults.removed_at IS NULL"
@@ -145,12 +162,12 @@ def vault_role(
             " AND vault_rules.vault_id = vaults.id"
             " LEFT JOIN vault_policy ON vault_policy.vault_id = vaults.id"
             " WHERE users.id = ?",
-            (*group_parameters(), key, user_id),
+            (now, issuer, since, key, user_id),
         ).fetchone()
     if row is None:
         return None
     role: AccessRole
-    if row["is_admin"]:
+    if row["is_admin"] and (to_manage or admins_use_every_vault()):
         role = "owner"
     elif row["role"] is not None:
         role = row["role"]
@@ -163,6 +180,8 @@ def vault_role(
         role = default_level(vault, row["vault_default"])
         if row["group_role"] is not None and at_least(row["group_role"], role):
             role = row["group_role"]
+    if row["in_emergency"] and not at_least(role, "read"):
+        role = "read"
     if role == "none":
         return None
     if row["is_agent"]:

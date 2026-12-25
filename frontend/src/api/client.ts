@@ -11,6 +11,7 @@ import type {
   CreateApiTokenResult,
   CreateInviteResult,
   DefaultAccess,
+  EmergencyAccess,
   GroupRole,
   GroupRule,
   InstanceSettings,
@@ -491,8 +492,9 @@ function noteApiPath(vault: VaultRef, path: string): string {
 }
 
 // The vaults this account may use, the main vault first. Not vault-scoped.
-export function listVaults(): Promise<VaultInfo[]> {
-  return request<VaultInfo[]>("/vaults");
+/** With `all`, for an admin, also the vaults it manages but may not read. */
+export function listVaults(all = false): Promise<VaultInfo[]> {
+  return request<VaultInfo[]>(all ? "/vaults?all=true" : "/vaults");
 }
 
 // Vaults created, removed and restored while the server runs (admin).
@@ -1113,6 +1115,29 @@ export function setRuleOfVault(
 
 export function deleteRuleOfVault(vault: string, userId: number): Promise<void> {
   return request<void>(`${vaultAccessPath(vault)}/rules/${userId}`, {
+    method: "DELETE",
+  });
+}
+
+/** The admins who read the vault now without a rule. */
+export function listEmergencyAccess(vault: string): Promise<EmergencyAccess[]> {
+  return request<EmergencyAccess[]>(`${vaultAccessPath(vault)}/emergency-access`);
+}
+
+export function takeEmergencyAccess(
+  vault: string,
+  reason: string,
+  hours: number,
+): Promise<EmergencyAccess[]> {
+  return request<EmergencyAccess[]>(`${vaultAccessPath(vault)}/emergency-access`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason, hours }),
+  });
+}
+
+export function endEmergencyAccess(vault: string, userId: number): Promise<void> {
+  return request<void>(`${vaultAccessPath(vault)}/emergency-access/${userId}`, {
     method: "DELETE",
   });
 }

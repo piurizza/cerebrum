@@ -97,7 +97,7 @@ export function VaultsSection({ onChanged }: { onChanged?: () => void }) {
   }, []);
 
   const load = useCallback(() => {
-    Promise.all([getInstanceSettings(), listVaults(), listRemovedVaults()])
+    Promise.all([getInstanceSettings(), listVaults(true), listRemovedVaults()])
       .then(([settings, vaults, removed]) => {
         announce(vaults);
         setData({ status: "ready", value: { settings, vaults, removed } });
@@ -115,7 +115,7 @@ export function VaultsSection({ onChanged }: { onChanged?: () => void }) {
     if (!anyIndexing) return;
     let cancelled = false;
     const timer = window.setInterval(() => {
-      listVaults()
+      listVaults(true)
         .then((vaults) => {
           if (cancelled) return;
           announce(vaults);
@@ -136,7 +136,10 @@ export function VaultsSection({ onChanged }: { onChanged?: () => void }) {
   /** Reloads both lists after a change, and tells the rest of the app. */
   const reloadAfterChange = useCallback(async () => {
     try {
-      const [vaults, removed] = await Promise.all([listVaults(), listRemovedVaults()]);
+      const [vaults, removed] = await Promise.all([
+        listVaults(true),
+        listRemovedVaults(),
+      ]);
       announce(vaults);
       setData((prev) =>
         prev.status === "ready"
@@ -325,7 +328,9 @@ export function VaultsSection({ onChanged }: { onChanged?: () => void }) {
             : notice.adopted
               ? `Restored vault ${notice.name} from its existing folder. `
               : `Restored vault ${notice.name} with a new, empty folder. `}
-          Only admins can use it until you add access in{" "}
+          {notice.kind === "restored"
+            ? "Its access rules are back. See "
+            : `Only ${settings.admins_use_every_vault ? "admins" : "you"} can use it until you add access in `}
           <a href={`#${vaultAccessAnchor(notice.name)}`}>
             Vault access for {notice.name}
           </a>

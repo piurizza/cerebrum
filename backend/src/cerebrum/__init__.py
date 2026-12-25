@@ -1,3 +1,5 @@
 __all__ = ["__version__"]
 
-__version__ = "0.1.0"
+# Bumped by the release tool (`release-please-config.json`), which finds the
+# line by its marker.
+__version__ = "0.8.0"  # x-release-please-version

@@ -114,6 +114,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
+      # The tag's commit: `github.sha` is main's on a scheduled or manual run.
+      - id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -123,6 +127,7 @@ jobs:
             type=semver,pattern={{version}},value=${{ needs.target.outputs.tag }}
             type=semver,pattern={{major}}.{{minor}},value=${{ needs.target.outputs.tag }}
             type=raw,value=latest
+          labels: org.opencontainers.image.revision=${{ steps.commit.outputs.sha }}
 
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -133,6 +138,8 @@ jobs:
           pull: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # Only the backend declares it; the others ignore it with a warning.
+          build-args: BUILD_COMMIT=${{ steps.commit.outputs.sha }}
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
 

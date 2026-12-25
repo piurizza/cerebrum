@@ -19,6 +19,14 @@ docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.versi
   "$(docker compose ps -q backend)"
 ```
 
+From 0.9.0, the server says it too, with the commit the image was built from,
+to anyone signed in, such as with a
+[personal API token](../reference/rest-api.md):
+
+```sh
+curl -H "Authorization: Bearer <token>" https://notes.example.com/api/version
+```
+
 ## Upgrade an install-script install
 
 Run the install command again:

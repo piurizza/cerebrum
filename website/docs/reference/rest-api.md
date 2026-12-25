@@ -652,6 +652,14 @@ Delete rule
 | `user_id` | path | yes | integer |
 | `vault` | path | yes | string |
 
+## Version
+
+### `GET /api/version`
+
+Get version
+
+Returns: [`VersionInfo`](#versioninfo)
+
 ## Schemas
 
 ### AccountDirectoryEntry
@@ -1170,3 +1178,10 @@ Delete rule
 | `link_format` | `markdown` or `wikilink` | yes |
 | `home_note` | string | yes |
 | `read_only` | boolean | yes |
+
+### VersionInfo
+
+| Field | Type | Required |
+|---|---|---|
+| `version` | string | yes |
+| `commit` | string or null | yes |

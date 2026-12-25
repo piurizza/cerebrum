@@ -121,8 +121,8 @@ def _lean_hit(hit: SearchHit) -> dict[str, Any]:
     return lean
 
 
-def _invalid_path_error(path: str) -> ToolError:
-    return ToolError(f"'{path}' is not a valid note path")
+def _invalid_path_error(path: str, exc: InvalidNotePathError) -> ToolError:
+    return ToolError(exc.reason or f"'{path}' is not a valid note path")
 
 
 def _stale_version_error(path: str) -> ToolError:
@@ -225,7 +225,7 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
-            raise _invalid_path_error(path) from exc
+            raise _invalid_path_error(path, exc) from exc
         except InvalidNoteContentError as exc:
             raise ToolError(str(exc)) from exc
         return ToolResult(
@@ -403,7 +403,7 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
-            raise _invalid_path_error(path) from exc
+            raise _invalid_path_error(path, exc) from exc
         # Same reasoning as the upsert in _sync_index: the file is gone, so a
         # failed index update must not report the delete as failed.
         try:
@@ -451,7 +451,7 @@ def _write_and_sync_index(  # pylint: disable=too-many-arguments
     except NoteVersionConflictError as exc:
         raise _stale_version_error(path) from exc
     except InvalidNotePathError as exc:
-        raise _invalid_path_error(path) from exc
+        raise _invalid_path_error(path, exc) from exc
     except InvalidNoteContentError as exc:
         raise ToolError(str(exc)) from exc
     _sync_index(runtime, path)
@@ -467,7 +467,7 @@ def _modify_and_sync_index(
     except NoteNotFoundError as exc:
         raise ToolError(f"No note exists at '{path}'") from exc
     except InvalidNotePathError as exc:
-        raise _invalid_path_error(path) from exc
+        raise _invalid_path_error(path, exc) from exc
     except InvalidNoteContentError as exc:
         raise ToolError(str(exc)) from exc
     _sync_index(runtime, path)

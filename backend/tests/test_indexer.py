@@ -773,11 +773,17 @@ def _index_row_from_before_hidden_folders_were_skipped(
         )
 
 
+def _plant(vault: Path, path: str, text: str) -> None:
+    """A file another program put there: no save accepts a hidden path."""
+    (vault / path).parent.mkdir(parents=True, exist_ok=True)
+    (vault / path).write_text(text, encoding="utf-8")
+
+
 def test_rebuild_index_drops_a_previously_indexed_hidden_note(
     vault: Path, db: sqlite3.Connection
 ) -> None:
     write_note(vault, "a.md", "content")
-    write_note(vault, ".trash/x.md", "stale")
+    _plant(vault, ".trash/x.md", "stale")
     _index_row_from_before_hidden_folders_were_skipped(db, ".trash/x.md")
 
     rebuild_index(db, vault)
@@ -789,10 +795,9 @@ def test_rebuild_index_drops_a_previously_indexed_hidden_note(
 def test_upsert_note_on_a_hidden_path_removes_it_from_the_index(
     vault: Path, db: sqlite3.Connection
 ) -> None:
-    # The write paths (save, move, MCP) upsert directly, never through a
-    # vault scan, so a note saved or moved into .obsidian/ or .trash/ must
-    # be dropped here.
-    write_note(vault, ".obsidian/x.md", "- [ ] hidden task")
+    # A move upserts directly, never through a vault scan, so a note moved
+    # into .trash/ must be dropped here.
+    _plant(vault, ".obsidian/x.md", "- [ ] hidden task")
     _index_row_from_before_hidden_folders_were_skipped(db, ".obsidian/x.md")
 
     upsert_note(db, vault, ".obsidian/x.md")

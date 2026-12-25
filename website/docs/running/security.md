@@ -92,7 +92,7 @@ accounts list.
 ## Images and the vault
 
 The server only serves files inside a note's `.attachments/` folder, or images
-elsewhere in the vault outside hidden folders. It never serves its own
+elsewhere in the vault, and neither from a hidden folder. It never serves its own
 databases, files in hidden folders, or anything outside the vault.
 
 ## Reporting a security problem

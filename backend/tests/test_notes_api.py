@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -146,16 +147,44 @@ def test_move_note_into_trash_drops_it_from_the_list_immediately(
     assert authenticated_client.get("/api/notes/.trash/x.md").status_code == 200
 
 
-def test_put_note_in_a_hidden_folder_is_not_listed(
-    authenticated_client: TestClient,
+@pytest.mark.parametrize(
+    "path",
+    [".obsidian/x.md", ".trash/x.md", ".cerebrum/x.md", ".x.md", "a/.b/x.md"],
+)
+def test_a_note_in_a_hidden_folder_is_refused(
+    authenticated_client: TestClient, vault: Path, path: str
 ) -> None:
-    put_response = authenticated_client.put(
-        "/api/notes/.obsidian/x.md", content="content"
-    )
-    assert put_response.status_code == 200
+    response = authenticated_client.put(f"/api/notes/{path}", content="content")
 
-    list_response = authenticated_client.get("/api/notes")
-    assert list_response.json() == []
+    assert response.status_code == 400
+    assert response.json()["detail"].startswith(
+        ".cerebrum/ holds" if "cerebrum" in path else "Notes can't be saved in a hidden"
+    )
+    assert not (vault / path).exists()
+
+
+def test_a_backslash_in_a_new_path_is_refused(
+    authenticated_client: TestClient, vault: Path
+) -> None:
+    response = authenticated_client.put("/api/notes/mem%5Cwin.md", content="content")
+
+    assert response.status_code == 400
+    assert "backslash" in response.json()["detail"]
+    assert not list(vault.glob("*.md"))
+
+
+def test_a_move_into_a_hidden_folder_other_than_trash_is_refused(
+    authenticated_client: TestClient, vault: Path
+) -> None:
+    authenticated_client.put("/api/notes/x.md", content="content")
+
+    response = authenticated_client.post(
+        "/api/notes/x.md/move", json={"new_path": ".archive/x.md"}
+    )
+
+    assert response.status_code == 400
+    assert "only .trash/ takes moved notes" in response.json()["detail"]
+    assert (vault / "x.md").exists()
 
 
 def test_get_note_version_changes_when_the_file_changes(
@@ -292,3 +321,26 @@ def test_move_note_returns_the_moved_files_version(
         response.json()["version"]
         == hashlib.sha256((vault / "b.md").read_bytes()).hexdigest()
     )
+
+
+def test_every_refusal_of_a_hidden_path_says_why(
+    authenticated_client: TestClient, vault: Path
+) -> None:
+    (vault / ".x").mkdir()
+    (vault / ".x" / "a.md").write_text("- [ ] a\n", encoding="utf-8")
+
+    read = authenticated_client.get("/api/notes/.cerebrum/x.md")
+    ticked = authenticated_client.post(
+        "/api/tasks/done",
+        json={
+            "path": ".x/a.md",
+            "line": 1,
+            "text": "a",
+            "done": True,
+            "date": "2026-12-24",
+        },
+    )
+
+    assert (read.status_code, ticked.status_code) == (400, 400)
+    assert "server's own files" in read.json()["detail"]
+    assert "hidden folder" in ticked.json()["detail"]

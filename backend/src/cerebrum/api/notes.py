@@ -57,7 +57,9 @@ def get_note(path: str, vault: VaultRuntime = Depends(get_vault)) -> Note:
     except NoteNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Note not found") from exc
     except InvalidNotePathError as exc:
-        raise HTTPException(status_code=400, detail="Invalid note path") from exc
+        raise HTTPException(
+            status_code=400, detail=exc.reason or "Invalid note path"
+        ) from exc
     except InvalidNoteContentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -116,7 +118,9 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
             status_code=412, detail="The note changed since it was loaded"
         ) from exc
     except InvalidNotePathError as exc:
-        raise HTTPException(status_code=400, detail="Invalid note path") from exc
+        raise HTTPException(
+            status_code=400, detail=exc.reason or "Invalid note path"
+        ) from exc
     except InvalidNoteContentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -159,7 +163,9 @@ def delete_note_endpoint(
     except NoteNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Note not found") from exc
     except InvalidNotePathError as exc:
-        raise HTTPException(status_code=400, detail="Invalid note path") from exc
+        raise HTTPException(
+            status_code=400, detail=exc.reason or "Invalid note path"
+        ) from exc
 
     try:
         remove_note_from_index(vault.conn, path)
@@ -194,7 +200,9 @@ def move_note_endpoint(
             status_code=409, detail=f"A note already exists at {exc}"
         ) from exc
     except InvalidNotePathError as exc:
-        raise HTTPException(status_code=400, detail="Invalid note path") from exc
+        raise HTTPException(
+            status_code=400, detail=exc.reason or "Invalid note path"
+        ) from exc
     except InvalidNoteContentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

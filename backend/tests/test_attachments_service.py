@@ -156,6 +156,8 @@ def test_resolve_attachment_path_accepts_images_anywhere(
         ".cerebrum/index.sqlite3",
         ".obsidian/x.png",
         "notes/.hidden/x.png",
+        ".trash/old.attachments/x.png",
+        ".cerebrum/x.attachments/x.png",
         "notes/secret.txt",
         "x.svg",
         "../outside.png",

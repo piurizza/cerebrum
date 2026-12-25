@@ -97,7 +97,8 @@ def test_iter_note_paths_skips_hidden_folders_and_files(vault: Path) -> None:
         "a/.b/c.md",
         ".cerebrum/decoy.md",
     ):
-        write_note(vault, hidden, "content")
+        (vault / hidden).parent.mkdir(parents=True, exist_ok=True)
+        (vault / hidden).write_text("content", encoding="utf-8")
 
     assert list(iter_note_paths(vault)) == ["a.md"]
 

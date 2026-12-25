@@ -22,7 +22,7 @@ from cerebrum.attachments.service import (
     save_attachment,
 )
 from cerebrum.auth import Caller
-from cerebrum.notes.service import InvalidNotePathError, resolve_note_path
+from cerebrum.notes.service import InvalidNotePathError, resolve_written_note_path
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime
 
@@ -65,9 +65,13 @@ async def upload_attachment(
     settings = get_settings()
 
     try:
-        note_file = resolve_note_path(vault.config.root, note_path)
+        note_file = resolve_written_note_path(
+            vault.config.root, note_path, attaching=True
+        )
     except InvalidNotePathError as exc:
-        raise HTTPException(status_code=400, detail="Invalid note path") from exc
+        raise HTTPException(
+            status_code=400, detail=exc.reason or "Invalid note path"
+        ) from exc
     if not note_file.is_file():
         raise HTTPException(status_code=404, detail="Note not found")
 

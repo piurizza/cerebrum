@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import posixpath
 import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
@@ -37,7 +38,12 @@ class NoteNotFoundError(Exception):
 
 
 class InvalidNotePathError(Exception):
-    pass
+    """A path no note can have. `reason` says why, as a sentence for the
+    caller, where there is more to say than that."""
+
+    def __init__(self, path: str, reason: str | None = None) -> None:
+        super().__init__(path)
+        self.reason = reason
 
 
 class NoteAlreadyExistsError(Exception):
@@ -52,16 +58,77 @@ class NoteVersionConflictError(Exception):
 def resolve_note_path(vault_root: Path, path: str) -> Path:
     """Resolve a vault-relative note path to an absolute filesystem path.
 
-    Rejects any path that escapes the vault root (e.g. via `..`) or that
-    doesn't end in `.md`.
+    Rejects any path that escapes the vault root (e.g. via `..`), that
+    doesn't end in `.md`, or that is in `.cerebrum/`, which holds the
+    server's own files. Enough for reading, deleting and moving a note
+    away; a path about to be written goes through
+    `resolve_written_note_path`.
     """
+    if "\0" in path:
+        raise InvalidNotePathError(path)
     vault_resolved = vault_root.resolve()
     candidate = (vault_resolved / path).resolve()
     if candidate != vault_resolved and vault_resolved not in candidate.parents:
         raise InvalidNotePathError(path)
     if candidate.suffix != ".md":
         raise InvalidNotePathError(path)
+    if _in_server_folder(vault_resolved, candidate):
+        raise InvalidNotePathError(
+            path, ".cerebrum/ holds the server's own files; no note can be there"
+        )
     return candidate
+
+
+def _in_server_folder(vault_resolved: Path, resolved: Path) -> bool:
+    """Whether a resolved path is in the vault's own `.cerebrum/`, ignoring
+    case, as the file systems of macOS and Windows do."""
+    top = resolved.relative_to(vault_resolved).as_posix().split("/")[0]
+    return top.casefold() == ".cerebrum"
+
+
+def resolve_written_note_path(
+    vault_root: Path, path: str, *, moving: bool = False, attaching: bool = False
+) -> Path:
+    """`resolve_note_path` for a note about to be written, or given
+    attachments. A hidden path is refused: the note would be saved and then
+    appear in no list and no search. The exception is `.trash/`, which a note
+    can be moved into (`moving`).
+
+    A new path can't hold a backslash or a control character either: a
+    program on Windows wrote a folder separator, or nobody meant to type it.
+    A file that already has such a name can still be edited."""
+    candidate = resolve_note_path(vault_root, path)
+    is_new = not candidate.exists()
+    vault_resolved = vault_root.resolve()
+    given = posixpath.normpath(path)
+    # With its folder resolved, since notes in a linked folder aren't listed.
+    # A visible file that is itself a link to a hidden note is listed, so it
+    # can be saved, but takes no attachments (`attaching`): they would go next
+    # to the hidden file.
+    named = vault_resolved / given
+    in_folder = os.path.relpath(named.parent.resolve() / named.name, vault_resolved)
+    paths = [given, Path(in_folder).as_posix()]
+    if is_new or attaching:
+        paths.append(candidate.relative_to(vault_resolved).as_posix())
+    for checked in paths:
+        if is_hidden_path(checked) and not (moving and _in_trash(checked)):
+            raise InvalidNotePathError(
+                path,
+                "Notes can't be saved in a hidden folder or file (a name that "
+                "starts with a dot)"
+                + ("; only .trash/ takes moved notes" if moving else ""),
+            )
+    if is_new and any(
+        char == "\\" or ord(char) < 32 or ord(char) == 127 for char in path
+    ):
+        raise InvalidNotePathError(
+            path, "A note's path can't contain a backslash or a control character"
+        )
+    return candidate
+
+
+def _in_trash(path: str) -> bool:
+    return path.startswith(".trash/")
 
 
 def note_version(raw_bytes: bytes) -> str:
@@ -144,6 +211,8 @@ def iter_note_paths(
                 continue
             if not resolved.is_relative_to(vault_resolved) or resolved.suffix != ".md":
                 continue
+            if _in_server_folder(vault_resolved, resolved):
+                continue
             paths.append(file_path.relative_to(vault_resolved).as_posix())
     yield from sorted(paths)
 
@@ -224,7 +293,7 @@ def write_note_reporting_creation(  # pylint: disable=too-many-arguments
     `expected_version` on the file still being the version the caller
     loaded. A note deleted since it was loaded fails `expected_version`
     too, as a conflict rather than a missing note."""
-    file_path = resolve_note_path(vault_root, path)
+    file_path = resolve_written_note_path(vault_root, path)
 
     with file_lock(file_path):
         if must_not_exist and file_path.exists():
@@ -273,7 +342,7 @@ def modify_note(vault_root: Path, path: str, change: Callable[[str], str]) -> No
     Exceptions raised by `change` propagate unchanged and leave the file
     untouched.
     """
-    file_path = resolve_note_path(vault_root, path)
+    file_path = resolve_written_note_path(vault_root, path)
     with file_lock(file_path):
         try:
             raw_content = read_note_text(file_path)
@@ -303,7 +372,7 @@ def edit_note_text(
     NoteNotFoundError. The create, the read and the write all happen
     under one `file_lock` critical section, like `modify_note`'s."""
     ensure_vault_writable(vault_root)
-    file_path = resolve_note_path(vault_root, path)
+    file_path = resolve_written_note_path(vault_root, path)
     with file_lock(file_path):
         try:
             raw_bytes = file_path.read_bytes()
@@ -574,7 +643,7 @@ def move_note(
     """
     ensure_vault_writable(vault_root)
     source = resolve_note_path(vault_root, path)
-    destination = resolve_note_path(vault_root, new_path)
+    destination = resolve_written_note_path(vault_root, new_path, moving=True)
     is_relocation = source != destination
 
     # `source == destination` for a title-only update, so `_locked_paths`

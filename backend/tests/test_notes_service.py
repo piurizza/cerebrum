@@ -25,6 +25,7 @@ from cerebrum.notes.service import (
     write_note,
 )
 from cerebrum.notes.trash import discard_note, restore_note
+from cerebrum.whole_files import write_whole
 
 
 def test_write_then_read_note(vault: Path) -> None:
@@ -555,14 +556,12 @@ def test_retarget_note_links_write_failure_keeps_already_written_linkers(
     write_note(vault, "linker-b.md", "See [B](target.md).")
     (vault / "target.md").rename(vault / "renamed.md")
 
-    real_write_bytes = Path.write_bytes
-
-    def flaky_write_bytes(self: Path, data: bytes) -> int:
-        if self.name == "linker-b.md":
+    def flaky_write(file: Path, content: bytes) -> None:
+        if file.name == "linker-b.md":
             raise OSError("simulated write failure")
-        return real_write_bytes(self, data)
+        write_whole(file, content)
 
-    monkeypatch.setattr(Path, "write_bytes", flaky_write_bytes)
+    monkeypatch.setattr(notes_service_module, "write_whole", flaky_write)
 
     _, retargeted = retarget_note_links(vault, "target.md", "renamed.md")
 

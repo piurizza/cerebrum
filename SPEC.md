@@ -1355,6 +1355,15 @@ how consistently each was cited as high-value across that research.
 ### Reliability
 
 - notes stay valid plain markdown even if the app breaks (by design)
+- never lose a note's text to a killed server, a power cut or a full disk: a note or an
+      attachment is written to a hidden file beside it (`.cerebrum-*.tmp`),
+      which then takes its place with the owner and permissions of the old
+      one (`whole_files.py`). It is written over in place where that can't be
+      done: a file with a second hard link, one mounted by itself, or a
+      folder, owner or file system that doesn't allow it. The text is on the
+      disk before it takes the place of the old one, so after a power cut a
+      note has the new text or the old one. A save gives the file a new
+      creation time, which some tools sort by
 - see edits made outside the app (e.g. vim, a sync tool) reflected
       without restarting the server -- a background watcher (`watchfiles`)
       keeps the index in sync in near real-time, backed by a periodic

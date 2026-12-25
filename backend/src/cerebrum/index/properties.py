@@ -34,8 +34,8 @@ class Property(NamedTuple):
     text: str | None
     number: float | None
     day: str | None
-    # As the note has it, to show.
-    written: str | None
+    # As the note has it, to show; a long one is cut.
+    written: str
 
 
 class PropertyKey(BaseModel):
@@ -58,7 +58,7 @@ def properties_of(metadata: dict[str, object]) -> list[Property]:
                 text if short else None,
                 as_number(text),
                 as_day(value.strip()),
-                " ".join(value.split()) if short else None,
+                _shown(value),
             )
             found[row] = None
     return list(found)
@@ -87,6 +87,11 @@ def _values(metadata: dict[str, object]) -> Iterator[tuple[str, str]]:
             yield key, _written(value)
         if depth < _DEEPEST:
             waiting += [(name, item, depth + 1) for name, item in inside]
+
+
+def _shown(value: str) -> str:
+    line = " ".join(value.split())
+    return line if len(line) <= _LONGEST_TEXT else f"{line[:_LONGEST_TEXT]}…"
 
 
 def _written(value: str | int | float) -> str:

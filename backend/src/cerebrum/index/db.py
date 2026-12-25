@@ -10,7 +10,12 @@ from datetime import datetime
 from pathlib import Path
 
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
-from cerebrum.index.search_query import ParsedQuery, fts_query, parse_query
+from cerebrum.index.search_query import (
+    ParsedQuery,
+    PropertyFilter,
+    fts_query,
+    parse_query,
+)
 from cerebrum.notes.models import NoteMeta, SearchHit
 
 logger = logging.getLogger(__name__)
@@ -185,7 +190,8 @@ def list_notes(conn: sqlite3.Connection) -> list[NoteMeta]:
 # score is not rounded: `bm25` values are small, and rounding them to a few
 # decimals made unlike notes tie. Notes with exactly equal scores (the same
 # words, as in two copies of a note) go to the most recently updated, then
-# the file's mtime, then the path. SQLite sorts a missing date last under
+# the file's mtime, then the path. A note that says which one replaced it comes
+# after all the others. SQLite sorts a missing date last under
 # DESC. A search row's rowid is its note's
 # `id` (index version 5, see schema.sql), which is what the join goes by.
 _RANKED_SEARCH = """
@@ -194,7 +200,9 @@ _RANKED_SEARCH = """
     FROM notes_fts
     JOIN notes n ON n.id = notes_fts.rowid
     WHERE notes_fts MATCH :words AND {scope}
-    ORDER BY rank_score, n.updated DESC, n.mtime DESC, n.path
+    ORDER BY n.path IN (SELECT source_path FROM properties
+                        WHERE key = 'superseded_by'),
+             rank_score, n.updated DESC, n.mtime DESC, n.path
     LIMIT :limit
 """
 
@@ -226,6 +234,10 @@ def search_hits_for_paths(
 
 
 SNIPPET_CHARS = 300
+
+_NOT_REPLACED = NoteScope(
+    filters=(PropertyFilter("superseded_by", ":", "*", excluded=True),)
+)
 
 
 def parse_for(
@@ -329,6 +341,18 @@ def paths_with_every_word(
     return {row["path"] for row in rows}
 
 
+def replaced_notes(conn: sqlite3.Connection, paths: list[str]) -> dict[str, str]:
+    """Those of `paths` with a `superseded_by`, and what it says."""
+    sql = """
+        SELECT source_path, group_concat(written, ', ') AS written FROM properties
+        WHERE key = 'superseded_by' AND source_path IN (SELECT value FROM json_each(?))
+        GROUP BY source_path
+    """
+    with write_lock:
+        rows = conn.execute(sql, (json.dumps(paths),)).fetchall()
+    return {row["source_path"]: row["written"] for row in rows}
+
+
 def count_notes(conn: sqlite3.Connection) -> int:
     with write_lock:
         count: int = conn.execute("SELECT count(*) FROM notes").fetchone()[0]
@@ -350,8 +374,8 @@ def paths_with(conn: sqlite3.Connection, term: str, limit: int) -> set[str]:
 
 def ranked_notes(conn: sqlite3.Connection, match: str, limit: int) -> list[SearchHit]:
     """The best `limit` notes for the FTS5 query `match`, ranked and scored as
-    in `search_notes`."""
-    where, params = EVERY_NOTE.where()
+    in `search_notes`. Without those another note replaced."""
+    where, params = _NOT_REPLACED.where()
     params.update(words=match, limit=limit)
     with write_lock:
         rows = conn.execute(_RANKED_SEARCH.format(scope=where), params).fetchall()

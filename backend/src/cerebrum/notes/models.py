@@ -30,6 +30,9 @@ class SearchHit(NoteMeta):
     match: SearchMatch | None = None
     # The text of the note around the words, None without them there.
     snippet: str | None = None
+    # The note's own `superseded_by`: what to read instead. Such a note comes
+    # after all others.
+    superseded_by: str | None = None
 
 
 class Note(NoteMeta):

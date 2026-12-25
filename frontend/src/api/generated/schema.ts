@@ -552,9 +552,9 @@ export interface paths {
          * @description Searches several vaults at once, as `/v/{vault}/search` searches one.
          *     The hits are the best of each vault, then the second best of each, and so
          *     on, in the order the vaults are given: a `score` says nothing about the
-         *     hits of another vault. 404 when any of them is missing or not readable by
-         *     the caller, and 503 when one can't be searched now, rather than an answer
-         *     that leaves a vault out.
+         *     hits of another vault; replaced notes come last. 404 when any of them is
+         *     missing or not readable by the caller, and 503 when one can't be searched
+         *     now, rather than an answer that leaves a vault out.
          */
         get: operations["search_vaults_api_search_vaults_get"];
         put?: never;
@@ -1967,6 +1967,8 @@ export interface components {
             match?: ("all" | "some" | "meaning") | null;
             /** Snippet */
             snippet?: string | null;
+            /** Superseded By */
+            superseded_by?: string | null;
         };
         /** SearchedVault */
         SearchedVault: {
@@ -2141,6 +2143,8 @@ export interface components {
             match?: ("all" | "some" | "meaning") | null;
             /** Snippet */
             snippet?: string | null;
+            /** Superseded By */
+            superseded_by?: string | null;
             /** Vault */
             vault: string;
         };

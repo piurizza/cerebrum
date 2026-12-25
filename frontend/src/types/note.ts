@@ -46,6 +46,14 @@ export type _PinTrashedNotes = Expect<
   EqualKeys<TrashedNotes, "total" | "notes" | "retention_days">
 >;
 
+export type SearchHit = components["schemas"]["SearchHit"];
+export type _PinSearchHit = Expect<
+  EqualKeys<
+    SearchHit,
+    keyof NoteMeta | "description" | "score" | "match" | "snippet" | "superseded_by"
+  >
+>;
+
 export type PropertyKey = components["schemas"]["PropertyKey"];
 export type _PinPropertyKey = Expect<EqualKeys<PropertyKey, "key" | "notes">>;
 

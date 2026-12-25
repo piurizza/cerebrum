@@ -29,8 +29,9 @@ from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.background import run_to_end
 from cerebrum.index.db import connect, connect_in_memory
-from cerebrum.index.indexer import PendingRenameCache, index_is_current, rebuild_index
+from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.index.paging import InvalidCursorError
+from cerebrum.index.version import index_is_current
 from cerebrum.index.watcher import watch_vault
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.server import create_mcp_server

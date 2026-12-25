@@ -711,10 +711,13 @@ reason.
       the new one instead -- link text and any `#fragment` are rewritten
       in place, everything else in the linking note is left untouched. A
       note with unreadable content is skipped (logged) rather than
-      aborting the whole move. Scans every note in the vault to find
-      incoming links rather than trusting the (disposable, possibly
-      stale) index, at O(n) cost per move -- fine at personal-vault
-      scale, worth revisiting if that ever becomes the bottleneck. The
+      aborting the whole move. To find incoming links it reads the
+      notes the index points it to (`index/relinking.py`): those with a
+      markdown link to the old path, those with a wikilink naming the old
+      or the new file, and, since the index is disposable and may be
+      stale, every note that has no row, whose file date differs from the
+      indexed one, or that was saved in the last two seconds. While the index is first built it reads every note.
+      The note's file is still what decides each rewrite. The
       same rename UI (and the same `move` endpoint, via an optional
       `title` field) also updates the note's frontmatter `title` --
       moving a note's path alone never changed its title before, which

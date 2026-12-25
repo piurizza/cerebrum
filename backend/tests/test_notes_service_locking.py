@@ -382,7 +382,7 @@ def test_move_note_relocation_lock_released_before_retarget_call(
     )  # noqa: SLF001
 
     def simulated_retarget(
-        vault_root: Path, old_target: str, new_target: str
+        vault_root: Path, old_target: str, new_target: str, *_narrowing: object
     ) -> list[str]:
         other = b_path if old_target == "a.md" else a_path
         # Both moves must be here together -- if either were still

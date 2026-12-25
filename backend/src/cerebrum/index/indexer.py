@@ -12,6 +12,8 @@ from pathlib import Path
 
 from cerebrum.index.db import note_written, write_lock
 from cerebrum.index.problems import record_problem
+from cerebrum.index.relinking import notes_to_relink
+from cerebrum.index.version import INDEX_VERSION
 from cerebrum.notes.models import ParsedLink, ParsedNote, ParsedWikilink
 from cerebrum.notes.parser import (
     InvalidNoteContentError,
@@ -29,40 +31,8 @@ from cerebrum.notes.wikilinks import is_hidden_path, target_name_key
 
 logger = logging.getLogger(__name__)
 
-# Bumped whenever a schema change means an unchanged-mtime note can no
-# longer be trusted to already have every derived row it should -- the
-# `tasks` table is the first case (see rebuild_index's user_version
-# check below). SQLite's PRAGMA user_version is a single integer stored
-# in the database file header for exactly this purpose; a database that
-# predates this constant (including a brand-new one, which starts at 0)
-# reads back 0 and gets one forced full rescan. Version 2 adds the
-# `wikilinks` table. Version 3 numbers task lines from the top of the
-# file, frontmatter included, where earlier versions counted from the
-# body python-frontmatter returns. Version 4 adds each note's
-# frontmatter `description`, stored on `notes` and searched with the title.
-# Version 5 keys each `notes_fts` row by its note's `notes.id` (KTD8) and
-# adds the vector table. An index made without `notes.id` (version 4, or an
-# earlier build of version 5) is emptied when it is opened (`index/db.py`),
-# then the backfill writes every note again. Version 6 reads the frontmatter
-# of a file that starts with a byte order mark, indexed as body text before.
-# Version 7 takes only YAML keys for frontmatter: text between two rules at
-# the top of a note, or a first line `{`, is body text.
-_SCHEMA_BACKFILL_VERSION = 7
-
 # How many notes a rescan writes per transaction (KTD8).
 _REBUILD_BATCH_SIZE = 200
-
-
-def index_is_current(conn: sqlite3.Connection) -> bool:
-    """Whether a full scan already built this index at the current schema.
-    `rebuild_index` is the only writer of the index's `PRAGMA user_version`
-    and sets it to `_SCHEMA_BACKFILL_VERSION` only at the end of a backfill
-    that was not stopped, so the version says "indexed before": a new
-    index reads 0, and an older one needs a backfill. An empty vault
-    indexed before counts."""
-    with write_lock:
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
-    return bool(version == _SCHEMA_BACKFILL_VERSION)
 
 
 @dataclass
@@ -357,6 +327,25 @@ def remove_note(conn: sqlite3.Connection, path: str) -> None:
         conn.execute("DELETE FROM note_problems WHERE path = ?", (path,))
 
 
+def move_in_index(
+    conn: sqlite3.Connection,
+    vault_root: Path,
+    move: tuple[str, str],
+    relinked: list[str],
+) -> None:
+    """The index after `move_note` moved a note from `move[0]` to `move[1]`
+    and rewrote links in the notes `relinked`. Never fails: the files are
+    already saved, and the index is a rebuildable cache that the next rescan
+    corrects (see SPEC.md)."""
+    old_path, new_path = move
+    try:
+        remove_note(conn, old_path)
+        for path in (new_path, *relinked):
+            upsert_note(conn, vault_root, path)
+    except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
+        logger.exception("Failed to update index after moving %s to %s", *move)
+
+
 def sync_note_in_index(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
     """Re-read `path` into the index after a write, or drop its rows when
     the file is gone.
@@ -432,14 +421,14 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
         problem_paths = {
             row[0] for row in conn.execute("SELECT path FROM note_problems")
         }
-    # A database at a version older than _SCHEMA_BACKFILL_VERSION may be
+    # A database at a version older than INDEX_VERSION may be
     # missing rows a newer schema derives (the `tasks` table is the first
     # case) for any note whose mtime hasn't changed since it was last
     # indexed -- normally the signal that a note's derived rows are already
     # current, but not true across a schema change that adds a new kind of
     # derived row. Every note is written once to backfill, then the version
     # is bumped so this is a one-time cost.
-    needs_schema_backfill = schema_version < _SCHEMA_BACKFILL_VERSION
+    needs_schema_backfill = schema_version < INDEX_VERSION
     existing_mtimes = {row["path"]: row["mtime"] for row in existing_rows}
 
     current_paths = set(iter_note_paths(vault_root))
@@ -510,7 +499,7 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
 
     if needs_schema_backfill and not unmarked:
         with write_lock:
-            conn.execute(f"PRAGMA user_version = {_SCHEMA_BACKFILL_VERSION}")
+            conn.execute(f"PRAGMA user_version = {INDEX_VERSION}")
 
 
 def _retry_later(conn: sqlite3.Connection, path: str) -> bool:
@@ -724,7 +713,7 @@ def _apply_retarget(
     old_path, new_path = pair
     try:
         _, retargeted = retarget_note_links(
-            vault_root, old_path, new_path, pending_moves
+            vault_root, old_path, new_path, pending_moves, notes_to_relink(conn)
         )
     except Exception as exc:  # noqa: BLE001 -- pair falls back to independent ops
         logger.warning(

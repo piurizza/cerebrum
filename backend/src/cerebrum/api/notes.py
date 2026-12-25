@@ -121,6 +121,36 @@ def list_properties(
     return list_property_keys(vault.conn, limit)
 
 
+def _read(access: VaultAccess, path: str) -> Note:
+    root = access.runtime.config.root
+    if in_trash(root, path):
+        check_may_read_trash(access)
+    try:
+        return read_note(root, path)
+    except NoteNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Note not found") from exc
+    except InvalidNotePathError as exc:
+        raise HTTPException(
+            status_code=400, detail=exc.reason or "Invalid note path"
+        ) from exc
+    except InvalidNoteContentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class CurrentVersion(BaseModel):
+    version: str
+
+
+# Before the route of the note itself, which would take `…/version` for a path.
+@router.get("/notes/{path:path}/version", response_model=CurrentVersion)
+def get_note_version(
+    path: str, access: VaultAccess = Depends(get_vault_access)
+) -> CurrentVersion:
+    """The `version` of a note without its text: whether the note changed since
+    it was loaded. A vault that logs who reads its notes doesn't log this."""
+    return CurrentVersion(version=_read(access, path).version)
+
+
 @router.get("/notes/{path:path}", response_model=Note)
 def get_note(  # pylint: disable=too-many-arguments
     path: str,
@@ -133,18 +163,7 @@ def get_note(  # pylint: disable=too-many-arguments
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Note:
     vault = access.runtime
-    if in_trash(vault.config.root, path):
-        check_may_read_trash(access)
-    try:
-        note = read_note(vault.config.root, path)
-    except NoteNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="Note not found") from exc
-    except InvalidNotePathError as exc:
-        raise HTTPException(
-            status_code=400, detail=exc.reason or "Invalid note path"
-        ) from exc
-    except InvalidNoteContentError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    note = _read(access, path)
     if x_offline_copy:
         # The app fetches every note, which says nothing of any one of them.
         record_read(

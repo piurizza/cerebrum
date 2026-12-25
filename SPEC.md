@@ -529,6 +529,7 @@ recreates its missing folder.
 | DELETE | `/api/notes/{path:path}` | Delete a note: move it and its attachments to the [trash](#trash), or delete them for good when the retention is 0. 204; 400 for a note already in the trash |
 | GET | `/api/trash` | `{ total, notes: [{ path, original_path, deleted_at }], retention_days }`, the last deleted first; `limit` (100, at most 500). 403 without write access |
 | POST | `/api/trash/restore` | `{ path }` (in the trash) → `{ path }` (restored). 409 when a note is at the original path now, 404 when it is no longer in the trash, 400 for any other path |
+| GET | `/api/notes/{path:path}/version` | `{ version }`: the same without the text, for an open note to see whether its file changed. Not in the read log |
 | GET | `/api/notes/{path:path}/history` | `{ versions: [{ id, path, at, user_id, username, channel, action, deleted, moved_from, moved_to }], next_cursor }`, the newest first; `limit` (50, at most 200) and `cursor`. `path` is where the note was then. Works for a note that is gone; empty for a path the [history](#history) never saw. 403 without write access, 404 when the vault keeps no history |
 | GET | `/api/notes/{path:path}/history/{id}` | `{ id, path, content }`: the text of one version, at the version's own `path`. 404 when the history doesn't have it (any more) |
 | POST | `/api/notes/{path:path}/history/restore` | `{ id, path?, base_version }` → the note. Saves that version's text (from `path`, when the note was elsewhere then) as a new version of the note. `base_version` is required: the note's `version` now, or null when there is none; 412 otherwise |
@@ -808,10 +809,18 @@ reason.
       list, an MCP client, a file edited on disk), the editor merges the
       two versions line by line and saves the result, so changes to other
       lines, such as a task appended to a daily note, are kept. When both
-      touched the same lines, a dialog offers **Reload** (open the note as
+      touched the same lines, a dialog shows the differences and offers **Reload** (open the note as
       it is now; the unsaved text stays on screen to copy) or **Keep
       mine** (save over it). The Today button creates a missing daily note
       with `X-Create-Only`, so it never overwrites one created elsewhere.
+- unsaved text is kept in `localStorage` (`lib/drafts.ts`), with the text
+      it was made from: every second while it changes, and when the page is
+      hidden or the editor goes. Opening the note brings it back, unsaved, merged with what
+      changed since. Saving, discarding and logging out remove it; a session
+      that ends by itself doesn't, and each account has its own. Where nothing
+      can be saved (offline), leaving the note asks nothing: the text waits.
+- an open note asks for its version on coming back to the tab and every 30
+      seconds in front, and says when it differs from the one on screen.
 - create a new note (pick a title/path, start writing) -- both note
       creation and rename/move use a shared folder-picker modal
       (`FolderPickerModal`) instead of a raw text path field: it lists

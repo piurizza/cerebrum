@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
+import { lineDiff } from "../../lib/lineDiff";
+import { DiffView, withoutUpdated } from "../History/DiffView";
 
 interface SaveConflictDialogProps {
   /** The note was deleted elsewhere rather than changed: there is nothing
    * to reload, and Keep mine saves it again. */
   deleted?: boolean;
+  /** The note as it is now, to compare with. */
+  theirs?: string | null;
+  mine?: string;
   error?: string | null;
   busy?: boolean;
   /** Disables both choices while a write or fetch can't reach the server;
@@ -23,6 +28,8 @@ interface SaveConflictDialogProps {
  * to Cancel, which leaves the buffer as it is, unsaved. */
 export function SaveConflictDialog({
   deleted = false,
+  theirs = null,
+  mine = "",
   error,
   busy,
   isOffline = false,
@@ -43,6 +50,14 @@ export function SaveConflictDialog({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onCancel, busy, isTopmost]);
 
+  const diff = useMemo(
+    () =>
+      deleted || theirs === null
+        ? null
+        : lineDiff(withoutUpdated(theirs), withoutUpdated(mine)),
+    [deleted, theirs, mine],
+  );
+
   const title = deleted ? "This note was deleted" : "This note changed";
 
   return (
@@ -56,7 +71,7 @@ export function SaveConflictDialog({
       />
       <div
         ref={modalRef}
-        className="modal"
+        className="modal modal-conflict"
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -95,6 +110,17 @@ export function SaveConflictDialog({
             </ul>
           </>
         )}
+        {diff !== null && diff.length > 0 && (
+          <>
+            <p className="empty-hint">
+              Lines with − are in the note as it is now, lines with + in your text.
+            </p>
+            {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrolled by keyboard */}
+            <section className="conflict-diff" aria-label="Differences" tabIndex={0}>
+              <DiffView lines={diff} />
+            </section>
+          </>
+        )}
         <div className="modal-actions">
           {!deleted && (
             <button
@@ -130,13 +156,18 @@ export function SaveConflictDialog({
 
 interface UnsavedTextPanelProps {
   text: string;
+  intro?: string;
   onDismiss: () => void;
 }
 
 /** After a Reload, the edits it took out of the editor: read-only, so it
  * can't be mistaken for the note, and selectable or copyable whole until
  * dismissed (R16). */
-export function UnsavedTextPanel({ text, onDismiss }: UnsavedTextPanelProps) {
+export function UnsavedTextPanel({
+  text,
+  intro = "The note was reloaded. Copy anything you still need before dismissing this.",
+  onDismiss,
+}: UnsavedTextPanelProps) {
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
 
@@ -157,7 +188,7 @@ export function UnsavedTextPanel({ text, onDismiss }: UnsavedTextPanelProps) {
   return (
     <section className="unsaved-text">
       <h2 className="unsaved-text-title">Your unsaved text</h2>
-      <p>The note was reloaded. Copy anything you still need before dismissing this.</p>
+      <p>{intro}</p>
       <textarea
         className="unsaved-text-body"
         aria-label="Your unsaved text"

@@ -32,6 +32,8 @@ interface NotePathHeaderProps {
    * mid-rename or mid-delete-confirm when connectivity drops is an edge
    * case this doesn't need to solve. Defaults to `false`. */
   readOnly?: boolean;
+  /** A rename waits until it is saved: its answer replaces the editor's text. */
+  hasUnsavedText?: boolean;
   /** Opens the note's older versions; without it they aren't kept, or not
    * for this account. */
   onShowHistory?: () => void;
@@ -55,6 +57,7 @@ export function NotePathHeader({
   onDeleted,
   onProposed,
   actions,
+  hasUnsavedText = false,
   readOnly = false,
   onShowHistory,
 }: NotePathHeaderProps) {
@@ -274,7 +277,9 @@ export function NotePathHeader({
               type="button"
               className="btn btn-sm"
               onClick={startRename}
-              disabled={readOnly}
+              // The answer replaces the text in the editor.
+              disabled={readOnly || hasUnsavedText}
+              title={hasUnsavedText ? "Save the note first" : undefined}
             >
               Rename
             </button>

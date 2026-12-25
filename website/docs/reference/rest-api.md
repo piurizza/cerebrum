@@ -646,6 +646,17 @@ Request body: `application/json` ([`SetPropertiesRequest`](#setpropertiesrequest
 
 Returns: [`Note`](#note)
 
+### `GET /api/v/{vault}/notes/{path}/version`
+
+Get note version
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `path` | path | yes | string |
+| `vault` | path | yes | string |
+
+Returns: [`CurrentVersion`](#currentversion)
+
 ## Properties
 
 ### `GET /api/v/{vault}/properties`
@@ -1435,6 +1446,12 @@ Returns: [`VersionInfo`](#versioninfo)
 |---|---|---|
 | `vault` | [`VaultInfo`](#vaultinfo) | yes |
 | `adopted` | boolean | yes |
+
+### CurrentVersion
+
+| Field | Type | Required |
+|---|---|---|
+| `version` | string | yes |
 
 ### DeletedNote
 

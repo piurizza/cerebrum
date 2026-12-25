@@ -7,12 +7,16 @@
 A note opens as a rendered preview. Choose **Edit** to change it, then
 **Save**, or press ++ctrl+s++ (++cmd+s++ on a Mac) from anywhere on the page.
 "Unsaved changes" under the editor tells you when there is something to save.
+Until you do, your text is also kept in this browser: if the tab closes or the
+computer stops, it is back when you open the note again. It goes when you save or
+discard it, or log out.
 
 If the note was changed somewhere else while you were editing, on another
 device or by an assistant, saving keeps both: changes to other lines are
-merged in. When both touched the same lines, Cerebrum asks. **Reload** opens
+merged in. When both touched the same lines, Cerebrum shows the differences and asks. **Reload** opens
 the note as it is now and leaves your text on screen to copy; **Keep mine**
-saves your version over it.
+saves your version over it. A note that you have open tells you when it was changed
+or deleted somewhere else, within half a minute.
 
 The preview understands standard markdown with tables, task lists and
 strikethrough, plus:

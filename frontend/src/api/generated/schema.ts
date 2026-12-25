@@ -225,6 +225,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/notes/{path}/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Note Version
+         * @description The `version` of a note without its text: whether the note changed since
+         *     it was loaded. A vault that logs who reads its notes doesn't log this.
+         */
+        get: operations["get_note_version_api_v__vault__notes__path__version_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/notes/{path}": {
         parameters: {
             query?: never;
@@ -2033,6 +2054,11 @@ export interface components {
             /** Adopted */
             adopted: boolean;
         };
+        /** CurrentVersion */
+        CurrentVersion: {
+            /** Version */
+            version: string;
+        };
         /** DeletedNote */
         DeletedNote: {
             /** Path */
@@ -3566,6 +3592,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PropertyKey"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_note_version_api_v__vault__notes__path__version_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentVersion"];
                 };
             };
             /** @description Validation Error */

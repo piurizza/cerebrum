@@ -48,6 +48,7 @@ describe("service worker cache matchers (KTD12)", () => {
     "/api/v/a/b/notes/a.md",
     "/api/notesx",
     "/api/notes/a.md/history",
+    "/api/notes/a.md/version",
     "/api/v/work/notes/x/a.md/history/0123456789abcdef0123456789abcdef01234567",
     "/api/vault-settings",
   ])("the notes matcher rejects %s", (path) => {

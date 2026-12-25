@@ -17,6 +17,7 @@ import { useTagSelection } from "../../context/TagSelectionContext";
 import { useVault, useVaults } from "../../context/VaultContext";
 import { useCanEdit, useCanWrite, useVaultReadOnly } from "../../hooks/useCanWrite";
 import { getDailyNoteDefaultBody, getTodayNotePath } from "../../lib/dailyNote";
+import { moveDrafts } from "../../lib/drafts";
 import { findDuplicateTitles } from "../../lib/duplicateTitles";
 import { getEditorDirty, subscribeEditorDirty } from "../../lib/editorDirty";
 import { stripTemplateIdentityFields } from "../../lib/noteContent";
@@ -184,6 +185,7 @@ export function NoteBrowser() {
     folder: string,
     { folder: to, failed }: MovedFolder,
   ) {
+    moveDrafts(vault, folder, to, failed);
     if (shown?.path.startsWith(`${folder}/`) && !failed.includes(shown.path)) {
       navigateIfStillIn(vault, noteRoute(vault, to + shown.path.slice(folder.length)));
     }

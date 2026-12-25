@@ -5,6 +5,7 @@ import {
   listNotes,
   listVaults,
 } from "../api/client";
+import { removeAllDrafts } from "../lib/drafts";
 import { doneListSince } from "../lib/taskList";
 import {
   MAIN_VAULT,
@@ -216,8 +217,8 @@ async function forgetHiddenVaults(
 /** When a session ends: deletes what is kept offline for every vault but the
  * main one -- their cached `/api/v/<name>/` responses, stored settings and
  * last-synced times -- and the vault list, cached and stored. With `mainToo`,
- * an explicit logout, the main vault's goes as well; a session that ended by
- * itself keeps it. Also forgets their settings held in memory, and stops any
+ * an explicit logout, the main vault's goes as well, and the unsaved text of
+ * every vault; a session that ended by itself keeps them. Also forgets their settings held in memory, and stops any
  * sync still running.
  *
  * Deletes at once, so closing the tab right after logout leaves nothing
@@ -239,7 +240,10 @@ export async function forgetOtherVaultsOffline({
   const startsBefore = syncStarts;
   const draining = [...runningSyncs];
   removeOtherVaultsStoredData();
-  if (mainToo) removeMainVaultKeys();
+  if (mainToo) {
+    removeMainVaultKeys();
+    removeAllDrafts();
+  }
   forgetOtherVaultSettings();
   await deleteOtherVaultsCachedData(mainToo);
   // Never rejects (see `syncAllVaults()`); `allSettled` only to be sure.

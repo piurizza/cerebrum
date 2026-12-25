@@ -69,6 +69,11 @@ function replacePlaceholder(
   if (replacement) view.dispatch({ changes: { from, insert: replacement } });
 }
 
+/** `text` without the placeholders of files that never came. */
+export function withoutPlaceholders(text: string): string {
+  return text.replace(/!?\[Uploading\.\.\.\]\(uploading:[0-9a-f-]+\)\n?/g, "");
+}
+
 /** Whether `text` has a placeholder of a file that is on its way. */
 export function hasPlaceholder(text: string): boolean {
   return /\[Uploading\.\.\.\]\(uploading:[^)]+\)/.test(text);

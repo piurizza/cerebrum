@@ -23,6 +23,7 @@ from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.background import run_to_end
 from cerebrum.history import recorder as history
+from cerebrum.settings import get_settings
 from cerebrum.settings_store import current_settings
 
 logger = logging.getLogger(__name__)
@@ -85,12 +86,14 @@ def record_activity(  # pylint: disable=too-many-arguments,too-many-positional-a
     action: str,
     path: str | None = None,
     detail: dict[str, object] | None = None,
+    *,
+    always: bool = False,
 ) -> None:
     """Add one entry for a change that already happened. A no-op while the
-    log is off. Never raises: a failed insert is logged as a warning, since
-    the change it describes has been made. `detail` holds ids, names and
-    old paths only -- never a token or invite, or a hash of one."""
-    if not current_settings().instance.activity_log.value:
+    log is off, unless `always`. Never raises: a failed insert is logged as a
+    warning, since the change it describes has been made. `detail` holds ids,
+    names and old paths only -- never a token or invite, or a hash of one."""
+    if not (always or current_settings().instance.activity_log.value):
         return
     try:
         with auth_write_lock, auth_db:
@@ -156,8 +159,18 @@ def record_admin_activity(
     detail: dict[str, object] | None = None,
 ) -> None:
     """`record_activity` for an admin or token route: no note path, and the
-    channel follows the credential (`rest_channel`)."""
-    record_activity(auth_db, caller, rest_channel(caller), vault, action, detail=detail)
+    channel follows the credential (`rest_channel`). Where admins need a rule to
+    read a vault it is always recorded: they can give one, to another account
+    too."""
+    record_activity(
+        auth_db,
+        caller,
+        rest_channel(caller),
+        vault=vault,
+        action=action,
+        detail=detail,
+        always=not get_settings().cerebrum_admins_use_every_vault,
+    )
 
 
 def _delete_batch(auth_db: sqlite3.Connection, cutoff: str) -> int:

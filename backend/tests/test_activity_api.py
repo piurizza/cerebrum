@@ -386,7 +386,7 @@ def test_the_csv_lets_go_of_the_accounts_lock_between_pages(
     admin: TestClient,
 ) -> None:
     _seed(admin, 1301)
-    chunks = _csv_chunks(_auth_db(admin), ActivityFilters(None, None, None, None))
+    chunks = _csv_chunks(_auth_db(admin), ActivityFilters(None, None, None, None), None)
 
     first = next(chunks)
 

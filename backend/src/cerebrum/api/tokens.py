@@ -28,7 +28,7 @@ from cerebrum.api.deps import (
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings_store import MAX_TOKEN_DAYS, current_settings
-from cerebrum.vaults import VaultNotFoundError, access_vault
+from cerebrum.vaults import VaultRuntime, caller_role, management_role
 
 # A token only for notes can neither list, mint nor revoke tokens (KTD4): it
 # could otherwise mint itself a full one. One with an end date only lists them.
@@ -77,22 +77,28 @@ def limits_of(
     state: State,
     caller: Caller,
     auth_db: sqlite3.Connection,
+    *,
+    for_agent: bool = False,
 ) -> TokenLimits:
-    """The limits a new token is asked to have. 404 for a vault the caller
-    may not use, as for one that doesn't exist."""
+    """The limits a new token is asked to have. 404 for a vault the caller may
+    not use, as for one that doesn't exist. An admin who makes one `for_agent`
+    names any vault they manage."""
     vaults = None
     if body.vaults is not None:
-        try:
-            keys = [
-                rule_key(
-                    access_vault(state, auth_db, caller, name, "read").runtime.config
+        runtimes: dict[str, VaultRuntime] = state.vaults
+        keys = []
+        for name in dict.fromkeys(body.vaults):
+            runtime = runtimes.get(name)
+            role = None
+            if runtime is not None and not runtime.removed:
+                role = (
+                    management_role(auth_db, caller.user_id, runtime)
+                    if for_agent
+                    else caller_role(auth_db, caller, runtime)
                 )
-                for name in dict.fromkeys(body.vaults)
-            ]
-        except VaultNotFoundError as exc:
-            raise HTTPException(
-                status_code=404, detail=f"Vault not found: {exc.name}"
-            ) from exc
+            if runtime is None or role is None:
+                raise HTTPException(status_code=404, detail=f"Vault not found: {name}")
+            keys.append(rule_key(runtime.config))
         with auth_write_lock:
             vaults = tuple(require_vault_id(auth_db, key) for key in keys)
     return TokenLimits(body.read_only, body.expires_at(), vaults)

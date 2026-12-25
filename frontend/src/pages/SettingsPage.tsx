@@ -17,6 +17,7 @@ import {
   getLinkedIdentity,
   listAccounts,
   listApiTokens,
+  listVaults,
   revokeApiToken,
   startOidc,
   unlinkIdentity,
@@ -713,6 +714,14 @@ export function SettingsPage() {
   const { vaults } = useVaults();
   const ownedVaults = accounts.status === "hidden" ? vaults.filter(ownsVault) : [];
   const managedVaults = vaults.filter(managesVault);
+  // An admin also sets how notes work in a vault that they can't read, which
+  // `useVaults` leaves out.
+  const [everyVault, setEveryVault] = useState<VaultInfo[] | null>(null);
+  const isListed = accounts.status === "ready";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: again after a change
+  useEffect(() => {
+    if (isListed) listVaults(true).then(setEveryVault, () => setEveryVault(null));
+  }, [isListed, vaultsVersion, vaults]);
   const memberManages = accounts.status === "hidden" && managedVaults.length > 0;
   const writableVaults = vaults.filter((vault) => atLeast(vault.role, "write"));
   let tabs = [ACCOUNT_TAB];
@@ -771,11 +780,13 @@ export function SettingsPage() {
       )}
       {(memberManages || isAdmin) && (
         <SettingsTabPanel id="preferences" active={active === "preferences"}>
-          {managedVaults.length > 0 ? (
+          {(everyVault ?? managedVaults).length > 0 ? (
             <>
               <NoteProblemsSection vaults={managedVaults} />
               <PropertiesSection vaults={managedVaults} />
-              <VaultPreferencesSection vaults={managedVaults} />
+              <VaultPreferencesSection
+                vaults={everyVault?.filter(managesVault) ?? managedVaults}
+              />
             </>
           ) : (
             <section className="settings-section">

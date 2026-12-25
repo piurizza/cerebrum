@@ -171,7 +171,7 @@ def management_role(
     who may manage its access, so that cap is left out (and a read-only
     token's, which is the caller's to apply)."""
     config = dataclasses.replace(runtime.config, read_only=False)
-    return vault_role(auth_db, user_id, config)
+    return vault_role(auth_db, user_id, config, to_manage=True)
 
 
 def access_vault(

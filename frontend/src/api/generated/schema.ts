@@ -1011,6 +1011,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vaults/{vault}/emergency-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Emergency Access Route
+         * @description The admins who read this vault without a rule, now or in the last 30 days,
+         *     and why.
+         */
+        get: operations["list_emergency_access_route_api_vaults__vault__emergency_access_get"];
+        put?: never;
+        /**
+         * Take Emergency Access Route
+         * @description Read this vault for some hours without a rule, as an admin. Its owners see
+         *     who does and why, and it is always in the activity log. 409 where admins use
+         *     every vault anyway.
+         */
+        post: operations["take_emergency_access_route_api_vaults__vault__emergency_access_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vaults/{vault}/emergency-access/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End Emergency Access Route
+         * @description End it before its time, as that admin or an owner of the vault.
+         */
+        delete: operations["end_emergency_access_route_api_vaults__vault__emergency_access__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vaults/{vault}/policy": {
         parameters: {
             query?: never;
@@ -1789,6 +1836,39 @@ export interface components {
             /** Shadowed */
             shadowed: ("none" | "read" | "propose" | "write") | null;
         };
+        /** EmergencyAccess */
+        EmergencyAccess: {
+            /** User Id */
+            user_id: number;
+            /** Username */
+            username: string;
+            /** Is Mine */
+            is_mine: boolean;
+            /** Reason */
+            reason: string;
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Is Active */
+            is_active: boolean;
+        };
+        /** EmergencyAccessRequest */
+        EmergencyAccessRequest: {
+            /** Reason */
+            reason: string;
+            /**
+             * Hours
+             * @default 1
+             */
+            hours: number;
+        };
         /** GraphEdge */
         GraphEdge: {
             /** Source */
@@ -1876,6 +1956,8 @@ export interface components {
             vaults_dir: string;
             /** Vaults Dir Not Mounted */
             vaults_dir_not_mounted: boolean;
+            /** Admins Use Every Vault */
+            admins_use_every_vault: boolean;
         };
         /**
          * InstanceSettingsUpdate
@@ -2637,7 +2719,7 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "read" | "propose" | "write" | "maintainer" | "owner";
+            role: "none" | "read" | "propose" | "write" | "maintainer" | "owner";
             /** Manages */
             manages?: ("maintainer" | "owner") | null;
             /**
@@ -3976,7 +4058,10 @@ export interface operations {
     };
     list_vaults_api_vaults_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description For an admin: also the vaults it manages but may not read, with the role `none`. */
+                all?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3990,6 +4075,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VaultInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4752,6 +4846,102 @@ export interface operations {
             };
             header?: never;
             path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_emergency_access_route_api_vaults__vault__emergency_access_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmergencyAccess"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    take_emergency_access_route_api_vaults__vault__emergency_access_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmergencyAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmergencyAccess"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_emergency_access_route_api_vaults__vault__emergency_access__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
                 vault: string;
             };
             cookie?: never;

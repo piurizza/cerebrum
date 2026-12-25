@@ -15,6 +15,7 @@ from cerebrum.accounts.service import (
 )
 from cerebrum.accounts.vault_access import (
     MAIN_VAULT_KEY,
+    admins_use_every_vault,
     at_least,
     default_level,
     lower_of,
@@ -108,6 +109,12 @@ def set_vault_rule_locked(
     )
 
 
+# What an admin is told when giving themself a rule.
+OWN_RULE_REFUSED = (
+    "You can't change your own access: ask an owner of this vault or another "
+    "admin, or use emergency access"
+)
+
 # What a vault owner is told when a change would leave their vault with no
 # owner of its own. Admins always count as owners, so a vault with none is
 # managed by admins only: removing the last owner rule is an admin's to do.
@@ -121,21 +128,38 @@ def list_vault_rules_on(
     auth_db: sqlite3.Connection, key: str, vault: str
 ) -> list[VaultRule]:
     """The rules on the one vault `key` names, called `vault`, by account.
-    A rule on an admin account is left out: admins use every vault whatever a
-    rule says, so it changes nothing."""
+    A rule on an admin account is left out where admins use every vault whatever
+    a rule says, so it changes nothing."""
     # Locked even though it's a single read -- see `auth_db.py`'s
     # `auth_write_lock` docstring.
     with auth_write_lock:
         rows = auth_db.execute(
             "SELECT vault_rules.user_id, vault_rules.role FROM vault_rules"
             " JOIN users ON users.id = vault_rules.user_id"
-            f" WHERE vault_rules.vault_id = {VAULT_ID_OF_KEY} AND NOT users.is_admin"
-            " ORDER BY vault_rules.user_id",
-            (key,),
+            f" WHERE vault_rules.vault_id = {VAULT_ID_OF_KEY} "
+            " AND NOT (users.is_admin AND ?) ORDER BY vault_rules.user_id",
+            (key, admins_use_every_vault()),
         ).fetchall()
     return [
         VaultRule(user_id=row["user_id"], vault=vault, role=row["role"]) for row in rows
     ]
+
+
+def _refuse_own_rule(
+    auth_db: sqlite3.Connection, acting_user_id: int, user_id: int, key: str
+) -> None:
+    """Refuse (`ForbiddenError`) that an admin changes their own rule on a vault
+    they don't own, where admins need one to read a vault. Removing a `none`
+    gives something too. The caller holds `auth_write_lock`."""
+    if acting_user_id != user_id or admins_use_every_vault():
+        return
+    own = auth_db.execute(
+        "SELECT role FROM vault_rules WHERE user_id = ?"
+        f" AND vault_id = {VAULT_ID_OF_KEY}",
+        (user_id, key),
+    ).fetchone()
+    if own is None or own["role"] != "owner":
+        raise ForbiddenError(OWN_RULE_REFUSED)
 
 
 def _refuse_last_owner_loss(
@@ -164,8 +188,9 @@ def _refuse_last_owner_loss(
     other = auth_db.execute(
         "SELECT 1 FROM vault_rules JOIN users ON users.id = vault_rules.user_id"
         " WHERE vault_rules.vault_id = ? AND vault_rules.role = 'owner'"
-        " AND vault_rules.user_id != ? AND users.is_active AND NOT users.is_admin",
-        (vault_id, user_id),
+        " AND vault_rules.user_id != ? AND users.is_active"
+        " AND NOT (users.is_admin AND ?)",
+        (vault_id, user_id, admins_use_every_vault()),
     ).fetchone()
     if other is None:
         raise ForbiddenError(LAST_OWNER_REFUSED)
@@ -192,8 +217,9 @@ def set_vault_rule_by(
         ).fetchone()
         if account is None:
             raise NotFoundError(f"no account {user_id}")
-        if account["is_admin"]:
+        if account["is_admin"] and admins_use_every_vault():
             raise NoEffectError(ADMIN_RULE_REFUSED)
+        _refuse_own_rule(auth_db, acting_user_id, user_id, key)
         _refuse_last_owner_loss(auth_db, acting_user_id, user_id, key, role)
         set_vault_rule_locked(auth_db, user_id, key, role)
 
@@ -207,6 +233,7 @@ def delete_vault_rule_by(
     non-admin may not remove the vault's last owner's rule
     (`LAST_OWNER_REFUSED`)."""
     with auth_write_lock, auth_db:
+        _refuse_own_rule(auth_db, acting_user_id, user_id, key)
         _refuse_last_owner_loss(auth_db, acting_user_id, user_id, key, None)
         auth_db.execute(
             "DELETE FROM vault_rules WHERE user_id = ?"

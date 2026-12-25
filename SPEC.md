@@ -1109,6 +1109,14 @@ reason.
       `http`), so
       every origin people use must be registered at the provider as an
       exact URI.
+- `CEREBRUM_ADMINS_USE_EVERY_VAULT=false` parts reading a vault from managing
+      it: `vault_role` treats an admin like others, unless asked `to_manage`. An
+      admin can't give themself a rule, but can read for up to 24 hours with a
+      reason (`accounts/emergency.py`, table `emergency_access`); its log entry is
+      written in the same transaction and whatever the log's switch says. Only a
+      variable, as it is about the people who could change it in the app. It is no
+      barrier to whoever runs the server or makes accounts, and is not described as
+      one
 - Other provider groups can have a rule on a vault, up to `write`
       (`accounts/groups.py`, tables `group_rules` and `group_members`). An
       account's list of groups is replaced at each provider sign-in and good for

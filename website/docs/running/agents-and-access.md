@@ -16,6 +16,7 @@ For each account and each vault, Cerebrum asks in this order:
 
 1. **Admins** act as the owner of every vault. A rule can't be set on an
    admin's account (409), and one stored before it became an admin is ignored.
+   This can be [changed](#admins-who-need-a-rule).
 2. **A rule** on the account and the vault gives its level: **No access**,
    **Read**, **Propose**, **Write**, **Maintainer** or **Owner**.
 3. **Without a rule,** a person gets the higher of what
@@ -278,6 +279,36 @@ is the most days a new token may last. Tokens made before keep working.
 A version of Cerebrum before 0.9.0 refuses these tokens, as it doesn't know their
 limits.
 
+## Admins who need a rule
+
+By default an admin can open every vault. Set
+`CEREBRUM_ADMINS_USE_EVERY_VAULT=false` in `.env` and apply it with
+`docker compose up -d`, and an admin is like any other account when it comes to
+notes: a rule, a group or the vault's default decides. Admins still manage every
+vault: who may use it, its preferences, removing it.
+
+- **An admin can't change the rule of their own account.** An owner of the vault or
+  another admin does. A vault that an admin creates in the app is theirs.
+- **Emergency access:** an admin who has to look without a rule opens **Settings**,
+  **Access**, and gives a reason and a time, 24 hours at most. They can then
+  read the vault, not change it. Its owners see who does and why, for 30 days after
+  it ended, and can end it.
+- **It is in the [activity log](activity-log.md),** even while the log is off, and so
+  is every change of access.
+- **The log keeps paths to itself.** An admin sees that a note was changed in a vault
+  they can't read, and by whom, not which note.
+
+This keeps an admin from reading by accident or unnoticed. It doesn't stop one who
+means to. They can give a vault to an account they made, to a group they are in, or
+to everyone, or make a token for an agent that has the vault. The log shows each of these, the token under the agent and
+not under the vault. Whoever runs the server can read the files, and can shorten how
+long the log is kept: set `CEREBRUM_ACTIVITY_RETENTION_DAYS`, so that it can't be
+done in the app. The [offline copy](../features/offline.md) of a vault stays on the
+admin's device until the web app next loads after the access ended.
+
+Choose the owners of your vaults before you turn this on, and check that you know
+their accounts.
+
 ## Over the API
 
 `GET /api/vaults` and the `list-vaults` tool report the account's `role` in
@@ -319,6 +350,9 @@ maintainers the review period:
 | `GET /api/vaults/{vault}/group-rules` | Owner | What the sign-in provider's groups give there, and how many accounts are in each. |
 | `PUT /api/vaults/{vault}/group-rules` | Owner | Sets one, with `{"group": "/teams/hr", "role": "read"}` (or `propose`, `write`). |
 | `DELETE /api/vaults/{vault}/group-rules?group=…` | Owner | Removes one. |
+| `GET /api/vaults/{vault}/emergency-access` | Owner | The admins who read it, now or in the last 30 days, with [emergency access](#admins-who-need-a-rule), and why. |
+| `POST /api/vaults/{vault}/emergency-access` | Admin | Takes it, with `{"reason": "Ana is ill", "hours": 2}`. |
+| `DELETE /api/vaults/{vault}/emergency-access/{user_id}` | Owner | Ends it. |
 | `GET /api/vaults/{vault}/policy` | Maintainer | The vault's default access and review period, with `locked`, `env_var` and `shadowed` for a default a variable sets. |
 | `PUT /api/vaults/{vault}/access-default` | Owner | Sets what people without a rule get (agents need a rule), with `{"access_without_rule": "read"}` or `null` for the instance default. A value on the main vault is refused with 409 while `CEREBRUM_MAIN_VAULT_ACCESS` is set; `null` still clears a saved one. |
 | `PUT /api/vaults/{vault}/review-period` | Maintainer | Sets the review period, with `{"review_period_days": 30}` or `null`. |

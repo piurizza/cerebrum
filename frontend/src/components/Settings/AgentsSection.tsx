@@ -123,7 +123,7 @@ function NewAgentDialog({
 
   useEffect(() => {
     let cancelled = false;
-    listVaults()
+    listVaults(true)
       .then((result) => {
         if (!cancelled) setVaults(result);
       })

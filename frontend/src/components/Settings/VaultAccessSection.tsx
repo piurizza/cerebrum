@@ -24,6 +24,7 @@ import type {
   VaultRule,
 } from "../../types/auth";
 import { type AdminLoad, adminLoadFailure, orNullWhenMissing } from "./adminLoad";
+import { EmergencyAccess } from "./EmergencyAccess";
 import { SettingRowShell } from "./SettingRow";
 import { VaultGroups } from "./VaultGroups";
 
@@ -66,6 +67,8 @@ export interface VaultBlock {
   /** False for a vault only a rule still names: removed from the server,
    * its rules grant nothing until it is back, and only removing works. */
   served: boolean;
+  /** An admin manages it but may not read it. */
+  hidden?: boolean;
 }
 
 interface AccessData {
@@ -77,6 +80,8 @@ interface AccessData {
   /** What clearing the main vault's saved default falls back to: the
    * variable's value, else the built-in default. Not the saved default. */
   mainVaultAccess: AccessRole;
+  /** Whether admins need no rule. */
+  adminsUseEveryVault: boolean;
 }
 
 /** Each served vault's own settings, by vault name. A vault that failed to
@@ -100,13 +105,14 @@ async function loadPolicies(
 /** Every vault the server serves, main first as `GET /api/vaults` lists
  * them for an admin, then any vault only a rule still names. */
 function vaultBlocks(
-  listed: { name: string; is_default: boolean }[],
+  listed: { name: string; is_default: boolean; role: AccessRole }[],
   rules: VaultRule[],
 ): VaultBlock[] {
   const blocks: VaultBlock[] = listed.map((v) => ({
     name: v.name,
     isMain: v.is_default,
     served: true,
+    hidden: v.role === "none",
   }));
   const served = new Set(blocks.map((b) => b.name));
   const unserved = [...new Set(rules.map((r) => r.vault))]
@@ -146,7 +152,7 @@ export function VaultAccessSection({
     setData((current) =>
       current.status === "ready" ? current : { status: "loading" },
     );
-    Promise.all([listVaultRules(), listVaults(), getInstanceSettings()])
+    Promise.all([listVaultRules(), listVaults(true), getInstanceSettings()])
       .then(async ([rules, vaults, settings]) => {
         const blocks = vaultBlocks(vaults, rules);
         setData({
@@ -156,6 +162,7 @@ export function VaultAccessSection({
             vaults: blocks,
             policies: await loadPolicies(blocks),
             mainVaultAccess: settings.main_vault_access_fallback,
+            adminsUseEveryVault: settings.admins_use_every_vault,
           },
         });
       })
@@ -244,17 +251,23 @@ export function VaultAccessSection({
       </div>
     );
   } else {
-    const { vaults, rules, policies, mainVaultAccess } = data.value;
+    const { vaults, rules, policies, mainVaultAccess, adminsUseEveryVault } =
+      data.value;
     body = vaults.map((vault) => (
       <VaultRules
         key={vault.name}
         vault={vault}
         accounts={accounts}
-        // Rules on admin accounts are ignored (KTD2): admins are one line.
+        adminsUseEveryVault={adminsUseEveryVault}
+        // Rules on admin accounts are ignored (KTD2) where admins need none:
+        // they are one line.
         rules={rules.filter(
           (r) =>
             r.vault === vault.name &&
-            !accounts.some((a) => a.id === r.user_id && a.is_admin),
+            !(
+              adminsUseEveryVault &&
+              accounts.some((a) => a.id === r.user_id && a.is_admin)
+            ),
         )}
         mainVaultAccess={mainVaultAccess}
         policy={policies[vault.name] ?? null}
@@ -271,9 +284,12 @@ export function VaultAccessSection({
     <section className="settings-section" aria-labelledby={headingId}>
       <h2 id={headingId}>Vault access (admin)</h2>
       <p className="empty-hint">
-        Admins can use every vault. Anyone else gets what a rule here, or a group of
-        theirs, gives them. A person without either gets the default the first line of
-        each vault shows; an agent needs a rule of its own.
+        {data.status === "ready" && !data.value.adminsUseEveryVault
+          ? "Admins manage every vault here, and read one only with a rule. Everyone gets"
+          : "Admins can use every vault. Anyone else gets"}{" "}
+        what a rule here, or a group of theirs, gives them. A person without either gets
+        the default the first line of each vault shows; an agent needs a rule of its
+        own.
       </p>
       {body}
     </section>
@@ -298,6 +314,7 @@ export function VaultRules({
   accounts,
   rules,
   mainVaultAccess,
+  adminsUseEveryVault = true,
   policy,
   providerName,
   onDefaultChange,
@@ -311,6 +328,8 @@ export function VaultRules({
   /** What the instance gives accounts without a rule on the main vault;
    * `null` when the viewer is not told (only admins read instance settings). */
   mainVaultAccess: AccessRole | null;
+  /** Whether admins need no rule. */
+  adminsUseEveryVault?: boolean;
   /** The vault's own settings, `null` while the vault is not served. */
   policy: VaultPolicy | null;
   providerName: string | null;
@@ -320,7 +339,7 @@ export function VaultRules({
   onAdd: (rule: VaultRule) => Promise<void>;
 }) {
   const headingId = useId();
-  const admins = accounts.filter((a) => a.is_admin);
+  const admins = accounts.filter((a) => a.is_admin && adminsUseEveryVault);
   const byId = new Map(accounts.map((a) => [a.id, a]));
   const sorted = [...rules].sort((a, b) =>
     nameOf(byId, a.user_id).localeCompare(nameOf(byId, b.user_id)),
@@ -328,7 +347,7 @@ export function VaultRules({
   // An account with a rule here already has its row; an admin needs none,
   // and a deactivated account can't use one.
   const candidates = accounts.filter(
-    (a) => !a.is_admin && a.is_active && !rules.some((r) => r.user_id === a.id),
+    (a) => !admins.includes(a) && a.is_active && !rules.some((r) => r.user_id === a.id),
   );
 
   return (
@@ -377,13 +396,16 @@ export function VaultRules({
       </ul>
       {rules.length === 0 && (
         <p className="empty-hint">
-          No rules: only admins, and people the default
-          {providerName !== null && " or a group"} covers, can use this vault. An agent
+          No rules: only {adminsUseEveryVault && "admins, and "}people the default
+          {providerName !== null && " or a group"} covers can use this vault. An agent
           needs a rule.
         </p>
       )}
       {vault.served && candidates.length > 0 && (
         <AddAccessForm vault={vault.name} candidates={candidates} onAdd={onAdd} />
+      )}
+      {policy !== null && (
+        <EmergencyAccess vault={vault.name} canTake={vault.hidden === true} />
       )}
       {providerName !== null && policy !== null && (
         <VaultGroups vault={vault.name} providerName={providerName} />

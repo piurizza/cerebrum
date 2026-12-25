@@ -73,6 +73,8 @@ from an API token, the token.
 |---|---|
 | `access-rule-set` | A vault access rule was added or changed. |
 | `access-rule-removed` | A vault access rule was removed. |
+| `emergency-access` | An admin took [emergency access](agents-and-access.md#admins-who-need-a-rule) to a vault. The details have the reason and the end. Recorded even while the log is off. |
+| `emergency-access-ended` | It was ended before its time. |
 | `group-rule-set` | What a group of the sign-in provider gets in a vault was set. |
 | `group-rule-removed` | Such a rule was removed. |
 | `vault-default-access-set` | A vault's default access, for people without a rule, was set or cleared. |
@@ -92,6 +94,9 @@ from an API token, the token.
 The two settings entries are recorded even while the log is off, so a change to
 the log's own switch or retention always leaves a trace. The switch governs
 note changes and the other actions.
+With `CEREBRUM_ADMINS_USE_EVERY_VAULT=false` every admin action is recorded, and an
+admin doesn't see the paths of notes in vaults they
+[can't read](agents-and-access.md#admins-who-need-a-rule).
 
 An entry holds names and ids, never a token or an invite, nor a hash of one.
 

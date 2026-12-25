@@ -83,6 +83,10 @@ class InstanceSettings(BaseModel):
     # lost with the container (`vault_registry.py`).
     vaults_dir: str
     vaults_dir_not_mounted: bool
+    # False where admins need a rule, or emergency access, to read a vault
+    # (`CEREBRUM_ADMINS_USE_EVERY_VAULT`). Not changed here: whoever runs the
+    # server decides it, not an admin it is about.
+    admins_use_every_vault: bool
 
 
 class InstanceSettingsUpdate(BaseModel):
@@ -138,6 +142,7 @@ def _response(
         activity_retention_days=snapshot.activity_retention_days,
         fields=_fields(snapshot.instance),
         server_timezone=server_timezone(),
+        admins_use_every_vault=settings.cerebrum_admins_use_every_vault,
         vaults_dir=str(settings.cerebrum_vaults_dir or ""),
         vaults_dir_not_mounted=bool(
             getattr(request.app.state, "vaults_dir_not_mounted", False)

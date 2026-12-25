@@ -165,6 +165,19 @@ CREATE TABLE IF NOT EXISTS group_members (
 CREATE INDEX IF NOT EXISTS idx_group_members_group
     ON group_members(group_name, issuer, signed_in_at);
 
+-- An admin who reads a vault for some hours without a rule, or did until
+-- `expires_at` (`accounts/emergency.py`). Kept a while for the vault's owners.
+CREATE TABLE IF NOT EXISTS emergency_access (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    vault_id   INTEGER NOT NULL REFERENCES vaults(id),
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    reason     TEXT NOT NULL,
+    granted_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_emergency_access
+    ON emergency_access(vault_id, user_id, expires_at);
+
 -- The policy of one vault, at most one row per vault. A column left NULL
 -- falls back to the instance default. `access_without_rule` is what an
 -- account without a rule may do there; it stops at `write`, so no vault

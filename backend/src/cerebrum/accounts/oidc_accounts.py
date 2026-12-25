@@ -35,6 +35,7 @@ from cerebrum.accounts.service import (
     other_admin_has_password,
 )
 from cerebrum.accounts.sessions import insert_session
+from cerebrum.accounts.vault_access import admins_use_every_vault
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings import get_settings
 
@@ -347,7 +348,7 @@ def identity_status(auth_db: sqlite3.Connection, user_id: int) -> IdentityStatus
             account["password_hash"], bool(account["is_admin"]), linked=linked
         ),
         group_access_ends=None
-        if account["is_admin"]
+        if account["is_admin"] and admins_use_every_vault()
         else group_access_ends(auth_db, user_id),
     )
 

@@ -497,6 +497,7 @@ def test_instance_settings_report_the_activity_switches(admin: TestClient) -> No
         "main_vault_access": "write",
         "main_vault_access_env_var": None,
         "main_vault_access_fallback": "write",
+        "admins_use_every_vault": True,
         "activity_log": True,
         "activity_retention_days": None,
         "server_timezone": server_timezone(),

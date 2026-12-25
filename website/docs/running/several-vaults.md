@@ -352,8 +352,8 @@ main one:
    [agent account](agents-and-access.md#agents) made for it, and have them
    pass `vault` with the vault's name.
 4. Remove the old container, its accounts database
-   (`vault/.cerebrum/auth.sqlite3` and its `-wal` and `-shm` files, unless you
-   moved it) and its phone-app install.
+   (`auth.sqlite3` and its `-wal` and `-shm` files, in `data/` or
+   `vault/.cerebrum/`) and its phone-app install.
 
 People you invited to the second instance have no account on the main one.
 Invite them there, then give them the vault under **Vault access (admin)**.

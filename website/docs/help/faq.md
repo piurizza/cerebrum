@@ -15,13 +15,13 @@ Windows, set `WATCHFILES_FORCE_POLLING=1`; see
 [Troubleshooting](troubleshooting.md#changes-made-outside-cerebrum-dont-show-up).
 
 If a sync tool or git covers the vault, exclude its `.cerebrum/` folder, which
-holds the accounts database; see [Security](../running/security.md#secrets).
+in many installs holds the accounts database; see [Security](../running/security.md#secrets).
 
 ## Can I stop using Cerebrum?
 
 Yes, with nothing to export: your notes are already markdown files, with
 standard frontmatter and links that other tools understand. Cerebrum's own
-files live in `vault/.cerebrum/` and can be deleted.
+files live in `data/` or `vault/.cerebrum/` and can be deleted.
 
 ## Does it sync between devices?
 

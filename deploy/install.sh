@@ -121,6 +121,11 @@ write_env() {
 			say "CEREBRUM_HTTPS_PORT=${CEREBRUM_HTTPS_PORT:-$DEFAULT_HTTPS_PORT}"
 			say "CEREBRUM_BIND_ADDRESS=${CEREBRUM_BIND_ADDRESS:-$DEFAULT_BIND_ADDRESS}"
 			say "CEREBRUM_TLS_SAN=${CEREBRUM_TLS_SAN:-}"
+			if [ "$own_data_folder" = true ]; then
+				say "# Kept out of the notes folder, so that it can be synced or shared."
+				say "CEREBRUM_INDEX_PATH=/data/cerebrum/index.sqlite3"
+				say "CEREBRUM_AUTH_DB_PATH=/data/cerebrum/auth.sqlite3"
+			fi
 			if [ "$(uname -s)" = "Darwin" ]; then
 				# Docker Desktop's file sharing doesn't deliver change events
 				# reliably, so notes edited outside Cerebrum need polling.
@@ -137,8 +142,57 @@ write_env() {
 			fi
 		} >.env.tmp
 		mkdir -p vault
+		if [ "$own_data_folder" = true ]; then
+			mkdir -p data
+			[ -n "$override" ] || write_override
+		fi
 	)
 	mv .env.tmp .env
+}
+
+# Whether a fresh install keeps its accounts and search index in a folder of
+# their own, in `own_data_folder`. Accounts that are there already, in either
+# place, are used: .env was lost, or a backup put back. An override file someone
+# has is left as it is, so without the mount the folder can't be used.
+choose_data_folder() {
+	own_data_folder=true
+	override=""
+	mounted=false
+	for file in compose.override.yaml compose.override.yml \
+		docker-compose.override.yaml docker-compose.override.yml; do
+		if [ -e "$file" ]; then
+			override=$file
+			if grep -q '^[^#]*:/data/cerebrum' "$file"; then
+				mounted=true
+			fi
+		fi
+	done
+	if [ -e data/auth.sqlite3 ]; then
+		if [ -e vault/.cerebrum/auth.sqlite3 ]; then
+			fail "there are accounts in both data/auth.sqlite3 and vault/.cerebrum/auth.sqlite3 in $INSTALL_DIR, and no .env to say which are in use. Move the older one somewhere else, with its -wal and -shm files, and run the installer again."
+		fi
+		if [ -n "$override" ] && [ "$mounted" = false ]; then
+			fail "there are accounts in $INSTALL_DIR/data, but $override doesn't mount that folder. Under services, backend, volumes, add this line and run the installer again:
+    - ./data:/data/cerebrum"
+		fi
+	elif [ -e vault/.cerebrum/auth.sqlite3 ]; then
+		own_data_folder=false
+	elif [ -n "$override" ] && [ "$mounted" = false ]; then
+		own_data_folder=false
+	fi
+}
+
+# In a file of its own: compose.yaml is replaced by every update, and a mount
+# there would make Docker create the folder, as root, on older installs.
+write_override() {
+	cat >compose.override.yaml <<-EOF
+		# Written by the Cerebrum installer. Yours to add to: updates leave this
+		# file alone.
+		services:
+		  backend:
+		    volumes:
+		      - \${CEREBRUM_DATA_HOST_PATH:-./data}:/data/cerebrum
+	EOF
 }
 
 port_in_use() {
@@ -244,6 +298,9 @@ main() {
 		check_fresh_ports_free
 	fi
 	previous=$(compose_default_version compose.yaml)
+	if [ "$fresh" = true ]; then
+		choose_data_folder
+	fi
 
 	step "Downloading the Cerebrum configuration"
 	fetch_compose_file
@@ -266,6 +323,7 @@ main() {
 	unset CEREBRUM_VERSION CEREBRUM_UID CEREBRUM_GID AUTH_JWT_SECRET AUTH_SETUP_TOKEN \
 		WATCHFILES_FORCE_POLLING CEREBRUM_DAILY_NOTE_FOLDER VITE_DAILY_NOTE_FOLDER \
 		CEREBRUM_TEMPLATES_FOLDER VITE_TEMPLATES_FOLDER CEREBRUM_VAULT_HOST_PATH \
+		CEREBRUM_DATA_HOST_PATH CEREBRUM_INDEX_PATH CEREBRUM_AUTH_DB_PATH \
 		CEREBRUM_TLS_SAN CEREBRUM_BIND_ADDRESS CEREBRUM_PORT CEREBRUM_HTTPS_PORT \
 		CEREBRUM_LINK_FORMAT CEREBRUM_HOME_NOTE CEREBRUM_TIMEZONE \
 		CEREBRUM_ACTIVITY_LOG CEREBRUM_ACTIVITY_RETENTION_DAYS \

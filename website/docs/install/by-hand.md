@@ -52,8 +52,9 @@ sudo chown -R "$(id -u):$(id -g)" vault
 
 - Notes are a bind mount of `./vault`. To keep them elsewhere, set
   `CEREBRUM_VAULT_HOST_PATH` in `.env`.
-- The search index and the accounts database live in `vault/.cerebrum/`.
-  To keep them out of the notes folder, see
+- The search index and the accounts database live in `vault/.cerebrum/`. The
+  install script puts them in a folder of their own, which is safer when the notes
+  are synced or shared; to do the same, before the first start or later, see
   [Read-only vault and a second instance](../running/read-only-and-second-instance.md#move-cerebrums-state-out-of-the-vault).
 - The built-in HTTPS certificate lives in a Docker volume.
 

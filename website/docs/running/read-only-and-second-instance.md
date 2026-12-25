@@ -9,7 +9,10 @@ it never fails on changes Cerebrum made.
 
 ## Move Cerebrum's state out of the vault
 
-By default Cerebrum keeps its search index and accounts database in
+The install script has done this since 0.9.0: if your install folder has
+`data/auth.sqlite3`, go on to [read-only mode](#turn-on-read-only-mode).
+
+Otherwise Cerebrum keeps its search index and accounts database in
 `vault/.cerebrum/`. Read-only mode needs both outside the vault, and you may
 want that anyway, for example when the vault is a git repository.
 
@@ -21,6 +24,7 @@ missing file while the old one is still in the vault. In the install folder:
 docker compose down
 mkdir -p data                               # as yourself, so Cerebrum can write
 mv vault/.cerebrum/auth.sqlite3* data/      # with its -wal and -shm files
+mv vault/.cerebrum/index.sqlite3-history data/   # note history, if there is any
 ```
 
 Then:
@@ -48,8 +52,8 @@ Then:
 
 3. `docker compose up -d`.
 
-Only the accounts database moves: the index is rebuilt from the notes, but its
-new path still has to be set in step 2. Back up `data/` from now on; see
+Only the accounts and the [note history](note-history.md) move: the index is
+rebuilt from the notes, but its new path still has to be set in step 2. Back up `data/` from now on; see
 [Backups](backups.md).
 
 ## Turn on read-only mode
@@ -110,37 +114,20 @@ the other, as whichever account has the same number there.
     The script generates new secrets for it. Never copy the main instance's
     `.env`.
 
-2. Stop it and create its state folder:
+2. Stop it: `docker compose down` in `~/cerebrum-readonly`. Its accounts database is in
+   its own `data/` already.
 
-    ```sh
-    cd ~/cerebrum-readonly
-    docker compose down
-    mkdir -p data
-    ```
-
-3. If the main instance keeps its accounts database in the vault (the
-   default), create this instance's as an empty file, or it refuses to start:
-
-    ```sh
-    touch data/auth.sqlite3
-    ```
-
-4. Add the data mount in `~/cerebrum-readonly/compose.override.yaml`, as in
-   [Move Cerebrum's state out of the vault](#move-cerebrums-state-out-of-the-vault).
-
-5. In `~/cerebrum-readonly/.env`, point it at the main vault and turn on
+3. In `~/cerebrum-readonly/.env`, point it at the main vault and turn on
    read-only mode:
 
     ```sh
     CEREBRUM_VAULT_HOST_PATH=/home/<you>/cerebrum-server/vault
-    CEREBRUM_INDEX_PATH=/data/cerebrum/index.sqlite3
-    CEREBRUM_AUTH_DB_PATH=/data/cerebrum/auth.sqlite3
     CEREBRUM_VAULT_READ_ONLY=true
     ```
 
     Use the main vault's full path.
 
-6. Start it with `docker compose up -d`, open it on its own port, and register
+4. Start it with `docker compose up -d`, open it on its own port, and register
    with this instance's own `AUTH_SETUP_TOKEN` from its `.env`.
 
 To upgrade it later, run the install command again with the same

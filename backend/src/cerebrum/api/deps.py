@@ -4,6 +4,8 @@ import sqlite3
 from typing import NoReturn, cast
 
 from fastapi import Depends, HTTPException, Request
+from fastapi.dependencies.models import Dependant
+from fastapi.exceptions import RequestValidationError
 
 from cerebrum.accounts.service import can_sign_in
 from cerebrum.auth import (
@@ -248,3 +250,36 @@ def _check_write(access: VaultAccess, need: AccessNeeded) -> None:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except (VaultFolderMissingError, VaultFailedToStartError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+def _query_names(dependant: Dependant) -> set[str]:
+    names = {field.alias for field in dependant.query_params}
+    return names.union(*(_query_names(inner) for inner in dependant.dependencies))
+
+
+def refuse_unknown_query(request: Request) -> None:
+    """Answers 422, naming the parameter, to a query parameter the route
+    doesn't take: `?limit=5` where there is no limit would otherwise look
+    obeyed. What a route takes is read from its declaration, the parameters
+    of its dependencies included, so none has to be listed twice.
+    Not seen: a parameter of a dependency given to `include_router`, and the
+    fields of a `Query()` model. No route it guards has either.
+
+    `vault` on a bare vault route stays ignored: only the `/v/{vault}` path
+    picks a vault (SPEC.md)."""
+    known = _query_names(request.scope["route"].dependant)
+    if "vault" not in request.path_params:
+        known.add("vault")
+    unknown = [name for name in request.query_params if name not in known]
+    if unknown:
+        raise RequestValidationError(
+            [
+                {
+                    "type": "extra_forbidden",
+                    "loc": ("query", name),
+                    "msg": f"Unknown query parameter '{name}'",
+                    "input": request.query_params[name],
+                }
+                for name in unknown
+            ]
+        )

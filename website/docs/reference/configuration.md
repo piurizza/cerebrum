@@ -148,6 +148,7 @@ as one worker, as in the shipped image.
 | `WATCHER_BACKSTOP_INTERVAL_SECONDS` | `300` | yes | How often, in seconds, a full rescan catches anything the watcher missed. |
 | `WATCHER_RENAME_PAIRING_WINDOW_SECONDS` | `30` | yes | How long, in seconds, a deleted note is remembered so a later re-creation counts as a rename. |
 | `WATCHFILES_FORCE_POLLING` | *(unset)* | yes | Polls the vault instead of using file system events. Turn on for Docker Desktop on macOS or Windows, and for network file systems. |
+| `WATCHER_POLL_INTERVAL_MS` | `300` | yes | With `WATCHFILES_FORCE_POLLING`, how often, in milliseconds, to look for changes. Raise it when Cerebrum keeps a processor busy with a big vault. |
 
 ## Search by meaning
 

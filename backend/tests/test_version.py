@@ -65,3 +65,15 @@ def test_mcp_reports_cerebrums_version_not_the_librarys(client: TestClient) -> N
             return info.version
 
     assert asyncio.run(server_version()) == __version__
+
+
+def test_a_signed_in_caller_reads_the_api_description(
+    authenticated_client: TestClient,
+) -> None:
+    answer = authenticated_client.get("/api/openapi.json")
+    assert answer.status_code == 200
+    assert "/api/version" in answer.json()["paths"]
+    nobody = authenticated_client.get(
+        "/api/openapi.json", headers={"Authorization": ""}
+    )
+    assert nobody.status_code == 401

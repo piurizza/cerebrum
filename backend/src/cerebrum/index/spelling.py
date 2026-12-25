@@ -14,8 +14,8 @@ from cerebrum.index.search_query import has_phrase
 _SHORTEST = 4
 # From here on two letters may be wrong, one below.
 _LONG = 8
-# A pasted text is not a word spelled wrong, and each word reads the whole
-# list of words.
+# A pasted text is not a word spelled wrong, and each word is compared with
+# every known one.
 _MOST_WORDS = 5
 _LONGEST = 40
 # What a stem of the index can be the stem of. A query is stemmed again, so
@@ -33,9 +33,16 @@ def corrected_query(
     words = list(dict.fromkeys(re.findall(r"\w+", text)))
     if has_phrase(text) or not 0 < len(words) <= _MOST_WORDS:
         return None
+    wrong = [
+        word for word in words if word.isalpha() and _SHORTEST <= len(word) <= _LONGEST
+    ]
+    if not wrong:
+        return None
+    stems = _stems(wrong)
+    known = _known_words(conn, stems)
     changed = query
-    for word in words:
-        near = _nearest(conn, word)
+    for word, stem in zip(wrong, stems, strict=True):
+        near = _nearest(conn, word, stem, known)
         # Not in a tag, a property or an address.
         alone = rf"(?<![\w#:<>=./-]){re.escape(word)}(?![\w:<>=/-])"
         if near is not None:
@@ -43,23 +50,31 @@ def corrected_query(
     return changed if changed != query else None
 
 
-def _nearest(conn: sqlite3.Connection, word: str) -> str | None:
-    if not word.isalpha() or not _SHORTEST <= len(word) <= _LONGEST:
-        return None
-    stem = _stems([word])[0]
-    most = 2 if len(word) >= _LONG else 1
+def _known_words(conn: sqlite3.Connection, stems: list[str]) -> list[tuple[str, int]]:
+    """The words of the index about as long as one of `stems`, with the number of
+    notes that have each. One read for a whole query: it takes about a tenth of a
+    second with 10,000 notes, and others wait for it."""
+    lengths = [len(stem) for stem in stems]
     with write_lock:
         conn.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS temp.note_words"
             " USING fts5vocab(main, notes_fts, row)"
         )
-        known = conn.execute(
+        return conn.execute(
             "SELECT term, doc FROM temp.note_words WHERE length(term) BETWEEN ? AND ?",
-            (len(stem) - most, len(stem) + most),
+            (min(lengths) - 2, max(lengths) + 2),
         ).fetchall()
+
+
+def _nearest(
+    conn: sqlite3.Connection, word: str, stem: str, known: list[tuple[str, int]]
+) -> str | None:
+    most = 2 if len(word) >= _LONG else 1
     near = []
     for term, notes in known:
-        if term.isalpha() and (wrong := _distance(stem, term, most)) <= most:
+        if abs(len(term) - len(stem)) > most or not term.isalpha():
+            continue
+        if (wrong := _distance(stem, term, most)) <= most:
             near.append((wrong, -notes, term))
     for _, _, term in sorted(near)[:5]:
         forms = [

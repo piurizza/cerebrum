@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from cerebrum.accounts.vault_access import rule_key
 from cerebrum.accounts.vault_identity import require_vault_id
 from cerebrum.api.deps import get_auth_db, get_caller
+from cerebrum.api.errors import Refusal
 from cerebrum.api.setting_fields import (
     LinkFormatSetting,
     StringSetting,
@@ -111,7 +112,7 @@ def readable_vault(
     if runtime is not None and (runtime.removed or runtime.reason is not None):
         runtime = None
     if runtime is None or not _may_look(auth_db, caller, runtime):
-        raise HTTPException(status_code=404, detail=_VAULT_NOT_FOUND)
+        raise Refusal(404, _VAULT_NOT_FOUND, "vault_not_found")
     return runtime
 
 

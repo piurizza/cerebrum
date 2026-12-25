@@ -61,6 +61,7 @@ from cerebrum.api.deps import (
     refuse_non_person,
     require_admin,
 )
+from cerebrum.api.errors import Refusal
 from cerebrum.api.setting_fields import locked_message
 from cerebrum.auth import Caller
 from cerebrum.read_log import forget_reads, set_logs_reads
@@ -109,10 +110,10 @@ def managed_vault(  # pylint: disable=too-many-arguments,too-many-positional-arg
         runtime = None
     role = _role_in(auth_db, caller, runtime) if runtime is not None else None
     if runtime is None or role is None:
-        raise HTTPException(status_code=404, detail=_VAULT_NOT_FOUND)
+        raise Refusal(404, _VAULT_NOT_FOUND, "vault_not_found")
     if not at_least(role, need):
         detail = refusal or (OWNER_REQUIRED if need == "owner" else MAINTAINER_REQUIRED)
-        raise HTTPException(status_code=403, detail=detail)
+        raise Refusal(403, detail, "more_access_needed")
     return runtime
 
 
@@ -421,8 +422,8 @@ def set_default_access_route(
     under it."""
     variable = _locking_variable(runtime)
     if variable is not None and body.access_without_rule is not None:
-        raise HTTPException(
-            status_code=409, detail=locked_message("the default access", variable)
+        raise Refusal(
+            409, locked_message("the default access", variable), "set_by_environment"
         )
     set_access_without_rule(auth_db, rule_key(runtime.config), body.access_without_rule)
     record_admin_activity(

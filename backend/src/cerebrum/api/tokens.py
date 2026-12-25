@@ -25,6 +25,7 @@ from cerebrum.api.deps import (
     refuse_expiring,
     require_full_caller,
 )
+from cerebrum.api.errors import Refusal
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings_store import MAX_TOKEN_DAYS, current_settings
@@ -97,7 +98,7 @@ def limits_of(
                     else caller_role(auth_db, caller, runtime)
                 )
             if runtime is None or role is None:
-                raise HTTPException(status_code=404, detail=f"Vault not found: {name}")
+                raise Refusal(404, f"Vault not found: {name}", "vault_not_found")
             keys.append(rule_key(runtime.config))
         with auth_write_lock:
             vaults = tuple(require_vault_id(auth_db, key) for key in keys)

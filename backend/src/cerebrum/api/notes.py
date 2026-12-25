@@ -20,6 +20,7 @@ from cerebrum.api.deps import (
     require_proposable_vault,
     require_writable_vault,
 )
+from cerebrum.api.errors import Refusal
 from cerebrum.api.paging import (
     NEXT_CURSOR_DOC,
     CursorParam,
@@ -154,6 +155,21 @@ def get_note(  # pylint: disable=too-many-arguments
     return note
 
 
+async def _note_text(request: Request) -> str:
+    """The body, at most as large as what the proxy lets through: an attachment
+    and 1 MiB, so that notes can be saved where files are kept out."""
+    most = get_settings().max_attachment_size_bytes + 1024 * 1024
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > most:
+            raise HTTPException(status_code=413, detail="The note is too large")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise Refusal(400, "The note must be UTF-8 text", "invalid_note") from exc
+
+
 @router.put(
     "/notes/{path:path}",
     response_model=Note | Proposal,
@@ -188,7 +204,7 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
     # without an ETag it can turn a save that already happened into a 412.
     if x_create_only not in (None, "1"):
         raise HTTPException(status_code=400, detail="X-Create-Only must be 1")
-    raw_content = (await request.body()).decode("utf-8")
+    raw_content = await _note_text(request)
     if not at_least(access.role, "write"):
         response.status_code = 202
         return propose_save(

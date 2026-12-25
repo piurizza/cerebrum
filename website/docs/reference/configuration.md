@@ -82,7 +82,7 @@ as one worker, as in the shipped image.
 | `CEREBRUM_TIMEZONE` | *(unset)* | yes | **In the app.** IANA time zone, such as `Europe/Rome`, whose today the MCP task tools use when an agent gives no date. Unset means the server's zone, which is UTC in Docker. The web app uses the device's date. **Server** tab. |
 | `VITE_DAILY_NOTE_FOLDER` | *(unset)* | yes | Older name for `CEREBRUM_DAILY_NOTE_FOLDER`, still read as a fallback, and locks the field the same way. |
 | `VITE_TEMPLATES_FOLDER` | *(unset)* | yes | Older name for `CEREBRUM_TEMPLATES_FOLDER`, still read as a fallback, and locks the field the same way. |
-| `MAX_ATTACHMENT_SIZE_BYTES` | `10000000` | yes | Largest file, in bytes, that can be attached to a note. In Docker, the bundled web server follows it. |
+| `MAX_ATTACHMENT_SIZE_BYTES` | `10000000` | yes | Largest file, in bytes, that can be attached to a note, and, with 1 MiB more, the largest note the API takes. In Docker, the bundled web server follows it. |
 
 ## State outside the vault
 

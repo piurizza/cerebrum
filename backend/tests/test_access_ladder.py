@@ -359,7 +359,7 @@ _REFUSAL_BY_DETAIL = {
 
 
 def _classify(response: httpx2.Response) -> str:
-    if response.status_code == 404 and response.json() == {"detail": "Vault not found"}:
+    if response.status_code == 404 and response.json()["detail"] == "Vault not found":
         return _HIDDEN
     if response.status_code == 202:
         return _PROPOSED

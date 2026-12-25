@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from tests.mcp_test_support import issue_test_access_token, mcp_test_client
 from tests.test_vault_owner_access import Person, _api_token, _person, _rule
 
-_NOT_FOUND = {"detail": "Vault not found"}
+_NOT_FOUND = {"detail": "Vault not found", "code": "vault_not_found"}
 
 _Routes = tuple[tuple[str, str, dict[str, str | None] | None], ...]
 

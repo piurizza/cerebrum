@@ -33,8 +33,8 @@ from tests.vault_rows import add_rule
 _ADMIN = "1"
 _MEMBER = "2"
 _MAIN = vault_config(is_default=True)
-_NOT_FOUND = {"detail": "Vault not found"}
-_READ_ONLY = {"detail": "This vault is read-only"}
+_NOT_FOUND = {"detail": "Vault not found", "code": "vault_not_found"}
+_READ_ONLY = {"detail": "This vault is read-only", "code": "vault_read_only"}
 
 
 @pytest.fixture
@@ -295,7 +295,13 @@ def test_with_no_main_access_a_read_rule_on_main_gives_read(
     write = admin.put("/api/notes/new.md", json={"content": "x"}, headers=member)
 
     assert read.status_code == 200, read.text
-    assert (write.status_code, write.json()) == (403, _READ_ONLY)
+    assert (write.status_code, write.json()) == (
+        403,
+        {
+            **_READ_ONLY,
+            "code": "more_access_needed",
+        },
+    )
     assert not (vault / "new.md").exists()
 
 

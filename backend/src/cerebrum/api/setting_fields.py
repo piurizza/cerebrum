@@ -8,10 +8,10 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from fastapi import HTTPException
 from pydantic import BaseModel
 
 from cerebrum.activity import add_activity_entry, rest_channel
+from cerebrum.api.errors import Refusal
 from cerebrum.auth import Caller
 from cerebrum.settings import LinkFormat
 from cerebrum.settings_store import EffectiveField, FallbackSource, FieldSource
@@ -111,8 +111,8 @@ def refuse_locked(fields: object, requested: Mapping[str, object]) -> None:
     for name, value in requested.items():
         field: EffectiveField[object] = getattr(fields, name)
         if value is not None and field.locked:
-            raise HTTPException(
-                status_code=409, detail=locked_message(name, field.env_var)
+            raise Refusal(
+                409, locked_message(name, field.env_var), "set_by_environment"
             )
 
 

@@ -146,11 +146,11 @@ def test_a_read_only_token_reaches_only_note_reads_on_every_route(
             assert response.status_code == 422  # it had no body
         elif method != "GET" or path.startswith(_CLOSED_TO_READ_ONLY):
             assert response.status_code == 403, f"{method} {concrete_path}"
-            assert response.json() == {"detail": READ_ONLY_TOKEN_REFUSED}
+            assert response.json()["detail"] == READ_ONLY_TOKEN_REFUSED
         elif path.endswith(("/history", "/history/{version}", "/deleted-notes")):
-            assert response.json() == {"detail": HISTORY_NEEDS_WRITE}
+            assert response.json()["detail"] == HISTORY_NEEDS_WRITE
         elif path.endswith("/trash"):
-            assert response.json() == {"detail": TRASH_NEEDS_WRITE}
+            assert response.json()["detail"] == TRASH_NEEDS_WRITE
         else:
             assert response.status_code not in (401, 403), (
                 f"{method} {concrete_path} refused a read-only token's read"

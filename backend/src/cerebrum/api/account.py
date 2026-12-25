@@ -18,6 +18,7 @@ from cerebrum.accounts.service import (
 from cerebrum.accounts.sessions import issue_session
 from cerebrum.api.auth import LoginResponse, set_refresh_cookie
 from cerebrum.api.deps import get_auth_db, require_full_caller
+from cerebrum.api.errors import Refusal
 from cerebrum.settings import get_settings
 
 # The caller's own account is closed to a read-only token, reads included
@@ -67,9 +68,7 @@ async def change_own_password(
     except WeakPasswordError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except InvalidCredentialError as exc:
-        raise HTTPException(
-            status_code=403, detail="Current password is incorrect"
-        ) from exc
+        raise Refusal(403, "Current password is incorrect", "wrong_password") from exc
 
     access_token, refresh_token = issue_session(user, auth_db)
     set_refresh_cookie(request, response, refresh_token)

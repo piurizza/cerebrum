@@ -39,12 +39,16 @@ from tests.route_test_support import iter_routes
 
 _PASSWORD = "correct horse battery staple"
 _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"rest-of-file-does-not-matter-for-this-test"
-_NOT_FOUND = {"detail": "Vault not found"}
-_READ_ONLY = {"detail": "This vault is read-only"}
-_FOLDER_MISSING = {"detail": "This vault's folder is missing, so nothing was written"}
+_NOT_FOUND = {"detail": "Vault not found", "code": "vault_not_found"}
+_READ_ONLY = {"detail": "This vault is read-only", "code": "vault_read_only"}
+_FOLDER_MISSING = {
+    "detail": "This vault's folder is missing, so nothing was written",
+    "code": "vault_unavailable",
+}
 _FAILED_TO_START = {
+    "code": "vault_unavailable",
     "detail": "This vault failed to start (its index could not be opened or "
-    "built); see the server log. Nothing was written."
+    "built); see the server log. Nothing was written.",
 }
 
 _MAIN_A = "---\ntitle: Alpha\n---\nalphaword, see [B](b.md).\n\n- [ ] main task\n"

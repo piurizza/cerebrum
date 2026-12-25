@@ -54,6 +54,7 @@ from cerebrum.accounts.service import (
 )
 from cerebrum.api.auth import set_refresh_cookie
 from cerebrum.api.deps import bearer_credential, get_auth_db, request_scheme
+from cerebrum.api.errors import Refusal
 from cerebrum.auth import (
     AuthenticationError,
     NotASessionError,
@@ -142,7 +143,7 @@ def _register_intent(
     if invite_hash is None:
         raise HTTPException(status_code=400, detail="Invalid registration token")
     if is_username_taken(auth_db, body.username):
-        raise HTTPException(status_code=409, detail="Username already taken")
+        raise Refusal(409, "Username already taken", "username_taken")
     return RegisterIntent(username=body.username, invite_hash=invite_hash)
 
 
@@ -194,8 +195,8 @@ async def _link_intent(
                 user_id, body.current_password or "", auth_db
             )
         except InvalidCredentialError as exc:
-            raise HTTPException(
-                status_code=403, detail="Current password is incorrect"
+            raise Refusal(
+                403, "Current password is incorrect", "wrong_password"
             ) from exc
     return LinkIntent(user_id=user_id)
 

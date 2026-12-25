@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import logging
 import os
@@ -70,6 +71,16 @@ class NoteVersionConflictError(Exception):
     it was changed or deleted since."""
 
 
+def _refuse_too_long(file: Path, path: str) -> None:
+    """The file system says how long a name can be: 255 bytes on Linux, 255
+    letters on macOS and Windows, some of which take three bytes."""
+    try:
+        file.lstat()
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:
+            raise InvalidNotePathError(path, "The path is too long") from exc
+
+
 def resolve_note_path(vault_root: Path, path: str) -> Path:
     """Resolve a vault-relative note path to an absolute filesystem path.
 
@@ -93,6 +104,9 @@ def resolve_note_path(vault_root: Path, path: str) -> Path:
         raise InvalidNotePathError(
             path, ".cerebrum/ holds the server's own files; no note can be there"
         )
+    _refuse_too_long(candidate, path)
+    if candidate.is_dir():
+        raise InvalidNotePathError(path, "There is a folder with this name")
     return candidate
 
 
@@ -136,6 +150,17 @@ def resolve_written_note_path(
                 "starts with a dot)"
                 + ("; delete a note to put it in the trash" if trash else ""),
             )
+    if attaching:
+        _refuse_too_long(candidate.with_name(f"{candidate.stem}.attachments"), path)
+    if is_new:
+        try:
+            path.encode()
+        except UnicodeEncodeError as exc:
+            raise InvalidNotePathError(path, "The path has a broken character") from exc
+        # The nearest folder that is there; one that is a file can hold no note.
+        above = next(folder for folder in candidate.parents if folder.exists())
+        if not above.is_dir():
+            raise InvalidNotePathError(path, "A folder in the path is a file")
     if is_new and any(
         char == "\\" or ord(char) < 32 or ord(char) == 127 for char in path
     ):
@@ -292,7 +317,7 @@ def read_note(vault_root: Path, path: str) -> Note:
     file_path = resolve_note_path(vault_root, path)
     try:
         raw_bytes = file_path.read_bytes()
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, NotADirectoryError) as exc:
         raise NoteNotFoundError(path) from exc
     except PermissionError as exc:
         raise InvalidNoteContentError(NO_PERMISSION) from exc
@@ -355,7 +380,7 @@ def write_note_reporting_creation(  # pylint: disable=too-many-arguments
         if expected_version is not None:
             try:
                 current_version = note_version(file_path.read_bytes())
-            except FileNotFoundError as exc:
+            except (FileNotFoundError, NotADirectoryError) as exc:
                 raise NoteVersionConflictError(path) from exc
             if current_version != expected_version:
                 raise NoteVersionConflictError(path)
@@ -398,7 +423,7 @@ def modify_note(vault_root: Path, path: str, change: Callable[[str], str]) -> No
     with file_lock(file_path):
         try:
             raw_content = read_note_text(file_path)
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, NotADirectoryError) as exc:
             raise NoteNotFoundError(path) from exc
         return _render_and_write(vault_root, file_path, path, change(raw_content))
 
@@ -422,7 +447,7 @@ def set_note_properties(
     with file_lock(file_path):
         try:
             raw_bytes = file_path.read_bytes()
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, NotADirectoryError) as exc:
             raise NoteNotFoundError(path) from exc
         if note_version(raw_bytes) != expected_version:
             raise NoteVersionConflictError(path)
@@ -456,7 +481,7 @@ def edit_note_text(
     with file_lock(file_path):
         try:
             raw_bytes = file_path.read_bytes()
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, NotADirectoryError) as exc:
             if create_with is None:
                 raise NoteNotFoundError(path) from exc
             _render_and_write(vault_root, file_path, path, create_with)
@@ -709,6 +734,13 @@ def locked_paths(*paths: Path) -> Iterator[None]:
         yield
 
 
+def _refuse_broken_title(title: str | None) -> None:
+    try:
+        (title or "").encode()
+    except UnicodeEncodeError as exc:
+        raise InvalidNoteContentError("The title has a broken character") from exc
+
+
 def move_note(
     vault_root: Path,
     path: str,
@@ -767,6 +799,9 @@ def move_note(
         # A note that can't be parsed can't have its links rewritten: refuse
         # before anything has moved.
         parse_note(path, read_note_text(source))
+        _refuse_broken_title(title)
+        if attachment_dir_for_note(vault_root, path).exists():
+            _refuse_too_long(attachment_dir_for_note(vault_root, new_path), new_path)
 
         had_attachment_dir = False
         if is_relocation:

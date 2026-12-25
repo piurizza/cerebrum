@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 
 from cerebrum.accounts.service import can_sign_in
 from cerebrum.accounts.throttle import Origin
+from cerebrum.api.errors import Refusal
 from cerebrum.auth import (
     AuthenticationError,
     Caller,
@@ -180,14 +181,14 @@ async def refuse_read_only_writes(
         and request.method not in ("GET", "HEAD")
         and request.scope["route"].path not in _READS_BY_POST
     ):
-        raise HTTPException(status_code=403, detail=READ_ONLY_TOKEN_REFUSED)
+        raise Refusal(403, READ_ONLY_TOKEN_REFUSED, "token_limited")
 
 
 def refuse_notes_only(caller: Caller) -> None:
     """403 for a token that is only for notes (`Caller.notes_only`)."""
     if caller.notes_only:
         reason = READ_ONLY_TOKEN_REFUSED if caller.read_only else SCOPED_TOKEN_REFUSED
-        raise HTTPException(status_code=403, detail=reason)
+        raise Refusal(403, reason, "token_limited")
 
 
 def refuse_expiring(request: Request, caller: Caller = Depends(get_caller)) -> None:
@@ -196,10 +197,11 @@ def refuse_expiring(request: Request, caller: Caller = Depends(get_caller)) -> N
     made would outlive it. It may read them. `require_admin` and
     `refuse_non_person` ask too, so a route added later is covered."""
     if caller.expires and request.method not in ("GET", "HEAD"):
-        raise HTTPException(
-            status_code=403,
-            detail="A token with an end date can't change tokens, accounts, access "
+        raise Refusal(
+            403,
+            "A token with an end date can't change tokens, accounts, access "
             "or settings; sign in for that",
+            "token_limited",
         )
 
 
@@ -254,7 +256,7 @@ def require_admin(
         ).fetchone()
 
     if row is None or not row["is_admin"]:
-        raise HTTPException(status_code=403, detail="Admin privileges required")
+        raise Refusal(403, "Admin privileges required", "admins_only")
 
     return caller.user_id
 
@@ -279,7 +281,7 @@ def refuse_non_person(
     with auth_write_lock:
         person = can_sign_in(auth_db, int(caller.user_id))
     if not person:
-        raise HTTPException(status_code=403, detail=NOT_A_PERSON)
+        raise Refusal(403, NOT_A_PERSON, "people_only")
 
 
 def require_person(
@@ -366,7 +368,10 @@ def _check_write(access: VaultAccess, need: AccessNeeded) -> None:
     try:
         check_writable(access, need)
     except VaultReadOnlyError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        # Raised also where only this account can't write.
+        for_all = access.runtime.config.read_only
+        code = "vault_read_only" if for_all else "more_access_needed"
+        raise Refusal(403, str(exc), code) from exc
     except (VaultFolderMissingError, VaultFailedToStartError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 

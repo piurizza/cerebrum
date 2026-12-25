@@ -16,6 +16,7 @@ from cerebrum.api.deps import (
     get_vault,
     refuse_unknown_query,
 )
+from cerebrum.api.errors import Refusal
 from cerebrum.api.paging import (
     NEXT_CURSOR_DOC,
     CursorParam,
@@ -251,9 +252,7 @@ def searchable_vaults(
         except VaultNotFoundError as exc:
             # The same for a vault that doesn't exist and one the caller may
             # not use, so that no names are learned.
-            raise HTTPException(
-                status_code=404, detail=f"Vault not found: {name}"
-            ) from exc
+            raise Refusal(404, f"Vault not found: {name}", "vault_not_found") from exc
     for runtime in runtimes:
         if runtime.status == "indexing":
             detail = "is still being indexed; try again soon"

@@ -38,6 +38,7 @@ from cerebrum.notes.service import (
     resolve_note_path,
 )
 from cerebrum.read_only import ensure_vault_writable
+from cerebrum.symlinks import resolve_links
 
 logger = logging.getLogger(__name__)
 
@@ -71,10 +72,8 @@ def in_trash(vault_root: Path, path: str) -> bool:
     if "\0" in path:
         return False
     spelled = posixpath.normpath(path)
-    try:
-        resolved = os.path.relpath((vault / path).resolve(), vault)
-    except (OSError, RuntimeError):  # RuntimeError: a symlink loop
-        resolved = spelled
+    target = resolve_links(vault / path)
+    resolved = os.path.relpath(target, vault) if target else spelled
     return any(
         Path(p).parts[:1] and Path(p).parts[0].casefold() == TRASH
         for p in (spelled, resolved)

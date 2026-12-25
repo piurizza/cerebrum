@@ -100,6 +100,21 @@ async def _run_backstop_rescan(
             logger.warning("backstop rescan iteration failed: %s", exc)
 
 
+def _is_there(path: Path) -> bool:
+    """`path.exists()`, but stopping startup when nobody can tell: from Python
+    3.14 on, `exists()` says False for a file in a folder it may not read."""
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        raise RuntimeError(
+            f"Can't check whether the accounts database {path} exists: "
+            f"{exc.strerror}. Let Cerebrum's user read its folder, then start again."
+        ) from exc
+    return True
+
+
 def _refuse_unmoved_accounts_db(settings: Settings) -> None:
     """Stop startup when CEREBRUM_AUTH_DB_PATH points at a file that doesn't
     exist yet while the accounts database is still at its default place in
@@ -110,7 +125,7 @@ def _refuse_unmoved_accounts_db(settings: Settings) -> None:
         return
     default = settings.cerebrum_vault_path / ".cerebrum" / "auth.sqlite3"
     configured = settings.cerebrum_auth_db_path
-    if configured.exists() or not default.exists():
+    if _is_there(configured) or not _is_there(default):
         return
     if configured.resolve() == default.resolve():
         return

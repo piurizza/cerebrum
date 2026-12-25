@@ -19,6 +19,7 @@ from cerebrum.notes.service import (
     modify_note,
     move_note,
     read_note,
+    resolve_note_path,
     retarget_note_links,
     vault_folder_ids,
     write_note,
@@ -146,14 +147,33 @@ def test_iter_note_paths_skips_symlinks_resolving_outside_the_vault(
 def test_iter_note_paths_skips_symlink_loops_and_non_markdown_targets(
     vault: Path,
 ) -> None:
-    # A self-referencing link makes `Path.resolve()` raise; one bad link in
-    # the vault must not stop the whole scan (and with it, startup).
+    # One bad link in the vault must not stop the whole scan (and with it,
+    # startup).
     write_note(vault, "real.md", "content")
     (vault / "loop.md").symlink_to(vault / "loop.md")
     (vault / "settings.txt").write_text("not a note", encoding="utf-8")
     (vault / "text.md").symlink_to(vault / "settings.txt")
 
     assert list(iter_note_paths(vault)) == ["real.md"]
+
+
+@pytest.mark.parametrize(
+    "path", ["loop.md", "folder/a.md", "one.md", "folder/../out.md"]
+)
+def test_a_link_that_leads_in_a_circle_is_an_invalid_path(
+    vault: Path, tmp_path: Path, path: str
+) -> None:
+    (tmp_path / "outside.md").write_text("private", encoding="utf-8")
+    (vault / "out.md").symlink_to(tmp_path / "outside.md")
+    (vault / "loop.md").symlink_to(vault / "loop.md")
+    (vault / "folder").symlink_to(vault / "folder")
+    (vault / "one.md").symlink_to("two.md")
+    (vault / "two.md").symlink_to("one.md")
+
+    with pytest.raises(InvalidNotePathError):
+        resolve_note_path(vault, path)
+    with pytest.raises(InvalidNotePathError):
+        discard_note(vault, path, retention_days=30)
 
 
 def test_iter_note_paths_skips_a_folder_deleted_while_it_is_walked(

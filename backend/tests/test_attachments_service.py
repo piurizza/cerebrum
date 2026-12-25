@@ -139,6 +139,13 @@ def test_resolve_attachment_path_rejects_non_image_outside_attachments(
         resolve_attachment_path(vault, "notes/some-file.txt")
 
 
+def test_resolve_attachment_path_rejects_links_in_a_circle(vault: Path) -> None:
+    (vault / "a.png").symlink_to(vault / "a.png")
+
+    with pytest.raises(InvalidAttachmentPathError):
+        resolve_attachment_path(vault, "a.png")
+
+
 @pytest.mark.parametrize("path", ["photos/cat.png", "photos/CAT.PNG", "cat.jpg"])
 def test_resolve_attachment_path_accepts_images_anywhere(
     vault: Path, path: str

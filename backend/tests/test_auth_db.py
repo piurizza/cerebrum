@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import errno
+import os
 import sqlite3
 from pathlib import Path
 
@@ -419,6 +421,34 @@ def test_app_keeps_accounts_where_cerebrum_auth_db_path_points(
     assert authed.status_code == 200
     assert accounts_db.is_file()
     assert not _auth_db_path(vault).exists()
+
+
+def test_app_refuses_to_start_when_it_cannot_look_for_the_old_accounts_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `Path.exists()` says False here from Python 3.14 on, which would start
+    # with an empty accounts database.
+    vault = tmp_path / "vault"
+    old = _auth_db_path(vault)
+    connect(old).close()
+    configured = tmp_path / "state" / "auth.sqlite3"
+    monkeypatch.setenv("CEREBRUM_AUTH_DB_PATH", str(configured))
+    real_stat = Path.stat
+
+    def stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == old:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", stat)
+
+    with (
+        pytest.raises(RuntimeError, match="Can't check whether the accounts"),
+        mcp_test_client(vault, monkeypatch),
+    ):
+        pass
+
+    assert not configured.exists()
 
 
 def test_app_refuses_to_start_when_accounts_db_was_not_moved(

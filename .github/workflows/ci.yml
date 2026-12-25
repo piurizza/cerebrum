@@ -50,9 +50,39 @@ jobs:
           CEREBRUM_REQUIRE_SQLITE_VEC: "1"
         run: uv run pytest
 
+  # The oldest Python the backend supports (`requires-python`). The job above
+  # runs the one in `backend/.python-version`, which is the image's; its name is
+  # the check that `main` requires, so it can't be a matrix.
+  backend-oldest-python:
+    name: Backend (Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Test
+        env:
+          CEREBRUM_REQUIRE_SQLITE_VEC: "1"
+        run: uv run pytest
+
   embedder:
     # 3.11 is the interpreter inside the image (distroless Debian 12), so the
-    # tests run on it; 3.12 is what the backend and the other tooling use.
+    # tests run on it; 3.12 is what the other tooling uses.
     name: Embedder (Python ${{ matrix.python }})
     strategy:
       fail-fast: false

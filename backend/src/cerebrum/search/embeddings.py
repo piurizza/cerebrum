@@ -21,7 +21,7 @@ import threading
 import time
 from array import array
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -88,6 +88,8 @@ class _State:
         self.dimension: int | None = None
         # Whether the current outage has been logged.
         self.outage_logged = False
+        # Told when an outage begins.
+        self.outage_hook: Callable[[], None] | None = None
         # When a query's vector last could not be had (`_clock`), if since
         # then no request has succeeded.
         self.query_failed_at: float | None = None
@@ -117,6 +119,28 @@ def reset_state() -> None:
 def configured() -> bool:
     """Whether an embeddings endpoint is set. Cheap: no request."""
     return get_settings().cerebrum_embeddings_url is not None
+
+
+def is_down() -> bool:
+    """Whether the endpoint's last answer was a failure. The worker asks it
+    again until it answers (`check`)."""
+    return _STATE.outage_logged
+
+
+def on_outage(hook: Callable[[], None] | None) -> None:
+    """Have `hook` called when the endpoint stops answering."""
+    _STATE.outage_hook = hook
+
+
+def check() -> None:
+    """Ask the endpoint for something short. `EmbeddingsUnavailableError` while
+    it is down."""
+    settings = get_settings()
+    try:
+        _embed(["ok"], settings, QUERY_TIMEOUT_SECONDS)
+    except EmbeddingsRejectedError:
+        # An answer all the same.
+        _report_recovery(settings.cerebrum_embeddings_url or "")
 
 
 def model_id() -> str:
@@ -291,6 +315,8 @@ def _report_outage(url: str, error: EmbeddingsUnavailableError) -> None:
             _shown(url),
             error,
         )
+        if (hook := _STATE.outage_hook) is not None:
+            hook()
 
 
 def _report_recovery(url: str) -> None:

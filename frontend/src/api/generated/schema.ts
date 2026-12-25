@@ -1116,6 +1116,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Status */
+        get: operations["get_status_api_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/register": {
         parameters: {
             query?: never;
@@ -1774,6 +1791,16 @@ export interface components {
             /** Access Token */
             access_token: string;
         };
+        /**
+         * MeaningStatus
+         * @description How far search by meaning is in one vault.
+         */
+        MeaningStatus: {
+            /** Embedded */
+            embedded: number;
+            /** Failed */
+            failed: number;
+        };
         /** MoveNoteRequest */
         MoveNoteRequest: {
             /** New Path */
@@ -2083,6 +2110,30 @@ export interface components {
             /** Meaning Skipped */
             meaning_skipped: string | null;
         };
+        /** ServerStatus */
+        ServerStatus: {
+            /** Version */
+            version: string;
+            /** Commit */
+            commit: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "degraded";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Embeddings
+             * @enum {string}
+             */
+            embeddings: "off" | "ok" | "down";
+            /** Vaults */
+            vaults: components["schemas"]["VaultHealth"][];
+        };
         /** SetDefaultAccessRequest */
         SetDefaultAccessRequest: {
             /** Access Without Rule */
@@ -2235,6 +2286,30 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** VaultHealth */
+        VaultHealth: {
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "indexing" | "unavailable";
+            /** Reason */
+            reason: string | null;
+            /** Notes */
+            notes: number;
+            /** Note Problems */
+            note_problems: number;
+            /** Watching */
+            watching: boolean;
+            meaning: components["schemas"]["MeaningStatus"] | null;
+            /**
+             * History
+             * @enum {string}
+             */
+            history: "off" | "on" | "waiting" | "failed";
         };
         /** VaultHit */
         VaultHit: {
@@ -4498,6 +4573,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionInfo"];
+                };
+            };
+        };
+    };
+    get_status_api_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerStatus"];
                 };
             };
         };

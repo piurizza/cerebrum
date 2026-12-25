@@ -109,6 +109,8 @@ services:
       AUTH_REFRESH_TOKEN_TTL_DAYS: ${AUTH_REFRESH_TOKEN_TTL_DAYS:-30}
       # The MCP server at /api/mcp, for AI assistants.
       MCP_ENABLED: ${MCP_ENABLED:-true}
+      # true serves /metrics on this container, for Prometheus (see the docs).
+      CEREBRUM_METRICS: ${CEREBRUM_METRICS:-false}
       # Search by meaning, next to keyword search: the address of an
       # OpenAI-compatible embeddings service. Empty means off. The installer's
       # CEREBRUM_SEMANTIC_SEARCH=1 sets it to the `embedder` service below

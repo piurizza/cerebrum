@@ -152,6 +152,7 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
             )
             thread = self._thread
         add_note_written_hook(self.signal)
+        embeddings.on_outage(self.signal)
         thread.start()
 
     def stop(self) -> None:
@@ -165,6 +166,7 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
             self._stopping = True
             self._cond.notify_all()
         remove_note_written_hook(self.signal)
+        embeddings.on_outage(None)
         patience = 4 * get_settings().cerebrum_embeddings_timeout_seconds + 5
         thread.join(patience)
         if thread.is_alive():
@@ -285,6 +287,14 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
                     runtime.config.name,
                     exc_info=True,
                 )
+        if embeddings.is_down():
+            # Nobody else asks when no note waits: a search failed, or one note
+            # did and the next pass has nothing to send.
+            try:
+                embeddings.check()
+            except EmbeddingsUnavailableError:
+                self._begin_or_extend_backoff()
+                return False
         # A pass due for its retry that met no outage ends the backoff, even
         # when it had nothing to send (the note deleted, the vault removed
         # meanwhile): a backoff left standing past its retry would have the

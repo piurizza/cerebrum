@@ -28,6 +28,7 @@ from cerebrum.api.oidc import oidc_router
 from cerebrum.api.paging import NEXT_CURSOR_HEADER
 from cerebrum.api.router import api_router
 from cerebrum.api.search import MEANING_SKIPPED_HEADER, MODE_HEADER
+from cerebrum.api.status import metrics_router
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.background import run_to_end
@@ -576,6 +577,7 @@ def create_app() -> FastAPI:
     # header, so it must never end up behind `api_router`'s default auth
     # dependency either.
     app.include_router(health.router, prefix="/api")
+    app.include_router(metrics_router)
 
     if settings.mcp_enabled:
         mcp = create_mcp_server(app)

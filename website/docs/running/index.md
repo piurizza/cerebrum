@@ -7,6 +7,7 @@ Everything about operating a Cerebrum server once it's installed.
 | [Accounts and invites](accounts.md) | The first account, inviting people, API tokens, deactivating accounts. |
 | [HTTPS](https.md) | Reaching Cerebrum from a phone or other devices, with a trusted certificate. |
 | [Backups](backups.md) | What to back up, and how to restore. |
+| [Watching the server](monitoring.md) | Its state, what needs repair, and metrics for Prometheus. |
 | [Note history](note-history.md) | Keeping every version of every note, and for how long. |
 | [Sign in with an identity provider](identity-provider.md) | Keycloak, Authentik, Pocket ID, Google and other OpenID Connect providers. |
 | [Read-only vault and a second instance](read-only-and-second-instance.md) | Serving a vault another tool owns; keeping Cerebrum's state out of the vault. |

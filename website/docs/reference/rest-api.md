@@ -612,6 +612,14 @@ Search vaults
 
 Returns: [`VaultsAnswer`](#vaultsanswer)
 
+## Status
+
+### `GET /api/status`
+
+Get status
+
+Returns: [`ServerStatus`](#serverstatus)
+
 ## Tasks
 
 Tasks collected from every note.
@@ -1224,6 +1232,13 @@ Returns: [`VersionInfo`](#versioninfo)
 |---|---|---|
 | `access_token` | string | yes |
 
+### MeaningStatus
+
+| Field | Type | Required |
+|---|---|---|
+| `embedded` | integer | yes |
+| `failed` | integer | yes |
+
 ### MoveNoteRequest
 
 | Field | Type | Required |
@@ -1445,6 +1460,17 @@ Returns: [`VersionInfo`](#versioninfo)
 | `mode` | `keyword` or `hybrid` or `meaning` or null | yes |
 | `meaning_skipped` | string or null | yes |
 
+### ServerStatus
+
+| Field | Type | Required |
+|---|---|---|
+| `version` | string | yes |
+| `commit` | string or null | yes |
+| `status` | `ok` or `degraded` | yes |
+| `started_at` | string | yes |
+| `embeddings` | `off` or `ok` or `down` | yes |
+| `vaults` | array of [`VaultHealth`](#vaulthealth) | yes |
+
 ### SetDefaultAccessRequest
 
 | Field | Type | Required |
@@ -1559,6 +1585,19 @@ Returns: [`VersionInfo`](#versioninfo)
 | `type` | string | yes |
 | `input` | any | no |
 | `ctx` | object | no |
+
+### VaultHealth
+
+| Field | Type | Required |
+|---|---|---|
+| `name` | string | yes |
+| `status` | `ready` or `indexing` or `unavailable` | yes |
+| `reason` | string or null | yes |
+| `notes` | integer | yes |
+| `note_problems` | integer | yes |
+| `watching` | boolean | yes |
+| `meaning` | [`MeaningStatus`](#meaningstatus) or null | yes |
+| `history` | `off` or `on` or `waiting` or `failed` | yes |
 
 ### VaultHit
 

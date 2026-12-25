@@ -51,7 +51,10 @@ _EXTERNAL_PREFIXES = ("http://", "https://", "mailto:", "#")
 # `formatLinkTarget` in frontend/src/lib/noteContent.ts; both run the cases
 # in fixtures/markdown-link-targets.json.
 _ENCODED_IN_TARGETS = frozenset(' #%()<>[]\\"')
-_TASK_LINE_PATTERN = re.compile(r"^[ \t]*[-*+] \[([ xX])\] (.*)$")
+_TASK_LINE_PATTERN = re.compile(r"^([ \t]*)[-*+] \[([ xX/])\] (.*)$")
+_HEADING_LINE_PATTERN = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+(.*))?$")
+# The `#`s that may also follow a heading.
+_CLOSING_HASHES = re.compile(r"(?:^|(?<=[ \t]))#+$")
 # Some editors start a UTF-8 file with this mark. Left in place it hides the
 # frontmatter, since the text no longer starts with `---`.
 BYTE_ORDER_MARK = "\ufeff"
@@ -207,18 +210,26 @@ def extract_tasks(raw_content: str, body_line: int | None = None) -> list[Parsed
     start = body_line or first_body_line(raw_content)
     body_lines = lines[start - 1 :]
     tasks: list[ParsedTask] = []
+    heading: str | None = None
     for line_number, (line, fenced) in enumerate(
         zip(body_lines, fence_states(body_lines), strict=True), start=start
     ):
         if fenced:
+            continue
+        if (above := _HEADING_LINE_PATTERN.match(line.rstrip())) is not None:
+            text = _CLOSING_HASHES.sub("", above[1] or "").strip()
+            heading = text or None
             continue
         match = _TASK_LINE_PATTERN.match(line)
         if match:
             tasks.append(
                 ParsedTask(
                     line=line_number,
-                    checked=match.group(1).lower() == "x",
-                    text=match.group(2).rstrip(),
+                    checked=match[2] in "xX",
+                    text=match[3].rstrip(),
+                    in_progress=match[2] == "/",
+                    heading=heading,
+                    indent=len(match[1].expandtabs(4)),
                 )
             )
     return tasks

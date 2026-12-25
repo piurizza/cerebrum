@@ -9,7 +9,7 @@ from pathlib import Path
 
 from cerebrum.index.db import write_lock
 from cerebrum.index.paging import page_by_key
-from cerebrum.notes.models import Note
+from cerebrum.notes.models import Note, ParsedTask
 from cerebrum.notes.parser import extract_tasks
 from cerebrum.notes.service import edit_note_text, normalize_newlines
 from cerebrum.tasks.markers import (
@@ -105,7 +105,8 @@ def _list_tasks(
     with write_lock:
         rows = conn.execute(
             """
-            SELECT t.source_path, n.title, n.tags, t.line, t.text
+            SELECT t.source_path, n.title, n.tags, t.line, t.checked, t.text,
+                   t.in_progress, t.heading, t.indent
             FROM tasks t
             JOIN notes n ON n.path = t.source_path
             WHERE t.checked = ?
@@ -120,7 +121,7 @@ def _list_tasks(
     for row in rows:
         if row["source_path"].startswith(templates_prefix):
             continue
-        text, marker_date = split_done_marker(row["text"])
+        _, marker_date = split_done_marker(row["text"])
         if min_done is not None and (marker_date is None or marker_date < min_done):
             continue
         tasks.append(
@@ -128,39 +129,36 @@ def _list_tasks(
                 path=row["source_path"],
                 title=row["title"],
                 tags=json.loads(row["tags"]),
-                line=row["line"],
-                checked=checked,
-                text=text,
-                marker_date=marker_date,
+                task=ParsedTask(
+                    line=row["line"],
+                    checked=row["checked"],
+                    text=row["text"],
+                    in_progress=row["in_progress"],
+                    heading=row["heading"],
+                    indent=row["indent"],
+                ),
             )
         )
     return tasks
 
 
-# The arguments are the task's fields, each named at every call site.
-def _task_item(  # pylint: disable=too-many-arguments
-    *,
-    path: str,
-    title: str,
-    tags: list[str],
-    line: int,
-    checked: bool,
-    text: str,
-    marker_date: date | None,
-) -> TaskItem:
-    """A task as the lists return it, from its text as the index stores
-    it split by `split_done_marker`: `text` without the done marker and
-    `marker_date` the marker's date. Only a ticked task has a done date; a
+def _task_item(*, path: str, title: str, tags: list[str], task: ParsedTask) -> TaskItem:
+    """A task as the lists return it: its text without the done marker, whose
+    date is a field of its own. Only a ticked task has a done date; a
     marker left on an open one is still dropped from the text, as a tick
     replaces it anyway."""
+    text, marker_date = split_done_marker(task.text)
     return TaskItem(
         path=path,
         title=title,
         tags=tags,
-        line=line,
+        line=task.line,
         text=text,
-        done=checked,
-        done_date=marker_date if checked else None,
+        done=task.checked,
+        done_date=marker_date if task.checked else None,
+        in_progress=task.in_progress,
+        heading=task.heading,
+        indent=task.indent,
     )
 
 
@@ -226,10 +224,10 @@ def add_task(
     task_text = clean_task_text(text)
     path = daily_note_path(daily_note_folder, day)
     body = daily_note_body(_one_line(heading or "") or default_daily_heading(day))
-    task_line = 0
+    added: ParsedTask | None = None
 
     def append(content: str) -> str:
-        nonlocal task_line
+        nonlocal added
         new_content = _append_task_line(content, f"- [ ] {task_text}")
         # The line the indexer will list it on: it reads the file with
         # universal newlines, so count the way it does.
@@ -246,16 +244,8 @@ def add_task(
         return new_content
 
     note = edit_note_text(vault_root, path, append, create_with=body)
-    listed_text, marker_date = split_done_marker(task_text)
-    return note, _task_item(
-        path=path,
-        title=note.title,
-        tags=note.tags,
-        line=task_line,
-        checked=False,
-        text=listed_text,
-        marker_date=marker_date,
-    )
+    assert added is not None  # else `append` raised
+    return note, _task_item(path=path, title=note.title, tags=note.tags, task=added)
 
 
 def _append_task_line(content: str, line: str) -> str:
@@ -284,9 +274,11 @@ def set_task_done(  # pylint: disable=too-many-arguments
     *,
     done: bool,
     day: date | None,
+    in_progress: bool = False,
 ) -> tuple[Note, TaskItem, bool]:
     """Tick the task on `line` of `path` with a done marker for `day`, or
-    untick it, changing that one line and nothing else in the file.
+    untick it (to `[/]` with `in_progress`), changing that one line and nothing
+    else in the file.
 
     The task is found only where the caller says it is: `line` must hold
     a task whose text, without its done marker, is `text`, which may carry
@@ -301,11 +293,11 @@ def set_task_done(  # pylint: disable=too-many-arguments
     if not done:
         day = None
     expected = split_done_marker(text)[0]
-    written = ""
+    task: ParsedTask | None = None
     changed = False
 
     def change(content: str) -> str | None:
-        nonlocal written, changed
+        nonlocal task, changed
         lines = content.split("\n")
         # The indexer reads files with universal newlines, so for it a `\r`
         # not followed by `\n` ends a line; split on `\n` alone, it doesn't.
@@ -321,25 +313,21 @@ def set_task_done(  # pylint: disable=too-many-arguments
         current = listed.get(line)
         if current is None or split_done_marker(current.text)[0] != expected:
             raise TaskConflictError(_CHANGED)
-        written = lines[line - 1]
+        task = current
         if current.checked == done:
             return None
-        written = tick_line(written, day) if day is not None else untick_line(written)
-        lines[line - 1] = written
+        written = lines[line - 1]
+        lines[line - 1] = (
+            tick_line(written, day)
+            if day is not None
+            else untick_line(written, in_progress=in_progress)
+        )
         changed = True
-        return "\n".join(lines)
+        new_content = "\n".join(lines)
+        task = {task.line: task for task in extract_tasks(new_content)}[line]
+        return new_content
 
     note = edit_note_text(vault_root, path, change)
-    task = parse_task_line(written)
-    assert task is not None  # the line was checked to hold a task
-    listed_text, marker_date = split_done_marker(task.text)
-    item = _task_item(
-        path=path,
-        title=note.title,
-        tags=note.tags,
-        line=line,
-        checked=task.checked,
-        text=listed_text,
-        marker_date=marker_date,
-    )
+    assert task is not None  # else `change` raised
+    item = _task_item(path=path, title=note.title, tags=note.tags, task=task)
     return note, item, changed

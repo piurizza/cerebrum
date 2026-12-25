@@ -329,6 +329,7 @@ export function TasksPage() {
             done: before.done,
             // An untick taken back keeps the day the task was done.
             date: before.done ? before.done_date : null,
+            ...(before.in_progress && { in_progress: true }),
           });
           return result.task;
         });
@@ -383,7 +384,12 @@ export function TasksPage() {
         before: task,
         // An unticked row keeps its done date while it stays in the done
         // list, so it stays under its day.
-        shown: { ...task, done, done_date: done ? date : task.done_date },
+        shown: {
+          ...task,
+          done,
+          done_date: done ? date : task.done_date,
+          in_progress: false,
+        },
         token,
         write,
       };

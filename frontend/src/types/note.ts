@@ -105,13 +105,25 @@ export type TaskItem = components["schemas"]["TaskItem"];
 export type _PinTaskItem = Expect<
   EqualKeys<
     TaskItem,
-    "path" | "title" | "line" | "text" | "tags" | "done" | "done_date"
+    | "path"
+    | "title"
+    | "line"
+    | "text"
+    | "tags"
+    | "done"
+    | "done_date"
+    | "in_progress"
+    | "heading"
+    | "indent"
   >
 >;
 
 export type SetTaskDoneRequest = components["schemas"]["SetTaskDoneRequest"];
 export type _PinSetTaskDoneRequest = Expect<
-  EqualKeys<SetTaskDoneRequest, "path" | "line" | "text" | "done" | "date">
+  EqualKeys<
+    SetTaskDoneRequest,
+    "path" | "line" | "text" | "done" | "date" | "in_progress"
+  >
 >;
 
 export type AddTaskRequest = components["schemas"]["AddTaskRequest"];

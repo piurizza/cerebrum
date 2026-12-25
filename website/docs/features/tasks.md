@@ -9,7 +9,8 @@ anywhere in a note:
 - [x] Buy a second disk ✅ 2026-10-26
 ```
 
-`*` and `+` work in place of `-`.
+`*` and `+` work in place of `-`. `- [/]` is a task in progress: it is in the list of open
+tasks, marked as such. You write the `/` in the editor; ticking works as for any other.
 
 ![The open tasks, grouped by note](../assets/screenshots/tasks.webp)
 
@@ -51,7 +52,7 @@ each earlier date.
 
 ![Tasks ticked in the last two weeks](../assets/screenshots/tasks-done.webp)
 
-A task's text shows its links and formatting. **Open** opens its note at the
+A task's text shows its links and formatting, and beside it the heading it stands under. **Open** opens its note at the
 task and highlights it. If the task has moved since the list loaded, the note
 opens at the top.
 
@@ -78,7 +79,8 @@ AI assistants can list, add and tick tasks too; see
 
 - There are no due dates, priorities or repeating tasks. For a task with a status,
   an owner or a due date, use a note of its own on the [board](board.md).
-- Sub-tasks are listed one by one, not grouped under the task above them.
+- Sub-tasks are listed one by one, not grouped under the task above them. Programs get
+  each task's `indent`.
 - Adding and ticking need a connection to the server.
 - A task ticked by typing `[x]` in the editor has no date, so it isn't in
   **Done**.

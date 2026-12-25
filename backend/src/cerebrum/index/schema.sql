@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     line        INTEGER NOT NULL,
     checked     INTEGER NOT NULL,
     text        TEXT NOT NULL,
+    -- Index version 9.
+    in_progress INTEGER NOT NULL DEFAULT 0,
+    heading     TEXT,
+    indent      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source_path, line)
 );
 

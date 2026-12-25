@@ -36,6 +36,13 @@ class TaskItem(BaseModel):
     tags: list[str]
     done: bool
     done_date: date | None
+    # Written `[/]`: begun, not done.
+    in_progress: bool
+    # The heading above it in the note, None before the first.
+    heading: str | None
+    # How many columns its line is indented, a tab reaching the next multiple of
+    # four: a sub-task has more than the task above it.
+    indent: int
 
 
 class AddTaskRequest(BaseModel):
@@ -57,6 +64,8 @@ class SetTaskDoneRequest(BaseModel):
     # The day a tick records in its done marker: the client's today.
     # Needed to tick, ignored when unticking.
     date: IsoDay | None = None
+    # Whether an untick writes `[/]`, for a task that was in progress before.
+    in_progress: bool | None = None
 
     @model_validator(mode="after")
     def _tick_needs_a_date(self) -> Self:

@@ -139,6 +139,7 @@ def set_task_done_endpoint(
                 body.text,
                 done=body.done,
                 day=body.date,
+                in_progress=bool(body.in_progress),
             )
         except (TaskConflictError, NoteNotFoundError):
             # The index listed the task where it no longer is: bring the

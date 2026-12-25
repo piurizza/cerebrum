@@ -55,6 +55,11 @@ _DATE_GUIDANCE = (
 )
 
 
+# list-tasks says what a task has; every tool that says it again costs each
+# session's context.
+_TASK_WRITTEN = {"type": "object"}
+
+
 class TaskList(BaseModel):
     tasks: list[TaskItem]
     # How many tasks matched before `limit` cut the list short.
@@ -179,6 +184,7 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
             f"{NEEDS_WRITE}"
         ),
         annotations=_ADD_ANNOTATIONS,
+        output_schema=_TASK_WRITTEN,
     )
     def add_task_tool(
         text: str, date: str | None = None, vault: VaultArg = None
@@ -210,6 +216,7 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
             f"{NEEDS_WRITE}"
         ),
         annotations=_SET_DONE_ANNOTATIONS,
+        output_schema=_TASK_WRITTEN,
     )
     # The arguments are the task's locator, the change and the vault.
     def set_task_done_tool(  # pylint: disable=too-many-arguments,too-many-positional-arguments

@@ -23,6 +23,9 @@ function makeTask(extra: Partial<TaskItem> = {}): TaskItem {
     tags: [],
     done: false,
     done_date: null,
+    in_progress: false,
+    heading: null,
+    indent: 0,
     ...extra,
   };
 }
@@ -119,5 +122,11 @@ describe("TaskRow", () => {
     renderRow({ showNote: true });
 
     expect(screen.getByText("Garden plan")).toBeInTheDocument();
+  });
+
+  it("says that a task is in progress, and its heading", () => {
+    renderRow({ task: makeTask({ in_progress: true, heading: "House" }) });
+    expect(screen.getByText("In progress")).toBeVisible();
+    expect(screen.getByText("House")).toBeVisible();
   });
 });

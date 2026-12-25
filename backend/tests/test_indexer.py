@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,7 @@ from cerebrum.index.indexer import (
     remove_note,
     upsert_note,
 )
-from cerebrum.index.version import INDEX_VERSION
+from cerebrum.index.version import INDEX_VERSION, index_is_current
 from cerebrum.notes.models import ParsedNote
 from cerebrum.notes.service import InvalidNotePathError, write_note
 from cerebrum.tasks.service import list_open_tasks
@@ -878,3 +879,20 @@ def test_watch_batch_never_reads_symlinks_out_of_the_vault(
         vault, {*paths, "real.md"}
     )
     assert set(hashes) == {"real.md"}
+
+
+def test_an_index_of_version_8_gets_the_task_columns(tmp_path: Path) -> None:
+    file = tmp_path / "index.sqlite3"
+    connect(file).close()
+    with closing(sqlite3.connect(file)) as old:
+        for column in ("in_progress", "heading", "indent"):
+            old.execute(f"ALTER TABLE tasks DROP COLUMN {column}")
+        old.execute("PRAGMA user_version = 8")
+        old.commit()
+    (tmp_path / "vault").mkdir()
+    write_note(tmp_path / "vault", "a.md", "# House\n- [/] Attic\n")
+    with closing(connect(file)) as conn:
+        assert not index_is_current(conn)
+        rebuild_index(conn, tmp_path / "vault", PendingRenameCache(30))
+        row = conn.execute("SELECT in_progress, heading FROM tasks").fetchone()
+        assert tuple(row) == (1, "House")

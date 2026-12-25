@@ -25,6 +25,7 @@ export type _PinVaultInfo = Expect<
     | "note_problems"
     | "open_proposals"
     | "history"
+    | "logs_reads"
     | "ok"
     | "status"
     | "source"

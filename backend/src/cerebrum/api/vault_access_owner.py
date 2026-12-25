@@ -54,7 +54,7 @@ from cerebrum.accounts.vault_rules import (
     list_vault_rules_on,
     set_vault_rule_by,
 )
-from cerebrum.activity import record_admin_activity
+from cerebrum.activity import record_activity, record_admin_activity, rest_channel
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
@@ -63,6 +63,7 @@ from cerebrum.api.deps import (
 )
 from cerebrum.api.setting_fields import locked_message
 from cerebrum.auth import Caller
+from cerebrum.read_log import forget_reads, set_logs_reads
 from cerebrum.settings import (
     AccessRole,
     DefaultAccessRole,
@@ -320,6 +321,36 @@ def end_emergency_access_route(
     """End it before its time, as that admin or an owner of the vault."""
     name, key = runtime.config.name, rule_key(runtime.config)
     end_emergency_access(auth_db, caller, name, key, user_id)
+    return Response(status_code=204)
+
+
+class SetReadLogRequest(BaseModel):
+    logs_reads: bool
+
+
+@router.put("/vaults/{vault}/read-log", status_code=204)
+def set_read_log_route(
+    body: SetReadLogRequest,
+    runtime: VaultRuntime = Depends(owned_vault),
+    caller: Caller = Depends(get_caller),
+    _identity: str = Depends(require_admin),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> Response:
+    """Log who reads which note of this vault, or stop. Only an admin may, as
+    whoever runs the server answers for watching the people who use it. The
+    change itself is always in the activity log."""
+    name = runtime.config.name
+    if set_logs_reads(auth_db, rule_key(runtime.config), body.logs_reads):
+        forget_reads()
+        record_activity(
+            auth_db,
+            caller,
+            rest_channel(caller),
+            name,
+            "read-log-set",
+            detail={"logs_reads": body.logs_reads},
+            always=True,
+        )
     return Response(status_code=204)
 
 

@@ -382,8 +382,8 @@ def test_the_prune_deletes_2500_old_rows_in_three_batches(
     batches: list[int] = []
     original = activity._delete_batch  # pylint: disable=protected-access
 
-    def counting(db: sqlite3.Connection, cutoff: str) -> int:
-        deleted = original(db, cutoff)
+    def counting(db: sqlite3.Connection, cutoff: str, action: str | None) -> int:
+        deleted = original(db, cutoff, action)
         batches.append(deleted)
         return deleted
 

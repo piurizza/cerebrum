@@ -18,7 +18,7 @@ vi.mock("../api/client", async () => {
     ...actual,
     listVaults: () => mockListVaults(),
     listNotes: (vault: unknown) => mockListNotes(vault),
-    getNote: (vault: unknown, path: string) => mockGetNote(path, vault),
+    getNoteForOffline: (vault: unknown, path: string) => mockGetNote(path, vault),
     getTasks: (vault: unknown) => mockGetTasks(vault),
     getDoneTasks: (vault: unknown, since: string) => mockGetDoneTasks(since, vault),
     getVaultSettings: (vault: unknown) => mockGetVaultSettings(vault),

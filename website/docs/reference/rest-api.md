@@ -470,6 +470,7 @@ Get note
 |---|---|---|---|
 | `path` | path | yes | string |
 | `vault` | path | yes | string |
+| `x-offline-copy` | header | no | boolean |
 
 Returns: [`Note`](#note)
 
@@ -1042,6 +1043,16 @@ Put vault preferences
 Request body: `application/json` ([`VaultPreferencesUpdate`](#vaultpreferencesupdate))
 
 Returns: [`VaultPreferencesView`](#vaultpreferencesview)
+
+### `PUT /api/vaults/{vault}/read-log`
+
+Set read log
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`SetReadLogRequest`](#setreadlogrequest))
 
 ### `PUT /api/vaults/{vault}/review-period`
 
@@ -1790,6 +1801,12 @@ Returns: [`VersionInfo`](#versioninfo)
 | `set` | object | yes |
 | `base_version` | string | yes |
 
+### SetReadLogRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `logs_reads` | boolean | yes |
+
 ### SetResponsiblePersonRequest
 
 | Field | Type | Required |
@@ -1934,6 +1951,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `note_problems` | integer | no |
 | `open_proposals` | integer | no |
 | `history` | boolean | no |
+| `logs_reads` | boolean | no |
 | `ok` | boolean | yes |
 | `status` | `ready` or `indexing` or `unavailable` | yes |
 | `source` | `env` or `runtime` | yes |

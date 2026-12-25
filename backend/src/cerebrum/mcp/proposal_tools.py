@@ -15,6 +15,7 @@ from cerebrum.mcp.context import (
     resolve_vault_access,
 )
 from cerebrum.proposals import Proposal, ProposalError, VaultProposals
+from cerebrum.read_log import record_read
 from cerebrum.vaults import VaultAccess
 
 PROPOSAL_TOOLS = ("list-proposals", "withdraw-proposal")
@@ -67,6 +68,14 @@ def register_proposal_tools(mcp: FastMCP, app: FastAPI) -> None:
                 raise ToolError(str(exc)) from exc
             if author not in (None, found.author_id):
                 raise ToolError("There is no such proposal")
+            record_read(
+                get_auth_db(app),
+                require_caller(),
+                "mcp",
+                access.runtime,
+                found.path,
+                {"proposal": found.id},
+            )
             return {**_brief(found), "text": found.text}
         still_open, total = store.listed(author=author, is_open=True, limit=100)
         decided, _ = store.listed(author=author, is_open=False, limit=_MOST_DECIDED)

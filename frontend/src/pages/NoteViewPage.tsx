@@ -36,6 +36,7 @@ import {
   UnsavedTextPanel,
 } from "../components/Editor/SaveConflictDialog";
 import { HistoryDialog } from "../components/History/HistoryDialog";
+import { ReadLogNotice } from "../components/ReadLogNotice";
 import { useOffline } from "../context/OfflineContext";
 import { useTheme } from "../context/ThemeContext";
 import { useIsHiddenVaultMiss, useVault, useVaults } from "../context/VaultContext";
@@ -185,7 +186,8 @@ export function NoteViewPage() {
   const noDirectWrite = useVaultNoDirectWrite();
   const proposesOnly = useVaultProposesOnly();
   const { vaults, refreshVaults } = useVaults();
-  const hasHistory = currentVaultInfo(vaults, vault)?.history === true;
+  const vaultInfo = currentVaultInfo(vaults, vault);
+  const hasHistory = vaultInfo?.history === true;
 
   useEffect(() => {
     if (!path) return;
@@ -796,6 +798,7 @@ export function NoteViewPage() {
           }
         />
 
+        <ReadLogNotice />
         {problem && (
           <div className="note-problem" role="status">
             <p>

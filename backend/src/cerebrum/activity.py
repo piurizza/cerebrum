@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 Channel = Literal["web", "api", "mcp"]
 
 PRUNE_BATCH_SIZE = 1000
+READS_KEPT_DAYS = 90
 PRUNE_INTERVAL_SECONDS = 24 * 60 * 60
 
 
@@ -88,18 +89,21 @@ def record_activity(  # pylint: disable=too-many-arguments,too-many-positional-a
     detail: dict[str, object] | None = None,
     *,
     always: bool = False,
-) -> None:
+) -> bool:
     """Add one entry for a change that already happened. A no-op while the
     log is off, unless `always`. Never raises: a failed insert is logged as a
-    warning, since the change it describes has been made. `detail` holds ids,
-    names and old paths only -- never a token or invite, or a hash of one."""
+    warning, since the change it describes has been made, and gives False.
+    `detail` holds ids, names and old paths only -- never a token or invite, or
+    a hash of one."""
     if not (always or current_settings().instance.activity_log.value):
-        return
+        return True
     try:
         with auth_write_lock, auth_db:
             add_activity_entry(auth_db, caller, channel, vault, action, path, detail)
     except Exception:  # noqa: BLE001 -- the change is made; logging must not fail it
         logger.warning("could not record %s in the activity log", action, exc_info=True)
+        return False
+    return True
 
 
 def record_rest_activity(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -173,23 +177,29 @@ def record_admin_activity(
     )
 
 
-def _delete_batch(auth_db: sqlite3.Connection, cutoff: str) -> int:
-    """Delete up to `PRUNE_BATCH_SIZE` entries older than `cutoff`, holding
+def _delete_batch(auth_db: sqlite3.Connection, cutoff: str, action: str | None) -> int:
+    """Delete up to `PRUNE_BATCH_SIZE` entries older than `cutoff`, all or those
+    of one `action`, holding
     the accounts lock for that batch only so sign-ins never wait behind a
     long delete. Returns how many were deleted."""
     with auth_write_lock, auth_db:
         cursor = auth_db.execute(
             "DELETE FROM activity WHERE id IN"
-            " (SELECT id FROM activity WHERE at < ? LIMIT ?)",
-            (cutoff, PRUNE_BATCH_SIZE),
+            " (SELECT id FROM activity WHERE at < ? AND action = coalesce(?, action)"
+            " LIMIT ?)",
+            (cutoff, action, PRUNE_BATCH_SIZE),
         )
         return cursor.rowcount
 
 
 def prune_activity(
-    auth_db: sqlite3.Connection, retention_days: int | None, now: datetime | None = None
+    auth_db: sqlite3.Connection,
+    retention_days: int | None,
+    now: datetime | None = None,
+    action: str | None = None,
 ) -> int:
-    """Delete the entries older than `retention_days`, in batches. A blank
+    """Delete the entries older than `retention_days`, in batches, all or those
+    of one `action`. A blank
     retention (`None`) keeps everything. Returns how many were deleted."""
     if retention_days is None:
         return 0
@@ -202,7 +212,7 @@ def prune_activity(
         return 0
     total = 0
     while True:
-        deleted = _delete_batch(auth_db, cutoff)
+        deleted = _delete_batch(auth_db, cutoff, action)
         total += deleted
         if deleted < PRUNE_BATCH_SIZE:
             return total
@@ -211,8 +221,10 @@ def prune_activity(
 def prune_to_current_retention(auth_db: sqlite3.Connection) -> int:
     """One prune pass, with the retention in force now. Keep-forever skips
     the pass. It does not matter whether the log is on: entries already
-    there are still pruned while it is off."""
-    return prune_activity(auth_db, current_settings().activity_retention_days)
+    there are still pruned while it is off. Who read what is never kept longer
+    than `READS_KEPT_DAYS`."""
+    reads = prune_activity(auth_db, READS_KEPT_DAYS, action="read")
+    return reads + prune_activity(auth_db, current_settings().activity_retention_days)
 
 
 async def run_activity_prune(app: FastAPI) -> None:

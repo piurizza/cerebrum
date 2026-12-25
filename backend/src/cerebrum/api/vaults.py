@@ -16,6 +16,7 @@ from cerebrum.auth_db import auth_write_lock
 from cerebrum.history.recorder import history_of
 from cerebrum.index.problems import count_note_problems
 from cerebrum.proposals import count_open
+from cerebrum.read_log import logs_reads
 from cerebrum.runtime_vaults import (
     RemovedVault,
     RuntimeVaultError,
@@ -61,6 +62,9 @@ class VaultInfo(BaseModel):
     open_proposals: int = 0
     # Whether older versions of its notes are kept.
     history: bool = False
+    # Whether the activity log says who read which note here: for everyone who
+    # may read it to know.
+    logs_reads: bool = False
     # False when the vault's folder is missing (or not a folder), or it
     # failed to start: it shows nothing and refuses writes (the health
     # check answers `degraded`). The main vault's write recreates its
@@ -132,6 +136,7 @@ def vaults_for(
                 ),
                 open_proposals=everyones if at_least(role, "write") else own,
                 history=history_of(runtime.config.root) is not None,
+                logs_reads=logs_reads(auth_db, rule_key(runtime.config)),
                 ok=runtime.ok,
                 status=runtime.status,
                 source=runtime.source,

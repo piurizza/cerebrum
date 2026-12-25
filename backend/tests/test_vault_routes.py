@@ -748,6 +748,7 @@ def test_vaults_lists_only_the_main_vault_for_a_non_admin(
             "note_problems": 0,
             "open_proposals": 0,
             "history": False,
+            "logs_reads": False,
             "ok": True,
             "status": "ready",
             "source": "env",

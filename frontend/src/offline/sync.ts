@@ -1,4 +1,10 @@
-import { getDoneTasks, getNote, getTasks, listNotes, listVaults } from "../api/client";
+import {
+  getDoneTasks,
+  getNoteForOffline,
+  getTasks,
+  listNotes,
+  listVaults,
+} from "../api/client";
 import { doneListSince } from "../lib/taskList";
 import {
   MAIN_VAULT,
@@ -108,7 +114,7 @@ async function syncVaultIn(vault: VaultRef, generation: number): Promise<void> {
   await runWithConcurrency(notePaths, SYNC_CONCURRENCY, async (path) => {
     if (!isCurrent(generation)) return;
     try {
-      await getNote(vault, path);
+      await getNoteForOffline(vault, path);
     } catch (err) {
       // One note failing to fetch (e.g. the connection drops mid-sync)
       // must not affect any other note in this batch -- see the

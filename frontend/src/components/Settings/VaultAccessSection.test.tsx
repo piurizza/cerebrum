@@ -20,6 +20,7 @@ const mockSetVaultRule =
   vi.fn<(userId: number, vault: string, role: AccessRole) => Promise<VaultRule>>();
 const mockDeleteVaultRule = vi.fn<(userId: number, vault: string) => Promise<void>>();
 const mockGetVaultPolicy = vi.fn<(vault: string) => Promise<VaultPolicy>>();
+const mockSetReadLog = vi.fn<(vault: string, logs: boolean) => Promise<void>>();
 const mockSetDefault =
   vi.fn<(vault: string, level: DefaultAccess | null) => Promise<VaultPolicy>>();
 vi.mock("../../api/client", async () => {
@@ -36,6 +37,7 @@ vi.mock("../../api/client", async () => {
     deleteVaultRule: (userId: number, vault: string) =>
       mockDeleteVaultRule(userId, vault),
     getVaultPolicy: (vault: string) => mockGetVaultPolicy(vault),
+    setReadLog: (vault: string, logs: boolean) => mockSetReadLog(vault, logs),
     setVaultDefaultAccess: (vault: string, level: DefaultAccess | null) =>
       mockSetDefault(vault, level),
   };
@@ -501,5 +503,21 @@ describe("VaultAccessSection", () => {
       within(old).getByRole("button", { name: "Remove ana's rule on old" }),
     ).toBeEnabled();
     expect(within(old).queryByLabelText("Account to add to old")).toBeNull();
+  });
+
+  it("switches the log of who reads what, and says when that failed", async () => {
+    mockListVaultRules.mockResolvedValue([]);
+    mockSetReadLog.mockResolvedValueOnce(undefined);
+    mockSetReadLog.mockRejectedValue(new Error("not now"));
+    render(<VaultAccessSection accounts={ACCOUNTS} />);
+    const name = "Log who reads notes in sales";
+    const box = await screen.findByRole("checkbox", { name });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    expect(mockSetReadLog).toHaveBeenCalledWith("sales", true);
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    expect(await screen.findByText("not now")).toBeVisible();
+    expect(box).toBeChecked();
   });
 });

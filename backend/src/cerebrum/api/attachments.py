@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import posixpath
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from cerebrum.activity import record_rest_activity
+from cerebrum.activity import record_rest_activity, rest_channel
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
@@ -24,6 +25,7 @@ from cerebrum.attachments.service import (
 )
 from cerebrum.auth import Caller
 from cerebrum.notes.service import InvalidNotePathError, resolve_written_note_path
+from cerebrum.read_log import record_read
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime
 
@@ -147,7 +149,12 @@ def find_attachment(
 
 
 @router.get("/{path:path}")
-def get_attachment(path: str, vault: VaultRuntime = Depends(get_vault)) -> FileResponse:
+def get_attachment(
+    path: str,
+    vault: VaultRuntime = Depends(get_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> FileResponse:
     try:
         resolved = resolve_attachment_path(vault.config.root, path)
     except InvalidAttachmentPathError as exc:
@@ -157,6 +164,11 @@ def get_attachment(path: str, vault: VaultRuntime = Depends(get_vault)) -> FileR
 
     # nosniff keeps the browser from second-guessing the content type.
     content_type, is_shown = served_as(resolved)
+    if not is_shown:
+        # An image is part of the note it is shown in.
+        record_read(
+            auth_db, caller, rest_channel(caller), vault, posixpath.normpath(path)
+        )
     return FileResponse(
         resolved,
         media_type=content_type,

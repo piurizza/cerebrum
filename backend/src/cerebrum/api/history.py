@@ -13,10 +13,11 @@ from pydantic import BaseModel, Field
 from starlette.convertors import StringConvertor, register_url_convertor
 
 from cerebrum.accounts.vault_access import at_least
-from cerebrum.activity import record_rest_activity, rest_change
+from cerebrum.activity import record_rest_activity, rest_change, rest_channel
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
+    get_vault,
     get_vault_access,
     refuse_unknown_query,
     require_writable_vault,
@@ -37,7 +38,8 @@ from cerebrum.notes.service import (
     write_note_reporting_creation,
 )
 from cerebrum.notes.trash import list_trash
-from cerebrum.vaults import VaultAccess
+from cerebrum.read_log import record_read
+from cerebrum.vaults import VaultAccess, VaultRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -291,16 +293,22 @@ def list_note_versions(
     response_model=NoteVersionText,
     dependencies=[Depends(refuse_unknown_query)],
 )
-def get_note_version(
+def get_note_version(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     path: str,
     version: str,
     history: VaultHistory = Depends(get_history),
+    vault: VaultRuntime = Depends(get_vault),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> NoteVersionText:
     """The text of one version. `path` is the version's own, as the list gives
     it. Needs write access."""
     with note_refusals_as_http_errors():
         path = _checked(history, path)
         text = _text(history, version, path)
+    record_read(
+        auth_db, caller, rest_channel(caller), vault, path, {"version": version}
+    )
     return NoteVersionText(id=version, path=path, content=text)
 
 
@@ -339,6 +347,7 @@ def restore_note_version(  # pylint: disable=too-many-arguments,too-many-positio
     record_rest_activity(
         auth_db, caller, vault.config.name, "restore", path, {"version": body.id}
     )
+    record_read(auth_db, caller, rest_channel(caller), vault, path)
     return note
 
 

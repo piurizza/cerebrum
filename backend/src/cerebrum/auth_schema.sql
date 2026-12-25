@@ -207,6 +207,12 @@ CREATE TABLE IF NOT EXISTS vault_policy (
     review_period_days  INTEGER CHECK (review_period_days >= 1)
 ) STRICT;
 
+-- The vaults whose reads are logged too, and since when (`read_log.py`).
+CREATE TABLE IF NOT EXISTS read_logs (
+    vault_id INTEGER PRIMARY KEY REFERENCES vaults(id),
+    since    TEXT NOT NULL
+) STRICT;
+
 -- What an admin changed in the app, for the instance as a whole: one row. A
 -- column left NULL is "not set in the app" and falls back to the built-in
 -- default; a non-blank environment variable outranks any stored value

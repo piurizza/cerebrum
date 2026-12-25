@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from cerebrum.accounts.vault_access import at_least
-from cerebrum.activity import record_rest_activity, rest_change
+from cerebrum.activity import record_rest_activity, rest_change, rest_channel
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
@@ -52,6 +52,7 @@ from cerebrum.notes.service import (
 )
 from cerebrum.notes.trash import discard_note, in_trash, restore_note, restores_to
 from cerebrum.proposals import Proposal, follow_move
+from cerebrum.read_log import record_read
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultAccess, VaultRuntime
 
@@ -120,12 +121,21 @@ def list_properties(
 
 
 @router.get("/notes/{path:path}", response_model=Note)
-def get_note(path: str, access: VaultAccess = Depends(get_vault_access)) -> Note:
+def get_note(  # pylint: disable=too-many-arguments
+    path: str,
+    *,
+    x_offline_copy: bool = Header(
+        False, description="Set by the web app when it keeps every note for offline."
+    ),
+    access: VaultAccess = Depends(get_vault_access),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> Note:
     vault = access.runtime
     if in_trash(vault.config.root, path):
         check_may_read_trash(access)
     try:
-        return read_note(vault.config.root, path)
+        note = read_note(vault.config.root, path)
     except NoteNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Note not found") from exc
     except InvalidNotePathError as exc:
@@ -134,6 +144,14 @@ def get_note(path: str, access: VaultAccess = Depends(get_vault_access)) -> Note
         ) from exc
     except InvalidNoteContentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if x_offline_copy:
+        # The app fetches every note, which says nothing of any one of them.
+        record_read(
+            auth_db, caller, rest_channel(caller), vault, None, {"offline_copy": True}
+        )
+    else:
+        record_read(auth_db, caller, rest_channel(caller), vault, note.path)
+    return note
 
 
 @router.put(
@@ -287,6 +305,7 @@ def move_note_endpoint(
             record_rest_activity(
                 auth_db, caller, vault.config.name, "restore", new_path
             )
+            record_read(auth_db, caller, rest_channel(caller), vault, new_path)
             return read_note(vault.config.root, new_path)
         with rest_change(vault.config.root, caller, "move"):
             note, retargeted_paths = move_note(
@@ -308,4 +327,5 @@ def move_note_endpoint(
         new_path,
         {"from": path},
     )
+    record_read(auth_db, caller, rest_channel(caller), vault, new_path)
     return note

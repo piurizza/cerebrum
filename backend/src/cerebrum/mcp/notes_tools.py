@@ -55,6 +55,7 @@ from cerebrum.notes.service import (
 )
 from cerebrum.notes.trash import discard_note, in_trash, restore_note, restores_to
 from cerebrum.proposals import Proposal, ProposalError, VaultProposals, follow_move
+from cerebrum.read_log import record_read
 from cerebrum.search import hybrid
 from cerebrum.search.similar import similar_note
 from cerebrum.settings import VaultConfig, get_settings
@@ -303,6 +304,9 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
             raise _invalid_path_error(path, exc) from exc
         except InvalidNoteContentError as exc:
             raise ToolError(str(exc)) from exc
+        record_read(
+            get_auth_db(app), require_caller(), "mcp", access.runtime, note.path
+        )
         # A cut note gets no version: with one, update-note would replace the
         # whole note with the part the caller read.
         cut = len(note.content) > max_chars

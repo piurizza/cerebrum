@@ -356,6 +356,7 @@ maintainers the review period:
 | `DELETE /api/vaults/{vault}/emergency-access/{user_id}` | Owner | Ends it. |
 | `GET /api/vaults/{vault}/policy` | Maintainer | The vault's default access and review period, with `locked`, `env_var` and `shadowed` for a default a variable sets. |
 | `PUT /api/vaults/{vault}/access-default` | Owner | Sets what people without a rule get (agents need a rule), with `{"access_without_rule": "read"}` or `null` for the instance default. A value on the main vault is refused with 409 while `CEREBRUM_MAIN_VAULT_ACCESS` is set; `null` still clears a saved one. |
+| `PUT /api/vaults/{vault}/read-log` | Admin | Logs [who reads what](activity-log.md#who-reads-what), with `{"logs_reads": true}`, or stops. |
 | `PUT /api/vaults/{vault}/review-period` | Maintainer | Sets the review period, with `{"review_period_days": 30}` or `null`. |
 | `GET /api/account-directory` | Owner of any vault | Usernames and ids to give access to. |
 

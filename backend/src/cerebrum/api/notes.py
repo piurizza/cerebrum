@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import posixpath
 import sqlite3
 from datetime import datetime
 
@@ -245,11 +246,13 @@ def move_note_endpoint(
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Note:
+    # Links and the index know a note by one spelling of its path.
+    path, new_path = posixpath.normpath(path), posixpath.normpath(body.new_path)
     try:
         note, retargeted_paths = move_note(
             vault.config.root,
             path,
-            body.new_path,
+            new_path,
             title=body.title,
             notes_to_read=notes_to_relink(vault.conn),
         )
@@ -266,16 +269,14 @@ def move_note_endpoint(
     except InvalidNoteContentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    move_in_index(
-        vault.conn, vault.config.root, (path, body.new_path), retargeted_paths
-    )
+    move_in_index(vault.conn, vault.config.root, (path, new_path), retargeted_paths)
     # One entry, whatever number of notes had their links retargeted.
     record_rest_activity(
         auth_db,
         caller,
         vault.config.name,
         "move",
-        body.new_path,
+        new_path,
         {"from": path},
     )
     return note

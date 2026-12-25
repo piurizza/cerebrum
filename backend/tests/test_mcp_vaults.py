@@ -377,6 +377,7 @@ _MCP_WRITES: dict[str, dict[str, object]] = {
     "append-to-note": {"path": "a.md", "content": "x"},
     "edit-note": {"path": "a.md", "old_text": "body", "new_text": "x"},
     "delete-note": {"path": "a.md"},
+    "move-note": {"path": "a.md", "new_path": "b.md"},
     "add-task": {"text": "New", "date": "2026-10-26"},
     "set-task-done": {
         "path": "a.md",
@@ -402,6 +403,7 @@ def test_a_folder_vanishing_during_a_write_gives_the_missing_folder_error(
         "cerebrum.mcp.notes_tools.write_note",
         "cerebrum.mcp.notes_tools.modify_note",
         "cerebrum.mcp.notes_tools.delete_note",
+        "cerebrum.mcp.notes_tools.move_note",
         "cerebrum.mcp.task_tools.add_task",
         "cerebrum.mcp.task_tools.set_task_done",
     ):
@@ -433,9 +435,9 @@ def test_a_write_to_the_main_vault_recreates_its_missing_folder(
 # runs, so the tools are offered for the vaults there may be (KTD14).
 # `test_mcp_runtime_vaults.py` covers vaults created in a running app.
 
-# The tools a single-vault install offered in v0.6.0 (no `list-vaults`).
-_V060_SINGLE_VAULT_TOOLS = sorted(
-    [f"{verb}-note" for verb in ("create", "update", "edit", "delete", "get")]
+# The tools of a single-vault install (no `list-vaults`).
+_SINGLE_VAULT_TOOLS = sorted(
+    [f"{verb}-note" for verb in ("create", "update", "edit", "delete", "move", "get")]
     + ["append-to-note", "list-notes", "search-notes", "get-graph", "get-backlinks"]
     + ["list-tasks", "add-task", "set-task-done"]
 )
@@ -455,7 +457,7 @@ def test_without_a_base_folder_a_single_vault_offers_exactly_the_v060_tools(
     monkeypatch.delenv("CEREBRUM_VAULTS_DIR", raising=False)
     get_settings.cache_clear()
 
-    assert _tool_names(_mcp_server(db)) == _V060_SINGLE_VAULT_TOOLS
+    assert _tool_names(_mcp_server(db)) == _SINGLE_VAULT_TOOLS
 
 
 def test_a_single_vault_with_a_base_folder_offers_list_vaults_and_the_writes(
@@ -468,7 +470,7 @@ def test_a_single_vault_with_a_base_folder_offers_list_vaults_and_the_writes(
     unknown = _call(mcp, "list-notes", {"vault": "nope"}, raise_on_error=False)
     listed = _call(mcp, "list-vaults", {})
 
-    assert _tool_names(mcp) == sorted([*_V060_SINGLE_VAULT_TOOLS, "list-vaults"])
+    assert _tool_names(mcp) == sorted([*_SINGLE_VAULT_TOOLS, "list-vaults"])
     assert _vault_argument_descriptions(mcp) == {_SEVERAL_VAULTS_ARG}
     assert _error(unknown) == (
         "No vault named 'nope'; call list-vaults to see the vaults you can use"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import posixpath
 from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any
@@ -14,9 +15,11 @@ from pydantic import Field
 
 from cerebrum.accounts.vault_access import at_least
 from cerebrum.index.db import search_notes as search_notes_in_index
+from cerebrum.index.indexer import move_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
 from cerebrum.index.paging import list_notes_page
+from cerebrum.index.relinking import notes_to_relink
 from cerebrum.mcp.context import (
     INDEX_LAG_WARNING,
     CursorArg,
@@ -42,6 +45,7 @@ from cerebrum.notes.service import (
     NoteVersionConflictError,
     delete_note,
     modify_note,
+    move_note,
     read_note,
     write_note,
 )
@@ -171,6 +175,7 @@ def register_notes_tools(
     _register_notes_read_tools(mcp, app, get_settings().mcp_search_by_meaning)
     if offers_writes(configs):
         _register_notes_write_tools(mcp, app, link_guidance(configs))
+        _register_move_tool(mcp, app)
 
 
 def _search_description(by_meaning: bool) -> str:
@@ -471,6 +476,48 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
             )
         record_mcp_activity(app, runtime, "delete", path)
         return f"Deleted '{path}'"
+
+
+def _register_move_tool(mcp: FastMCP, app: FastAPI) -> None:
+    @mcp.tool(
+        name="move-note",
+        output_schema=None,
+        description=(
+            "Call this to rename a note or move it to another folder, with "
+            "its attachments. Links to it in other notes, and its own, are "
+            "rewritten to keep working. Fails if a note exists at `new_path`. "
+            "The title in its frontmatter stays: change it with edit-note. "
+            f"{_PROPOSE_REFUSED}"
+        ),
+        annotations=_EDIT_ANNOTATIONS,
+    )
+    def move_note_tool(path: str, new_path: str, vault: VaultArg = None) -> str:
+        # `write`, as for the REST move: a proposal covers creating, editing
+        # and deleting a note only.
+        runtime = resolve_vault(app, vault, "write")
+        # Links and the index know a note by one spelling of its path.
+        path, new_path = posixpath.normpath(path), posixpath.normpath(new_path)
+        if path == new_path:
+            raise ToolError("new_path is the path the note already has")
+        try:
+            with folder_refusals_as_tool_errors(runtime):
+                _, relinked = move_note(
+                    runtime.config.root,
+                    path,
+                    new_path,
+                    notes_to_read=notes_to_relink(runtime.conn),
+                )
+        except NoteNotFoundError as exc:
+            raise ToolError(f"No note exists at '{path}'") from exc
+        except NoteAlreadyExistsError as exc:
+            raise ToolError(f"A note already exists at '{new_path}'") from exc
+        except InvalidNotePathError as exc:
+            raise _invalid_path_error(str(exc), exc) from exc
+        except InvalidNoteContentError as exc:
+            raise ToolError(f"Nothing was moved. {exc}") from exc
+        move_in_index(runtime.conn, runtime.config.root, (path, new_path), relinked)
+        record_mcp_activity(app, runtime, "move", new_path, {"from": path})
+        return f"Moved to '{new_path}'; notes relinked: {len(relinked)}"
 
 
 def _write_and_sync_index(  # pylint: disable=too-many-arguments

@@ -237,7 +237,8 @@ def test_every_mcp_write_tool_records_one_row(admin: TestClient) -> None:
     call("append-to-note", {"path": "a.md", "content": "more"})
     call("edit-note", {"path": "a.md", "old_text": "more", "new_text": "less"})
     call("add-task", {"text": "Buy", "date": "2026-10-26"})
-    call("delete-note", {"path": "a.md"})
+    call("move-note", {"path": "a.md", "new_path": "b.md"})
+    call("delete-note", {"path": "b.md"})
 
     rows = _rows(admin)[1:]  # after the token's own row
     assert [row["action"] for row in rows] == [
@@ -245,9 +246,11 @@ def test_every_mcp_write_tool_records_one_row(admin: TestClient) -> None:
         "edit",
         "edit",
         "task-add",
+        "move",
         "delete",
     ]
     assert {row["channel"] for row in rows} == {"mcp"}
+    assert (rows[4]["path"], rows[4]["detail"]) == ("b.md", '{"from": "a.md"}')
 
 
 def test_a_refused_mcp_write_records_nothing(admin: TestClient) -> None:

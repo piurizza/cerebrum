@@ -80,6 +80,7 @@ account may only read.
 | `append-to-note` | `path`, `content` | Adds text at the end of an existing note, keeping the rest. |
 | `edit-note` | `path`, `old_text`, `new_text` | Replaces one passage. `old_text` must appear exactly once, frontmatter included. |
 | `delete-note` | `path`, `base_version` (optional) | Deletes a note and its images. With `base_version`, only if the note hasn't changed since. Links to it stay, as unresolved links. |
+| `move-note` | `path`, `new_path` | Renames a note or moves it to another folder, with its images. Links to it in other notes, and its own, are rewritten so they keep working; the answer says how many notes that changed. Fails if a note already exists at `new_path`. The title in the note's frontmatter stays as it is. |
 | `add-task` | `text`, `date` (optional) | Adds a task at the end of that day's daily note, creating the note if needed. |
 | `set-task-done` | `path`, `line`, `text`, `done`, `date` (optional) | Ticks a task, adding its done date, or unticks it. Changes only that line. |
 

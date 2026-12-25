@@ -130,11 +130,21 @@ def require_caller() -> Caller:
 
 
 def record_mcp_activity(
-    app: FastAPI, runtime: VaultRuntime, action: str, path: str
+    app: FastAPI,
+    runtime: VaultRuntime,
+    action: str,
+    path: str,
+    detail: dict[str, object] | None = None,
 ) -> None:
     """Log a write tool's change, once it has succeeded (R10)."""
     record_activity(
-        get_auth_db(app), require_caller(), "mcp", runtime.config.name, action, path
+        get_auth_db(app),
+        require_caller(),
+        "mcp",
+        runtime.config.name,
+        action,
+        path,
+        detail,
     )
 
 

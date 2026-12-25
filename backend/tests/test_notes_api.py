@@ -81,6 +81,21 @@ def test_move_note_relocates_and_updates_index(
     assert [note["path"] for note in list_response.json()] == ["folder/b.md"]
 
 
+def test_move_note_takes_any_spelling_of_its_paths(
+    authenticated_client: TestClient,
+) -> None:
+    authenticated_client.put("/api/notes/a.md", content="x")
+    authenticated_client.put("/api/notes/b.md", content="[A](a.md)")
+
+    moved = authenticated_client.post(
+        "/api/notes/a.md/move", json={"new_path": "./sub//a.md"}
+    )
+
+    assert moved.json()["path"] == "sub/a.md"
+    listed = authenticated_client.get("/api/notes").json()
+    assert sorted(note["path"] for note in listed) == ["b.md", "sub/a.md"]
+
+
 def test_move_note_missing_source_returns_404(authenticated_client: TestClient) -> None:
     response = authenticated_client.post(
         "/api/notes/missing.md/move", json={"new_path": "target.md"}

@@ -867,6 +867,7 @@ _MCP_WORK_WRITES: dict[str, tuple[str, dict[str, object]]] = {
         {"path": "plan.md", "old_text": "workword", "new_text": "changed"},
     ),
     "delete": ("delete-note", {"path": "a.md"}),
+    "move": ("move-note", {"path": "a.md", "new_path": "b.md"}),
     "add_task": ("add-task", {"text": "New", "date": "2026-10-26"}),
     "tick": (
         "set-task-done",

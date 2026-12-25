@@ -478,6 +478,7 @@ The MCP server at `/api/mcp/` exposes the same vaults as tools, authenticated wi
 | `append-to-note` | Add markdown at the end of an existing note, keeping the rest |
 | `edit-note` | Replace one passage (`old_text` must match exactly once, frontmatter included) |
 | `delete-note` | Delete a note and its attachments folder, only if still at `base_version` when given; links to it stay, as unresolved links |
+| `move-note` | Rename or move a note to `new_path`, link-aware like the REST move, without the title change; answers with the new path and how many other notes were relinked |
 | `list-tasks` | Open tasks, or (`status: "done"`) tasks ticked in the last `days` days (default 14); filtered by `tags` (`-tag` excludes, nested tags match), `folder` (subfolders included) and `text` (all words), cut to `limit` (at most 500), with the `total` before the cut. Each task carries its `path`, `line`, `text` and `done_date` |
 | `add-task` | Append a task to the daily note for `date` (optional), creating the note with an English heading (`# Monday, 26 October 2026`) if missing |
 | `set-task-done` | Tick (`done: true`, done marker for `date`) or untick the task at `path` + `line` whose text is `text`, as `list-tasks` returned them; fails without writing if the line changed |

@@ -49,7 +49,7 @@ def test_list_notes_returns_current_notes(vault: Path, db: sqlite3.Connection) -
     async def run() -> None:
         async with Client(mcp) as client:
             result = await client.call_tool("list-notes", {})
-            assert [item.path for item in result.data] == ["a.md"]
+            assert [item.path for item in result.data.notes] == ["a.md"]
 
     asyncio.run(run())
 
@@ -60,7 +60,8 @@ def test_list_notes_on_empty_vault_returns_empty_list(db: sqlite3.Connection) ->
     async def run() -> None:
         async with Client(mcp) as client:
             result = await client.call_tool("list-notes", {})
-            assert result.data == []
+            assert result.data.notes == []
+            assert result.data.total == 0
 
     asyncio.run(run())
 
@@ -194,7 +195,10 @@ def test_get_graph_and_get_backlinks_roundtrip_a_linked_fixture_vault(
             }
 
             backlinks_result = await client.call_tool("get-backlinks", {"path": "b.md"})
-            assert [item.path for item in backlinks_result.data] == ["a.md", "c.md"]
+            assert [item.path for item in backlinks_result.data.notes] == [
+                "a.md",
+                "c.md",
+            ]
 
     asyncio.run(run())
 
@@ -216,7 +220,7 @@ def test_create_note_on_fresh_path_is_immediately_visible(
 
             # Exercises the index-sync call, not just the filesystem write.
             list_result = await client.call_tool("list-notes", {})
-            assert [item.path for item in list_result.data] == ["new.md"]
+            assert [item.path for item in list_result.data.notes] == ["new.md"]
             search_result = await client.call_tool("search-notes", {"query": "hello"})
             assert [item["path"] for item in search_result.data] == ["new.md"]
 
@@ -297,7 +301,7 @@ def test_update_note_on_existing_path_replaces_content_and_is_visible(
             assert "original" not in saved
 
             list_result = await client.call_tool("list-notes", {})
-            assert [item.path for item in list_result.data] == ["a.md"]
+            assert [item.path for item in list_result.data.notes] == ["a.md"]
             search_result = await client.call_tool(
                 "search-notes", {"query": "replaced"}
             )
@@ -802,7 +806,7 @@ def test_delete_note_removes_file_attachments_and_index_entry(
     assert "dir/a.md" in result.content[0].text
     assert not (vault / "dir" / "a.md").exists()
     assert not attachments.exists()
-    assert _call(mcp_with_vault, "list-notes", {}).data == []
+    assert _call(mcp_with_vault, "list-notes", {}).data.notes == []
 
 
 def test_delete_note_on_missing_note_fails(mcp_with_vault: FastMCP) -> None:

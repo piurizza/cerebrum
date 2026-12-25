@@ -413,6 +413,7 @@ def test_list_tasks_limit_keeps_the_first_and_reports_the_total(
     "args",
     [
         {"limit": 0},
+        {"limit": 501},
         {"days": 0},
         {"status": "done", "days": 3651},
         {"status": "all"},

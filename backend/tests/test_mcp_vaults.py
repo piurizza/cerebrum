@@ -179,10 +179,21 @@ def test_read_tools_read_the_vault_they_name(vaults: _Vaults) -> None:
         graph = _call(vaults.mcp, "get-graph", {"vault": name})
 
         assert f"title: {name} A" in note.content[0].text
-        assert [item.title for item in listed.data] == [f"{name} A"]
+        assert [item.title for item in listed.data.notes] == [f"{name} A"]
         assert [item["title"] for item in found.data] == [f"{name} A"]
         assert [node.title for node in graph.data.nodes] == [f"{name} A"]
         assert _call(vaults.mcp, "get-backlinks", {"path": "a.md", "vault": name})
+
+
+def test_the_tool_list_stays_small_with_several_vaults(vaults: _Vaults) -> None:
+    async def size() -> int:
+        async with Client(vaults.mcp) as client:
+            tools = await client.list_tools()
+            return sum(len(tool.model_dump_json(exclude_none=True)) for tool in tools)
+
+    # list-vaults and what points to it, on top of the one-vault budget in
+    # test_mcp_size.py.
+    assert asyncio.run(size()) < 18_000
 
 
 def test_a_call_without_a_signed_in_account_is_refused(vaults: _Vaults) -> None:

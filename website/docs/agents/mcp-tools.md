@@ -37,12 +37,29 @@ level. See [0.8.0](../upgrade/0.8.0.md).
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `list-notes` | none | Every note's path, title, tags and last update. |
-| `get-note` | `path` | The note's markdown as stored, frontmatter included. A second text block, `version: ...`, gives the note's version; it is not part of the note. When the note [needs repair](../features/notes-and-templates.md#notes-that-need-repair), a third block says why; `edit-note` or `update-note` can then correct it. |
+| `list-notes` | `folder`, `changed_since`, `limit`, `cursor`, all optional | Notes by path, each with its path, title, tags, creation date and last update; see [Long lists](#long-lists). `folder` includes its subfolders. |
+| `get-note` | `path`, `max_chars` (optional) | The note's markdown as stored, frontmatter included. A second text block, `version: ...`, gives the note's version; it is not part of the note. When the note [needs repair](../features/notes-and-templates.md#notes-that-need-repair), a third block says why; `edit-note` or `update-note` can then correct it. A note longer than `max_chars` (100,000 characters unless given, at most 190,000) is cut; the second block then says so, and gives no version. |
 | `search-notes` | `query` | Full-text search, and search by meaning when it is on for agents, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out). |
-| `get-graph` | none | The whole link graph, including links to notes that don't exist yet. |
-| `get-backlinks` | `path` | The notes that link to a note. |
-| `list-tasks` | `status`, `days`, `tags`, `folder`, `text`, `limit`, all optional | Open tasks, or with `status` `done` the tasks ticked in the last `days` days (default 14). Each comes with its note's path, the task's line and its done date. |
+| `get-graph` | `path`, `depth`, both optional | How notes are linked, including links to notes that don't exist yet. With `path`, the notes up to `depth` links away from that one (default 1, at most 3), in either direction. Without it, the whole vault. At most 200 notes and 1,000 links: when more match, `truncated` says how many were left out and how to narrow. |
+| `get-backlinks` | `path`, and `limit` and `cursor`, both optional | The notes that link to a note, by path; see [Long lists](#long-lists). |
+| `list-tasks` | `status`, `days`, `tags`, `folder`, `text`, `limit`, all optional | Open tasks, or with `status` `done` the tasks ticked in the last `days` days (default 14). Each comes with its note's path, the task's line and its done date. `limit` is 100 unless given, at most 500, and `total` counts the tasks before it. |
+
+### Long lists
+
+`list-notes` and `get-backlinks` answer with `notes`, the `total` that match,
+and `next_cursor`. `limit` sets how many notes come at once: 100 unless given,
+at most 500. To get the next ones, repeat the call with `next_cursor` as
+`cursor`; on the last page it is null. Notes added or deleted in between never
+make a page skip or repeat another note.
+
+`changed_since` takes a UTC time, such as `2026-12-01T08:00:00Z`, and keeps the
+notes whose file is dated then or later. It answers "what changed since
+yesterday?". Don't use it to keep a copy of the vault in step: it can't show
+deleted notes, and a file that was restored or synced with an older date
+doesn't count as changed. A note Cerebrum couldn't index is always included.
+
+No reading tool answers with more than 200,000 characters. A longer answer
+fails, and the message says which arguments make it shorter.
 
 ## Writing
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import FastAPI
@@ -12,22 +13,27 @@ from mcp.types import TextContent
 from pydantic import Field
 
 from cerebrum.accounts.vault_access import at_least
-from cerebrum.index.db import list_notes as list_notes_in_index
 from cerebrum.index.db import search_notes as search_notes_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
+from cerebrum.index.paging import list_notes_page
 from cerebrum.mcp.context import (
     INDEX_LAG_WARNING,
+    CursorArg,
+    NoteList,
+    PageLimit,
     VaultArg,
     folder_refusals_as_tool_errors,
     link_guidance,
+    note_list,
     offers_writes,
     record_mcp_activity,
     refuse_proposal,
+    refused_cursors,
     resolve_vault,
     resolve_vault_access,
 )
-from cerebrum.notes.models import Note, NoteMeta, SearchHit
+from cerebrum.notes.models import Note, SearchHit
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import (
     InvalidNotePathError,
@@ -45,6 +51,9 @@ from cerebrum.vaults import VaultRuntime
 
 logger = logging.getLogger(__name__)
 
+# The longest note get-note gives whole: under `MAX_ANSWER_CHARS`, with room
+# for the blocks after the text.
+MAX_NOTE_CHARS = 190_000
 # Most hits an agent gets back: each one costs it context to read.
 SEARCH_LIMIT = 10
 _READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "idempotentHint": True}
@@ -198,14 +207,33 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
     @mcp.tool(
         name="list-notes",
         description=(
-            "Call this to list every note: path, title, tags, timestamps, no "
-            "content (use get-note). Large on a big vault; prefer "
-            f"search-notes. {INDEX_LAG_WARNING}"
+            "Call this to list notes by path: path, title, tags, timestamps, "
+            "no content (use get-note), and the total. To find a topic, use "
+            "search-notes. Narrow with `folder` (subfolders included) and "
+            "`changed_since`, a UTC time: files dated then or later, not "
+            f"deletions. {INDEX_LAG_WARNING}"
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def list_notes(vault: VaultArg = None) -> list[NoteMeta]:
-        return list_notes_in_index(resolve_vault(app, vault, "read", indexed=True).conn)
+    # The arguments are the filters and the page, each optional.
+    def list_notes(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        folder: str = "",
+        changed_since: datetime | None = None,
+        limit: PageLimit = 100,
+        cursor: CursorArg = None,
+        vault: VaultArg = None,
+    ) -> NoteList:
+        conn = resolve_vault(app, vault, "read", indexed=True).conn
+        with refused_cursors():
+            return note_list(
+                list_notes_page(
+                    conn,
+                    limit=limit,
+                    cursor=cursor,
+                    folder=folder,
+                    changed_since=changed_since,
+                )
+            )
 
     @mcp.tool(
         name="get-note",
@@ -214,11 +242,16 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
             "Call this to read a note by vault-relative path (e.g. "
             "'projects/cerebrum.md'). Returns the markdown as stored, "
             "frontmatter included, then its version (for base_version) in a "
-            "separate block that is not part of the note."
+            "separate block that is not part of the note. A note over "
+            "`max_chars` is cut, which a block says, and has no version."
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
-    def get_note(path: str, vault: VaultArg = None) -> ToolResult:
+    def get_note(
+        path: str,
+        max_chars: Annotated[int, Field(ge=1, le=MAX_NOTE_CHARS)] = 100_000,
+        vault: VaultArg = None,
+    ) -> ToolResult:
         root = resolve_vault(app, vault, "read").config.root
         try:
             note = read_note(root, path)
@@ -228,9 +261,23 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
             raise _invalid_path_error(path, exc) from exc
         except InvalidNoteContentError as exc:
             raise ToolError(str(exc)) from exc
+        # A cut note gets no version: with one, update-note would replace the
+        # whole note with the part the caller read.
+        cut = len(note.content) > max_chars
+        about = (
+            f"Cut: the first {max_chars} of {len(note.content)} characters. "
+            + (
+                f"Raise max_chars (at most {MAX_NOTE_CHARS}) to read more. "
+                if max_chars < MAX_NOTE_CHARS
+                else "The rest can't be read here. "
+            )
+            + "edit-note works without reading it all"
+            if cut
+            else f"version: {note.version}"
+        )
         content = [
-            TextContent(type="text", text=note.content),
-            TextContent(type="text", text=f"version: {note.version}"),
+            TextContent(type="text", text=note.content[:max_chars]),
+            TextContent(type="text", text=about),
         ]
         # A block of its own, so an agent that sends the text back repaired
         # doesn't save it.

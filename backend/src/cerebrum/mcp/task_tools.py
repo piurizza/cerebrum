@@ -14,6 +14,7 @@ from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.index.search_query import ParsedQuery, normalize_tag
 from cerebrum.mcp.context import (
     INDEX_LAG_WARNING,
+    PageLimit,
     VaultArg,
     folder_refusals_as_tool_errors,
     offers_writes,
@@ -115,7 +116,7 @@ def _register_task_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         tags: list[str] | None = None,
         folder: str = "",
         text: str = "",
-        limit: Annotated[int, Field(ge=1)] = 100,
+        limit: PageLimit = 100,
         vault: VaultArg = None,
     ) -> TaskList:
         runtime = resolve_vault(app, vault, "read", indexed=True)

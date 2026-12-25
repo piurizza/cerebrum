@@ -19,6 +19,7 @@ import type {
   VaultPolicy,
   VaultRule,
 } from "../types/auth";
+import type { TrashedNotes } from "../types/note";
 import type { VaultPreferences } from "../types/settings";
 import type { VaultInfo } from "../types/vault";
 
@@ -39,6 +40,7 @@ const mockListAccountDirectory =
 const mockListRulesOfVault = vi.fn<(vault: string) => Promise<VaultRule[]>>();
 const mockGetVaultPolicy = vi.fn<(vault: string) => Promise<VaultPolicy>>();
 const mockGetInstanceSettings = vi.fn<() => Promise<InstanceSettings>>();
+const mockGetTrash = vi.fn<(vault: string | null) => Promise<TrashedNotes>>();
 const mockGetVaultPreferences = vi.fn<(vault: string) => Promise<VaultPreferences>>();
 const mockUpdateInstanceSettings = vi.fn<() => Promise<InstanceSettings>>();
 const mockGetActivity = vi.fn<() => Promise<ActivityPage>>();
@@ -66,6 +68,7 @@ vi.mock("../api/client", async () => {
     updateInstanceSettings: () => mockUpdateInstanceSettings(),
     getActivity: () => mockGetActivity(),
     getVaultPreferences: (vault: string) => mockGetVaultPreferences(vault),
+    getTrash: (vault: string | null) => mockGetTrash(vault),
     getNoteProblems: () => Promise.resolve({ total: 0, notes: [] }),
   };
 });
@@ -90,6 +93,7 @@ beforeEach(() => {
   mockVaultList.mockReset().mockReturnValue([]);
   mockListAccountDirectory.mockReset();
   mockGetActivity.mockReset().mockRejectedValue(new Error("not under test"));
+  mockGetTrash.mockReset();
   mockGetVaultPreferences.mockReset().mockResolvedValue(makeVaultPreferences());
 });
 
@@ -789,6 +793,7 @@ describe("SettingsPage tokens and admin sections", () => {
           "Account",
           "Access",
           "Preferences",
+          "Trash",
         ]);
         expect(await screen.findByRole("region", { name: /^hr/ })).toBeInTheDocument();
         expect(screen.queryByRole("region", { name: /^notes/ })).toBeNull();
@@ -831,6 +836,7 @@ describe("SettingsPage tokens and admin sections", () => {
         "Account",
         "Access",
         "Preferences",
+        "Trash",
       ]);
       expect(
         await screen.findByRole("region", { name: /^archive/ }),
@@ -846,7 +852,11 @@ describe("SettingsPage tokens and admin sections", () => {
       renderSettings("/settings#preferences");
 
       const tabs = await screen.findAllByRole("tab");
-      expect(tabs.map((tab) => tab.textContent)).toEqual(["Account", "Preferences"]);
+      expect(tabs.map((tab) => tab.textContent)).toEqual([
+        "Account",
+        "Preferences",
+        "Trash",
+      ]);
       expect(await screen.findByRole("region", { name: /^notes/ })).toBeInTheDocument();
       // Only the vault they maintain; nothing is asked of the others.
       expect(screen.queryByRole("region", { name: /^hr/ })).toBeNull();
@@ -855,18 +865,32 @@ describe("SettingsPage tokens and admin sections", () => {
       expect(mockListAccountDirectory).not.toHaveBeenCalled();
     });
 
-    it("gives a member who only writes to a vault no tabs", async () => {
+    it("gives a member who writes to a vault its deleted notes only", async () => {
+      mockGetTrash.mockResolvedValue({ total: 0, notes: [], retention_days: 30 });
       mockVaultList.mockReturnValue([
         makeVaultInfo("notes", { is_default: true, role: "write" }),
+        makeVaultInfo("archive", { role: "read" }),
       ]);
-      renderSettings("/settings#preferences");
+      renderSettings("/settings#trash");
+
+      const tabs = await screen.findAllByRole("tab");
+      expect(tabs.map((tab) => tab.textContent)).toEqual(["Account", "Trash"]);
+      expect(await screen.findByText(/^No deleted notes/)).toBeVisible();
+      expect(mockGetTrash).toHaveBeenCalledTimes(1);
+      expect(mockGetVaultPreferences).not.toHaveBeenCalled();
+    });
+
+    it("gives a member who only reads no tabs", async () => {
+      mockVaultList.mockReturnValue([
+        makeVaultInfo("notes", { is_default: true, role: "read" }),
+      ]);
+      renderSettings("/settings#trash");
 
       await waitFor(() => expect(mockListAccounts).toHaveBeenCalled());
       expect(
         await screen.findByRole("heading", { name: "Personal API tokens" }),
       ).toBeVisible();
       expect(screen.queryAllByRole("tab")).toEqual([]);
-      expect(mockGetVaultPreferences).not.toHaveBeenCalled();
     });
 
     it("shows an admin the preferences of every vault, main first", async () => {
@@ -896,6 +920,7 @@ describe("SettingsPage tokens and admin sections", () => {
         "Preferences",
         "Vaults",
         "Server",
+        "Trash",
       ]);
       expect(mockListAccountDirectory).not.toHaveBeenCalled();
     });

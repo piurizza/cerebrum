@@ -36,6 +36,16 @@ export type _PinNoteProblem = Expect<
   EqualKeys<NoteProblem, "path" | "error" | "first_seen">
 >;
 
+export type TrashedNote = components["schemas"]["TrashedNote"];
+export type _PinTrashedNote = Expect<
+  EqualKeys<TrashedNote, "path" | "original_path" | "deleted_at">
+>;
+
+export type TrashedNotes = components["schemas"]["TrashedNotes"];
+export type _PinTrashedNotes = Expect<
+  EqualKeys<TrashedNotes, "total" | "notes" | "retention_days">
+>;
+
 export type NoteProblems = components["schemas"]["NoteProblems"];
 export type _PinNoteProblems = Expect<EqualKeys<NoteProblems, "total" | "notes">>;
 

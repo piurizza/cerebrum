@@ -691,3 +691,18 @@ def test_search_over_rest_takes_a_mode_filters_and_an_offset(
         assert get(mode="best").status_code == 422
         assert get(q="#x", offset=1).status_code == 422
         assert get(q="#x", folder="work").json() == []
+
+
+def test_a_property_filter_narrows_every_mode(indexed: sqlite3.Connection) -> None:
+    [path] = [hit.path for hit in hybrid.answer(indexed, "tomatoes", 1).hits]
+    with indexed:
+        indexed.execute(
+            "INSERT INTO properties VALUES (?, 'status', 'open', NULL, NULL, 'open')",
+            (path,),
+        )
+    for mode in ("keyword", "hybrid", "meaning"):
+        kept = hybrid.answer(indexed, "pomodori garden status:open", 5, mode=mode).hits
+        assert {hit.path for hit in kept} <= {path}
+        left = hybrid.answer(indexed, "pomodori garden -status:open", 5, mode=mode)
+        assert path not in [hit.path for hit in left.hits]
+    assert hybrid.answer(indexed, "tomatoes status:open", 5, mode="meaning").hits

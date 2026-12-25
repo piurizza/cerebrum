@@ -57,6 +57,21 @@ CREATE TABLE IF NOT EXISTS tasks (
     PRIMARY KEY (source_path, line)
 );
 
+-- The frontmatter, one row for each value (index/properties.py): lower-cased,
+-- and also as a number and as a day where it reads as one. `text` is NULL for a
+-- long text. `written` is the value with its own capitals, to show.
+CREATE TABLE IF NOT EXISTS properties (
+    source_path TEXT NOT NULL,
+    key         TEXT NOT NULL,
+    text        TEXT,
+    number      REAL,
+    day         TEXT,
+    written     TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_properties_key ON properties(key, text);
+CREATE INDEX IF NOT EXISTS idx_properties_source ON properties(source_path);
+
 -- Files whose frontmatter or text can't be read as it should. Such a note is
 -- indexed all the same, from what can be read of it; one the server can't open
 -- at all has only this row. The row goes when the file is indexed well or is

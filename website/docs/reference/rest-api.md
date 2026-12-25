@@ -523,6 +523,19 @@ Request body: `application/json` ([`MoveNoteRequest`](#movenoterequest))
 
 Returns: [`Note`](#note)
 
+## Properties
+
+### `GET /api/v/{vault}/properties`
+
+List properties
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+| `limit` | query | no | integer |
+
+Returns: array of [`PropertyKey`](#propertykey)
+
 ## Recall
 
 ### `POST /api/recall`
@@ -1286,6 +1299,13 @@ Returns: [`VersionInfo`](#versioninfo)
 | Field | Type | Required |
 |---|---|---|
 | `authorization_url` | string | yes |
+
+### PropertyKey
+
+| Field | Type | Required |
+|---|---|---|
+| `key` | string | yes |
+| `notes` | integer | yes |
 
 ### RecallAnswer
 

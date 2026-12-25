@@ -24,7 +24,8 @@
     { "name": "quoted words keep their quotes", "query": "\"two words\" #work", "text": "\"two words\"", "include": ["work"], "exclude": [] },
     { "name": "an id is left as typed", "query": "ABC-123 !245 v0.8.0", "text": "ABC-123 !245 v0.8.0", "include": [], "exclude": [] },
     { "name": "an id after # is a tag", "query": "#PR-245", "text": "", "include": ["pr-245"], "exclude": [] },
-    { "name": "a tag inside quotes is still a tag", "query": "\"bread #work butter\"", "text": "\"bread butter\"", "include": ["work"], "exclude": [] }
+    { "name": "a tag inside quotes is still a tag", "query": "\"bread #work butter\"", "text": "\"bread butter\"", "include": ["work"], "exclude": [] },
+    { "name": "a property filter stays in the text for the server", "query": "status:open due<2027-01-15 #work", "text": "status:open due<2027-01-15", "include": ["work"], "exclude": [] }
   ],
   "match": [
     { "name": "same tag", "note": "work", "query": "work", "expected": true },

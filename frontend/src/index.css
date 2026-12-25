@@ -1565,6 +1565,15 @@ a {
   list-style: none;
 }
 
+.property-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .note-problem p {
   margin: 0;
 }

@@ -74,7 +74,39 @@ Pick one, or finish typing a tag and press space, and it becomes a chip. Then:
 box or after a space, and a tag needs more than digits, so `issue #42` searches
 for words.
 
-The same syntax works over the [REST API](../reference/rest-api.md) and in the
+This syntax, and the one below, work over the [REST API](../reference/rest-api.md) and in the
 [MCP](../agents/mcp-tools.md) `search-notes` tool.
+
+## Filtering by property
+
+Any key in a note's frontmatter can be searched by. A note that starts with
+
+```yaml
+---
+status: open
+due: 2027-01-10
+---
+```
+
+is found by `status:open`:
+
+| Query | Finds notes |
+|---|---|
+| `status:open` | With that value, the whole of it; in a list, one of the items. Upper and lower case are the same |
+| `status:"in progress"` | With a value that contains a space |
+| `-status:done` | Without that value, notes without a `status` included |
+| `due<2027-01-15` | With an earlier date; `<=`, `>` and `>=` work too, and for numbers |
+| `owner:*`, `-owner:*` | With any owner, or with none |
+| `budget #work status:open` | With the word, the tag and the value |
+
+Write a key that contains a space with a `-`, as in `due-date:2027-01-15`, and one
+inside another key with a dot, as in `project.name:shed`. A time counts on its day
+in UTC.
+
+`word:word` is a filter only when some note has that key. Otherwise it is searched
+as words, so pasting an address or an error message still works. `title:` and
+`description:` are always words: their text is searched anyway.
+**Settings**, **Preferences** lists the keys in use, with how many notes have each: a key
+that one note has is often a typo.
 
 To browse by tag instead, see the [tag front page](tag-front-page.md).

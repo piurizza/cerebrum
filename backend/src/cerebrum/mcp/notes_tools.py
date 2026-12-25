@@ -210,8 +210,10 @@ def _search_description(by_meaning: bool) -> str:
         "'#tag' keeps notes with that tag or one nested under it "
         "('#work' matches 'work/clientA'), '-#tag' drops them, "
         "'#\"two words\"' quotes a tag with a space; several tags must all "
-        "match, case ignored, '#42' stays a word. Only tags lists the first "
-        f"10 notes with them, by path; use list-notes for all. {no_match} "
+        "match, case ignored, '#42' stays a word. 'status:open', "
+        "'due<2027-01-15' and '-owner:*' filter by a frontmatter key, on its "
+        "whole value ('state:\"on hold\"'). Only filters lists the first "
+        f"10 notes, by path; use list-notes for all. {no_match} "
         f"{INDEX_LAG_WARNING}"
     )
 

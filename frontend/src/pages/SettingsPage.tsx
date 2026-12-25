@@ -30,6 +30,7 @@ import { InstanceSettingsSection } from "../components/Settings/InstanceSettings
 import { NoteProblemsSection } from "../components/Settings/NoteProblemsSection";
 import { OneTimeSecret } from "../components/Settings/OneTimeSecret";
 import { OwnedVaultAccessSection } from "../components/Settings/OwnedVaultAccessSection";
+import { PropertiesSection } from "../components/Settings/PropertiesSection";
 import { SettingsTabList, SettingsTabPanel } from "../components/Settings/SettingsTabs";
 import { AccountTokens, TokenList } from "../components/Settings/TokenList";
 import { TrashSection } from "../components/Settings/TrashSection";
@@ -751,6 +752,7 @@ export function SettingsPage() {
           {managedVaults.length > 0 ? (
             <>
               <NoteProblemsSection vaults={managedVaults} />
+              <PropertiesSection vaults={managedVaults} />
               <VaultPreferencesSection vaults={managedVaults} />
             </>
           ) : (

@@ -203,6 +203,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v/{vault}/properties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Properties
+         * @description The frontmatter keys the notes use, each with the number of notes that
+         *     have it, the most used first. A search filters by them: `status:open`,
+         *     `due<2027-01-15`.
+         */
+        get: operations["list_properties_api_v__vault__properties_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v/{vault}/notes/{path}": {
         parameters: {
             query?: never;
@@ -1855,6 +1877,13 @@ export interface components {
             /** Authorization Url */
             authorization_url: string;
         };
+        /** PropertyKey */
+        PropertyKey: {
+            /** Key */
+            key: string;
+            /** Notes */
+            notes: number;
+        };
         /** RecallAnswer */
         RecallAnswer: {
             /** Notes */
@@ -2252,7 +2281,7 @@ export interface operations {
                 q?: string;
                 /** @description `keyword`, `hybrid` (keyword and meaning together) or `meaning`. Without it, `hybrid` where search by meaning is set up. */
                 mode?: ("keyword" | "hybrid" | "meaning") | null;
-                /** @description The most to return. Without it, everything for a search of tags alone; a search with words never gives over 200. */
+                /** @description The most to return. Without it, everything for a search of filters alone; a search with words never gives over 200. */
                 limit?: number | null;
                 /** @description How many of the best hits to pass over. Only for a search with words. */
                 offset?: number;
@@ -2606,6 +2635,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NoteProblems"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_properties_api_v__vault__properties_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                vault: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PropertyKey"][];
                 };
             };
             /** @description Validation Error */

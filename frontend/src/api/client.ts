@@ -31,6 +31,7 @@ import type {
   NoteProblems,
   NoteVersion,
   NoteVersionText,
+  PropertyKey,
   SetTaskDoneRequest,
   TaskItem,
   TaskWriteResult,
@@ -504,6 +505,10 @@ export function getVaultSettings(vault: VaultRef): Promise<VaultSettings> {
 /** The notes that need repair, such as broken frontmatter. */
 export function getNoteProblems(vault: VaultRef): Promise<NoteProblems> {
   return request<NoteProblems>(`${vaultApiBase(vault)}/note-problems`);
+}
+
+export function getProperties(vault: VaultRef, limit: number): Promise<PropertyKey[]> {
+  return request<PropertyKey[]>(`${vaultApiBase(vault)}/properties?limit=${limit}`);
 }
 
 export function getNote(vault: VaultRef, path: string): Promise<Note> {

@@ -37,6 +37,7 @@ from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
 from cerebrum.index.paging import list_notes_page
 from cerebrum.index.problems import list_note_problems
+from cerebrum.index.properties import PropertyKey, list_property_keys
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.index.scope import NoteScope
 from cerebrum.notes.models import Note, NoteMeta, NoteProblems
@@ -99,6 +100,21 @@ def list_problems(
     Apart from the last, they are listed and searchable by what could be
     read of them."""
     return list_note_problems(vault.conn, limit)
+
+
+@router.get(
+    "/properties",
+    response_model=list[PropertyKey],
+    dependencies=[Depends(refuse_unknown_query)],
+)
+def list_properties(
+    limit: int = Query(100, ge=1, le=500),
+    vault: VaultRuntime = Depends(get_vault),
+) -> list[PropertyKey]:
+    """The frontmatter keys the notes use, each with the number of notes that
+    have it, the most used first. A search filters by them: `status:open`,
+    `due<2027-01-15`."""
+    return list_property_keys(vault.conn, limit)
 
 
 @router.get("/notes/{path:path}", response_model=Note)

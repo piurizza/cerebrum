@@ -174,3 +174,14 @@ def test_what_it_does_not_take_is_refused(admin: TestClient, query: str) -> None
 def test_it_needs_a_signed_in_caller(admin: TestClient) -> None:
     del admin.headers["Authorization"]
     assert admin.get("/api/search-vaults?vault=work&q=a").status_code == 401
+
+
+def test_a_property_is_a_filter_in_every_vault_when_one_has_it(
+    admin: TestClient, folders: dict[str, Path]
+) -> None:
+    del folders
+    admin.put("/api/notes/o.md", content="---\nstatus: open\n---\napple")
+    admin.put("/api/v/work/notes/door.md", content="open the apple's status")
+    for query in ("status:open", "apple status:open"):
+        answer = _search(admin, "work default", q=query)
+        assert [hit["path"] for hit in answer["hits"]] == ["o.md"]

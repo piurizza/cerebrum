@@ -46,6 +46,9 @@ export type _PinTrashedNotes = Expect<
   EqualKeys<TrashedNotes, "total" | "notes" | "retention_days">
 >;
 
+export type PropertyKey = components["schemas"]["PropertyKey"];
+export type _PinPropertyKey = Expect<EqualKeys<PropertyKey, "key" | "notes">>;
+
 export type NoteProblems = components["schemas"]["NoteProblems"];
 export type _PinNoteProblems = Expect<EqualKeys<NoteProblems, "total" | "notes">>;
 

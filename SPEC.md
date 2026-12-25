@@ -538,7 +538,7 @@ API calls.
 ### Backend — Python, conventions matched from `interview-blueprint`
 
 - **uv** for dependency management, `src/`-layout (`backend/src/cerebrum/`)
-- **ruff** (line-length 88, target py312, rules `A,B,C4,E,F,I,N,SIM,UP,W`)
+- **ruff** (line-length 88, target py312, the oldest Python the backend runs on, rules `A,B,C4,E,F,I,N,SIM,UP,W`)
 - **mypy --strict**
 - **pylint**
 - **pytest** (`testpaths=["tests"]`, `pythonpath=["src"]` — no install needed to test)
@@ -634,7 +634,7 @@ API calls.
 
 ## 8. Deployment
 
-- `backend/Dockerfile`: `ghcr.io/astral-sh/uv:python3.12-bookworm-slim`
+- `backend/Dockerfile`: `ghcr.io/astral-sh/uv:python3.14-bookworm-slim`
   base, `uv sync --frozen --no-dev`, runs `uvicorn cerebrum.main:app`.
 - `frontend/Dockerfile`: multi-stage — `node:22-alpine` builds the static
   bundle, `nginx:alpine` serves it and reverse-proxies `/api/` to the

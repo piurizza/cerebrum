@@ -29,6 +29,7 @@ from cerebrum.notes.parser import (
 )
 from cerebrum.notes.wikilinks import NoteMove, is_hidden_path
 from cerebrum.read_only import ensure_vault_writable
+from cerebrum.symlinks import resolve_links
 
 logger = logging.getLogger(__name__)
 
@@ -78,8 +79,10 @@ def resolve_note_path(vault_root: Path, path: str) -> Path:
     if "\0" in path:
         raise InvalidNotePathError(path)
     vault_resolved = vault_root.resolve()
-    candidate = (vault_resolved / path).resolve()
-    if candidate != vault_resolved and vault_resolved not in candidate.parents:
+    candidate = resolve_links(vault_resolved / path)
+    if candidate is None or (
+        candidate != vault_resolved and vault_resolved not in candidate.parents
+    ):
         raise InvalidNotePathError(path)
     if candidate.suffix != ".md":
         raise InvalidNotePathError(path)
@@ -234,12 +237,10 @@ def iter_note_paths(
 def _is_note_link(vault_resolved: Path, link: Path) -> bool:
     """Whether the symlink `link` leads to a note `resolve_note_path` would
     read."""
-    try:
-        resolved = link.resolve()
-    except (OSError, RuntimeError):  # RuntimeError: a symlink loop
-        return False
+    resolved = resolve_links(link)
     return (
-        resolved.is_relative_to(vault_resolved)
+        resolved is not None
+        and resolved.is_relative_to(vault_resolved)
         and resolved.suffix == ".md"
         and not _in_server_folder(vault_resolved, resolved)
     )

@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 from cerebrum.notes.wikilinks import closest_path, is_hidden_path, name_key
 from cerebrum.read_only import ensure_vault_writable
 from cerebrum.settings import Settings
+from cerebrum.symlinks import resolve_links
 
 # content_type -> filename extension used when writing an attachment to
 # disk. jpg (not jpeg) matches common convention for file extensions even
@@ -94,8 +95,8 @@ def resolve_attachment_path(vault_root: Path, attachment_path: str) -> Path:
     caller already validated `attachment_path`.
     """
     vault_resolved = vault_root.resolve()
-    candidate = (vault_resolved / attachment_path).resolve()
-    if candidate == vault_resolved or vault_resolved not in candidate.parents:
+    candidate = resolve_links(vault_resolved / attachment_path)
+    if candidate is None or vault_resolved not in candidate.parents:
         raise InvalidAttachmentPathError(attachment_path)
     relative = candidate.relative_to(vault_resolved).as_posix()
     if candidate.parent.name.endswith(".attachments") and not is_hidden_path(relative):

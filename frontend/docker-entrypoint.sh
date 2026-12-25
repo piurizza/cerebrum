@@ -108,7 +108,9 @@ API_LIMIT="${CEREBRUM_API_LIMIT:-500}"
 whole_number CEREBRUM_SIGN_IN_LIMIT "$SIGN_IN_LIMIT"
 whole_number CEREBRUM_API_LIMIT "$API_LIMIT"
 # nginx counts no request with an empty key.
+# shellcheck disable=SC2016 # nginx's variable, not the shell's
 SIGN_IN_KEY='$binary_remote_addr'
+# shellcheck disable=SC2016 # nginx's variable, not the shell's
 API_KEY='$cerebrum_client'
 if [ "$SIGN_IN_LIMIT" -eq 0 ]; then SIGN_IN_KEY='""' SIGN_IN_LIMIT=1; fi
 if [ "$API_LIMIT" -eq 0 ]; then API_KEY='""' API_LIMIT=1; fi

@@ -534,6 +534,40 @@ Delete token
 |---|---|---|---|
 | `token_id` | path | yes | integer |
 
+## Trash
+
+### `GET /api/v/{vault}/trash`
+
+List trash
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+| `limit` | query | no | integer |
+
+Returns: [`TrashedNotes`](#trashednotes)
+
+### `POST /api/v/{vault}/trash/restore`
+
+Restore
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`RestoreRequest`](#restorerequest))
+
+Returns: [`RestoredNote`](#restorednote)
+
+### `DELETE /api/v/{vault}/trash/{path}`
+
+Purge
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `path` | path | yes | string |
+| `vault` | path | yes | string |
+
 ## Vault rules
 
 Which vaults each account may use: `read`, `write` or `none`, by vault name. Admins only.
@@ -1084,6 +1118,18 @@ Returns: [`VersionInfo`](#versioninfo)
 | `name` | string | yes |
 | `removed_at` | string | yes |
 
+### RestoreRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+
+### RestoredNote
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+
 ### SearchHit
 
 | Field | Type | Required |
@@ -1169,6 +1215,22 @@ Returns: [`VersionInfo`](#versioninfo)
 | `note` | [`Note`](#note) | yes |
 | `task` | [`TaskItem`](#taskitem) | yes |
 | `changed` | boolean | yes |
+
+### TrashedNote
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+| `original_path` | string | yes |
+| `deleted_at` | string | yes |
+
+### TrashedNotes
+
+| Field | Type | Required |
+|---|---|---|
+| `total` | integer | yes |
+| `notes` | array of [`TrashedNote`](#trashednote) | yes |
+| `retention_days` | integer | yes |
 
 ### User
 

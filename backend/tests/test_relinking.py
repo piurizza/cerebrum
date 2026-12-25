@@ -89,7 +89,7 @@ def test_moves_relink_the_same_with_the_index_as_without(
     for _ in range(4):
         now = list(iter_note_paths(full))
         old = rng.choice(now)
-        new = f"{rng.choice([*FOLDERS, '.trash/'])}{rng.choice([*NAMES, 'New'])}.md"
+        new = f"{rng.choice(FOLDERS)}{rng.choice([*NAMES, 'New'])}.md"
         if (full / new).exists():
             continue
         _, relinked = move_note(full, old, new)

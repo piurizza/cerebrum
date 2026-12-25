@@ -13,6 +13,7 @@ from cerebrum.api import (
     search,
     tasks,
     tokens,
+    trash,
     vault_access_owner,
     vault_preferences,
     vault_settings,
@@ -51,10 +52,11 @@ vault_router.include_router(search.router)
 # generic route swallows the request first (Starlette matches in order).
 vault_router.include_router(graph.router)
 vault_router.include_router(notes.router)
-# `/attachments`, `/tasks` and `/vault-settings` share no path prefix with
+# `/attachments`, `/tasks`, `/trash` and `/vault-settings` share no path prefix with
 # anything above, so their inclusion order doesn't matter.
 vault_router.include_router(attachments.router)
 vault_router.include_router(tasks.router)
+vault_router.include_router(trash.router)
 vault_router.include_router(vault_settings.router)
 
 # Included twice (KTD6): under `/v/{vault}` for any vault by name, and

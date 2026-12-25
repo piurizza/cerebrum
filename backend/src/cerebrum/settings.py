@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
     ModelWrapValidatorHandler,
     PrivateAttr,
     SecretStr,
@@ -311,6 +312,9 @@ class Settings(BaseSettings):
     # Days the activity log keeps an entry; older ones are deleted once a
     # day. Blank keeps everything.
     cerebrum_activity_retention_days: int | None = None
+    # Days a deleted note stays in the vault's `.trash/` before it is removed
+    # for good (`notes/trash.py`). 0 deletes notes for good at once.
+    cerebrum_trash_retention_days: int = Field(30, ge=0, le=36_500)
     # The folder admins create vaults in from the app (`<base>/<name>`,
     # `vault_registry.py`). Blank means vaults can't be created at runtime.
     cerebrum_vaults_dir: Path | None = None
@@ -571,6 +575,13 @@ class Settings(BaseSettings):
     def _require_positive_retention(cls, value: int | None) -> int | None:
         if value is not None and value < 1:
             raise ValueError("must be at least 1 day, or blank to keep everything")
+        return value
+
+    @field_validator("cerebrum_trash_retention_days", mode="before")
+    @classmethod
+    def _blank_trash_retention_is_the_default(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return 30
         return value
 
     @field_validator("cerebrum_timezone")

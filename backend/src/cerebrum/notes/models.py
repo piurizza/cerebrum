@@ -58,6 +58,22 @@ class NoteProblems(BaseModel):
     notes: list[NoteProblem]
 
 
+class TrashedNote(BaseModel):
+    # Where the deleted note is now, `.trash/<time>/<original path>`.
+    path: str
+    original_path: str
+    deleted_at: datetime
+
+
+class TrashedNotes(BaseModel):
+    """`notes` holds at most the number asked for; `total` counts all."""
+
+    total: int
+    notes: list[TrashedNote]
+    # Days a deleted note is kept. 0 means a delete is final.
+    retention_days: int
+
+
 class ParsedLink(BaseModel):
     target_path: str
     link_text: str | None

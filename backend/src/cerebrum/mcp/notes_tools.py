@@ -44,12 +44,12 @@ from cerebrum.notes.service import (
     NoteAlreadyExistsError,
     NoteNotFoundError,
     NoteVersionConflictError,
-    delete_note,
     modify_note,
     move_note,
     read_note,
     write_note,
 )
+from cerebrum.notes.trash import discard_note, in_trash, restore_note, restores_to
 from cerebrum.search import hybrid
 from cerebrum.settings import VaultConfig, get_settings
 from cerebrum.vaults import VaultRuntime
@@ -179,6 +179,7 @@ def register_notes_tools(
     _register_notes_read_tools(mcp, app, get_settings().mcp_search_by_meaning)
     if offers_writes(configs):
         _register_notes_write_tools(mcp, app, link_guidance(configs))
+        _register_delete_tool(mcp, app)
         _register_move_tool(mcp, app)
 
 
@@ -263,7 +264,11 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         max_chars: Annotated[int, Field(ge=1, le=MAX_NOTE_CHARS)] = 100_000,
         vault: VaultArg = None,
     ) -> ToolResult:
-        root = resolve_vault(app, vault, "read").config.root
+        access = resolve_vault_access(app, vault, "read")
+        root = access.runtime.config.root
+        # Whoever may only read should not go on reading what was deleted.
+        if in_trash(root, path) and not at_least(access.role, "write"):
+            raise ToolError("Reading deleted notes needs write access to the vault")
         try:
             note = read_note(root, path)
         except NoteNotFoundError as exc:
@@ -466,11 +471,21 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         record_mcp_activity(app, runtime, "edit", path)
         return _saved_in_part(note)
 
+
+def _register_delete_tool(mcp: FastMCP, app: FastAPI) -> None:
+    days = get_settings().cerebrum_trash_retention_days
+    fate = (
+        f"It can be restored for {days} days: move-note it from the path in "
+        "the answer to its old one. "
+        if days
+        else "This is final. "
+    )
+
     @mcp.tool(
         name="delete-note",
         output_schema=None,
         description=(
-            "Call this to delete a note and its attachments folder for good. "
+            f"Call this to delete a note and its attachments. {fate}"
             "Links to it from other notes stay and show as unresolved. "
             f"{_PROPOSE_REFUSED}"
         ),
@@ -482,11 +497,14 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
         vault: VaultArg = None,
     ) -> str:
         runtime = _resolve_for_change(app, vault)
+        # Links and the index know a note by one spelling of its path.
+        path = posixpath.normpath(path)
         try:
             with folder_refusals_as_tool_errors(runtime):
-                delete_note(
+                trashed = discard_note(
                     runtime.config.root,
                     path,
+                    retention_days=get_settings().cerebrum_trash_retention_days,
                     expected_version=_expected_version(base_version),
                 )
         except NoteVersionConflictError as exc:
@@ -503,8 +521,11 @@ def _register_notes_write_tools(mcp: FastMCP, app: FastAPI, link_guidance: str) 
             logger.exception(
                 "Failed to update index for %s after a successful delete", path
             )
-        record_mcp_activity(app, runtime, "delete", path)
-        return f"Deleted '{path}'"
+        detail: dict[str, object] | None = {"trash": trashed} if trashed else None
+        record_mcp_activity(app, runtime, "delete", path, detail)
+        if trashed is None:
+            return f"Deleted '{path}'"
+        return f"Deleted '{path}'. It is in the trash at '{trashed}'"
 
 
 def _register_move_tool(mcp: FastMCP, app: FastAPI) -> None:
@@ -530,6 +551,11 @@ def _register_move_tool(mcp: FastMCP, app: FastAPI) -> None:
             raise ToolError("new_path is the path the note already has")
         try:
             with folder_refusals_as_tool_errors(runtime):
+                if restores_to(path, new_path):
+                    restore_note(runtime.config.root, path)
+                    _sync_index(runtime, new_path)
+                    record_mcp_activity(app, runtime, "restore", new_path)
+                    return f"Restored '{new_path}'"
                 _, relinked = move_note(
                     runtime.config.root,
                     path,

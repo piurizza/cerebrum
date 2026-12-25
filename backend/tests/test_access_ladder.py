@@ -30,6 +30,7 @@ from cerebrum.proposals import PROPOSALS_NOT_AVAILABLE
 from cerebrum.settings import ROLE_LADDER, VaultConfig, get_settings
 from tests.mcp_test_support import (
     add_accounts,
+    call_tool_over_http,
     extra_vaults_env,
     issue_test_access_token,
     multi_vault_mcp,
@@ -789,3 +790,37 @@ def test_a_read_only_token_caps_a_maintainer_over_mcp(
     listed = _call(mcp, "list-vaults", {}).structured_content
     assert listed is not None
     assert listed["result"][0]["role"] == "read"
+
+
+@pytest.mark.parametrize("level", ["read", "propose", "write"])
+def test_deleted_notes_are_read_and_restored_with_write_access_only(
+    admin: TestClient, level: str
+) -> None:
+    assert admin.delete("/api/notes/b.md").status_code == 204
+    [deleted] = admin.get("/api/trash").json()["notes"]
+    where = deleted["path"]
+    member = sign_up_member(admin)
+    _rest_rule(admin, "member", MAIN_VAULT_KEY, level)
+    token = member["Authorization"].removeprefix("Bearer ")
+    assert admin.get("/api/notes/a.md", headers=member).status_code == 200
+
+    read = call_tool_over_http(admin, token, "get-note", {"path": where})
+    back = {"path": where, "new_path": "b.md"}
+    answers = [
+        admin.get("/api/trash", headers=member),
+        admin.get(f"/api/notes/{where}", headers=member),
+        admin.delete("/api/trash/.trash/x.md", headers=member),
+        admin.post("/api/trash/restore", json={"path": where}, headers=member),
+    ]
+    moved = call_tool_over_http(admin, token, "move-note", back)
+
+    codes = [answer.status_code for answer in answers]
+    if level == "write":
+        assert codes == [200, 200, 400, 200]
+        assert not read.get("isError")
+        assert moved["isError"]  # restored already
+    else:
+        assert codes == [403] * 4
+        assert "needs write access" in read["content"][0]["text"]
+        assert moved["isError"]
+        assert admin.get("/api/trash").json()["total"] == 1

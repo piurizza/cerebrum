@@ -133,7 +133,7 @@ export function NotePathHeader({
   if (isConfirmingDelete) {
     return (
       <div className="note-path-header delete-confirm">
-        <span>Delete this note? This can't be undone.</span>
+        <span>Delete this note?</span>
         <button
           type="button"
           className="btn btn-danger"

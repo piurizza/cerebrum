@@ -52,6 +52,26 @@ Whoever maintains a vault sees all three under **Settings**, **Preferences**,
 **Notes that need repair**, each with the reason. The list goes away once they
 are repaired. The server also logs each one, once.
 
+## Deleting a note
+
+A deleted note, with its images, goes to `.trash/` in the vault and stays there
+for 30 days. It is in no list and no search, and links to it show as unresolved.
+Restoring it puts back the same file, images included, and the links work again.
+
+Over the API, `GET /api/trash` lists the deleted notes, `POST /api/trash/restore`
+restores one and `DELETE /api/trash/{path}` deletes one for good at once, for
+example after a password was pasted into it. All three need write access to the
+vault, and so does reading a deleted note. An assistant can restore a note it
+deleted: `delete-note` answers with the path, and `move-note` takes it back.
+Without either, move the file back by hand: the folder in `.trash/` is the time
+of the delete, and the path inside it is the note's own.
+
+A note can't be restored while another one has its path. Rename that one first.
+
+`CEREBRUM_TRASH_RETENTION_DAYS` changes the 30 days. `0` turns the trash off, and
+a delete is final; notes already in the trash then stay until you remove them.
+Files that another program keeps in `.trash/` are left alone.
+
 ## Images
 
 Paste an image while editing and Cerebrum uploads it and inserts the link. The

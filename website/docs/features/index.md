@@ -45,5 +45,5 @@ back to it, or after a reload.
 
 Folders and files whose name starts with a dot (`.git/`, `.obsidian/`,
 `.trash/`) are not notes: they never appear in lists, search or the graph.
-Cerebrum doesn't save notes there either; you can only move one into `.trash/`,
-and back.
+Cerebrum doesn't save notes there either. A deleted note goes to
+[the trash](notes-and-templates.md#deleting-a-note), in `.trash/`.

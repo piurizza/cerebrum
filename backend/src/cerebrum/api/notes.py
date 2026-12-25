@@ -26,8 +26,9 @@ from cerebrum.api.paging import (
     LimitParam,
     set_next_cursor,
 )
+from cerebrum.api.trash import check_may_read_trash, note_refusals_as_http_errors
 from cerebrum.auth import Caller
-from cerebrum.index.indexer import move_in_index
+from cerebrum.index.indexer import move_in_index, sync_note_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
 from cerebrum.index.paging import list_notes_page
@@ -41,11 +42,12 @@ from cerebrum.notes.service import (
     NoteAlreadyExistsError,
     NoteNotFoundError,
     NoteVersionConflictError,
-    delete_note,
     move_note,
     read_note,
     write_note_reporting_creation,
 )
+from cerebrum.notes.trash import discard_note, in_trash, restore_note, restores_to
+from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultAccess, VaultRuntime
 
 logger = logging.getLogger(__name__)
@@ -98,7 +100,10 @@ def list_problems(
 
 
 @router.get("/notes/{path:path}", response_model=Note)
-def get_note(path: str, vault: VaultRuntime = Depends(get_vault)) -> Note:
+def get_note(path: str, access: VaultAccess = Depends(get_vault_access)) -> Note:
+    vault = access.runtime
+    if in_trash(vault.config.root, path):
+        check_may_read_trash(access)
     try:
         return read_note(vault.config.root, path)
     except NoteNotFoundError as exc:
@@ -205,14 +210,14 @@ def delete_note_endpoint(
         # The seam for a propose account's delete (R6): merge requests
         # replace this refusal (`proposals.py`).
         refuse_proposal()
-    try:
-        delete_note(vault.config.root, path)
-    except NoteNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="Note not found") from exc
-    except InvalidNotePathError as exc:
-        raise HTTPException(
-            status_code=400, detail=exc.reason or "Invalid note path"
-        ) from exc
+    # Links and the index know a note by one spelling of its path.
+    path = posixpath.normpath(path)
+    with note_refusals_as_http_errors():
+        trashed = discard_note(
+            vault.config.root,
+            path,
+            retention_days=get_settings().cerebrum_trash_retention_days,
+        )
 
     try:
         remove_note_from_index(vault.conn, path)
@@ -220,7 +225,8 @@ def delete_note_endpoint(
         logger.exception(
             "Failed to update index for %s after a successful delete", path
         )
-    record_rest_activity(auth_db, caller, vault.config.name, "delete", path)
+    detail: dict[str, object] | None = {"trash": trashed} if trashed else None
+    record_rest_activity(auth_db, caller, vault.config.name, "delete", path, detail)
     return Response(status_code=204)
 
 
@@ -238,7 +244,21 @@ def move_note_endpoint(
 ) -> Note:
     # Links and the index know a note by one spelling of its path.
     path, new_path = posixpath.normpath(path), posixpath.normpath(body.new_path)
-    try:
+    with note_refusals_as_http_errors():
+        if restores_to(path, new_path):
+            if body.title is not None:
+                raise InvalidNotePathError(
+                    path, "Restore a deleted note first, then change its title"
+                )
+            # Read first: a move answers with the note, and refuses one it
+            # can't show.
+            read_note(vault.config.root, path)
+            restore_note(vault.config.root, path)
+            sync_note_in_index(vault.conn, vault.config.root, new_path)
+            record_rest_activity(
+                auth_db, caller, vault.config.name, "restore", new_path
+            )
+            return read_note(vault.config.root, new_path)
         note, retargeted_paths = move_note(
             vault.config.root,
             path,
@@ -246,18 +266,6 @@ def move_note_endpoint(
             title=body.title,
             notes_to_read=notes_to_relink(vault.conn),
         )
-    except NoteNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="Note not found") from exc
-    except NoteAlreadyExistsError as exc:
-        raise HTTPException(
-            status_code=409, detail=f"A note already exists at {exc}"
-        ) from exc
-    except InvalidNotePathError as exc:
-        raise HTTPException(
-            status_code=400, detail=exc.reason or "Invalid note path"
-        ) from exc
-    except InvalidNoteContentError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     move_in_index(vault.conn, vault.config.root, (path, new_path), retargeted_paths)
     # One entry, whatever number of notes had their links retargeted.

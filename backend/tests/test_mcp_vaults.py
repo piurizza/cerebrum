@@ -402,7 +402,7 @@ def test_a_folder_vanishing_during_a_write_gives_the_missing_folder_error(
     for service in (
         "cerebrum.mcp.notes_tools.write_note",
         "cerebrum.mcp.notes_tools.modify_note",
-        "cerebrum.mcp.notes_tools.delete_note",
+        "cerebrum.mcp.notes_tools.discard_note",
         "cerebrum.mcp.notes_tools.move_note",
         "cerebrum.mcp.task_tools.add_task",
         "cerebrum.mcp.task_tools.set_task_done",

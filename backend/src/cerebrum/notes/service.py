@@ -98,12 +98,12 @@ def _in_server_folder(vault_resolved: Path, resolved: Path) -> bool:
 
 
 def resolve_written_note_path(
-    vault_root: Path, path: str, *, moving: bool = False, attaching: bool = False
+    vault_root: Path, path: str, *, attaching: bool = False
 ) -> Path:
     """`resolve_note_path` for a note about to be written, or given
     attachments. A hidden path is refused: the note would be saved and then
-    appear in no list and no search. The exception is `.trash/`, which a note
-    can be moved into (`moving`).
+    appear in no list and no search. That includes `.trash/`: a note gets
+    there by a delete (`notes/trash.py`), which a restore undoes exactly.
 
     A new path can't hold a backslash or a control character either: a
     program on Windows wrote a folder separator, or nobody meant to type it.
@@ -122,12 +122,13 @@ def resolve_written_note_path(
     if is_new or attaching:
         paths.append(candidate.relative_to(vault_resolved).as_posix())
     for checked in paths:
-        if is_hidden_path(checked) and not (moving and _in_trash(checked)):
+        trash = checked.startswith(".trash/")
+        if is_hidden_path(checked):
             raise InvalidNotePathError(
                 path,
                 "Notes can't be saved in a hidden folder or file (a name that "
                 "starts with a dot)"
-                + ("; only .trash/ takes moved notes" if moving else ""),
+                + ("; delete a note to put it in the trash" if trash else ""),
             )
     if is_new and any(
         char == "\\" or ord(char) < 32 or ord(char) == 127 for char in path
@@ -136,10 +137,6 @@ def resolve_written_note_path(
             path, "A note's path can't contain a backslash or a control character"
         )
     return candidate
-
-
-def _in_trash(path: str) -> bool:
-    return path.startswith(".trash/")
 
 
 def note_version(raw_bytes: bytes) -> str:
@@ -485,7 +482,9 @@ def _stored_created(file_path: Path, path: str) -> datetime | None:
 def delete_note(
     vault_root: Path, path: str, *, expected_version: str | None = None
 ) -> None:
-    """Delete a note and its attachments. `expected_version` is checked
+    """Delete a note and its attachments for good. A caller's delete goes
+    through `trash.discard_note`, which keeps them for a while.
+    `expected_version` is checked
     under the same lock as the delete, as in `write_note`; a missing note
     is NoteNotFoundError with or without it."""
     ensure_vault_writable(vault_root)
@@ -502,7 +501,7 @@ def delete_note(
         # Attachment-dir cleanup stays INSIDE this lock, not after it:
         # `move_note` moves a *different* note's attachments into this same
         # path while holding this same path's lock (see move_note's
-        # `move_attachment_dir` call under `_locked_paths`). Deleting them
+        # `move_attachment_dir` call under `locked_paths`). Deleting them
         # outside the lock let a concurrent move-into-this-path land its
         # attachments first, then have this call's unlocked cleanup
         # `shutil.rmtree` them out from under the just-moved-in note --
@@ -662,7 +661,7 @@ def _rebase_own_links(
 
 
 @contextmanager
-def _locked_paths(*paths: Path) -> Iterator[None]:
+def locked_paths(*paths: Path) -> Iterator[None]:
     """Acquire `file_lock` for every distinct path in `paths`, in a
     fixed (sorted-by-string) order -- so two callers wanting the same
     set of paths always request them in the same order regardless of
@@ -713,16 +712,16 @@ def move_note(
     """
     ensure_vault_writable(vault_root)
     source = resolve_note_path(vault_root, path)
-    destination = resolve_written_note_path(vault_root, new_path, moving=True)
+    destination = resolve_written_note_path(vault_root, new_path)
     is_relocation = source != destination
 
-    # `source == destination` for a title-only update, so `_locked_paths`
+    # `source == destination` for a title-only update, so `locked_paths`
     # collapses to a single lock there. This block (and only this block)
     # must be exited BEFORE `_retarget_other_notes` is called below --
     # see the module-level note in file_lock.py and this function's own
     # docstring for why holding these locks across that call would risk
     # a cross-move deadlock.
-    with _locked_paths(source, destination):
+    with locked_paths(source, destination):
         if not source.is_file():
             raise NoteNotFoundError(path)
         if is_relocation and destination.exists():

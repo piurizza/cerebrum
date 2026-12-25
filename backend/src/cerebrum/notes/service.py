@@ -156,7 +156,7 @@ def _read_raw(file_path: Path) -> tuple[str, str]:
     `read_text` does, universal newlines included, so CRLF and a lone CR
     still read as LF; the version hashes the bytes untouched."""
     raw_bytes = file_path.read_bytes()
-    return _decode(raw_bytes), note_version(raw_bytes)
+    return decode_note(raw_bytes), note_version(raw_bytes)
 
 
 def normalize_newlines(text: str) -> str:
@@ -165,7 +165,7 @@ def normalize_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _decode(raw_bytes: bytes) -> str:
+def decode_note(raw_bytes: bytes) -> str:
     return normalize_newlines(_decode_utf8(raw_bytes).removeprefix(BYTE_ORDER_MARK))
 
 
@@ -179,7 +179,7 @@ def _decode_utf8(raw_bytes: bytes) -> str:
 def read_note_text(file_path: Path) -> str:
     """A note file's text the way every reader sees it: LF line endings and
     no byte order mark."""
-    return _decode(file_path.read_bytes())
+    return decode_note(file_path.read_bytes())
 
 
 def _write_raw(file_path: Path, raw_content: str) -> str:
@@ -294,7 +294,7 @@ def read_note(vault_root: Path, path: str) -> Note:
         raise NoteNotFoundError(path) from exc
     except PermissionError as exc:
         raise InvalidNoteContentError(NO_PERMISSION) from exc
-    content = _decode(raw_bytes)
+    content = decode_note(raw_bytes)
     try:
         return note_from_bytes(path, raw_bytes)
     except InvalidNoteContentError as exc:
@@ -312,7 +312,7 @@ def read_note(vault_root: Path, path: str) -> Note:
 
 def note_from_bytes(path: str, raw_bytes: bytes) -> Note:
     """The note `read_note` returns for a file holding `raw_bytes`."""
-    raw_content = _decode(raw_bytes)
+    raw_content = decode_note(raw_bytes)
     parsed = parse_note(path, raw_content)
     return Note(
         path=path,

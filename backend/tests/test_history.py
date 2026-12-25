@@ -8,7 +8,6 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
@@ -30,15 +29,6 @@ from tests.mcp_test_support import issue_test_access_token, mcp_test_client
 from tests.test_mcp_tools import _call, _mcp_server
 
 DAY = 86_400
-
-
-@pytest.fixture
-def history(vault: Path, tmp_path: Path) -> Iterator[VaultHistory]:
-    recorder.attach(vault, tmp_path / "state")
-    found = recorder.history_of(vault)
-    assert found is not None
-    yield found
-    recorder.detach(vault)
 
 
 def _git(history: VaultHistory, *args: str) -> str:

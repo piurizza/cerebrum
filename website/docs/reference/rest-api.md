@@ -383,7 +383,7 @@ Returns: [`NoteProblems`](#noteproblems)
 
 ## Notes
 
-Read, create, update, move and delete notes, and list backlinks.
+Read, create, update, move and delete notes, list backlinks, and read and restore older versions.
 
 ### `GET /api/v/{vault}/notes`
 
@@ -444,6 +444,44 @@ Backlinks
 | `cursor` | query | no | string or null |
 
 Returns: array of [`NoteMeta`](#notemeta)
+
+### `GET /api/v/{vault}/notes/{path}/history`
+
+List note versions
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `path` | path | yes | string |
+| `vault` | path | yes | string |
+| `limit` | query | no | integer |
+| `cursor` | query | no | string or null |
+
+Returns: [`NoteHistory`](#notehistory)
+
+### `POST /api/v/{vault}/notes/{path}/history/restore`
+
+Restore note version
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `path` | path | yes | string |
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`RestoreVersionRequest`](#restoreversionrequest))
+
+Returns: [`Note`](#note)
+
+### `GET /api/v/{vault}/notes/{path}/history/{version}`
+
+Get note version
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `path` | path | yes | string |
+| `version` | path | yes | string |
+| `vault` | path | yes | string |
+
+Returns: [`NoteVersionText`](#noteversiontext)
 
 ### `POST /api/v/{vault}/notes/{path}/move`
 
@@ -1108,6 +1146,13 @@ Returns: [`VersionInfo`](#versioninfo)
 | `problem` | string or null | no |
 | `version` | string | yes |
 
+### NoteHistory
+
+| Field | Type | Required |
+|---|---|---|
+| `versions` | array of [`NoteVersion`](#noteversion) | yes |
+| `next_cursor` | string or null | yes |
+
 ### NoteMeta
 
 | Field | Type | Required |
@@ -1132,6 +1177,29 @@ Returns: [`VersionInfo`](#versioninfo)
 |---|---|---|
 | `total` | integer | yes |
 | `notes` | array of [`NoteProblem`](#noteproblem) | yes |
+
+### NoteVersion
+
+| Field | Type | Required |
+|---|---|---|
+| `id` | string | yes |
+| `path` | string | yes |
+| `at` | string | yes |
+| `user_id` | integer or null | yes |
+| `username` | string or null | yes |
+| `channel` | string | yes |
+| `action` | string | yes |
+| `deleted` | boolean | yes |
+| `moved_from` | string or null | yes |
+| `moved_to` | string or null | yes |
+
+### NoteVersionText
+
+| Field | Type | Required |
+|---|---|---|
+| `id` | string | yes |
+| `path` | string | yes |
+| `content` | string | yes |
 
 ### OidcMethod
 
@@ -1188,6 +1256,14 @@ Returns: [`VersionInfo`](#versioninfo)
 | Field | Type | Required |
 |---|---|---|
 | `path` | string | yes |
+
+### RestoreVersionRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `id` | string | yes |
+| `path` | string or null | no |
+| `base_version` | string or null | yes |
 
 ### RestoredNote
 

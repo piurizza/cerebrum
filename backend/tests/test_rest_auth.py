@@ -6,6 +6,7 @@ import sqlite3
 from fastapi.testclient import TestClient
 
 from cerebrum.api.deps import READ_ONLY_TOKEN_REFUSED
+from cerebrum.api.history import HISTORY_NEEDS_WRITE
 from cerebrum.api.trash import TRASH_NEEDS_WRITE
 from tests.mcp_test_support import issue_test_access_token
 from tests.route_test_support import iter_routes
@@ -130,7 +131,7 @@ def test_a_read_only_token_reaches_only_note_reads_on_every_route(
     read-only token: every method but GET is refused, but for the one read
     that is a POST, and so is every GET
     on tokens, the account and the admin routes. Every other GET reaches
-    its route, but for the trash, which needs write access."""
+    its route, but for the trash and the history, which need write access."""
     session = issue_test_access_token(client)
     headers = _bearer(_api_token(client, session, read_only=True))
 
@@ -142,6 +143,8 @@ def test_a_read_only_token_reaches_only_note_reads_on_every_route(
         elif method != "GET" or path.startswith(_CLOSED_TO_READ_ONLY):
             assert response.status_code == 403, f"{method} {concrete_path}"
             assert response.json() == {"detail": READ_ONLY_TOKEN_REFUSED}
+        elif path.endswith(("/history", "/history/{version}")):
+            assert response.json() == {"detail": HISTORY_NEEDS_WRITE}
         elif path.endswith("/trash"):
             assert response.json() == {"detail": TRASH_NEEDS_WRITE}
         else:

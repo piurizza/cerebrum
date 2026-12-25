@@ -9,13 +9,20 @@ import logging
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
 from cerebrum.history.journal import Change, Entry, Journal
-from cerebrum.history.repository import Commit, Repository, blob_id
+from cerebrum.history.repository import (
+    Commit,
+    HistoryError,
+    Repository,
+    blob_id,
+)
+from cerebrum.history.versions import DamagedError, Version, Versions
 from cerebrum.notes.wikilinks import is_hidden_path
 
 logger = logging.getLogger(__name__)
@@ -25,13 +32,14 @@ logger = logging.getLogger(__name__)
 BATCH_BYTES = 32_000_000
 # With this much waiting, git has been failing for long: no more is kept.
 MOST_PENDING_BYTES = 500_000_000
+# How long a reader waits for the last saves to be committed.
+CATCH_UP_SECONDS = 2.0
 
 _current: ContextVar[Change | None] = ContextVar("history_change", default=None)
 
 
 class VaultHistory:  # pylint: disable=too-many-instance-attributes
-    """The history of one vault. Saves call it from any thread; `commit` and
-    `forget_before` belong to the background task."""
+    """The history of one vault, used from any thread."""
 
     def __init__(self, root: Path, folder: Path) -> None:
         self.root = root.resolve()
@@ -39,6 +47,10 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.repository = Repository(folder / "notes.git")
         self._lock = threading.Lock()
+        # Held while the repository changes, never by a save.
+        self._writing = threading.Lock()
+        # Whether `_versions` may lack something the repository has.
+        self._is_behind = True
         self._journal = Journal(folder / "journal.sqlite3")
         # The first entry of each change that may still get more.
         self._open: dict[str, int | None] = {}
@@ -48,8 +60,11 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
         self._committed: dict[str, str] = {}
         self._known: dict[str, str] = {}
         self._waiting = 0
+        # The last moves that are in a commit.
+        self._moves: deque[str] = deque(maxlen=100)
         try:
             self._load()
+            self._versions = Versions(folder / "versions.sqlite3")
         except BaseException:
             self._journal.close()
             raise
@@ -138,6 +153,22 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
 
     def commit(self) -> int:
         """Turn what is waiting into commits, and return how many."""
+        with self._writing:
+            return self._commit_all()
+
+    def _commit_all(self) -> int:
+        made = self._commit()
+        if self._is_behind and not self._is_closed():
+            try:
+                self._versions.follow(self.repository)
+            except HistoryError:
+                if self._is_closed():
+                    return made
+                raise
+            self._is_behind = False
+        return made
+
+    def _commit(self) -> int:
         made = 0
         while True:
             with self._lock:
@@ -156,6 +187,7 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
             last = entries[-1].id
             try:
                 if commits:
+                    self._is_behind = True
                     self.repository.add(commits, (self._journal.id, last))
                 with self._lock:
                     if self._is_closed():
@@ -190,6 +222,11 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
                 action = "create"
             elif action == "edit" and all(c is None for c in news.values()):
                 action = "delete"
+            elif action == "move" and None in news.values():
+                self._moves.append(change.id)
+            elif action == "move" and change.id in self._moves:
+                # What `_grouped` or a full batch split off.
+                action = "relink"
             for path, content in news.items():
                 _apply(notes_now, path, content)
             # A move names the note's new place.
@@ -205,10 +242,46 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
         with self._lock:
             if not self._closed:
                 self._journal.tidy()
-        self.repository.tidy()
+        with self._writing:
+            self.repository.tidy()
 
     def forget_before(self, moment: int) -> bool:
-        return self.repository.forget_before(moment)
+        with self._writing:
+            self._is_behind = True
+            return self.repository.forget_before(moment)
+
+    def versions(self, path: str, before: int | None, limit: int) -> list[Version]:
+        """The versions of a note, as `Versions.of_note` gives them, with the
+        saves of a moment ago."""
+        self._catch_up()
+        try:
+            return self._versions.of_note(path, before, limit)
+        except DamagedError:
+            self._is_behind = True
+            self._catch_up()
+            return self._versions.of_note(path, before, limit)
+
+    def text(self, version: str, path: str) -> bytes | None:
+        """The note at `path` as the commit `version` left it, None when there
+        is none, or not any more."""
+        return self.repository.read(version, path)
+
+    def _catch_up(self) -> None:
+        """Don't make a reader wait for the next round of the background task,
+        nor for a long one that is running."""
+        with self._lock:
+            is_much = self._waiting > BATCH_BYTES
+        if is_much or not (self.has_work or self._is_behind):
+            return
+        # pylint: disable-next=consider-using-with
+        if not self._writing.acquire(timeout=CATCH_UP_SECONDS):
+            return
+        try:
+            self._commit_all()
+        except HistoryError as exc:
+            logger.warning("history of %s: %s; showing what there is", self.root, exc)
+        finally:
+            self._writing.release()
 
     def close(self) -> None:
         """What is waiting is committed at the next start."""
@@ -216,6 +289,7 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
             if not self._closed:
                 self._closed = True
                 self._journal.close()
+                self._versions.close()
 
 
 def _apply(notes: dict[str, str], path: str, content: bytes | None) -> None:

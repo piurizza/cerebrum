@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -15,6 +16,8 @@ from pathlib import Path
 _BRANCH = "refs/heads/main"
 _JOURNAL = "Cerebrum-Journal"
 _TIMEOUT_SECONDS = 600
+# For what a caller waits for.
+_READ_TIMEOUT_SECONDS = 20
 
 
 class HistoryError(Exception):
@@ -31,6 +34,19 @@ class Commit:
     action: str
     at: int
     notes: Mapping[str, bytes | None]
+
+
+@dataclass(frozen=True)
+class Logged:
+    """A commit read back. `notes` holds what git says of each path: `A` for
+    added, `M` for modified, `D` for deleted."""
+
+    id: str
+    at: int
+    account: str | None
+    channel: str
+    action: str
+    notes: Sequence[tuple[str, str]]
 
 
 def blob_id(content: bytes) -> str:
@@ -59,7 +75,9 @@ class Repository:
         for lock in folder.rglob("*.lock"):
             lock.unlink(missing_ok=True)
 
-    def _run(self, *args: str, data: bytes | None = None) -> bytes:
+    def _run(
+        self, *args: str, data: bytes | None = None, timeout: int = _TIMEOUT_SECONDS
+    ) -> bytes:
         # Nothing of the server's or the user's own git settings.
         env = {
             "PATH": os.environ.get("PATH", os.defpath),
@@ -81,7 +99,7 @@ class Repository:
                 input=b"" if data is None else data,
                 capture_output=True,
                 env=env,
-                timeout=_TIMEOUT_SECONDS,
+                timeout=timeout,
                 check=False,
             )
         except (OSError, subprocess.SubprocessError) as exc:
@@ -116,6 +134,63 @@ class Repository:
         )
         journal, _, last = trailer.decode().strip().partition(" ")
         return int(last) if journal == journal_id and last.isdecimal() else 0
+
+    def _shallow(self) -> Path:
+        return self._folder / "shallow"
+
+    def first_kept(self) -> str | None:
+        """The commit that `forget_before` cut at, None when it never did."""
+        try:
+            return self._shallow().read_text().strip() or None
+        except FileNotFoundError:
+            return None
+
+    def has(self, commit: str) -> bool:
+        """Whether `commit` is one of the branch's."""
+        found = self._run("cat-file", "--batch-check", data=f"{commit}\n".encode())
+        if not found.startswith(f"{commit} commit ".encode()):
+            return False
+        return self._run("merge-base", commit, _BRANCH).decode().strip() == commit
+
+    def log(self, after: str | None) -> list[Logged]:
+        """The commits after `after`, all without it, the oldest first."""
+        trailers = "%x00".join(
+            f"%(trailers:key=Cerebrum-{key},valueonly,separator=)"
+            for key in ("Account", "Channel", "Action")
+        )
+        output = self._run(
+            *("log", "--reverse", "--raw", "--no-renames", "--no-abbrev", "-z"),
+            f"--format=commit %H %ct%x00{trailers}%x00",
+            _BRANCH if after is None else f"{after}..{_BRANCH}",
+        )
+        fields = iter(output.split(b"\0"))
+        logged: list[Logged] = []
+        notes: list[tuple[str, str]] = []
+        for field in fields:
+            about = field.strip(b"\n").decode()
+            if about.startswith("commit "):
+                _, name, at = about.split()
+                account, channel, action = (next(fields).decode() for _ in range(3))
+                notes = []
+                logged.append(
+                    Logged(name, int(at), account or None, channel, action, notes)
+                )
+            elif about:
+                notes.append((about[-1], os.fsdecode(next(fields))))
+        return logged
+
+    def read(self, commit: str, path: str) -> bytes | None:
+        """The note at `path` as `commit` left it, None when there is none."""
+        found = self._run(
+            *("cat-file", "--batch", "-z"),
+            data=f"{commit}:".encode() + os.fsencode(path) + b"\0",
+            timeout=_READ_TIMEOUT_SECONDS,
+        )
+        # Anything else repeats the path, which can hold a line break.
+        about = re.match(rb"[0-9a-f]{40} blob ([0-9]+)\n", found)
+        if about is None:
+            return None
+        return found[about.end() : about.end() + int(about[1])]
 
     def add(self, commits: Sequence[Commit], entry: tuple[str, int]) -> None:
         """Add `commits`, all of them or none. `entry` is the journal and the
@@ -161,7 +236,7 @@ class Repository:
             unfinished.touch()
             new = self._folder / "shallow.new"
             new.write_text(f"{first}\n")
-            new.replace(self._folder / "shallow")
+            new.replace(self._shallow())
         if not unfinished.exists():
             return False
         self._run("reflog", "expire", "--expire=now", "--all")

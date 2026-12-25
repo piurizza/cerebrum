@@ -124,7 +124,8 @@ _AREA_INTROS = {
         "variable. Admins only."
     ),
     "Invites": "Invite tokens for new accounts. Admins only.",
-    "Notes": "Read, create, update, move and delete notes, and list backlinks.",
+    "Notes": "Read, create, update, move and delete notes, list backlinks, and read "
+    "and restore older versions.",
     "Search": "Full-text search with the `#tag` syntax described in "
     "[Tags and search](../features/index.md).",
     "Tasks": "Tasks collected from every note.",

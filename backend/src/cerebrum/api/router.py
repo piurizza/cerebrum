@@ -8,6 +8,7 @@ from cerebrum.api import (
     admin,
     attachments,
     graph,
+    history,
     instance_settings,
     notes,
     recall,
@@ -53,6 +54,8 @@ vault_router.include_router(search.router)
 # included before notes.router's catch-all `/notes/{path:path}`, or the
 # generic route swallows the request first (Starlette matches in order).
 vault_router.include_router(graph.router)
+# The same goes for `/notes/{path:path}/history`.
+vault_router.include_router(history.router)
 vault_router.include_router(notes.router)
 # `/attachments`, `/tasks`, `/trash` and `/vault-settings` share no path prefix with
 # anything above, so their inclusion order doesn't matter.

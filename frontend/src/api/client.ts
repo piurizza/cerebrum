@@ -19,6 +19,7 @@ import type {
   LoginResponse,
   OidcStartRequest,
   OidcStartResult,
+  PasswordReset,
   VaultPolicy,
   VaultRule,
 } from "../types/auth";
@@ -985,6 +986,16 @@ export function register(
   });
 }
 
+/** With the token of an admin's link; returns the username to sign in with. */
+export async function resetPassword(token: string, password: string): Promise<string> {
+  const { username } = await request<{ username: string }>("/auth/reset-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, password }),
+  });
+  return username;
+}
+
 // --- Sign-in provider (OpenID Connect) ---
 
 // Which sign-in methods this server offers: whether password login is on,
@@ -1064,6 +1075,19 @@ export function listAccounts(): Promise<AccountSummary[]> {
 
 export function deactivateAccount(id: number): Promise<void> {
   return request<void>(`/accounts/${id}/deactivate`, { method: "POST" });
+}
+
+export function reactivateAccount(id: number): Promise<void> {
+  return request<void>(`/accounts/${id}/reactivate`, { method: "POST" });
+}
+
+/** For good. Only a deactivated account. */
+export function eraseAccount(id: number): Promise<void> {
+  return request<void>(`/accounts/${id}/erase`, { method: "POST" });
+}
+
+export function createPasswordReset(id: number): Promise<PasswordReset> {
+  return request<PasswordReset>(`/accounts/${id}/password-reset`, { method: "POST" });
 }
 
 // Who may use which vault (KTD1). Every vault is named by its current name,

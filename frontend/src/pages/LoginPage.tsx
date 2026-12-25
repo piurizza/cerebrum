@@ -30,9 +30,10 @@ export function LoginPage() {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const usernameRef = useRef<HTMLInputElement>(null);
   const focusUsernameOnOpen = useRef(false);
-  const registered = Boolean(
-    (location.state as { registered?: boolean } | null)?.registered,
-  );
+  const arrival = location.state as {
+    registered?: boolean;
+    passwordReset?: boolean;
+  } | null;
 
   const loadingMethods = methodsState.status === "loading";
   const methods = methodsState.status === "ready" ? methodsState.methods : null;
@@ -128,8 +129,11 @@ export function LoginPage() {
     <div className="auth-page">
       <form className="auth-form" onSubmit={handleSubmit}>
         <h1>Log in</h1>
-        {registered && (
+        {arrival?.registered && (
           <p className="auth-notice">Account created. Log in to continue.</p>
+        )}
+        {arrival?.passwordReset && (
+          <p className="auth-notice">Your new password is set. Log in with it.</p>
         )}
         {methodsState.status === "failed" && (
           <AuthMethodsFailedNotice onRetry={methodsState.retry} />

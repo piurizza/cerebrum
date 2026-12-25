@@ -144,6 +144,29 @@ class User(BaseModel):
     created_at: str
 
 
+def check_password_length(password: str) -> None:
+    if len(password) < _MIN_PASSWORD_LENGTH:
+        raise WeakPasswordError(
+            f"password must be at least {_MIN_PASSWORD_LENGTH} characters"
+        )
+
+
+def hash_password(password: str) -> str:
+    """Slow on purpose: run it in a worker thread."""
+    return _password_hasher.hash(password)
+
+
+def revoke_sessions(auth_db: sqlite3.Connection, user_id: int) -> None:
+    """End every session of the account, and a reset link not used yet. The
+    caller holds `auth_write_lock` and the transaction."""
+    auth_db.execute(
+        "UPDATE refresh_tokens SET revoked_at = ?"
+        " WHERE user_id = ? AND revoked_at IS NULL",
+        (datetime.now(UTC).isoformat(), user_id),
+    )
+    auth_db.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
+
+
 def is_first_account(auth_db: sqlite3.Connection) -> bool:
     # Locked even though it's a single read: sqlite3's Connection object is
     # not safe for concurrent statement execution from multiple threads --
@@ -286,15 +309,12 @@ async def register_account(
                 "invalid, expired, or already-consumed invite token"
             )
 
-    if len(password) < _MIN_PASSWORD_LENGTH:
-        raise WeakPasswordError(
-            f"password must be at least {_MIN_PASSWORD_LENGTH} characters"
-        )
+    check_password_length(password)
 
     # Argon2 is deliberately CPU-heavy; running it inline on the event loop
     # would block every other in-flight request for the duration of each
     # registration, so it's offloaded to a worker thread.
-    password_hash = await anyio.to_thread.run_sync(_password_hasher.hash, password)
+    password_hash = await anyio.to_thread.run_sync(hash_password, password)
     created_at = datetime.now(UTC).isoformat()
 
     try:
@@ -400,6 +420,15 @@ async def authenticate(
 
     if not password_ok or not row["is_active"]:
         raise InvalidCredentialError("invalid username or password")
+    # Checking takes a while, in which the password can be reset or the account
+    # deactivated: that ends every session, so none may start after it.
+    with auth_write_lock:
+        is_current = auth_db.execute(
+            "SELECT 1 FROM users WHERE id = ? AND password_hash = ? AND is_active",
+            (row["id"], row["password_hash"]),
+        ).fetchone()
+    if is_current is None:
+        raise InvalidCredentialError("the account changed meanwhile")
 
     user = User(
         id=row["id"],
@@ -438,15 +467,11 @@ async def change_password(
     Raises `WeakPasswordError` if `new_password` is too short, and otherwise
     what `confirm_current_password` does.
     """
-    if len(new_password) < _MIN_PASSWORD_LENGTH:
-        raise WeakPasswordError(
-            f"password must be at least {_MIN_PASSWORD_LENGTH} characters"
-        )
+    check_password_length(new_password)
 
     user = await confirm_current_password(user_id, current_password, auth_db)
 
-    new_hash = await anyio.to_thread.run_sync(_password_hasher.hash, new_password)
-    now_iso = datetime.now(UTC).isoformat()
+    new_hash = await anyio.to_thread.run_sync(hash_password, new_password)
     with auth_write_lock, auth_db:
         auth_db.execute(
             """
@@ -456,13 +481,7 @@ async def change_password(
             """,
             (new_hash, user_id),
         )
-        auth_db.execute(
-            """
-            UPDATE refresh_tokens SET revoked_at = ?
-            WHERE user_id = ? AND revoked_at IS NULL
-            """,
-            (now_iso, user_id),
-        )
+        revoke_sessions(auth_db, user_id)
 
     return user
 

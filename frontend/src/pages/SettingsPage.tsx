@@ -11,8 +11,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   changePassword,
   createApiToken,
-  createInvite,
-  deactivateAccount,
   errorMessage,
   getLinkedIdentity,
   listAccounts,
@@ -23,6 +21,7 @@ import {
   unlinkIdentity,
 } from "../api/client";
 import { ConfirmDialog } from "../components/ConfirmDialog/ConfirmDialog";
+import { AccountsSection } from "../components/Settings/AccountsSection";
 import { ActivitySection } from "../components/Settings/ActivitySection";
 import { AgentsSection } from "../components/Settings/AgentsSection";
 import { AppearanceSection } from "../components/Settings/AppearanceSection";
@@ -38,12 +37,11 @@ import {
   NO_LIMITS,
   TokenLimitFields,
 } from "../components/Settings/TokenLimitFields";
-import { AccountTokens, TokenList } from "../components/Settings/TokenList";
+import { TokenList } from "../components/Settings/TokenList";
 import { TrashSection } from "../components/Settings/TrashSection";
 import { VaultAccessSection } from "../components/Settings/VaultAccessSection";
 import { VaultPreferencesSection } from "../components/Settings/VaultPreferencesSection";
 import { VaultsSection } from "../components/Settings/VaultsSection";
-import { useAuth } from "../context/AuthContext";
 import { useOffline } from "../context/OfflineContext";
 import { useVaults } from "../context/VaultContext";
 import { useAuthMethods, useOneShotSearchParams } from "../hooks/useAuthMethods";
@@ -464,153 +462,6 @@ function useAdminAccounts(): {
   return { accounts, reload };
 }
 
-function AdminSection({
-  accounts,
-  onChanged,
-}: {
-  accounts: AccountSummary[];
-  onChanged: () => void;
-}) {
-  const { username: currentUsername } = useAuth();
-  const [inviteToken, setInviteToken] = useState<string | null>(null);
-  const [inviteError, setInviteError] = useState<string | null>(null);
-  const [creatingInvite, setCreatingInvite] = useState(false);
-  const [deactivateTarget, setDeactivateTarget] = useState<AccountSummary | null>(null);
-  const [deactivating, setDeactivating] = useState(false);
-  const [deactivateError, setDeactivateError] = useState<string | null>(null);
-  // Accounts whose tokens are shown, by id: loaded only when asked for.
-  const [shownTokens, setShownTokens] = useState<Set<number>>(new Set());
-
-  async function handleCreateInvite() {
-    setCreatingInvite(true);
-    setInviteError(null);
-    try {
-      const result = await createInvite();
-      setInviteToken(result.token);
-    } catch (err) {
-      setInviteError(errorMessage(err));
-    } finally {
-      setCreatingInvite(false);
-    }
-  }
-
-  async function handleDeactivate() {
-    if (!deactivateTarget) return;
-    setDeactivating(true);
-    setDeactivateError(null);
-    try {
-      await deactivateAccount(deactivateTarget.id);
-      setDeactivateTarget(null);
-      onChanged();
-    } catch (err) {
-      setDeactivateError(errorMessage(err));
-    } finally {
-      setDeactivating(false);
-    }
-  }
-
-  function toggleTokens(id: number) {
-    setShownTokens((current) => {
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-  }
-
-  return (
-    <section className="settings-section">
-      <h2>Accounts (admin)</h2>
-
-      {inviteToken && <OneTimeSecret label="New invite token" value={inviteToken} />}
-
-      <button
-        type="button"
-        className="btn btn-primary"
-        onClick={handleCreateInvite}
-        disabled={creatingInvite}
-      >
-        {creatingInvite ? "Generating..." : "Generate invite"}
-      </button>
-      {inviteError && (
-        <p className="error-text" role="alert">
-          {inviteError}
-        </p>
-      )}
-
-      <ul className="settings-list">
-        {accounts.map((account) => {
-          // `currentUsername` is only known when this session logged in on
-          // this page load (see `AuthContext`'s docstring) -- after a
-          // reload-restored session it's `null`, so self can't be
-          // reliably excluded client-side. The backend itself still
-          // rejects self-deactivation with a 403 either way (surfaced via
-          // `deactivateError` above), so this is a UI nicety, not the
-          // actual safety boundary.
-          const isSelf =
-            currentUsername !== null && account.username === currentUsername;
-          // An agent's tokens live in the Agents section, with its form.
-          const isPerson = account.can_sign_in;
-          const tokensShown = shownTokens.has(account.id);
-          return (
-            <li key={account.id} className="settings-list-item">
-              <div className="settings-list-item-main">
-                <span className="settings-list-item-name">{account.username}</span>
-                {account.is_admin && <span className="tag-pill">Admin</span>}
-                {!isPerson && <span className="tag-pill">Agent</span>}
-                <span className="tag-pill">
-                  {account.is_active ? "Active" : "Inactive"}
-                </span>
-              </div>
-              <div className="settings-row-actions">
-                {isPerson && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-expanded={tokensShown}
-                    aria-label={`Tokens of ${account.username}`}
-                    onClick={() => toggleTokens(account.id)}
-                  >
-                    Tokens
-                  </button>
-                )}
-                {account.is_active && !isSelf && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger-outline"
-                    onClick={() => {
-                      setDeactivateError(null);
-                      setDeactivateTarget(account);
-                    }}
-                  >
-                    Deactivate
-                  </button>
-                )}
-              </div>
-              {isPerson && tokensShown && (
-                <div className="settings-list-item-detail">
-                  <AccountTokens account={account} canCreate={false} />
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-
-      {deactivateTarget && (
-        <ConfirmDialog
-          title="Deactivate account"
-          message={`Deactivate "${deactivateTarget.username}"? This immediately revokes their session and API tokens. This can't be undone.`}
-          confirmLabel="Deactivate"
-          error={deactivateError}
-          busy={deactivating}
-          onConfirm={handleDeactivate}
-          onCancel={() => setDeactivateTarget(null)}
-        />
-      )}
-    </section>
-  );
-}
-
 /** Android/Chrome in-app install control (R17). Shows only when a
  * `beforeinstallprompt` event has been captured and the app isn't already
  * installed -- iOS has no such event (that's the A2HS hint, U10). Exported
@@ -806,7 +657,7 @@ export function SettingsPage() {
         <>
           <SettingsTabPanel id="access" active={active === "access"}>
             {accounts.status === "ready" && (
-              <AdminSection accounts={accounts.value} onChanged={reloadAccounts} />
+              <AccountsSection accounts={accounts.value} onChanged={reloadAccounts} />
             )}
             {accounts.status === "ready" && (
               <VaultAccessSection

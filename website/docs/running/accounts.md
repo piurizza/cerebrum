@@ -77,18 +77,57 @@ on the server the next time Cerebrum is opened there with one.
 After 5 wrong passwords for an account you have to wait before the next try, at
 first for 5 seconds. See [Limits on requests](security.md#limits-on-requests).
 
+## A new password for someone else
+
+An admin can make a link that lets a person set a new password: **Settings**,
+**Accounts (admin)**, **Reset password** next to the account. The link works once,
+for 24 hours, and a newer one replaces it. Give it to that person only, as whoever
+has it can sign in as them. Using it ends their sessions, within 10 minutes where one
+is open just then. Their API tokens stay: if someone else had the password, look
+through them too, under **Tokens** next to the account.
+
+The link holds the address you have Cerebrum open at, so make it at an address the
+person can open too. There is no such link for your own account, for an agent, or for
+someone who signs in with an [identity provider](identity-provider.md) only. An API
+token can't make one.
+
 ## Deactivating an account
 
 An admin can **Deactivate** an account in **Settings**. Its sessions and API
 tokens stop working at once. You can't deactivate your own account, or the
 last active admin who has a password.
 
+**Reactivate** lets it in again, with the same password and the same vaults. The old
+sessions and tokens stay revoked, except that a page open during the last 10 minutes
+goes on until those are over. The person's [agents](agents-and-access.md#agents) work
+again, with the tokens they had.
+
 To stop one token without deactivating anyone, choose **Tokens** next to the
 account and **Revoke** it. An admin can list and revoke a person's tokens but
 not create one; tokens are created only by their owner, or by an admin for an
 [agent account](agents-and-access.md#agents).
 
+## Erasing an account
+
+**Erase**, next to a deactivated account, removes for good who it was: the username,
+the password, the link to an identity provider, its groups and access rules, the names
+of its tokens, and its open proposals. The account can't come back, and its username is
+free.
+
+What it did stays, under a name such as `erased-7`: entries of the activity log,
+proposals that were decided, and versions in the [history](note-history.md),
+which hold the number. Cerebrum can't remove a name from everywhere, so look
+yourself in:
+
+- the paths of notes, and the reasons people gave for a proposal, for rejecting one or
+  for [emergency access](agents-and-access.md#admins-who-need-a-rule);
+- the names of the person's agents;
+- the text and the properties of notes, their history included;
+- backups, and copies on people's devices;
+- the server's logs, and the identity provider.
+
 ## Lost the admin password?
 
-Cerebrum has no password reset. If you still have another admin account, use
-it. Otherwise see [Troubleshooting](../help/troubleshooting.md#locked-out-of-the-only-admin-account).
+Another admin can make you a [link](#a-new-password-for-someone-else). If there is no
+other admin, see
+[Troubleshooting](../help/troubleshooting.md#locked-out-of-the-only-admin-account).

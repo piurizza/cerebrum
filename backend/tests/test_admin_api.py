@@ -219,6 +219,8 @@ def test_admin_lists_accounts_with_metadata_only(client: TestClient) -> None:
         "is_active",
         "can_sign_in",
         "responsible_user_id",
+        "has_password",
+        "is_erased",
     }
     assert target["responsible_user_id"] is None
 

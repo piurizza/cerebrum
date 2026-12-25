@@ -37,6 +37,8 @@ function asAccount(entry: { id: number; username: string }): AccountSummary {
     is_active: true,
     can_sign_in: true,
     responsible_user_id: null,
+    has_password: true,
+    is_erased: false,
   };
 }
 

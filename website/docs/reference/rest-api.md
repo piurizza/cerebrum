@@ -145,6 +145,32 @@ Deactivate account
 |---|---|---|---|
 | `account_id` | path | yes | integer |
 
+### `POST /api/accounts/{account_id}/erase`
+
+Erase account
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `account_id` | path | yes | integer |
+
+### `POST /api/accounts/{account_id}/password-reset`
+
+Create password reset
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `account_id` | path | yes | integer |
+
+Returns: [`PasswordReset`](#passwordreset)
+
+### `POST /api/accounts/{account_id}/reactivate`
+
+Reactivate account
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `account_id` | path | yes | integer |
+
 ### `PUT /api/accounts/{account_id}/responsible-person`
 
 Set responsible person
@@ -315,6 +341,14 @@ Register
 Request body: `application/json` ([`RegisterRequest`](#registerrequest))
 
 Returns: [`User`](#user)
+
+### `POST /api/auth/reset-password`
+
+Reset password
+
+Request body: `application/json` ([`ResetPasswordRequest`](#resetpasswordrequest))
+
+Returns: [`ResetPasswordResponse`](#resetpasswordresponse)
 
 ## Changes
 
@@ -1099,6 +1133,8 @@ Returns: [`VersionInfo`](#versioninfo)
 | `is_active` | boolean | yes |
 | `can_sign_in` | boolean | yes |
 | `responsible_user_id` | integer or null | no |
+| `has_password` | boolean | no |
+| `is_erased` | boolean | no |
 
 ### ActivityEntry
 
@@ -1538,6 +1574,13 @@ Returns: [`VersionInfo`](#versioninfo)
 |---|---|---|
 | `authorization_url` | string | yes |
 
+### PasswordReset
+
+| Field | Type | Required |
+|---|---|---|
+| `token` | string | yes |
+| `expires_at` | string | yes |
+
 ### PropertyKey
 
 | Field | Type | Required |
@@ -1627,6 +1670,19 @@ Returns: [`VersionInfo`](#versioninfo)
 |---|---|---|
 | `name` | string | yes |
 | `removed_at` | string | yes |
+
+### ResetPasswordRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `token` | string | yes |
+| `password` | string | yes |
+
+### ResetPasswordResponse
+
+| Field | Type | Required |
+|---|---|---|
+| `username` | string | yes |
 
 ### RestoreRequest
 

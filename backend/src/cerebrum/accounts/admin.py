@@ -16,6 +16,7 @@ from cerebrum.accounts.service import (
     can_sign_in,
     has_password,
     other_admin_has_password,
+    revoke_sessions,
 )
 from cerebrum.accounts.tokens import (
     ApiTokenMeta,
@@ -51,6 +52,10 @@ class AccountSummary(BaseModel):
     can_sign_in: bool
     # The person answerable for an agent account (R9); None for a person.
     responsible_user_id: int | None = None
+    # Whether there is a password for an admin to reset.
+    has_password: bool = False
+    # Its personal data is gone, and it can't be reactivated.
+    is_erased: bool = False
 
 
 # What an admin is told when minting a token for an account that can sign
@@ -80,7 +85,9 @@ def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
         rows = auth_db.execute(
             """
             SELECT id, username, is_admin, is_active, responsible_user_id,
-                kind = 'person' AS can_sign_in
+                kind = 'person' AS can_sign_in, password_hash,
+                EXISTS (SELECT 1 FROM erased_accounts WHERE user_id = users.id)
+                    AS is_erased
             FROM users ORDER BY id
             """
         ).fetchall()
@@ -93,6 +100,8 @@ def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
             is_active=bool(row["is_active"]),
             can_sign_in=bool(row["can_sign_in"]),
             responsible_user_id=row["responsible_user_id"],
+            has_password=has_password(row["password_hash"]),
+            is_erased=bool(row["is_erased"]),
         )
         for row in rows
     ]
@@ -177,13 +186,7 @@ def deactivate_account(
         auth_db.execute(
             "UPDATE users SET is_active = 0 WHERE id = ?", (target_user_id,)
         )
-        auth_db.execute(
-            """
-            UPDATE refresh_tokens SET revoked_at = ?
-            WHERE user_id = ? AND revoked_at IS NULL
-            """,
-            (now, target_user_id),
-        )
+        revoke_sessions(auth_db, target_user_id)
         auth_db.execute(
             """
             UPDATE api_tokens SET revoked_at = ?

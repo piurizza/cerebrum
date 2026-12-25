@@ -20,6 +20,7 @@ from tests.route_test_support import iter_routes
 _EXEMPT_ROUTES = {
     ("GET", "/api/health"),
     ("POST", "/api/auth/register"),
+    ("POST", "/api/auth/reset-password"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/refresh"),
     ("POST", "/api/auth/refresh/logout"),

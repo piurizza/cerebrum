@@ -92,6 +92,9 @@ def test_tick_changes_only_the_task_line(vault: Path) -> None:
         "tags": ["garden"],
         "done": True,
         "done_date": _DAY,
+        "in_progress": False,
+        "heading": "Garden",
+        "indent": 0,
     }
 
 
@@ -302,6 +305,9 @@ def test_add_creates_the_daily_note_like_the_today_button(vault: Path) -> None:
         "tags": [],
         "done": False,
         "done_date": None,
+        "in_progress": False,
+        "heading": "Monday, 26 October 2026",
+        "indent": 0,
     }
 
 

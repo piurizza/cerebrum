@@ -89,6 +89,7 @@ def _prepare(conn: sqlite3.Connection) -> sqlite3.Connection:
     # saved note is its own commit.
     conn.execute("PRAGMA synchronous = NORMAL")
     _drop_index_without_note_ids(conn)
+    _add_task_columns(conn)
     conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
     _load_sqlite_vec(conn)
     return conn
@@ -135,6 +136,18 @@ def _drop_index_without_note_ids(conn: sqlite3.Connection) -> None:
         conn.rollback()
         raise
     conn.commit()
+
+
+def _add_task_columns(conn: sqlite3.Connection) -> None:
+    """The columns of index version 9. The scan that follows fills them."""
+    there = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+    for name, kind in (
+        ("in_progress", "INTEGER NOT NULL DEFAULT 0"),
+        ("heading", "TEXT"),
+        ("indent", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if there and name not in there:
+            conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} {kind}")
 
 
 def _load_sqlite_vec(conn: sqlite3.Connection) -> None:

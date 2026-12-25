@@ -22,6 +22,9 @@ function task(path: string, text = "Water the herbs", extra: Partial<TaskItem> =
     tags: [],
     done: false,
     done_date: null,
+    in_progress: false,
+    heading: null,
+    indent: 0,
     ...extra,
   } satisfies TaskItem;
 }

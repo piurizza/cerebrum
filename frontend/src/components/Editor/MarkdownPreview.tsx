@@ -16,6 +16,10 @@ import { useNoteLookup } from "../../context/NotesContext";
 import { useVault } from "../../context/VaultContext";
 import { resolveAttachmentTarget, resolveLinkTarget } from "../../lib/noteContent";
 import {
+  remarkTasksInProgress,
+  TASK_IN_PROGRESS,
+} from "../../lib/remarkTasksInProgress";
+import {
   remarkWikilinks,
   WIKILINK_EMBED,
   WIKILINK_TARGET,
@@ -265,7 +269,7 @@ function mermaidSource(pre: HastNode | undefined): string | null {
 // Task text and the preview render markdown the same way: these plugins
 // and the components below, with react-markdown's defaults (no raw HTML,
 // unsafe URL schemes dropped).
-export const REMARK_PLUGINS = [remarkGfm, remarkWikilinks];
+export const REMARK_PLUGINS = [remarkGfm, remarkTasksInProgress, remarkWikilinks];
 
 /** How rendered markdown shows links, wikilinks, images and diagrams for
  * the note at `currentPath`: shared by the note preview and the task text
@@ -350,7 +354,11 @@ const TaskItemsContext = createContext<TaskItemsState>({
 });
 
 // The task item a checkbox belongs to: its file line and its own text.
-const TaskItemContext = createContext<{ line: number; label: string } | null>(null);
+const TaskItemContext = createContext<{
+  line: number;
+  label: string;
+  inProgress: boolean;
+} | null>(null);
 
 /** An item's own text, without its checkbox or the lists nested in it. */
 function itemLabel(item: HastNode): string {
@@ -386,8 +394,9 @@ function TaskListItem({
   }
   const line = start + lineOffset;
   const highlighted = line === highlightLine;
+  const inProgress = node.properties[TASK_IN_PROGRESS] !== undefined;
   return (
-    <TaskItemContext.Provider value={{ line, label: itemLabel(node) }}>
+    <TaskItemContext.Provider value={{ line, label: itemLabel(node), inProgress }}>
       <li
         className={highlighted ? `${className} task-list-item--highlight` : className}
         data-source-line={line}
@@ -421,6 +430,10 @@ function TaskCheckbox({
       type="checkbox"
       className="task-checkbox"
       checked={Boolean(checked)}
+      ref={(box) => {
+        // Half ticked, which only a script can set.
+        if (box) box.indeterminate = item.inProgress;
+      }}
       disabled={!live}
       aria-label={item.label}
       aria-describedby={hintId}

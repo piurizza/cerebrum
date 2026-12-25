@@ -5,7 +5,7 @@ import { ApiError } from "../api/client";
  * bullet, a checkbox and the text. Only the checkbox is read here; the
  * done marker stays part of the text, which the server takes either way. */
 // `s`, so the text may hold a U+2028, which doesn't end a line here.
-const TASK_LINE = /^[ \t]*[-*+] \[([ xX])\] (.*)$/s;
+const TASK_LINE = /^[ \t]*[-*+] \[([ xX/])\] (.*)$/s;
 
 /** Whether `markdown` has at least one line that looks like a task. */
 export function hasTaskLine(markdown: string): boolean {
@@ -38,7 +38,7 @@ export function taskInLines(
   if (!Number.isInteger(line) || line < 1 || line > lines.length) return null;
   const match = TASK_LINE.exec(lines[line - 1].replace(/\r$/, ""));
   if (!match) return null;
-  return { checked: match[1] !== " ", text: match[2].trimEnd() };
+  return { checked: match[1].toLowerCase() === "x", text: match[2].trimEnd() };
 }
 
 /** Shown when a tick or untick is refused because the task isn't where it

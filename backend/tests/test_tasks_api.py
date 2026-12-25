@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -87,6 +88,9 @@ def test_tasks_carry_tags_and_done_fields(authenticated_client: TestClient) -> N
             "tags": ["garden"],
             "done": False,
             "done_date": None,
+            "indent": 0,
+            "heading": None,
+            "in_progress": False,
         }
     ]
 
@@ -176,6 +180,9 @@ def test_tick_writes_the_line_and_updates_both_lists(
         "tags": [],
         "done": True,
         "done_date": "2026-10-26",
+        "in_progress": False,
+        "heading": None,
+        "indent": 0,
     }
     assert body["note"]["content"] == (vault / "a.md").read_text()
     assert "- [x] Water the herbs ✅ 2026-10-26\n" in body["note"]["content"]
@@ -399,3 +406,59 @@ def test_add_to_an_unreadable_daily_note_is_a_bad_request_and_writes_nothing(
 
     assert response.status_code == 400
     assert (vault / "daily" / "2026-10-26.md").read_bytes() == content
+
+
+def test_tasks_carry_their_state_heading_and_indent(
+    authenticated_client: TestClient,
+) -> None:
+    text = """- [/] Before
+# House ##
+- [ ] Clean
+\t- [/] Attic
+    - [x] Cellar ✅ 2026-10-26
+#tag is no heading
+```
+# Nor this
+```
+- [ ] Rest
+##
+- [ ] None
+"""
+    authenticated_client.put("/api/notes/a.md", content=text)
+
+    def told(tasks: list[dict[str, object]]) -> list[tuple[object, ...]]:
+        return [
+            (task["text"], task["in_progress"], task["heading"], task["indent"])
+            for task in tasks
+        ]
+
+    assert told(authenticated_client.get("/api/tasks").json()) == [
+        ("Before", True, None, 0),
+        ("Clean", False, "House", 0),
+        ("Attic", True, "House", 4),
+        ("Rest", False, "House", 0),
+        ("None", False, None, 0),
+    ]
+    done = authenticated_client.get("/api/tasks/done?since=2026-10-01").json()
+    assert told(done) == [("Cellar", False, "House", 4)]
+
+
+def test_an_untick_can_give_back_in_progress(authenticated_client: TestClient) -> None:
+    authenticated_client.put("/api/notes/a.md", content="- [/] Attic\n")
+    (task,) = authenticated_client.get("/api/tasks").json()
+    body = {"path": "a.md", "line": task["line"], "text": "Attic"}
+
+    def send(**fields: object) -> dict[str, object]:
+        answer = authenticated_client.post("/api/tasks/done", json={**body, **fields})
+        assert answer.status_code == 200, answer.text
+        written: dict[str, object] = answer.json()
+        return written
+
+    ticked = send(done=True, date="2026-10-26")
+    note = cast(dict[str, str], ticked["note"])
+    assert "- [x] Attic ✅ 2026-10-26\n" in note["content"]
+    again = send(done=False, in_progress=True)["task"]
+    assert isinstance(again, dict)
+    assert (again["done"], again["in_progress"]) == (False, True)
+    # Nothing to untick: it stays as it is.
+    assert send(done=False)["changed"] is False

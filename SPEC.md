@@ -442,6 +442,12 @@ CREATE TABLE note_vectors (
   included, so it is the line a task write names. It used to count from the
   body after the frontmatter; the indexer's schema backfill version (3)
   forces one full rescan on upgrade to renumber existing rows.
+- `[/]` is an open task in progress (`in_progress`). `heading` is the text of the
+  nearest ATX heading above a task, outside code blocks, and `indent` the columns
+  before its bullet, a tab reaching the next multiple of four. All three came with
+  index version 9. `POST /tasks/done` with `done: false` and `in_progress: true`
+  on a ticked task writes `[/]`, so that taking a tick back restores the box; it
+  changes nothing on an open one.
 - A ticked task's done date is the `✅ YYYY-MM-DD` marker the Obsidian Tasks
   plugin writes at the end of the line (before any `^block-id`). It stays in
   `tasks.text`; `tasks/markers.py` is the one place that reads or writes it,

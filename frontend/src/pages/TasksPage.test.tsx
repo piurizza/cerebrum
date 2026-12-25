@@ -98,6 +98,9 @@ function task(path: string, line: number, text: string, extra: Partial<TaskItem>
     tags: [],
     done: false,
     done_date: null,
+    in_progress: false,
+    heading: null,
+    indent: 0,
     ...extra,
   } satisfies TaskItem;
 }
@@ -462,6 +465,23 @@ describe("TasksPage ticking", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     await act(async () => vi.advanceTimersByTime(6000));
     expect(screen.getByText("Water the herbs")).toBeInTheDocument();
+  });
+
+  it("puts a task back in progress on Undo", async () => {
+    const begun = { ...herbs, in_progress: true };
+    mockGetTasks.mockResolvedValue([begun]);
+    mockSetTaskDone.mockResolvedValueOnce(written(herbsDone));
+    const { user } = renderPage();
+    await user.click(await screen.findByRole("checkbox", { name: "Water the herbs" }));
+    expect(screen.queryByText("In progress")).toBeNull();
+    mockSetTaskDone.mockResolvedValueOnce(written(begun));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(mockSetTaskDone).toHaveBeenLastCalledWith(
+        expect.objectContaining({ done: false, in_progress: true }),
+      ),
+    );
+    expect(await screen.findByText("In progress")).toBeVisible();
   });
 
   it("leaves a tick that someone else made first alone on Undo", async () => {

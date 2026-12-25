@@ -24,8 +24,8 @@ from cerebrum.index.db import write_lock
 # of a file that starts with a byte order mark, indexed as body text before.
 # Version 7 takes only YAML keys for frontmatter: text between two rules at
 # the top of a note, or a first line `{`, is body text. Version 8 adds the
-# `properties` table.
-INDEX_VERSION = 8
+# `properties` table. Version 9 adds what a task has besides its text.
+INDEX_VERSION = 9
 
 
 def index_is_current(conn: sqlite3.Connection) -> bool:

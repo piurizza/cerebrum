@@ -293,8 +293,10 @@ def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
         ),
     )
     conn.executemany(
-        "INSERT INTO tasks (source_path, line, checked, text) VALUES (?, ?, ?, ?)",
-        [(path, task.line, task.checked, task.text) for task in parsed.tasks],
+        "INSERT INTO tasks (source_path, line, checked, text, in_progress, heading,"
+        " indent) VALUES (:path, :line, :checked, :text, :in_progress, :heading,"
+        " :indent)",
+        [{"path": path, **task.model_dump()} for task in parsed.tasks],
     )
     write_properties(conn, path, parsed.metadata)
     if note.problem is None:

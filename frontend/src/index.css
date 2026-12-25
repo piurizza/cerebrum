@@ -1697,6 +1697,12 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+.task-row-state {
+  padding: 0 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
 .task-row-flag {
   padding: 0 0.45rem;
   border: 1px dashed var(--border);

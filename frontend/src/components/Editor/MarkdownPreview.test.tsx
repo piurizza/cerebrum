@@ -437,6 +437,34 @@ describe("MarkdownPreview task items", () => {
     );
   });
 
+  it("shows a task in progress as one, highlights it and ticks it", async () => {
+    const onToggle = vi.fn();
+    const body = "- [/] Call **Bob**\n- [/]no task\n- [ ] Open\n  - [/] Nested";
+    render(
+      <MemoryRouter>
+        <MarkdownPreview
+          body={body}
+          currentPath="a.md"
+          highlightLine={1}
+          tasks={{ content: body, disabled: false, hint: null, onToggle }}
+        />
+      </MemoryRouter>,
+    );
+    const box = screen.getByRole("checkbox", { name: "Call Bob" });
+    expect(box).toBePartiallyChecked();
+    expect(box.closest("li")).toHaveClass("task-list-item--highlight");
+    expect(screen.getByRole("checkbox", { name: "Nested" })).toBePartiallyChecked();
+    expect(screen.getByRole("checkbox", { name: "Open" })).not.toBePartiallyChecked();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+    expect(screen.queryByText(/\[\/\] Call/)).toBeNull();
+    await userEvent.click(box);
+    expect(onToggle).toHaveBeenCalledWith({
+      line: 1,
+      text: "Call **Bob**",
+      done: true,
+    });
+  });
+
   describe("shared task-line cases", () => {
     it.each(taskLineCases.extract.map((c) => [c.name, c] as const))(
       "numbers %s like the server",

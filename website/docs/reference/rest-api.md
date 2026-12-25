@@ -1935,6 +1935,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `text` | string | yes |
 | `done` | boolean | yes |
 | `date` | string or null | no |
+| `in_progress` | boolean or null | no |
 
 ### SetVaultRuleRequest
 
@@ -1965,6 +1966,9 @@ Returns: [`VersionInfo`](#versioninfo)
 | `tags` | array of string | yes |
 | `done` | boolean | yes |
 | `done_date` | string or null | yes |
+| `in_progress` | boolean | yes |
+| `heading` | string or null | yes |
+| `indent` | integer | yes |
 
 ### TaskWriteResponse
 

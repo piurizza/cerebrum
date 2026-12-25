@@ -94,6 +94,13 @@ class ParsedTask(BaseModel):
     line: int
     checked: bool
     text: str
+    # `[/]`, which the Obsidian Tasks plugin and others use: begun, not done.
+    in_progress: bool = False
+    # The text of the nearest heading above, None before the first.
+    heading: str | None = None
+    # How many columns the line is indented, a tab reaching the next multiple
+    # of four.
+    indent: int = 0
 
 
 class ParsedNote(BaseModel):

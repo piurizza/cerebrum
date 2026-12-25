@@ -336,6 +336,9 @@ def test_list_open_tasks_does_not_use_a_date(
                 "tags": [],
                 "done": False,
                 "done_date": None,
+                "in_progress": False,
+                "heading": None,
+                "indent": 0,
             }
         ],
         "total": 1,

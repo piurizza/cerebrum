@@ -929,6 +929,9 @@ describe("NoteViewPage preview tasks", () => {
       text: "Water the herbs",
       done: true,
       done_date: "2026-10-26",
+      in_progress: false,
+      heading: "A",
+      indent: 0,
     };
     return { note, task };
   }

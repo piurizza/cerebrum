@@ -69,6 +69,8 @@ export function TaskRow({
           <InlineMarkdown text={task.text} currentPath={task.path} />
         </span>
         <span className="task-row-meta">
+          {task.in_progress && <span className="task-row-state">In progress</span>}
+          {task.heading && <span className="task-row-note">{task.heading}</span>}
           {task.done && task.done_date && (
             <time className="task-row-date" dateTime={task.done_date}>
               {formatDoneDate(task.done_date)}

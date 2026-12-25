@@ -14,7 +14,7 @@ from datetime import date
 
 # The same task grammar as `_TASK_LINE_PATTERN` in notes/parser.py, with
 # the parts a rewrite keeps captured.
-_TASK_LINE = re.compile(r"([ \t]*)([-*+]) \[([ xX])\] (.*)")
+_TASK_LINE = re.compile(r"([ \t]*)([-*+]) \[([ xX/])\] (.*)")
 # A `\r` before the `\n` belongs to the line, so a rewrite keeps it.
 _LINE_ENDING = re.compile(r"\r?\n?\Z")
 # The lookbehinds let a match start only where a whitespace run starts.
@@ -89,7 +89,7 @@ def split_done_marker(text: str) -> tuple[str, date | None]:
     return f"{parts.description}{parts.block_id}", parts.done
 
 
-def _rebuild(line: str, checked: bool, done: date | None) -> str:
+def _rebuild(line: str, box: str, done: date | None) -> str:
     task = parse_task_line(line)
     if task is None:
         raise ValueError(f"not a task line: {line!r}")
@@ -98,7 +98,6 @@ def _rebuild(line: str, checked: bool, done: date | None) -> str:
     if done is not None:
         pieces.append(f"✅ {done.isoformat()}")
     text = " ".join(piece for piece in pieces if piece)
-    box = "x" if checked else " "
     return f"{task.indent}{task.bullet} [{box}] {text}{parts.block_id}{task.ending}"
 
 
@@ -107,11 +106,11 @@ def tick_line(line: str, done: date) -> str:
     date, replacing any marker already there. The indentation, bullet,
     block id and line ending stay as they were. Raises ValueError when
     `line` isn't a task line."""
-    return _rebuild(line, checked=True, done=done)
+    return _rebuild(line, "x", done)
 
 
-def untick_line(line: str) -> str:
-    """`line` unticked: an empty checkbox and no done marker. The
+def untick_line(line: str, *, in_progress: bool = False) -> str:
+    """`line` unticked: an empty checkbox, or `[/]`, and no done marker. The
     indentation, bullet, block id and line ending stay as they were.
     Raises ValueError when `line` isn't a task line."""
-    return _rebuild(line, checked=False, done=None)
+    return _rebuild(line, "/" if in_progress else " ", None)

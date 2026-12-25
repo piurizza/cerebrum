@@ -147,6 +147,7 @@ def test_builders_refuse_a_line_that_is_not_a_task(
         "- [x]",
         "-[ ] Water",
         "- [y] Water",
+        "- [/] Water",
         "- [ ]  Two spaces",
         "> - [ ] Quoted",
         "1. [ ] Numbered",
@@ -162,5 +163,5 @@ def test_task_line_grammar_matches_the_parser(line: str) -> None:
     parsed = _TASK_LINE.fullmatch(line)
     assert (listed is None) == (parsed is None)
     if listed is not None and parsed is not None:
-        assert listed.group(1) == parsed.group(3)
-        assert listed.group(2) == parsed.group(4)
+        assert listed.group(2) == parsed.group(3)
+        assert listed.group(3) == parsed.group(4)

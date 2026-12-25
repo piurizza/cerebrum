@@ -2777,6 +2777,8 @@ export interface components {
             done: boolean;
             /** Date */
             date?: string | null;
+            /** In Progress */
+            in_progress?: boolean | null;
         };
         /** SetVaultRuleRequest */
         SetVaultRuleRequest: {
@@ -2825,6 +2827,12 @@ export interface components {
             done: boolean;
             /** Done Date */
             done_date: string | null;
+            /** In Progress */
+            in_progress: boolean;
+            /** Heading */
+            heading: string | null;
+            /** Indent */
+            indent: number;
         };
         /**
          * TaskWriteResponse

@@ -118,7 +118,8 @@ off the camera, microphone and location. `CEREBRUM_HSTS=true` adds
   account exists, but works again if the accounts database is ever lost.
 - `.env` and the accounts database hold these secrets and the password
   hashes. Keep them, and their backups, readable only by you.
-- By default the accounts database is inside the vault, in `.cerebrum/`. If
+- The install script keeps the accounts database out of the vault, in `data/`. In an
+  install from before 0.9.0, or one made by hand, it is in the vault, in `.cerebrum/`. If
   another tool syncs or commits the vault, exclude `.cerebrum/` from it (for
   example in `.gitignore` or `.stignore`), or
   [move Cerebrum's state out of the vault](read-only-and-second-instance.md#move-cerebrums-state-out-of-the-vault).

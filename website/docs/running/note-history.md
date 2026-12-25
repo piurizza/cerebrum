@@ -44,8 +44,8 @@ vault in the app, the history folder stays as it is: delete it yourself.
 
 ## Where it is
 
-In a folder next to the vault's search index: by default
-`vault/.cerebrum/index.sqlite3-history/`. Your notes stay plain files. If the vault is a
+In a folder `index.sqlite3-history` next to the vault's search index: in `data/` with the
+install script since 0.9.0, else in `vault/.cerebrum/`. Your notes stay plain files. If the vault is a
 git repository of your own, this one doesn't touch it: keep `.cerebrum/` ignored
 there.
 
@@ -114,14 +114,15 @@ from your first cursor on, without account names.
 
 ### With git
 
-On the machine that holds the vault folder, from the folder above `vault/`:
+On the machine that holds the vault folder, from the folder above `vault/`,
+and with `vault/.cerebrum` instead of `data` where the history is there:
 
 ```sh
 # Every version of one note, with the changes
-git --git-dir=vault/.cerebrum/index.sqlite3-history/notes.git log -p main -- projects/plan.md
+git --git-dir=data/index.sqlite3-history/notes.git log -p main -- projects/plan.md
 
 # One older version, by the name the log gives it
-git --git-dir=vault/.cerebrum/index.sqlite3-history/notes.git show 1a2b3c4:projects/plan.md
+git --git-dir=data/index.sqlite3-history/notes.git show 1a2b3c4:projects/plan.md
 ```
 
 git shows UTC too; add `--date=local` to `log` for your own time. Once old versions

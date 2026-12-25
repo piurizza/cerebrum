@@ -73,15 +73,14 @@ API token:
 
 ```sh
 docker compose down
-mv vault/.cerebrum/auth.sqlite3 vault/.cerebrum/auth.sqlite3.old
-rm -f vault/.cerebrum/auth.sqlite3-wal vault/.cerebrum/auth.sqlite3-shm
+mv data/auth.sqlite3 data/auth.sqlite3.old
+rm -f data/auth.sqlite3-wal data/auth.sqlite3-shm
+touch data/auth.sqlite3                     # an empty one, or it may not start
 docker compose up -d
 ```
 
-If you moved Cerebrum's state out of the vault, the file is
-`data/auth.sqlite3` instead: move that one aside, and create an empty
-`data/auth.sqlite3` in its place (`touch data/auth.sqlite3`) before starting,
-since Cerebrum refuses to start when that setting points at a missing file.
+If there is no `data/auth.sqlite3`, the files are in `vault/.cerebrum/`: use that
+folder instead of `data`.
 
 Then register again with the setup token from `.env`, and invite everyone
 again.

@@ -397,6 +397,10 @@ jobs:
           test -z "$(docker compose --project-directory "$CEREBRUM_INSTALL_DIR" ps -q embedder)"
           test "$(stat -c %a "$CEREBRUM_INSTALL_DIR/.env")" = 600
           test "$(stat -c %U "$CEREBRUM_INSTALL_DIR/vault")" = "$(id -un)"
+          # The accounts are out of the notes folder, and this user's.
+          test "$(stat -c '%U %a' "$CEREBRUM_INSTALL_DIR/data")" = "$(id -un) 700"
+          test -s "$CEREBRUM_INSTALL_DIR/data/auth.sqlite3"
+          test ! -e "$CEREBRUM_INSTALL_DIR/vault/.cerebrum"
           grep -q "paste this as the Invite token" fresh.log
           token=$(sed -n 's/^AUTH_SETUP_TOKEN=//p' "$CEREBRUM_INSTALL_DIR/.env")
           curl -fsS -o /dev/null -X POST http://127.0.0.1:7811/api/auth/register \

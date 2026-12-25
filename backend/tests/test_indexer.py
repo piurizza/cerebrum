@@ -13,13 +13,13 @@ from cerebrum.graph.service import get_backlinks, get_graph
 from cerebrum.index import indexer
 from cerebrum.index.db import connect, list_notes, search_notes
 from cerebrum.index.indexer import (
-    _SCHEMA_BACKFILL_VERSION,
     PendingRenameCache,
     apply_watch_batch,
     rebuild_index,
     remove_note,
     upsert_note,
 )
+from cerebrum.index.version import INDEX_VERSION
 from cerebrum.notes.models import ParsedNote
 from cerebrum.notes.service import InvalidNotePathError, write_note
 from cerebrum.tasks.service import list_open_tasks
@@ -212,7 +212,7 @@ def test_rebuild_index_force_backfills_tasks_after_schema_version_reset(
     rebuild_index(db, vault)
 
     assert [row["text"] for row in _task_rows(db, "a.md")] == ["Existing task"]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
+    assert db.execute("PRAGMA user_version").fetchone()[0] == INDEX_VERSION
 
 
 def test_an_index_from_before_descriptions_gains_them_after_one_rescan(
@@ -281,7 +281,7 @@ def test_rebuild_index_retries_a_note_that_failed_during_the_backfill(
 
     assert [row["text"] for row in _task_rows(db, "a.md")] == ["Task A"]
     assert _task_rows(db, "b.md") == []
-    assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
+    assert db.execute("PRAGMA user_version").fetchone()[0] == INDEX_VERSION
     # b.md keeps its row, marked so the mtime check reads it again.
     mtime = db.execute("SELECT mtime FROM notes WHERE path = 'b.md'").fetchone()[0]
     assert mtime == -1
@@ -717,7 +717,7 @@ def test_rebuild_index_backfills_wikilinks_from_an_older_index(
     rebuild_index(db, vault)
 
     assert _edges(db) == {("a.md", "B.md")}
-    assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
+    assert db.execute("PRAGMA user_version").fetchone()[0] == INDEX_VERSION
 
 
 def test_upsert_note_stores_task_lines_counted_from_the_top_of_the_file(
@@ -754,7 +754,7 @@ def test_rebuild_index_reindexes_every_note_from_a_version_2_index(
 
     assert sorted(calls) == ["a.md", "b.md"]
     assert [row["line"] for row in _task_rows(db, "a.md")] == [4]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_BACKFILL_VERSION
+    assert db.execute("PRAGMA user_version").fetchone()[0] == INDEX_VERSION
 
 
 def _index_row_from_before_hidden_folders_were_skipped(

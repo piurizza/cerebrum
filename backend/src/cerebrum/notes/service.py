@@ -5,7 +5,7 @@ import logging
 import os
 import posixpath
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -31,6 +31,14 @@ from cerebrum.notes.wikilinks import NoteMove, is_hidden_path
 from cerebrum.read_only import ensure_vault_writable
 
 logger = logging.getLogger(__name__)
+
+# Which notes a move has to read to repoint links: given the vault root, the
+# old and the new path, every note's path on disk, and the batch's other moves
+# as in `NoteMove`, those that may need it. The index knows
+# (`index/relinking.py`), and this module stays free of it.
+NotesToRead = Callable[
+    [Path, tuple[str, str], Sequence[str], Mapping[str, str]], Sequence[str]
+]
 
 # Said of a file the server may not open: not its path, which is the server's.
 NO_PERMISSION = "the server has no permission to read it"
@@ -208,22 +216,36 @@ def iter_note_paths(
     folder entered, the vault's own included, so startup can tell two
     vaults that are one folder on the host (`main.py`)."""
     vault_resolved = vault_root.resolve()
+    prefix = os.path.join(vault_resolved, "")
     paths: list[str] = []
     for directory, files in _walk_vault_folders(vault_resolved, folder_ids):
         for file_name in files:
             if file_name.startswith(".") or not file_name.endswith(".md"):
                 continue
-            file_path = Path(directory) / file_name
-            try:
-                resolved = file_path.resolve()
-            except (OSError, RuntimeError):  # RuntimeError: a symlink loop
+            file_path = os.path.join(directory, file_name)
+            # The folders walked are resolved and not hidden, so only a
+            # symlink can lead elsewhere. Resolving every file took most of
+            # the time of listing a large vault.
+            if os.path.islink(file_path) and not _is_note_link(
+                vault_resolved, Path(file_path)
+            ):
                 continue
-            if not resolved.is_relative_to(vault_resolved) or resolved.suffix != ".md":
-                continue
-            if _in_server_folder(vault_resolved, resolved):
-                continue
-            paths.append(file_path.relative_to(vault_resolved).as_posix())
+            paths.append(Path(file_path[len(prefix) :]).as_posix())
     yield from sorted(paths)
+
+
+def _is_note_link(vault_resolved: Path, link: Path) -> bool:
+    """Whether the symlink `link` leads to a note `resolve_note_path` would
+    read."""
+    try:
+        resolved = link.resolve()
+    except (OSError, RuntimeError):  # RuntimeError: a symlink loop
+        return False
+    return (
+        resolved.is_relative_to(vault_resolved)
+        and resolved.suffix == ".md"
+        and not _in_server_folder(vault_resolved, resolved)
+    )
 
 
 def vault_folder_ids(vault_root: Path) -> set[tuple[int, int]]:
@@ -503,20 +525,26 @@ def _retarget_other_notes(
     old_target: str,
     new_target: str,
     pending_moves: Mapping[str, str] | None = None,
+    notes_to_read: NotesToRead | None = None,
 ) -> list[str]:
     """Repoint every OTHER note's links that targeted `old_target` so they
     resolve to `new_target` instead, and rewrite any of their wikilinks
     the move would otherwise send to a different note (see
-    `retarget_wikilinks`). `pending_moves` is as in `NoteMove`. Returns
+    `retarget_wikilinks`). `pending_moves` is as in `NoteMove`. Every
+    note is read, or those `notes_to_read` picks. Returns
     the vault-relative paths of the notes that were actually rewritten."""
     retargeted: list[str] = []
-    note_paths = list(iter_note_paths(vault_root))
+    note_paths: Sequence[str] = list(iter_note_paths(vault_root))
     move = NoteMove.from_paths_after(old_target, new_target, note_paths, pending_moves)
     # Resolved once -- `vault_root` is invariant across the loop below, so
     # resolving it fresh on every iteration (as passing the raw `vault_root`
     # into `resolve_note_path` per-note would do) is redundant work
     # repeated once per note in the vault.
     vault_root_resolved = vault_root.resolve()
+    if notes_to_read is not None:
+        note_paths = notes_to_read(
+            vault_root, (old_target, new_target), note_paths, pending_moves or {}
+        )
     for other_path in note_paths:
         if other_path == new_target:
             continue
@@ -536,8 +564,7 @@ def _retarget_other_notes(
             # symlink), and that failure is exactly one bad note's
             # problem -- it must not abort retargeting for every
             # remaining note in the vault.
-            lock_path = resolve_note_path(vault_root_resolved, other_path)
-            with file_lock(lock_path):
+            with file_lock(resolve_note_path(vault_root_resolved, other_path)):
                 other_raw = read_note_text(other_file)
                 other_parsed = parse_note(other_path, other_raw)
 
@@ -642,7 +669,11 @@ def _locked_paths(*paths: Path) -> Iterator[None]:
 
 
 def move_note(
-    vault_root: Path, path: str, new_path: str, title: str | None = None
+    vault_root: Path,
+    path: str,
+    new_path: str,
+    title: str | None = None,
+    notes_to_read: NotesToRead | None = None,
 ) -> tuple[Note, list[str]]:
     """Relocate a note on disk and keep markdown links pointing at it correct.
 
@@ -667,6 +698,9 @@ def move_note(
     displayed title (sidebar, graph) in step with its path. `new_path`
     may equal `path`, in which case this is a title-only update with no
     file relocation or link rewriting.
+
+    `notes_to_read` narrows the notes read to find links (`NotesToRead`);
+    without it every note is.
 
     Returns the moved note and the vault-relative paths of any OTHER
     notes whose link text was rewritten, so the caller can keep the
@@ -705,16 +739,12 @@ def move_note(
 
         changed = False
         if is_relocation:
+            body = parsed.body
             if had_attachment_dir:
-                rewritten_body = _rebase_attachment_references(
-                    parsed.body, path, new_path
-                )
-                if rewritten_body != parsed.body:
-                    parsed.body = rewritten_body
-                    changed = True
-            rebased_body = _rebase_own_links(vault_root, parsed.body, (path, new_path))
-            if rebased_body != parsed.body:
-                parsed.body = rebased_body
+                body = _rebase_attachment_references(body, path, new_path)
+            body = _rebase_own_links(vault_root, body, (path, new_path))
+            if body != parsed.body:
+                parsed.body = body
                 changed = True
         if title is not None and title != parsed.title:
             parsed.title = title
@@ -731,7 +761,9 @@ def move_note(
     # overlap in time with this move still holding source/destination, or
     # two concurrent cross-linked moves can form an AB-BA deadlock.
     retargeted = (
-        _retarget_other_notes(vault_root, path, new_path) if is_relocation else []
+        _retarget_other_notes(vault_root, path, new_path, None, notes_to_read)
+        if is_relocation
+        else []
     )
 
     return (
@@ -753,6 +785,7 @@ def retarget_note_links(
     old_path: str,
     new_path: str,
     pending_moves: Mapping[str, str] | None = None,
+    notes_to_read: NotesToRead | None = None,
 ) -> tuple[Note, list[str]]:
     """Repoint links for a note that has already been relocated on disk
     from `old_path` to `new_path` (e.g. an external `mv` detected by the
@@ -767,6 +800,7 @@ def retarget_note_links(
     `pending_moves` maps notes the same batch also moved on disk, but
     whose moves are applied after this one, back to their old paths (see
     `NoteMove`), so a renamed folder doesn't confuse wikilink resolution.
+    `notes_to_read` is as in `move_note`.
 
     Also relocates the note's attachment folder (`<stem>.attachments/`,
     sibling to the note file), if any, so it travels with the note --
@@ -832,7 +866,9 @@ def retarget_note_links(
     # which acquires its own per-note locks, for the same cross-move AB-BA
     # deadlock reason `move_note` releases source/destination before its
     # own call to `_retarget_other_notes` (see that function's comment).
-    retargeted = _retarget_other_notes(vault_root, old_path, new_path, pending_moves)
+    retargeted = _retarget_other_notes(
+        vault_root, old_path, new_path, pending_moves, notes_to_read
+    )
 
     return (
         Note(

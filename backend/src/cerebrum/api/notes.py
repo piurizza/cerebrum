@@ -26,10 +26,12 @@ from cerebrum.api.paging import (
     set_next_cursor,
 )
 from cerebrum.auth import Caller
+from cerebrum.index.indexer import move_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
 from cerebrum.index.paging import list_notes_page
 from cerebrum.index.problems import list_note_problems
+from cerebrum.index.relinking import notes_to_relink
 from cerebrum.notes.models import Note, NoteMeta, NoteProblems
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import (
@@ -245,7 +247,11 @@ def move_note_endpoint(
 ) -> Note:
     try:
         note, retargeted_paths = move_note(
-            vault.config.root, path, body.new_path, title=body.title
+            vault.config.root,
+            path,
+            body.new_path,
+            title=body.title,
+            notes_to_read=notes_to_relink(vault.conn),
         )
     except NoteNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Note not found") from exc
@@ -260,20 +266,9 @@ def move_note_endpoint(
     except InvalidNoteContentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # The file(s) (source of truth) are already saved -- the moved note
-    # itself, plus any other note whose links were retargeted. An
-    # index-write failure here must not turn a successful move into a
-    # misleading error response -- the index is a disposable cache and
-    # self-heals on the next startup rescan (see SPEC.md).
-    try:
-        remove_note_from_index(vault.conn, path)
-        upsert_note_in_index(vault.conn, vault.config.root, body.new_path)
-        for retargeted_path in retargeted_paths:
-            upsert_note_in_index(vault.conn, vault.config.root, retargeted_path)
-    except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
-        logger.exception(
-            "Failed to update index after moving %s to %s", path, body.new_path
-        )
+    move_in_index(
+        vault.conn, vault.config.root, (path, body.new_path), retargeted_paths
+    )
     # One entry, whatever number of notes had their links retargeted.
     record_rest_activity(
         auth_db,

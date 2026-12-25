@@ -277,6 +277,8 @@ are refused. To keep an assistant to some vaults, give it an
 
 For scripts, the [REST API](../reference/rest-api.md) serves each vault under
 `/api/v/<name>/`, and `GET /api/vaults` lists the ones you can use.
+`GET /api/search-vaults` [searches several](../reference/rest-api.md#search) in
+one call.
 
 ## When Cerebrum refuses to start
 

@@ -1,23 +1,36 @@
 from __future__ import annotations
 
+import sqlite3
+from itertools import zip_longest
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
+from starlette.datastructures import State
 
-from cerebrum.api.deps import get_scope, get_vault, refuse_unknown_query
+from cerebrum.api.deps import (
+    get_auth_db,
+    get_caller,
+    get_scope,
+    get_vault,
+    refuse_unknown_query,
+)
 from cerebrum.api.paging import (
     NEXT_CURSOR_DOC,
     CursorParam,
     set_next_cursor,
 )
+from cerebrum.auth import Caller
 from cerebrum.index.db import has_search_words, snippets
 from cerebrum.index.paging import tagged_notes_page
 from cerebrum.index.scope import NoteScope
 from cerebrum.notes.models import SearchHit
 from cerebrum.search import hybrid
-from cerebrum.vaults import VaultRuntime
+from cerebrum.vaults import VaultNotFoundError, VaultRuntime, access_vault
 
 router = APIRouter()
+# Not vault-scoped: it checks the access to every vault it is given itself.
+several_vaults_router = APIRouter()
 
 # The most ranked hits a word search returns. Any-word matching means a
 # common word can match most of a large vault; past this many, the rest are
@@ -28,6 +41,17 @@ SEARCH_LIMIT = 200
 
 # How far into the ranked hits `offset` reaches.
 MAX_OFFSET = 10_000
+
+ModeParam = Annotated[
+    hybrid.Mode | None,
+    Query(
+        description=(
+            "`keyword`, `hybrid` (keyword and meaning together) or "
+            "`meaning`. Without it, `hybrid` where search by meaning is "
+            "set up."
+        )
+    ),
+]
 
 MODE_HEADER = "X-Search-Mode"
 MEANING_SKIPPED_HEADER = "X-Search-Meaning-Skipped"
@@ -62,16 +86,7 @@ _HEADERS_DOC: dict[int | str, dict[str, Any]] = {
 def search(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     response: Response,
     q: str = "",
-    mode: Annotated[
-        hybrid.Mode | None,
-        Query(
-            description=(
-                "`keyword`, `hybrid` (keyword and meaning together) or "
-                "`meaning`. Without it, `hybrid` where search by meaning is "
-                "set up."
-            )
-        ),
-    ] = None,
+    mode: ModeParam = None,
     limit: Annotated[
         int | None,
         Query(
@@ -118,8 +133,115 @@ def search(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     response.headers[MODE_HEADER] = answer.mode or "keyword"
     if answer.skipped is not None:
         response.headers[MEANING_SKIPPED_HEADER] = answer.skipped
-    hits = answer.hits[offset:]
-    around = snippets(vault.conn, q, [hit.path for hit in hits])
+    return _with_snippets(vault, q, answer.hits[offset:])
+
+
+def _with_snippets(
+    vault: VaultRuntime, query: str, hits: list[SearchHit]
+) -> list[SearchHit]:
+    around = snippets(vault.conn, query, [hit.path for hit in hits])
     for hit in hits:
         hit.snippet = around.get(hit.path)
     return hits
+
+
+class VaultHit(SearchHit):
+    # The name of the vault the note is in.
+    vault: str
+
+
+class SearchedVault(BaseModel):
+    name: str
+    # How it was searched, None for a search of tags alone.
+    mode: hybrid.Mode | None
+    # Why meaning, asked for or on by default, had no part in it.
+    meaning_skipped: str | None
+
+
+class VaultsAnswer(BaseModel):
+    hits: list[VaultHit]
+    vaults: list[SearchedVault]
+
+
+@several_vaults_router.get(
+    "/search-vaults",
+    response_model=VaultsAnswer,
+    dependencies=[Depends(refuse_unknown_query)],
+)
+# The arguments are the query, the vaults and the filters.
+def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    request: Request,
+    vault: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Query(
+            min_length=1,
+            description="The vaults to search, by name: `vault=notes&vault=work`.",
+        ),
+    ],
+    q: str = "",
+    mode: ModeParam = None,
+    limit: Annotated[
+        int, Query(ge=1, le=SEARCH_LIMIT, description="The most to return, in all.")
+    ] = 50,
+    scope: NoteScope = Depends(get_scope),
+    caller: Caller = Depends(get_caller),
+    auth_db: sqlite3.Connection = Depends(get_auth_db),
+) -> VaultsAnswer:
+    """Searches several vaults at once, as `/v/{vault}/search` searches one.
+    The hits are the best of each vault, then the second best of each, and so
+    on, in the order the vaults are given: a `score` says nothing about the
+    hits of another vault. 404 when any of them is missing or not readable by
+    the caller, and 503 when one can't be searched now, rather than an answer
+    that leaves a vault out."""
+    runtimes = _searchable_vaults(request.app.state, auth_db, caller, vault)
+    searched: list[SearchedVault] = []
+    ranked: list[list[tuple[VaultRuntime, SearchHit]]] = []
+    for runtime in runtimes:
+        answer = hybrid.answer(runtime.conn, q, limit, mode=mode, scope=scope)
+        searched.append(
+            SearchedVault(
+                name=runtime.config.name,
+                mode=answer.mode,
+                meaning_skipped=answer.skipped,
+            )
+        )
+        ranked.append([(runtime, hit) for hit in answer.hits])
+    in_turn = [hit for rank in zip_longest(*ranked) for hit in rank if hit is not None]
+    kept = in_turn[:limit]
+    for runtime in runtimes:
+        _with_snippets(runtime, q, [hit for owner, hit in kept if owner is runtime])
+    return VaultsAnswer(
+        hits=[
+            VaultHit(vault=owner.config.name, **hit.model_dump()) for owner, hit in kept
+        ],
+        vaults=searched,
+    )
+
+
+def _searchable_vaults(
+    state: State, auth_db: sqlite3.Connection, caller: Caller, names: list[str]
+) -> list[VaultRuntime]:
+    """The vaults `names`, each once. Refuses the first that is not there for
+    `caller`, and only then the first that can't be searched now: trying again
+    doesn't help against the former."""
+    runtimes = []
+    for name in dict.fromkeys(names):
+        try:
+            runtimes.append(access_vault(state, auth_db, caller, name, "read").runtime)
+        except VaultNotFoundError as exc:
+            # The same for a vault that doesn't exist and one the caller may
+            # not use, so that no names are learned.
+            raise HTTPException(
+                status_code=404, detail=f"Vault not found: {name}"
+            ) from exc
+    for runtime in runtimes:
+        if runtime.status == "indexing":
+            detail = "is still being indexed; try again soon"
+        elif runtime.status == "unavailable":
+            detail = "can't be read right now"
+        else:
+            continue
+        raise HTTPException(
+            status_code=503, detail=f"The vault {runtime.config.name} {detail}"
+        )
+    return runtimes

@@ -77,6 +77,7 @@ api_router.include_router(vault_router, include_in_schema=False)
 # (`{vault}` never spans a slash, so `/vaults` can't reach
 # `/v/{vault}/...`), so inclusion order doesn't matter.
 api_router.include_router(vaults.router)
+api_router.include_router(search.several_vaults_router)
 api_router.include_router(tokens.router)
 # `admin.router`'s own routes each additionally depend on `require_admin`
 # (see admin.py) -- this router-level `get_caller` still runs first as

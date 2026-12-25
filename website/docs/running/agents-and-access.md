@@ -157,7 +157,7 @@ level on a vault can, for that vault only:
 - set what people without a rule get there (**No access**, **Read** or
   **Write**, never more), which replaces the instance default
   for that vault. It never applies to agents, which need a rule;
-- set the vault's review period.
+- set the vault's review period, on the [Review page](../features/review.md).
 
 A **Maintainer** can set the review period and nothing else. Neither can touch
 another vault's access, and neither needs to be an admin. A member who owns a

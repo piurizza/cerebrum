@@ -59,6 +59,7 @@ nav = [
     "features/tag-front-page.md",
     "features/graph.md",
     "features/tasks.md",
+    "features/review.md",
     "features/offline.md",
     "features/read-only.md",
   ] },

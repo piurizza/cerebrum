@@ -425,7 +425,7 @@ function InstanceSettingsBody({
                   field={fields.timezone}
                   display={(value) => timeZoneLabel(value, settings.server_timezone)}
                   resetDisplay={(value) => timeZoneLabel(value)}
-                  help="Sets what day it is for agents asking for today's tasks."
+                  help="Sets what day it is for agents asking for today's tasks and for the review lists."
                   disabled={saving || isOffline}
                   onReset={() =>
                     resetField("timezone", `${resetAction(fields.timezone)}.`)

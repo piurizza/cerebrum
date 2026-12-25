@@ -212,10 +212,9 @@ def test_every_other_key_and_line_survives(shape: str, updated: str) -> None:
     [
         "{a: 1, updated: 2020-01-01}",
         "a: 1\nupdated: 2020-01-01\nupdated: 2021-01-01",
-        "a: 1\nupdated: >-\n  2020-01-01",
         "x: &m {updated: 2020-01-01}\na: 1\n<<: *m",
     ],
-    ids=["flow mapping", "key twice", "value over lines", "merged key"],
+    ids=["flow mapping", "key twice", "merged key"],
 )
 def test_a_block_that_cant_be_edited_in_place_is_written_anew(
     block: str, caplog: pytest.LogCaptureFixture
@@ -232,6 +231,11 @@ def test_a_block_that_cant_be_edited_in_place_is_written_anew(
     assert after.metadata["a"] == 1
     assert after.body == "Text"
     assert "note.md can't be edited in place" in caplog.text
+
+
+def test_a_date_written_over_lines_is_replaced_in_place() -> None:
+    raw = "---\nupdated: >-\n  2020-01-01\n# kept\ncreated: 2020-01-01\n---\nText\n"
+    assert _render(raw) == raw.replace(">-\n  2020-01-01", f"'{_NOW.isoformat()}'")
 
 
 @pytest.mark.parametrize(

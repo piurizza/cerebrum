@@ -1372,6 +1372,22 @@ a {
   margin-bottom: 1rem;
 }
 
+.review-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.review-days {
+  width: 5.5rem;
+}
+
 .task-add-row {
   display: flex;
   gap: 0.5rem;

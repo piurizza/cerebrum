@@ -30,8 +30,8 @@ sets are under **Set in the environment (read-only)**. **Save** sends only
 what you changed. **Reset** removes a saved value and says what the field goes back to, such as **Reset to default (Kept forever)**. Switching the log
 off, or keeping fewer days, asks you to confirm first.
 
-The time zone is for assistants only. The web app always uses your device's
-date.
+The time zone also decides which notes the [Review page](../features/review.md)
+lists as due. For daily notes and tasks, the web app uses your device's date.
 
 An admin can switch the log off or shorten the retention here, which also
 shortens what an operator may have wanted to keep. If you need a

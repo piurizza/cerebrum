@@ -32,6 +32,7 @@ import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { NoteViewPage } from "./pages/NoteViewPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { ReviewPage } from "./pages/ReviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StartPage } from "./pages/StartPage";
 import { TasksPage } from "./pages/TasksPage";
@@ -58,6 +59,7 @@ const VAULT_PAGES = [
   <Route key="notes" path="notes/*" element={<NoteViewPage />} />,
   <Route key="graph" path="graph" element={<GraphViewPage />} />,
   <Route key="tasks" path="tasks" element={<TasksPage />} />,
+  <Route key="review" path="review" element={<ReviewPage />} />,
 ];
 
 /** Everything below the vault: keyed by it, so switching vaults starts the
@@ -214,6 +216,12 @@ export function AppShell() {
               className={({ isActive }) => (isActive ? "is-active" : undefined)}
             >
               Tasks
+            </NavLink>
+            <NavLink
+              to={vaultRoute(vault, "/review")}
+              className={({ isActive }) => (isActive ? "is-active" : undefined)}
+            >
+              Review
             </NavLink>
             <NavLink
               to="/settings"

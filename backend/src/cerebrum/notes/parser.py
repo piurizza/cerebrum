@@ -4,16 +4,23 @@ import bisect
 import logging
 import posixpath
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
 
 import frontmatter
+import yaml
 
+from cerebrum.index.search_query import property_key
 from cerebrum.notes.code_regions import code_ranges, fence_states
-from cerebrum.notes.frontmatter_block import BLOCK_ERRORS, first_body_line, load_note
-from cerebrum.notes.frontmatter_edit import NEVER_FOLD, edit_note_source
+from cerebrum.notes.frontmatter_block import (
+    BLOCK_ERRORS,
+    find_frontmatter,
+    first_body_line,
+    load_note,
+)
+from cerebrum.notes.frontmatter_edit import NEVER_FOLD, Scalar, edit_note_source
 from cerebrum.notes.models import (
     ParsedLink,
     ParsedNote,
@@ -440,6 +447,33 @@ def render_note(parsed: ParsedNote) -> str:
         "The frontmatter of %s can't be edited in place; writing it anew", parsed.path
     )
     return _render_anew(parsed)
+
+
+def with_properties(parsed: ParsedNote, changes: Mapping[str, Scalar | None]) -> str:
+    """The note's text with the frontmatter keys in `changes` set, and those
+    with None taken out. A key not there as given is found whatever its
+    capitals, as a search finds it. Other keys and the text stay as they are;
+    where one can't be changed alone (it is there twice, or shares its value
+    with another), the block is written anew, without its comments."""
+    own = {property_key(str(key)): key for key in parsed.metadata}
+    changes = {
+        key if key in parsed.metadata else own.get(property_key(key), key): value
+        for key, value in changes.items()
+    }
+    edited = edit_note_source(parsed.source, parsed.metadata, changes, parsed.body)
+    if edited is not None:
+        return edited
+    metadata = {
+        key: value
+        for key, value in {**parsed.metadata, **changes}.items()
+        if key not in changes or value is not None
+    }
+    found = find_frontmatter(parsed.source)
+    after = parsed.source if found is None else found.after
+    block = yaml.safe_dump(
+        metadata, sort_keys=False, allow_unicode=True, width=NEVER_FOLD
+    )
+    return f"---\n{block if metadata else ''}---\n{after}"
 
 
 def _render_anew(parsed: ParsedNote) -> str:

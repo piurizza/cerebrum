@@ -27,6 +27,7 @@ import { useHomeNote } from "./hooks/useHomeNote";
 import { MOBILE_QUERY, useMediaQuery } from "./hooks/useMediaQuery";
 import { vaultRoute } from "./lib/routes";
 import { currentVaultInfo, vaultKey } from "./lib/vaultRef";
+import { BoardPage } from "./pages/BoardPage";
 import { GraphViewPage } from "./pages/GraphViewPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
@@ -62,6 +63,7 @@ const VAULT_PAGES = [
   <Route key="notes" path="notes/*" element={<NoteViewPage />} />,
   <Route key="graph" path="graph" element={<GraphViewPage />} />,
   <Route key="tasks" path="tasks" element={<TasksPage />} />,
+  <Route key="board" path="board" element={<BoardPage />} />,
   <Route key="review" path="review" element={<ReviewPage />} />,
   <Route key="proposals" path="proposals" element={<ProposalsPage />} />,
   <Route key="proposal" path="proposals/:id" element={<ProposalPage />} />,

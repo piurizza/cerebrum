@@ -59,6 +59,23 @@ export type _PinReviewLists = Expect<
   EqualKeys<ReviewLists, "today" | "period_days" | "due" | "stale">
 >;
 
+export type Board = components["schemas"]["Board"];
+export type _PinBoard = Expect<
+  EqualKeys<
+    Board,
+    | "path"
+    | "title"
+    | "query"
+    | "group_by"
+    | "columns"
+    | "hidden_columns"
+    | "card_properties"
+    | "card_tags"
+    | "you"
+    | "boards"
+  >
+>;
+
 export type PropertyKey = components["schemas"]["PropertyKey"];
 export type _PinPropertyKey = Expect<EqualKeys<PropertyKey, "key" | "notes">>;
 

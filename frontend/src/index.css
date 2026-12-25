@@ -1384,6 +1384,33 @@ a {
   gap: 0.5rem;
 }
 
+.proposal-text,
+.proposal-actions,
+.proposal-reject {
+  margin-top: 1rem;
+}
+
+.proposal-text {
+  display: block;
+}
+
+.proposal-actions,
+.proposal-reject {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.proposal-reject label {
+  flex: 1 1 16rem;
+}
+
+.proposal-reject input {
+  display: block;
+  width: 100%;
+}
+
 .review-days {
   width: 5.5rem;
 }

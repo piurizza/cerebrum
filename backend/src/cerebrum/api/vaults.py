@@ -7,13 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from cerebrum.accounts.service import can_sign_in
-from cerebrum.accounts.vault_access import VaultRole, at_least
+from cerebrum.accounts.vault_access import VaultRole, at_least, rule_key
 from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.history.recorder import history_of
 from cerebrum.index.problems import count_note_problems
+from cerebrum.proposals import count_open
 from cerebrum.runtime_vaults import (
     RemovedVault,
     RuntimeVaultError,
@@ -38,8 +39,7 @@ class VaultInfo(BaseModel):
     name: str
     # The main vault, served on the bare `/api/...` paths too.
     is_default: bool
-    # True when the caller may only read this vault. That covers `propose`,
-    # whose every change is refused until proposing exists.
+    # True when the caller may only read this vault: below `propose`.
     read_only: bool
     # What the caller may do in this vault (`vault_role`, capped for a
     # read-only token): its level on the ladder, `read`, `propose`,
@@ -55,6 +55,9 @@ class VaultInfo(BaseModel):
     # How many notes need repair, such as broken frontmatter: see
     # `GET /api/note-problems`.
     note_problems: int = 0
+    # Changes that wait to be accepted: everyone's for a caller who may write,
+    # otherwise its own (`GET /api/proposals`).
+    open_proposals: int = 0
     # Whether older versions of its notes are kept.
     history: bool = False
     # False when the vault's folder is missing (or not a folder), or it
@@ -93,6 +96,7 @@ def vaults_for(
     with the role `caller_role` gives, so a read-only token sees `read`
     everywhere."""
     listed = []
+    waiting = count_open(auth_db, int(caller.user_id))
     admin = _is_admin(auth_db, caller)
     # An agent, or a token only for notes, never manages access (KTD20).
     person = not caller.notes_only and _can_sign_in(auth_db, int(caller.user_id))
@@ -101,17 +105,19 @@ def vaults_for(
         if role is None:
             continue
         managed = management_role(auth_db, caller.user_id, runtime) if person else None
+        every, own = waiting.get(rule_key(runtime.config), (0, 0))
         listed.append(
             VaultInfo(
                 name=runtime.config.name,
                 is_default=runtime.config.is_default,
-                read_only=not at_least(role, "write"),
+                read_only=not at_least(role, "propose"),
                 role=role,
                 manages=managed if managed in ("maintainer", "owner") else None,
                 link_format=runtime.config.link_format,
                 note_problems=(
                     count_note_problems(runtime.conn) if runtime.available else 0
                 ),
+                open_proposals=every if at_least(role, "write") else own,
                 history=history_of(runtime.config.root) is not None,
                 ok=runtime.ok,
                 status=runtime.status,

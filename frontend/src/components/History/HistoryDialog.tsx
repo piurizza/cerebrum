@@ -8,9 +8,10 @@ import {
 } from "../../api/client";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { formatTimestamp } from "../../lib/formatDate";
-import { type DiffLine, lineDiff } from "../../lib/lineDiff";
+import { lineDiff } from "../../lib/lineDiff";
 import type { VaultRef } from "../../lib/vaultRef";
 import type { Note, NoteVersion } from "../../types/note";
+import { DiffView, withoutUpdated } from "./DiffView";
 
 interface HistoryDialogProps {
   vault: VaultRef;
@@ -41,13 +42,7 @@ const ACTIONS: Record<string, string> = {
 const CHANNELS: Record<string, string> = {
   mcp: "through an assistant",
   api: "through the API",
-};
-
-const SIGNS: Record<DiffLine["kind"], string> = {
-  same: " ",
-  removed: "−",
-  added: "+",
-  gap: "…",
+  proposal: "in a proposal that was accepted",
 };
 
 function describeAction(version: NoteVersion): string {
@@ -60,11 +55,6 @@ function describeAuthor(version: NoteVersion): string | null {
   if (version.action === "start") return null;
   if (version.username === null) return "outside Cerebrum";
   return [version.username, CHANNELS[version.channel]].filter(Boolean).join(" ");
-}
-
-// The server dates every save, so this line always differs and says nothing.
-function withoutUpdated(content: string): string {
-  return content.replace(/^(---\n(?:(?!---\n).*\n)*?)updated:.*\n/, "$1");
 }
 
 /** The versions of a note, what each differs in from the note now, and a
@@ -273,16 +263,7 @@ export function HistoryDialog({
                 <p className="empty-hint">
                   Lines with + come back with this version, lines with − go.
                 </p>
-                <pre className="diff">
-                  {diff.map((line, index) => (
-                    // The lines of one diff never change places.
-                    // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                    <div key={index} className={`diff-line diff-${line.kind}`}>
-                      <span className="diff-sign">{SIGNS[line.kind]}</span>
-                      <span>{line.text}</span>
-                    </div>
-                  ))}
-                </pre>
+                <DiffView lines={diff} />
               </>
             )}
           </section>

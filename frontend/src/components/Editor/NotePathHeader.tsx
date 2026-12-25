@@ -1,10 +1,16 @@
 import { type FormEvent, type ReactNode, useState } from "react";
-import { deleteNote, errorMessage, getTrash, moveNote } from "../../api/client";
+import {
+  deleteNote,
+  errorMessage,
+  getTrash,
+  moveNote,
+  ProposedError,
+} from "../../api/client";
 import { useNotes } from "../../context/NotesContext";
 import { useVaultNoDirectWrite, useVaultReadOnly } from "../../hooks/useCanWrite";
 import { formatTimestamp } from "../../lib/formatDate";
 import type { VaultRef } from "../../lib/vaultRef";
-import type { Note } from "../../types/note";
+import type { Note, Proposal } from "../../types/note";
 import { FolderPickerModal } from "../FolderPicker/FolderPickerModal";
 
 interface NotePathHeaderProps {
@@ -16,6 +22,8 @@ interface NotePathHeaderProps {
   updated: string | null;
   onRenamed: (updated: Note) => void;
   onDeleted: () => void;
+  /** A deletion became a proposal (`ProposedError`). */
+  onProposed: (proposal: Proposal) => void;
   /** No write can be attempted right now (`!useCanEdit()`): offline (R3),
    * or a read-only vault. Disables Rename/Delete -- both are write paths a
    * cache can't safely satisfy. On a read-only vault they are hidden
@@ -45,6 +53,7 @@ export function NotePathHeader({
   updated,
   onRenamed,
   onDeleted,
+  onProposed,
   actions,
   readOnly = false,
   onShowHistory,
@@ -121,6 +130,8 @@ export function NotePathHeader({
 
   function startDelete() {
     setIsConfirmingDelete(true);
+    // The trash isn't theirs to read.
+    if (noDirectWrite) return;
     // Only for how long a deleted note is kept.
     getTrash(vault, 1).then(
       (trash) => setKeptDays(trash.retention_days),
@@ -134,6 +145,10 @@ export function NotePathHeader({
     try {
       await deleteNote(vault, path);
     } catch (err) {
+      if (err instanceof ProposedError) {
+        onProposed(err.proposal);
+        return;
+      }
       setDeleteError(errorMessage(err));
       setDeleting(false);
       return;
@@ -149,7 +164,9 @@ export function NotePathHeader({
     return (
       <div className="note-path-header delete-confirm">
         <span>
-          Delete this note?
+          {noDirectWrite
+            ? "Propose to delete this note? It stays until someone accepts that."
+            : "Delete this note?"}
           {keptDays === 0 &&
             (onShowHistory
               ? " Its images can't be brought back, its text can: in Settings, Trash."
@@ -164,7 +181,7 @@ export function NotePathHeader({
           onClick={handleDelete}
           disabled={deleting}
         >
-          {deleting ? "Deleting..." : "Delete"}
+          {noDirectWrite ? "Propose" : deleting ? "Deleting..." : "Delete"}
         </button>
         <button
           type="button"
@@ -250,8 +267,8 @@ export function NotePathHeader({
           <button type="button" className="btn btn-sm" onClick={handleCopy}>
             {copied ? "Copied!" : "Copy path"}
           </button>
-          {/* A rename is a move, which needs write access; a delete is one
-              of the changes a proposal will cover, once proposing exists. */}
+          {/* A rename is a move, which needs write access; a delete can
+              be proposed. */}
           {!noDirectWrite && (
             <button
               type="button"

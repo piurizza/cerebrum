@@ -528,6 +528,12 @@ recreates its missing folder.
 | POST | `/api/recall` | The notes that answer a whole prompt, for a hook that adds them to what an assistant reads: `prompt`, `k` (5, at most 20) and `vaults` (the main vault; several take turns and are refused as in `/api/search-vaults`) in, `notes` out, each with its `vault`, `score`, `match` and `snippet`, often none. Keywords only (`search/recall.py`): words and ids in over a quarter of the notes are dropped, but never one in three notes or fewer; the best note, the one that holds the most of the rest, must hold a fifth of its weight, where a word weighs more the fewer notes have it, or else only that note is given, and only if it has a rare word of the prompt; notes that score under 0.4 of the first are left out; a note with an id that has letters (`ABC-123`), or with a `#245` that few notes have, stays, while `1.5` is a word like others. No limit is an absolute score, which would depend on the vault. The prompt is plain text: `#` and quotes mean nothing. A read by `POST`, so that prompts stay out of URLs and logs, and open to read-only tokens. Not an MCP tool: an assistant that searches writes keywords. |
 | PATCH | `/api/notes/{path}/properties` | `{ set: { key: value }, base_version }` → the note: sets frontmatter keys (text, number, true/false; a plain day is saved as a date; null takes the key out) and leaves the rest of the file as it is; a block where the key can't be changed alone (given twice, or sharing its value through an anchor) is written anew, the text after it still untouched. A key is matched whatever its capitals. 412 when the note is no longer at `base_version`, 422 for `created`, `updated` or a list. Needs write access |
 | GET | `/api/reviews` | `{ today, period_days, due, stale }`, each list `{ total, notes: [{ path, title, day }] }` with at most `limit` notes (100, at most 500). **Due**: `review_by` is today or before and there is no `reviewed` on or after it, or `reviewed` is `period_days` ago. **Stale**: neither key, and `updated` (or the file's date) at least `period_days` ago; daily notes and templates are left out. Notes with `superseded_by` are in neither. "Today" is in the vault's time zone |
+| GET | `/api/proposals` | `{ total, proposals }`, the newest first (`state` `open` or `decided`, `path`, `limit`): everyone's for a caller who may write, otherwise its own. See [Proposals](#proposals) |
+| GET | `/api/proposals/{id}` | One, with `text`, `base_text` and `base_version` (what it was made from) and `current_text` and `current_version`; 404 for who may neither write nor proposed it |
+| PUT | `/api/proposals/{id}` | `{ revision, version, text }`: its author changes it, having compared `text` with the note at `version`. 409 when decided or at another revision, 412 when the note is not at `version` |
+| POST | `/api/proposals/{id}/withdraw` | Its author takes it back |
+| POST | `/api/proposals/{id}/accept` | `{ revision, version, text? }`: save it, or `text`, or delete the note. Write access. 409 when the proposal is not at `revision`, 412 when the note is not at `version` |
+| POST | `/api/proposals/{id}/reject` | `{ revision, reason }`. Write access |
 | GET | `/api/tasks` | Every open (unchecked) markdown checkbox across the vault, with its note's title and tags, ordered by note path then line. Each item: `path`, `title`, `tags`, `line` (file line), `text` (without the done marker), `done`, `done_date`. Notes under the templates folder are left out |
 | GET | `/api/tasks/done?since=YYYY-MM-DD` | Ticked tasks whose done marker is dated `since` or later, newest date first, then by path and line; same item shape. A task ticked without a marker isn't listed. Templates are left out |
 | POST | `/api/tasks` | `{ text, date, heading? }` → 201 `{ note, task }`: appends `- [ ] <text>` to the daily note for `date` (the client's today), creating it with `# <heading>` (an English long date when omitted) if missing. The rest of the file is left byte for byte. Text is put on one line; empty text is 422, and a note ending inside an open code block is 409 |
@@ -914,6 +920,26 @@ reason.
       `@codemirror/autocomplete` completion source
       (`Editor/noteLinkCompletion.ts`) so it only activates after `[[`,
       and its `apply` consumes an auto-closed trailing `]]` if present.
+
+### Proposals
+
+- <a id="proposals"></a>The create, edit or delete of an account with `propose`
+  becomes a row in the accounts database (`proposals.py`), not a file: a draft in
+  the vault would be indexed, watched, synced and backed up as a note. The row
+  keeps the note it was made from, for the three-way merge the web app makes
+  when the note changed since.
+- Its author's revised text is made from the note they compared it with, so an
+  overlap that they solved is solved.
+- One open proposal per author and note. A further change raises `revision`, and
+  whoever decides names the revision they read, so nobody accepts another text.
+- Accepting is a normal save with the note's version as its condition, and the
+  history names the author. The note is written first and the row marked after: a
+  crash in between leaves a proposal that is found out of date, never one marked
+  accepted that isn't in the vault.
+- The routes and tools stay the same for every level and answer 202 (REST) or a
+  sentence (MCP). The two MCP tools of their own are listed only to a caller with
+  `propose` somewhere, as each listed tool costs every session context.
+- **Not built:** proposing a move or an image, and telling anybody by mail.
 
 ### Access
 

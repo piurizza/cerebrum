@@ -14,6 +14,7 @@ from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.index.search_query import ParsedQuery, normalize_tag
 from cerebrum.mcp.context import (
     INDEX_LAG_WARNING,
+    NEEDS_WRITE,
     PageLimit,
     VaultArg,
     changing,
@@ -175,7 +176,7 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
             "Call this to add a task to a day's daily note (created if "
             "missing). `text` is one line, without `- [ ]`. "
             f"{_DATE_GUIDANCE} Returns the task with its path and line. "
-            "Refused while your access is propose."
+            f"{NEEDS_WRITE}"
         ),
         annotations=_ADD_ANNOTATIONS,
     )
@@ -205,8 +206,8 @@ def _register_task_write_tools(mcp: FastMCP, app: FastAPI) -> None:
             "`line` and `text` exactly as list-tasks gave them; nothing else "
             f"changes. A tick adds a done date. `changed` is false if it was "
             f"so already. {_DATE_GUIDANCE} Fails if the "
-            "note changed since listing: call list-tasks again. Refused while "
-            "your access is propose."
+            "note changed since listing: call list-tasks again. "
+            f"{NEEDS_WRITE}"
         ),
         annotations=_SET_DONE_ANNOTATIONS,
     )

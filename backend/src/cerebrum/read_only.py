@@ -13,11 +13,10 @@ class VaultReadOnlyError(Exception):
 
 
 # What a client is told when a write that needs write access meets an
-# account whose level is propose (R6, KTD6): the action needs write, and
-# proposing changes is not available yet.
+# account whose level is propose (R6, KTD6): the action needs write.
 WRITE_ACCESS_REQUIRED = (
-    "This needs write access to the vault. Your access there is propose, and "
-    "proposing changes is not available yet, so nothing was written"
+    "This needs write access to the vault. Your access there is propose, "
+    "which covers creating, editing and deleting a note only; nothing was written"
 )
 
 

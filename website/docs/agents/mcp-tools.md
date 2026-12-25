@@ -29,7 +29,9 @@ With a read-only token, every role is `read`.
 never shows more than `write`. Compare against the ladder (at least `write`
 means `write`, `maintainer` or `owner`), not `role == "write"`; before 0.8.0
 the role was only `read` or `write`. A tool that needs `write` refuses a
-caller whose role is `propose` or `read`, and says which it is. Without
+caller whose role is `read`, and says which it is. With `propose`, the tools that
+create, edit or delete a note [propose the change](../features/proposals.md) instead,
+and the others refuse. Without
 `list-vaults` (one vault), that refusal is where an assistant learns its
 level. See [0.8.0](../upgrade/0.8.0.md).
 
@@ -83,6 +85,17 @@ account may only read.
 | `move-note` | `path`, `new_path` | Renames a note or moves it to another folder, with its images. Links to it in other notes, and its own, are rewritten so they keep working; the answer says how many notes that changed. Fails if a note already exists at `new_path`. The title in the note's frontmatter stays as it is. |
 | `add-task` | `text`, `date` (optional) | Adds a task at the end of that day's daily note, creating the note if needed. |
 | `set-task-done` | `path`, `line`, `text`, `done`, `date` (optional) | Ticks a task, adding its done date, or unticks it. Changes only that line, and says whether it did: `changed` is false when the task was so already. |
+
+Two more tools show only when the account has [propose access](../features/proposals.md)
+to a vault:
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `list-proposals` | `id` (optional) | What became of the changes the account proposed, with the reason for a rejected one. With `id`, that one's text. |
+| `withdraw-proposal` | `id` | Takes back an open proposal. |
+
+A second `edit-note` or `append-to-note` by such an account adds to its open proposal
+for the note.
 
 The four tools that change a note's content answer with a short confirmation,
 not the note: the assistant just wrote it, so repeating it would only cost

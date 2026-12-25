@@ -2,11 +2,11 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { NoteConflictError } from "../../api/client";
+import { ApiError, NoteConflictError, ProposedError } from "../../api/client";
 import { MAIN_VAULT } from "../../lib/vaultRef";
 import { loadVaultSettings } from "../../lib/vaultSettings";
 import { makeNoteMeta, setCachedVaultReadOnly } from "../../test/factories";
-import type { NoteMeta, SearchHit } from "../../types/note";
+import type { NoteMeta, Proposal, Proposals, SearchHit } from "../../types/note";
 
 // `getTodayNotePath`/`getDailyNoteDefaultBody` have their own dedicated
 // test file (dailyNote.test.ts) -- here they're stubbed to sentinel
@@ -30,6 +30,7 @@ vi.mock("react-router-dom", async () => {
 
 const mockPutNote =
   vi.fn<(path: string, content: string, options?: unknown) => Promise<unknown>>();
+const mockGetProposals = vi.fn<() => Promise<Proposals>>();
 const mockGetNote = vi.fn<(path: string) => Promise<{ content: string }>>();
 const mockGetVaultSettings = vi.fn<() => Promise<unknown>>();
 const mockSearchNotes =
@@ -45,6 +46,7 @@ vi.mock("../../api/client", async () => {
     getNote: (_vault: unknown, path: string) => mockGetNote(path),
     searchNotes: (_vault: unknown, query: string) => mockSearchNotes(query),
     getVaultSettings: () => mockGetVaultSettings(),
+    getProposals: () => mockGetProposals(),
   };
 });
 
@@ -258,7 +260,9 @@ describe("NoteBrowser + New note / templates", () => {
     renderBrowser();
     await createNoteViaPicker(user, "note1.md");
 
-    await waitFor(() => expect(mockPutNote).toHaveBeenCalledWith("note1.md", ""));
+    await waitFor(() =>
+      expect(mockPutNote).toHaveBeenCalledWith("note1.md", "", { createOnly: true }),
+    );
     expect(mockGetNote).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog", { name: "Choose a template" })).toBeNull();
     expect(mockNavigate).toHaveBeenCalledWith("/notes/note1.md");
@@ -278,7 +282,9 @@ describe("NoteBrowser + New note / templates", () => {
 
     const { unmount } = renderBrowser();
     await createNoteViaPicker(user, "note1.md");
-    await waitFor(() => expect(mockPutNote).toHaveBeenCalledWith("note1.md", ""));
+    await waitFor(() =>
+      expect(mockPutNote).toHaveBeenCalledWith("note1.md", "", { createOnly: true }),
+    );
     unmount();
     await act(async () => finishPut());
 
@@ -296,7 +302,9 @@ describe("NoteBrowser + New note / templates", () => {
     renderBrowser();
     await createNoteViaPicker(user, "note1.md");
 
-    await waitFor(() => expect(mockPutNote).toHaveBeenCalledWith("note1.md", ""));
+    await waitFor(() =>
+      expect(mockPutNote).toHaveBeenCalledWith("note1.md", "", { createOnly: true }),
+    );
     expect(screen.queryByRole("dialog", { name: "Choose a template" })).toBeNull();
   });
 
@@ -333,10 +341,40 @@ describe("NoteBrowser + New note / templates", () => {
       expect(mockPutNote).toHaveBeenCalledWith(
         "note1.md",
         "---\ntags: [work]\n---\n# Agenda\n\nItems.",
+        { createOnly: true },
       ),
     );
     expect(refreshNotes).toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledWith("/notes/note1.md");
+  });
+
+  it("opens the proposal that a new note became", async () => {
+    const user = userEvent.setup();
+    mockPutNote.mockRejectedValue(new ProposedError({ id: 5 } as Proposal));
+
+    renderBrowser();
+    await createNoteViaPicker(user, "note1.md");
+    await user.click(screen.getByLabelText("Blank note"));
+    await user.click(screen.getByRole("button", { name: "Create note" }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/proposals/5"));
+    expect(refreshNotes).not.toHaveBeenCalled();
+  });
+
+  it("opens the proposal that was made before for the same note", async () => {
+    const user = userEvent.setup();
+    mockPutNote.mockRejectedValue(new ApiError("You already proposed this note", 409));
+    mockGetProposals.mockResolvedValue({
+      total: 1,
+      proposals: [{ id: 6 } as Proposal],
+    });
+
+    renderBrowser();
+    await createNoteViaPicker(user, "note1.md");
+    await user.click(screen.getByLabelText("Blank note"));
+    await user.click(screen.getByRole("button", { name: "Create note" }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/proposals/6"));
   });
 
   it("creates a blank note when Blank note is confirmed despite templates existing", async () => {
@@ -349,7 +387,9 @@ describe("NoteBrowser + New note / templates", () => {
     await user.click(screen.getByRole("button", { name: "Create note" }));
 
     expect(mockGetNote).not.toHaveBeenCalled();
-    await waitFor(() => expect(mockPutNote).toHaveBeenCalledWith("note1.md", ""));
+    await waitFor(() =>
+      expect(mockPutNote).toHaveBeenCalledWith("note1.md", "", { createOnly: true }),
+    );
     expect(mockNavigate).toHaveBeenCalledWith("/notes/note1.md");
   });
 
@@ -436,7 +476,9 @@ describe("NoteBrowser + New note / templates", () => {
     // still works normally.
     await createNoteViaPicker(user, "note1.md");
     await user.click(screen.getByRole("button", { name: "Create note" }));
-    await waitFor(() => expect(mockPutNote).toHaveBeenCalledWith("note1.md", ""));
+    await waitFor(() =>
+      expect(mockPutNote).toHaveBeenCalledWith("note1.md", "", { createOnly: true }),
+    );
   });
 });
 

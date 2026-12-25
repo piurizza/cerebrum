@@ -3,7 +3,6 @@ from __future__ import annotations
 import sqlite3
 from typing import Literal, cast
 
-from cerebrum.accounts.service import LevelNotAvailableError
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings import (
     AGENT_ROLE_CAP,
@@ -43,17 +42,6 @@ def at_least(level: AccessRole | None, required: AccessRole) -> bool:
     if level is None:
         return False
     return ROLE_LADDER.index(level) >= ROLE_LADDER.index(required)
-
-
-def check_can_be_given(level: AccessRole) -> None:
-    """Refuse (`LevelNotAvailableError`) to give anyone `propose`: until
-    proposing changes exists (`proposals.py`), it only reads and has every
-    change refused. Where it is already stored, it stays."""
-    if level == "propose":
-        raise LevelNotAvailableError(
-            "The propose level can't be given yet: proposing changes is not "
-            "available, so it could only read. Use read or write"
-        )
 
 
 def lower_of(level: AccessRole, cap: AccessRole) -> AccessRole:

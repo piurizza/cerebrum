@@ -203,7 +203,13 @@ describe("OwnedVaultAccessSection", () => {
       within(select)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Instance default (No access)", "No access", "Read", "Write"]);
+    ).toEqual([
+      "Instance default (No access)",
+      "No access",
+      "Read",
+      "Propose",
+      "Write",
+    ]);
   });
 
   it("still shows the other vaults when one failed to start", async () => {

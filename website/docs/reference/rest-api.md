@@ -461,6 +461,8 @@ Delete note
 | `path` | path | yes | string |
 | `vault` | path | yes | string |
 
+Returns: [`Proposal`](#proposal)
+
 ### `GET /api/v/{vault}/notes/{path}/backlinks`
 
 Backlinks
@@ -550,6 +552,82 @@ List properties
 | `limit` | query | no | integer |
 
 Returns: array of [`PropertyKey`](#propertykey)
+
+## Proposals
+
+### `GET /api/v/{vault}/proposals`
+
+List proposals
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `vault` | path | yes | string |
+| `state` | query | no | `open` or `decided` |
+| `path` | query | no | string or null |
+| `limit` | query | no | integer |
+
+Returns: [`Proposals`](#proposals)
+
+### `GET /api/v/{vault}/proposals/{proposal_id}`
+
+Get proposal
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `proposal_id` | path | yes | integer |
+| `vault` | path | yes | string |
+
+Returns: [`ProposalToReview`](#proposaltoreview)
+
+### `PUT /api/v/{vault}/proposals/{proposal_id}`
+
+Revise proposal
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `proposal_id` | path | yes | integer |
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`ReviseRequest`](#reviserequest))
+
+Returns: [`Proposal`](#proposal)
+
+### `POST /api/v/{vault}/proposals/{proposal_id}/accept`
+
+Accept proposal
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `proposal_id` | path | yes | integer |
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`AcceptRequest`](#acceptrequest))
+
+Returns: [`Proposal`](#proposal)
+
+### `POST /api/v/{vault}/proposals/{proposal_id}/reject`
+
+Reject proposal
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `proposal_id` | path | yes | integer |
+| `vault` | path | yes | string |
+
+Request body: `application/json` ([`RejectRequest`](#rejectrequest))
+
+Returns: [`Proposal`](#proposal)
+
+### `POST /api/v/{vault}/proposals/{proposal_id}/withdraw`
+
+Withdraw proposal
+
+| Parameter | In | Required | Type |
+|---|---|---|---|
+| `proposal_id` | path | yes | integer |
+| `vault` | path | yes | string |
+
+Returns: [`Proposal`](#proposal)
 
 ## Recall
 
@@ -918,6 +996,14 @@ Get version
 Returns: [`VersionInfo`](#versioninfo)
 
 ## Schemas
+
+### AcceptRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `revision` | integer | yes |
+| `version` | string or null | yes |
+| `text` | string or null | no |
 
 ### AccountDirectoryEntry
 
@@ -1364,6 +1450,53 @@ Returns: [`VersionInfo`](#versioninfo)
 | `key` | string | yes |
 | `notes` | integer | yes |
 
+### Proposal
+
+| Field | Type | Required |
+|---|---|---|
+| `id` | integer | yes |
+| `path` | string | yes |
+| `kind` | `create` or `edit` or `delete` | yes |
+| `state` | `open` or `accepted` or `rejected` or `withdrawn` | yes |
+| `author_id` | integer | yes |
+| `author` | string | yes |
+| `revision` | integer | yes |
+| `created_at` | string | yes |
+| `updated_at` | string | yes |
+| `decided_by` | string or null | yes |
+| `decided_at` | string or null | yes |
+| `reason` | string or null | yes |
+
+### ProposalToReview
+
+| Field | Type | Required |
+|---|---|---|
+| `id` | integer | yes |
+| `path` | string | yes |
+| `kind` | `create` or `edit` or `delete` | yes |
+| `state` | `open` or `accepted` or `rejected` or `withdrawn` | yes |
+| `author_id` | integer | yes |
+| `author` | string | yes |
+| `revision` | integer | yes |
+| `created_at` | string | yes |
+| `updated_at` | string | yes |
+| `decided_by` | string or null | yes |
+| `decided_at` | string or null | yes |
+| `reason` | string or null | yes |
+| `text` | string or null | yes |
+| `base_version` | string or null | yes |
+| `base_text` | string or null | yes |
+| `current_version` | string or null | yes |
+| `current_text` | string or null | yes |
+| `problem` | string or null | no |
+
+### Proposals
+
+| Field | Type | Required |
+|---|---|---|
+| `proposals` | array of [`Proposal`](#proposal) | yes |
+| `total` | integer | yes |
+
 ### RecallAnswer
 
 | Field | Type | Required |
@@ -1385,6 +1518,13 @@ Returns: [`VersionInfo`](#versioninfo)
 | `username` | string | yes |
 | `password` | string | yes |
 | `token` | string | yes |
+
+### RejectRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `revision` | integer | yes |
+| `reason` | string | yes |
 
 ### RemovedVault
 
@@ -1436,6 +1576,14 @@ Returns: [`VersionInfo`](#versioninfo)
 | `path` | string | yes |
 | `title` | string | yes |
 | `day` | string | yes |
+
+### ReviseRequest
+
+| Field | Type | Required |
+|---|---|---|
+| `revision` | integer | yes |
+| `version` | string or null | yes |
+| `text` | string | yes |
 
 ### SearchHit
 
@@ -1626,6 +1774,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `manages` | `maintainer` or `owner` or null | no |
 | `link_format` | `markdown` or `wikilink` | yes |
 | `note_problems` | integer | no |
+| `open_proposals` | integer | no |
 | `history` | boolean | no |
 | `ok` | boolean | yes |
 | `status` | `ready` or `indexing` or `unavailable` | yes |

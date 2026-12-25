@@ -1,7 +1,6 @@
 """Vault access is one ladder -- none, read, propose, write, maintainer,
-owner -- and every route and tool decides by level (R5, KTD6). Propose
-callers are routed, not refused, on create, edit and delete (R6, until
-merge requests exist: a clear refusal at one seam per path); moves, task
+owner -- and every route and tool decides by level (R5, KTD6). A propose
+caller's create, edit or delete becomes a proposal (R6); moves, task
 changes and uploads need write. Agents are capped at write (R28), a
 read-only token at read, a read-only vault at read."""
 
@@ -26,14 +25,12 @@ from cerebrum.accounts.vault_access import (
     vault_role,
 )
 from cerebrum.accounts.vault_policy import VaultPolicy, set_vault_policy
-from cerebrum.proposals import PROPOSALS_NOT_AVAILABLE
 from cerebrum.settings import ROLE_LADDER, VaultConfig, get_settings
 from tests.mcp_test_support import (
-    add_accounts,
     call_tool_over_http,
     extra_vaults_env,
     issue_test_access_token,
-    multi_vault_mcp,
+    member_mcp,
 )
 from tests.test_mcp_tools import _call, _write_note
 from tests.test_read_only_api import _PNG_BYTES
@@ -49,7 +46,7 @@ _WORK = vault_config()
 _HIDDEN = "hidden"
 _OK = "ok"
 _READ_ONLY = "read-only"
-_PROPOSALS = "proposals-not-available"
+_PROPOSED = "proposed"
 _NEEDS_WRITE = "needs-write"
 _NOT_ADMIN = "not-admin"
 
@@ -61,7 +58,7 @@ _REST_ROUTES = ("read", "create", "edit", "delete", "move", "task", "upload", "a
 _REST_EXPECTED: dict[str, tuple[str, ...]] = {
     "none": (_HIDDEN,) * 7 + (_NOT_ADMIN,),
     "read": (_OK,) + (_READ_ONLY,) * 6 + (_NOT_ADMIN,),
-    "propose": (_OK,) + (_PROPOSALS,) * 3 + (_NEEDS_WRITE,) * 3 + (_NOT_ADMIN,),
+    "propose": (_OK,) + (_PROPOSED,) * 3 + (_NEEDS_WRITE,) * 3 + (_NOT_ADMIN,),
     "write": (_OK,) * 7 + (_NOT_ADMIN,),
     "maintainer": (_OK,) * 7 + (_NOT_ADMIN,),
     "owner": (_OK,) * 7 + (_NOT_ADMIN,),
@@ -364,14 +361,14 @@ _REFUSAL_BY_DETAIL = {
 def _classify(response: httpx2.Response) -> str:
     if response.status_code == 404 and response.json() == {"detail": "Vault not found"}:
         return _HIDDEN
+    if response.status_code == 202:
+        return _PROPOSED
     if response.status_code < 300:
         return _OK
     detail = str(response.json().get("detail", ""))
     if response.status_code == 403:
         if detail in _REFUSAL_BY_DETAIL:
             return _REFUSAL_BY_DETAIL[detail]
-        if PROPOSALS_NOT_AVAILABLE in detail:
-            return _PROPOSALS
         if "needs write access" in detail:
             return _NEEDS_WRITE
     return f"{response.status_code} {detail}"
@@ -425,7 +422,7 @@ def test_an_admin_gets_every_kind_of_route_whatever_its_rule_says(
     assert _run_rest_routes(admin, {}) == _REST_EXPECTED["admin"]
 
 
-def test_a_refused_propose_edit_and_delete_change_nothing(
+def test_a_proposed_edit_and_delete_change_nothing_in_the_vault(
     admin: TestClient, vault: Path
 ) -> None:
     member = sign_up_member(admin)
@@ -435,7 +432,7 @@ def test_a_refused_propose_edit_and_delete_change_nothing(
     edited = admin.put("/api/notes/a.md", content="edit", headers=member)
     deleted = admin.delete("/api/notes/b.md", headers=member)
 
-    assert [r.status_code for r in (created, edited, deleted)] == [403, 403, 403]
+    assert [r.status_code for r in (created, edited, deleted)] == [202, 202, 202]
     assert not (vault / "new.md").exists()
     assert "body a" in (vault / "a.md").read_text()
     assert (vault / "b.md").exists()
@@ -457,7 +454,7 @@ def test_a_propose_upload_is_refused_before_the_body_is_read(
     assert _classify(response) == _NEEDS_WRITE
 
 
-def test_the_vault_list_reports_the_full_level_and_read_only_below_write(
+def test_the_vault_list_reports_the_full_level_and_read_only_below_propose(
     admin: TestClient,
 ) -> None:
     member = sign_up_member(admin)
@@ -470,7 +467,7 @@ def test_the_vault_list_reports_the_full_level_and_read_only_below_write(
 
     assert seen == {
         "read": ("read", True, True),
-        "propose": ("propose", True, True),
+        "propose": ("propose", False, False),
         "write": ("write", False, False),
         "maintainer": ("maintainer", False, False),
         "owner": ("owner", False, False),
@@ -491,7 +488,7 @@ def test_a_vault_default_of_propose_routes_a_save_by_an_account_without_a_rule(
     saved = admin.put("/api/notes/a.md", content="edit", headers=member)
     read = admin.get("/api/notes/a.md", headers=member)
 
-    assert _classify(saved) == _PROPOSALS
+    assert _classify(saved) == _PROPOSED
     assert read.status_code == 200
     _rest_rule(admin, "member", MAIN_VAULT_KEY, "write")
     assert (
@@ -549,7 +546,7 @@ _MCP_TOOLS = (
 _MCP_EXPECTED: dict[str, tuple[str, ...]] = {
     "none": (_HIDDEN,) * 9,
     "read": (_OK,) + (_READ_ONLY,) * 8,
-    "propose": (_OK,) + (_PROPOSALS,) * 5 + (_NEEDS_WRITE,) * 3,
+    "propose": (_OK,) + (_PROPOSED,) * 5 + (_NEEDS_WRITE,) * 3,
     "write": (_OK,) * 9,
     "maintainer": (_OK,) * 9,
     "owner": (_OK,) * 9,
@@ -572,26 +569,18 @@ def ladder_mcp(
             dirs["work"], f"{name}.md", f"---\ntitle: {name}\n---\nbody {name}\n"
         )
     _write_note(dirs["work"], "t.md", "- [ ] buy milk\n")
-    monkeypatch.setenv("CEREBRUM_MAIN_VAULT_ACCESS", "none")
-    get_settings.cache_clear()
-    _, member_id = add_accounts(auth_db)
-    mcp_caller(member_id)
-    try:
-        with multi_vault_mcp(db, auth_db) as mcp:
-            yield mcp, auth_db, dirs
-    finally:
-        get_settings.cache_clear()
+    with member_mcp(db, auth_db, monkeypatch) as (mcp, member_id):
+        mcp_caller(member_id)
+        yield mcp, auth_db, dirs
 
 
 def _mcp_classify(result_text: str, is_error: bool) -> str:
     if not is_error:
-        return _OK
+        return _PROPOSED if result_text.startswith("Proposed as") else _OK
     if result_text.startswith("No vault named"):
         return _HIDDEN
     if "read-only" in result_text:
         return _READ_ONLY
-    if PROPOSALS_NOT_AVAILABLE in result_text:
-        return _PROPOSALS
     if "needs write access" in result_text:
         return _NEEDS_WRITE
     return result_text
@@ -639,7 +628,7 @@ def test_each_level_gets_the_expected_answer_on_each_mcp_tool(
     assert _run_mcp_tools(mcp) == _MCP_EXPECTED[level]
 
 
-def test_a_refused_propose_tool_call_changes_nothing(
+def test_a_proposed_tool_call_changes_nothing_in_the_vault(
     ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
 ) -> None:
     mcp, auth_db, dirs = ladder_mcp
@@ -670,7 +659,7 @@ def _tool_error(mcp: FastMCP, tool: str, args: dict[str, object]) -> str:
     return str(result.content[0].text)  # type: ignore[union-attr]
 
 
-def test_a_propose_caller_is_told_the_action_needs_write_and_proposing_waits(
+def test_a_propose_caller_is_told_the_action_needs_write(
     ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
 ) -> None:
     mcp, auth_db, _ = ladder_mcp
@@ -680,7 +669,8 @@ def test_a_propose_caller_is_told_the_action_needs_write_and_proposing_waits(
 
     assert text == (
         "The vault 'work' needs write access for this. Your access there is "
-        "propose, and proposing changes is not available yet, so nothing was written"
+        "propose, which covers creating, editing and deleting a note only; "
+        "nothing was written"
     )
 
 
@@ -733,11 +723,11 @@ def test_a_propose_caller_is_refused_a_move_with_the_same_wording_over_rest(
     assert moved.status_code == 403
     assert moved.json()["detail"] == (
         "This needs write access to the vault. Your access there is propose, "
-        "and proposing changes is not available yet, so nothing was written"
+        "which covers creating, editing and deleting a note only; nothing was written"
     )
 
 
-def test_the_write_tools_say_a_propose_caller_is_refused_for_now(
+def test_the_write_tools_say_what_propose_access_does_with_them(
     ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
 ) -> None:
     mcp, _, _ = ladder_mcp
@@ -758,8 +748,14 @@ def test_the_write_tools_say_a_propose_caller_is_refused_for_now(
 
     described = asyncio.run(descriptions())
 
+    proposes = {"create-note", "update-note", "append-to-note", "edit-note"}
     for name in writers:
-        assert "Refused while your access is propose" in described[name], name
+        said = (
+            "With propose access it proposes the change"
+            if name in proposes | {"delete-note"}
+            else "Needs write access: propose is not enough"
+        )
+        assert said in described[name], name
     assert "propose" not in described["get-note"]
 
 
@@ -775,7 +771,7 @@ def test_list_vaults_reports_the_full_level(
         (info,) = listed["result"]
         seen.append((info["role"], info["read_only"]))
 
-    assert seen == [("read", True), ("propose", True), ("maintainer", False)]
+    assert seen == [("read", True), ("propose", False), ("maintainer", False)]
 
 
 def test_a_read_only_token_caps_a_maintainer_over_mcp(

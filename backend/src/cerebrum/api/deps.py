@@ -4,7 +4,7 @@ import ipaddress
 import logging
 import sqlite3
 from datetime import datetime
-from typing import NoReturn, cast
+from typing import cast
 
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.dependencies.models import Dependant
@@ -20,7 +20,6 @@ from cerebrum.auth import (
 )
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.index.scope import NoteScope
-from cerebrum.proposals import PROPOSALS_NOT_AVAILABLE
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.vaults import (
     AccessNeeded,
@@ -351,14 +350,8 @@ def require_writable_vault(access: VaultAccess = Depends(get_vault_access)) -> N
 def require_proposable_vault(access: VaultAccess = Depends(get_vault_access)) -> None:
     """The same for a create, edit or delete, which a caller with propose
     access is let through on: the handler branches on `access.role` and,
-    below write, calls `refuse_proposal` (the seam merge requests replace)."""
+    below write, proposes the change (`proposals.py`)."""
     _check_write(access, "propose")
-
-
-def refuse_proposal() -> NoReturn:
-    """A propose account's create, edit or delete, until merge requests
-    exist (R6): 403, with a message the frontend shows verbatim."""
-    raise HTTPException(status_code=403, detail=PROPOSALS_NOT_AVAILABLE)
 
 
 def _check_write(access: VaultAccess, need: AccessNeeded) -> None:

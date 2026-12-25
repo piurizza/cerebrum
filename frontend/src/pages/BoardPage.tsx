@@ -376,6 +376,7 @@ function MoveTo({
   return (
     <>
       <select
+        className="text-field"
         aria-label={`Column for ${title}`}
         value={choice}
         disabled={disabled}
@@ -436,6 +437,7 @@ function NewCard({ onAdd }: { onAdd: (title: string) => Promise<boolean> }) {
     <form className="board-new" onSubmit={save}>
       <input
         type="text"
+        className="text-field"
         aria-label="New task"
         placeholder="New task"
         maxLength={150}

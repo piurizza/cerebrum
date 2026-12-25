@@ -171,6 +171,7 @@ export function FolderPickerModal({
           <label className="rename-field">
             File name
             <input
+              className="text-field"
               type="text"
               placeholder="note.md"
               value={filename}

@@ -249,6 +249,7 @@ a {
   display: flex;
   gap: 0.25rem;
   margin-bottom: 1rem;
+  flex-wrap: wrap;
 }
 
 .app-nav a {
@@ -831,6 +832,10 @@ a {
   min-width: 140px;
   font-size: 0.75rem;
   color: var(--text-muted);
+}
+
+.modal .rename-field {
+  margin-bottom: 0.75rem;
 }
 
 .rename-form input {
@@ -1526,6 +1531,7 @@ a {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+  margin-bottom: 1rem;
 }
 
 .proposal-text,
@@ -1566,7 +1572,8 @@ a {
 
 .task-add-input,
 .task-filter-folder,
-.task-filter-words {
+.task-filter-words,
+.text-field {
   padding: 0.45rem 0.6rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1583,7 +1590,8 @@ a {
 
 .task-add-input:focus-visible,
 .task-filter-folder:focus-visible,
-.task-filter-words:focus-visible {
+.task-filter-words:focus-visible,
+.text-field:focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
@@ -1999,7 +2007,8 @@ a {
 .ios-install-hint {
   position: fixed;
   inset: auto 0 0;
-  z-index: 105;
+  /* Under the drawer and every dialog, whose buttons it would cover. */
+  z-index: 70;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2729,8 +2738,7 @@ a {
   .task-filter-folder,
   .task-filter-words,
   .task-tab,
-  .board-card-actions select,
-  .board-new input,
+  .text-field,
   .task-row-open {
     min-height: 44px;
   }
@@ -2841,7 +2849,8 @@ a {
   .vault-switcher,
   .task-add-input,
   .task-filter-folder,
-  .task-filter-words {
+  .task-filter-words,
+  .text-field {
     font-size: 16px;
   }
 
@@ -2921,6 +2930,9 @@ a {
 
   .note-editor {
     max-width: none;
+    /* Not as wide as the longest line of the editor, which its auto margins
+       would make it: the page, and a dialog over it, would be cut off. */
+    width: 100%;
   }
 
   /* `height: 100%` (set on `.cm-editor` by the CodeMirror `height` prop) has

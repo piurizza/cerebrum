@@ -203,6 +203,7 @@ function NewAgentDialog({
             <label className="rename-field">
               Username
               <input
+                className="text-field"
                 type="text"
                 placeholder="e.g. agent-sales"
                 value={username}
@@ -212,6 +213,7 @@ function NewAgentDialog({
             <label className="rename-field">
               Token name
               <input
+                className="text-field"
                 type="text"
                 placeholder="e.g. assistant"
                 value={tokenName}
@@ -221,6 +223,7 @@ function NewAgentDialog({
             <label className="rename-field">
               Vault
               <select
+                className="text-field"
                 required
                 value={vault}
                 disabled={vaults === null}
@@ -239,6 +242,7 @@ function NewAgentDialog({
             <label className="rename-field">
               Role in that vault
               <select
+                className="text-field"
                 value={role}
                 onChange={(event) => setRole(event.target.value as Role)}
               >

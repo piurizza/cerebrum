@@ -116,6 +116,7 @@ export function RenameFolderDialog({
             <label className="rename-field">
               Path
               <input
+                className="text-field"
                 type="text"
                 value={path}
                 autoCapitalize="none"

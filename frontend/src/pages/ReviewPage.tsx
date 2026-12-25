@@ -238,7 +238,7 @@ function PeriodForm({
         Review every{" "}
         <input
           type="number"
-          className="review-days"
+          className="review-days text-field"
           min={1}
           max={36500}
           value={text}

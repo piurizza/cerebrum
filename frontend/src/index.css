@@ -24,10 +24,12 @@
    background tiers (--bg, --bg-sidebar, --bg-subtle), the hardest of
    which is noted per row: --text ~11-15:1, --text-muted ~5-7.5:1,
    --text-faint ~4.5-7.2:1 (never below the 4.5:1 AE5 floor on any
-   background it actually appears on), --accent (link text) 5.1:1/7.1:1,
-   --accent-fg on --accent (button text) 5.6:1/7.5:1 (light/dark). --border
+   background it actually appears on), --accent (link text) 4.5:1/5.7:1,
+   --accent-fg on --accent (button text) 6.6:1/7.5:1 (light/dark). --border
    stays a soft ~1.7:1/2.0:1 divider, not a control outline -- it
-   separates regions, it doesn't need to pop. */
+   separates regions, it doesn't need to pop. --border-strong outlines what
+   can be typed or chosen in, which has to be seen: 3:1 or more. A test
+   (lib/themes.test.ts) holds every theme to these. */
 :root {
   color-scheme: light dark;
 
@@ -38,11 +40,12 @@
   --text: light-dark(#1f1b16, #ece4d3);
   --text-muted: light-dark(#5c5142, #bdb29c);
   --text-faint: light-dark(#584c3c, #a49c84);
-  --accent: light-dark(#8a5a1e, #d9a54a);
+  --accent: light-dark(#7d5017, #d9a54a);
   --accent-fg: light-dark(#fdf8ee, #241d10);
-  --danger: light-dark(#a5442d, #e08165);
+  --danger: light-dark(#923822, #e08165);
   --danger-bg: light-dark(#f3e3da, #3a241c);
-  --highlight-bg: light-dark(rgb(138 90 30 / 20%), rgb(217 165 74 / 22%));
+  --highlight-bg: light-dark(rgb(125 80 23 / 20%), rgb(217 165 74 / 22%));
+  --border-strong: color-mix(in srgb, var(--text-faint) 70%, var(--bg));
   --radius: 8px;
   --transition: 120ms ease;
 }
@@ -62,11 +65,11 @@
   --text: #1f1b16;
   --text-muted: #5c5142;
   --text-faint: #584c3c;
-  --accent: #8a5a1e;
+  --accent: #7d5017;
   --accent-fg: #fdf8ee;
-  --danger: #a5442d;
+  --danger: #923822;
   --danger-bg: #f3e3da;
-  --highlight-bg: rgb(138 90 30 / 20%);
+  --highlight-bg: rgb(125 80 23 / 20%);
 }
 
 :root[data-theme="dark"] {
@@ -109,6 +112,7 @@
   --bg-sidebar: #f0f0f0;
   --bg-subtle: #e0e0e0;
   --border: #595959;
+  --border-strong: var(--border);
   --text: #000000;
   --text-muted: #1a1a1a;
   --text-faint: #333333;
@@ -139,6 +143,7 @@
   --bg-sidebar: #0d0d0d;
   --bg-subtle: #1c1c1c;
   --border: #9a9a9a;
+  --border-strong: var(--border);
   --text: #ffffff;
   --text-muted: #e6e6e6;
   --text-faint: #cfcfcf;
@@ -209,6 +214,12 @@ a {
   padding: 1.125rem 0.875rem;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
+  /* In view while a long note scrolls, with a scroll of its own. */
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   transition:
     width var(--transition),
@@ -228,6 +239,12 @@ a {
   margin: 0 0 0.9rem;
 }
 
+.app-title a {
+  display: inline-block;
+  padding: 0.25rem 0.5rem;
+  margin: -0.25rem 0;
+}
+
 .app-title a,
 .app-topbar-brand {
   color: inherit;
@@ -245,26 +262,87 @@ a {
   overflow: hidden;
 }
 
-.app-nav {
-  display: flex;
-  gap: 0.25rem;
-  margin-bottom: 1rem;
-  flex-wrap: wrap;
+/* Drawn with the text's colour and at its scale. */
+.icon {
+  flex: none;
+  width: 1.25em;
+  height: 1.25em;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.app-nav a {
+.icon-more {
+  stroke-width: 3;
+}
+
+.app-nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.15rem;
+  margin-bottom: 1rem;
+}
+
+.app-nav a,
+.app-sidebar-foot a {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  min-height: 2rem;
   padding: 0.25rem 0.5rem;
   border-radius: var(--radius);
   text-decoration: none;
-  color: var(--text-faint);
-  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
   font-weight: 500;
 }
 
-.app-nav a:hover,
-.app-nav a.is-active {
-  color: var(--text-muted);
+:is(.app-nav, .app-sidebar-foot) a:hover {
+  color: var(--text);
   background: var(--bg);
+}
+
+/* Not by colour alone: heavier too, on a ground of its own. */
+:is(.app-nav, .app-sidebar-foot) a.is-active {
+  color: var(--accent);
+  background: var(--bg);
+  font-weight: 700;
+}
+
+:is(.app-nav, .app-sidebar-foot, .app-bottombar) a:focus-visible,
+.app-bottombar button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Settings, the theme and Log out: always at the bottom, the notes scroll
+   behind it. */
+.app-sidebar-foot {
+  position: sticky;
+  bottom: -1.125rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: auto -0.875rem -1.125rem;
+  padding: 0.6rem 0.875rem;
+  border-top: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+.app-sidebar-foot a {
+  flex: 1;
+}
+
+.note-browser {
+  padding-bottom: 1rem;
+}
+
+.app-bottombar {
+  display: none;
 }
 
 /* The vault switcher (R9): only rendered with more than one vault, between
@@ -386,6 +464,14 @@ a {
   background: var(--danger-bg);
 }
 
+.btn-icon {
+  justify-content: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0.2rem;
+  font-size: 0.9rem;
+}
+
 .btn-block {
   display: flex;
   width: 100%;
@@ -432,6 +518,7 @@ a {
 .search-box-input {
   flex: 1 1 6rem;
   min-width: 6rem;
+  min-height: 1.6rem;
   padding: 0.1rem 0.15rem;
   border: 0;
   outline: none;
@@ -758,7 +845,9 @@ a {
 
 .note-folder-rename {
   flex: none;
-  padding: 0.2rem 0.5rem;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  padding: 0;
   border: none;
   background: none;
   color: inherit;
@@ -1147,10 +1236,6 @@ a {
   overflow: hidden;
 }
 
-/* One combined chrome row (path + secondary actions + Zen/theme toggles),
-   matching the confirmed visual probe -- `.note-actions` and `.actions`
-   (passed via NotePathHeader's `actions` prop) sit side by side here, with
-   `.chrome-spacer` pushing the toggles to the far right. */
 .note-path-header {
   display: flex;
   align-items: center;
@@ -1158,40 +1243,97 @@ a {
   flex-wrap: wrap;
 }
 
+/* The note's path, Edit and the menu: one row, in reach however far down a
+   long note is scrolled. */
+.note-path-header.is-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  flex-wrap: nowrap;
+  min-height: 2.75rem;
+  background: var(--bg);
+}
+
+.is-bar .note-path {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: none;
+}
+
+.note-copied {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
 .chrome-spacer {
   flex: 1;
 }
 
-.note-actions {
+.action-menu {
+  position: relative;
+}
+
+.action-menu-list {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  z-index: 20;
+  min-width: 12rem;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 22%);
+}
+
+.action-menu-list button {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-/* De-emphasizes Copy path/Rename/Delete relative to the reading content
-   (R11) -- but only via color, never opacity (opacity blends toward the
-   background and can silently undo the contrast floor, see U5's approach
-   step 4). --text-faint still meets 4.5:1 at rest (AE5); hover/focus
-   restores full contrast so the row is never illegible, just quieter
-   until you're about to use it. Scoped to `.note-actions` specifically
-   (not the shared `.note-path-header`, which the delete-confirmation
-   variant also uses and should stay at full visual weight). `.note-actions`
-   is now its own nested div (not the whole chrome row), so the Zen/theme
-   toggles rendered as siblings via NotePathHeader's `actions` prop never
-   inherit this de-emphasis -- they're always-full-contrast controls. */
-.note-actions .btn {
-  color: var(--text-faint);
-}
-
-.note-actions .btn:hover,
-.note-actions .btn:focus-visible {
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.6rem;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: none;
   color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
 }
 
-.note-actions .btn-danger-outline:hover,
-.note-actions .btn-danger-outline:focus-visible {
+.action-menu-list button:is(:hover, :focus-visible) {
+  background: var(--bg-subtle);
+}
+
+.action-menu-list button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Apart from the rest, so that it isn't hit by mistake. */
+.action-menu-list button.is-danger:not(:first-child) {
+  margin-top: 0.6rem;
+}
+
+.action-menu-list button.is-danger {
   color: var(--danger);
+}
+
+.action-menu-list button.is-danger:is(:hover, :focus-visible) {
+  background: var(--danger-bg);
+}
+
+.action-menu-list button[aria-disabled="true"] {
+  color: var(--text-faint);
+  cursor: not-allowed;
+}
+
+.action-menu-hint {
+  font-size: 0.78rem;
+  color: var(--text-faint);
 }
 
 .note-meta {
@@ -1219,33 +1361,6 @@ a {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   color: var(--text-muted);
   overflow-wrap: anywhere;
-}
-
-/* Pill-shaped, always full-contrast (never routed through R11's
-   de-emphasis -- see `.note-actions` above): matches the confirmed visual
-   probe's `.theme-toggle`/`.zen-toggle` treatment. `.btn-sm` still
-   supplies the shared size/transition/focus-visible system (U5); these
-   add only the pill shape and a background that reads as a control, not
-   a de-emphasized label. */
-.zen-toggle,
-.theme-toggle {
-  border-radius: 999px;
-  background: var(--bg-sidebar);
-  color: var(--text-muted);
-}
-
-/* The sole way into edit mode while reading (no persistent Edit/Preview
-   tab bar -- the confirmed probe treats reading as the default, singular
-   view, not one of two co-equal tabs). Styled as a quiet secondary
-   action, matching the probe's `.btn-edit`. */
-.btn-edit {
-  background: var(--bg-sidebar);
-  color: var(--text-muted);
-}
-
-.btn-edit:hover {
-  background: var(--border);
-  color: var(--text);
 }
 
 /* Reading content gets a distinctly larger size and more generous
@@ -1823,14 +1938,23 @@ a {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  margin-top: 0.5rem;
-  padding-top: 1rem;
+  /* Save stays in view however long the text is. */
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  padding: 0.75rem 0 max(0.75rem, env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
+  background: var(--bg);
 }
 
 .save-status {
   font-size: 0.85rem;
   color: var(--text-faint);
+}
+
+.save-status.is-dirty {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .save-conflict-choices {
@@ -1915,6 +2039,12 @@ a {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
+}
+
+/* What can be typed or chosen in stands out from a mere divider. */
+:is(input:not([type="checkbox"], [type="radio"]), select, textarea),
+.search-box {
+  border-color: var(--border-strong);
 }
 
 /* Shared states */
@@ -2600,6 +2730,7 @@ a {
 @media (max-width: 768px) {
   .app-layout {
     --topbar-h: calc(3rem + env(safe-area-inset-top));
+    --bottombar-h: calc(3.5rem + env(safe-area-inset-bottom));
     flex-direction: column;
   }
 
@@ -2642,6 +2773,9 @@ a {
   }
 
   .app-topbar-brand {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
     font-size: 0.9rem;
     font-weight: 600;
     letter-spacing: 0.01em;
@@ -2661,6 +2795,7 @@ a {
   }
 
   .app-sidebar {
+    height: auto;
     position: fixed;
     top: 0;
     bottom: 0;
@@ -2673,7 +2808,74 @@ a {
     width: min(80vw, 320px);
     transition: left var(--transition);
     padding-left: max(0.875rem, env(safe-area-inset-left));
-    padding-bottom: max(1.125rem, env(safe-area-inset-bottom));
+  }
+
+  .app-sidebar-foot {
+    padding-bottom: max(0.6rem, env(safe-area-inset-bottom));
+  }
+
+  .app-bottombar {
+    display: flex;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 60;
+    height: var(--bottombar-h);
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+    border-top: 1px solid var(--border);
+    background: var(--bg-sidebar);
+  }
+
+  .app-bottombar :is(a, button) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.1rem;
+    min-width: 0;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.2;
+    text-decoration: none;
+  }
+
+  .app-bottombar .icon {
+    width: 1.4rem;
+    height: 1.4rem;
+  }
+
+  .app-bottombar a.is-active {
+    color: var(--accent);
+    font-weight: 700;
+    box-shadow: inset 0 3px 0 var(--accent);
+  }
+
+  .app-bottombar button:disabled {
+    opacity: 0.5;
+  }
+
+  /* Save takes its place, and the keyboard needs the room. */
+  .app-layout:is(:has(.note-editor.is-editing), :not(:has(.app-bottombar))) {
+    --bottombar-h: 0px;
+  }
+
+  .app-layout:has(.note-editor.is-editing) .app-bottombar {
+    display: none;
+  }
+
+  .note-editor-actions,
+  .ios-install-hint {
+    bottom: var(--bottombar-h);
+  }
+
+  /* No key to press. */
+  .shortcut-hint {
+    display: none;
   }
 
   .app-sidebar.is-open {
@@ -2698,6 +2900,7 @@ a {
 
   .app-main {
     padding: 1rem;
+    padding-bottom: calc(1rem + var(--bottombar-h));
   }
 
   /* U3: edge-to-edge modals (R5) */
@@ -2721,6 +2924,12 @@ a {
       max(1.25rem, env(safe-area-inset-left));
   }
 
+  /* 16px keeps iOS Safari from zooming in on focus. */
+  :is(input:not([type="checkbox"], [type="radio"]), select):not(.search-box-input) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
   /* U3: >=44px touch targets (R6). `min-height` plus a flex/inline-flex box
      so short-label controls still fill the target; extra inline padding
      widens the hit area. The hamburger is already 44x44 above. */
@@ -2733,6 +2942,11 @@ a {
   .note-link,
   .note-folder,
   .app-nav a,
+  .app-sidebar-foot a,
+  .action-menu-list button,
+  .settings-tab,
+  .rename-form input,
+  .settings-list-item-main > a,
   .vault-switcher,
   .task-add-input,
   .task-filter-folder,
@@ -2910,10 +3124,8 @@ a {
     padding: 0.5rem 0.6rem;
   }
 
-  .app-nav a {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.5rem 0.7rem;
+  .btn-icon {
+    min-width: 44px;
   }
 
   /* U4: note editor + graph at phone width (R7). Layout only; CodeMirror
@@ -2958,7 +3170,7 @@ a {
        into --topbar-h). Negative margin cancels `.app-main`'s 1rem mobile
        padding so the canvas goes edge to edge with no page scroll -- keep
        in sync if that padding changes. */
-    height: calc(100dvh - var(--topbar-h));
+    height: calc(100dvh - var(--topbar-h) - var(--bottombar-h));
     margin: -1rem;
     border: none;
     border-radius: 0;

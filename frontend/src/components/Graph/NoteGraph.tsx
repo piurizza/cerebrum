@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import ForceGraph2D from "react-force-graph-2d";
 import { useNavigate } from "react-router-dom";
 import { getGraph } from "../../api/client";
@@ -23,6 +23,15 @@ function resolveColorToken(varName: string): string {
   return resolved;
 }
 
+function resolveColors() {
+  return {
+    background: resolveColorToken("--bg"),
+    link: resolveColorToken("--border"),
+    node: resolveColorToken("--accent"),
+    ghostNode: resolveColorToken("--text-faint"),
+  };
+}
+
 export function NoteGraph() {
   const [graph, setGraph] = useState<GraphResponse>({ nodes: [], edges: [] });
   const navigate = useNavigate();
@@ -31,20 +40,12 @@ export function NoteGraph() {
   // properties (U5's redesigned palette) instead of a second, independent
   // set of hardcoded hex values -- otherwise this view would keep
   // rendering the pre-redesign palette after every other surface moved
-  // on. `theme` (the active light/dark state -- manual override or OS
-  // preference, see ThemeContext) is the signal to recompute:
-  // `light-dark()` resolves differently once it changes.
-  const { theme } = useTheme();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: theme drives re-resolution, not read inside the callback.
-  const colors = useMemo(
-    () => ({
-      background: resolveColorToken("--bg"),
-      link: resolveColorToken("--border"),
-      node: resolveColorToken("--accent"),
-      ghostNode: resolveColorToken("--text-faint"),
-    }),
-    [theme],
-  );
+  // on. They are read in an effect, as the page takes a new theme's colours
+  // only after the render that brings it (see ThemeProvider).
+  const { themeId } = useTheme();
+  const [colors, setColors] = useState(resolveColors);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the theme decides what the tokens resolve to.
+  useEffect(() => setColors(resolveColors()), [themeId]);
 
   useEffect(() => {
     getGraph(vault).then(setGraph).catch(console.error);

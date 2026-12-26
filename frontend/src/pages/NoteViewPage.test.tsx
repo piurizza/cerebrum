@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -214,9 +214,9 @@ vi.mock("../lib/mermaid", () => ({ renderMermaid: vi.fn() }));
 // biome-ignore lint/suspicious/noExplicitAny: captured props mirror whatever shape NoteViewPage passes.
 let capturedHeaderProps: any = null;
 vi.mock("../components/Editor/NotePathHeader", () => ({
-  NotePathHeader: (props: unknown) => {
+  NotePathHeader: (props: { actions?: ReactNode }) => {
     capturedHeaderProps = props;
-    return <div data-testid="note-path-header" />;
+    return <div data-testid="note-path-header">{props.actions}</div>;
   },
 }));
 
@@ -973,7 +973,7 @@ describe("NoteViewPage preview tasks", () => {
     expect(screen.getByRole("checkbox", { name: "Feed the cat" })).toBeInTheDocument();
     expect(screen.queryByText(/Water the herbs/)).toBeNull();
     expect(screen.queryByText(TASK_CHANGED_MESSAGE)).toBeNull();
-    expect(screen.getByText("Saved")).toBeInTheDocument();
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
     // Note B saves against its own version.
     mockPutNote.mockImplementation(async (path, content) =>
       makeNote({ path, content, version: "b-2" }),
@@ -1011,7 +1011,7 @@ describe("NoteViewPage preview tasks", () => {
         screen.getByRole("checkbox", { name: "Water the herbs ✅ 2026-10-26" }),
       ).toBeChecked(),
     );
-    expect(screen.getByText("Saved")).toBeInTheDocument();
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
   });
 
   it("saves the next edit against the version the tick returned", async () => {

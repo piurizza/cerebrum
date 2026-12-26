@@ -1,5 +1,11 @@
 import type { ReactNode } from "react";
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { setThemeColor } from "../lib/themeColor";
 import { DEFAULT_THEME, findTheme, THEMES, type ThemeMode } from "../lib/themes";
 
@@ -78,7 +84,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [themeId, setThemeIdState] = useState<string>(initialThemeId);
   const mode = findTheme(themeId)?.mode ?? "light";
 
-  useEffect(() => {
+  // Before the effects of what is inside, some of which read the colours
+  // back from the page (the graph).
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = themeId;
     document.documentElement.style.colorScheme = mode;
     setThemeColor(themeId);

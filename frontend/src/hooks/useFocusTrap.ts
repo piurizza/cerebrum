@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 // `:not(:disabled)` matters: ConfirmDialog and UnsavedChangesDialog both set
 // disabled={busy} on every action button at once while a request is in
@@ -45,12 +45,16 @@ function topmost(): symbol | undefined {
  * deactivates or unmounts -- the standard modal keyboard-accessibility
  * contract (R5). Returns whether this instance is topmost, so the caller's
  * own Escape-key handler can stay coordinated with the same arbitration
- * (see the module-level comment above). Used by `ConfirmDialog`,
+ * (see the module-level comment above). `initialFocus` can name another element
+ * to start at than the first. Used by `ConfirmDialog`,
  * `FolderPickerModal`, and `UnsavedChangesDialog`. */
 export function useFocusTrap(
   containerRef: RefObject<HTMLElement | null>,
   active: boolean,
+  initialFocus?: () => HTMLElement | null,
 ): boolean {
+  const initialFocusRef = useRef(initialFocus);
+  initialFocusRef.current = initialFocus;
   const [id] = useState(() => Symbol("focus-trap"));
 
   useEffect(() => {
@@ -81,7 +85,7 @@ export function useFocusTrap(
         : [];
     }
 
-    focusableElements()[0]?.focus();
+    (initialFocusRef.current?.() ?? focusableElements()[0])?.focus();
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Tab") return;

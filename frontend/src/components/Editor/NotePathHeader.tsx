@@ -12,6 +12,7 @@ import { formatTimestamp } from "../../lib/formatDate";
 import type { VaultRef } from "../../lib/vaultRef";
 import type { Note, Proposal } from "../../types/note";
 import { FolderPickerModal } from "../FolderPicker/FolderPickerModal";
+import { ActionMenu, type MenuAction } from "../Menu/ActionMenu";
 
 interface NotePathHeaderProps {
   /** The vault the note was opened in, which a rename or delete acts on. */
@@ -37,13 +38,10 @@ interface NotePathHeaderProps {
   /** Opens the note's older versions; without it they aren't kept, or not
    * for this account. */
   onShowHistory?: () => void;
-  /** Rendered at the far right of the chrome row (Zen/theme toggles), after
-   * a spacer that pushes it away from the de-emphasized path/action
-   * cluster -- matches the confirmed visual probe's single combined chrome
-   * row. Sits outside `.note-actions` so it never inherits R11's
-   * de-emphasis (these are always-full-contrast controls, not secondary
-   * note actions). Omitted during rename/delete-confirm, which return
-   * before reaching the row that renders it. */
+  /** More entries for the menu, before Delete. */
+  moreActions?: MenuAction[];
+  /** The buttons beside the menu. Not there during a rename or while a delete
+   * is confirmed. */
   actions?: ReactNode;
 }
 
@@ -57,6 +55,7 @@ export function NotePathHeader({
   onDeleted,
   onProposed,
   actions,
+  moreActions = [],
   hasUnsavedText = false,
   readOnly = false,
   onShowHistory,
@@ -259,58 +258,42 @@ export function NotePathHeader({
     );
   }
 
+  const menu: MenuAction[] = [];
+  // A rename is a move, which needs write access; a delete can be proposed.
+  if (!noDirectWrite) {
+    menu.push({
+      label: "Rename",
+      onSelect: startRename,
+      // The answer replaces the text in the editor.
+      isDisabled: readOnly || hasUnsavedText,
+      hint: hasUnsavedText ? "Save the note first" : undefined,
+    });
+  }
+  if (onShowHistory) {
+    menu.push({ label: "History", onSelect: onShowHistory, isDisabled: readOnly });
+  }
+  menu.push({ label: "Copy path", onSelect: () => void handleCopy() }, ...moreActions);
+  if (!vaultReadOnly) {
+    menu.push({
+      label: "Delete",
+      onSelect: startDelete,
+      isDisabled: readOnly,
+      isDanger: true,
+    });
+  }
+
   const createdLabel = formatTimestamp(created);
   const updatedLabel = formatTimestamp(updated);
 
   return (
     <>
-      <div className="note-path-header">
-        <div className="note-actions">
-          <code className="note-path">{path}</code>
-          <button type="button" className="btn btn-sm" onClick={handleCopy}>
-            {copied ? "Copied!" : "Copy path"}
-          </button>
-          {/* A rename is a move, which needs write access; a delete can
-              be proposed. */}
-          {!noDirectWrite && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={startRename}
-              // The answer replaces the text in the editor.
-              disabled={readOnly || hasUnsavedText}
-              title={hasUnsavedText ? "Save the note first" : undefined}
-            >
-              Rename
-            </button>
-          )}
-          {onShowHistory && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={onShowHistory}
-              disabled={readOnly}
-            >
-              History
-            </button>
-          )}
-          {!vaultReadOnly && (
-            <button
-              type="button"
-              className="btn btn-sm btn-danger-outline"
-              onClick={startDelete}
-              disabled={readOnly}
-            >
-              Delete
-            </button>
-          )}
-        </div>
-        {actions && (
-          <>
-            <span className="chrome-spacer" />
-            {actions}
-          </>
-        )}
+      <div className="note-path-header is-bar">
+        <code className="note-path">{path}</code>
+        <span className="note-copied" role="status">
+          {copied && "Copied"}
+        </span>
+        {actions}
+        <ActionMenu label="Note actions" actions={menu} />
       </div>
       {(createdLabel || updatedLabel) && (
         <p className="note-meta">

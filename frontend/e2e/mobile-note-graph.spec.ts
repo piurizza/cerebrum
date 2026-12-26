@@ -39,8 +39,9 @@ test("note view stacks the editor above full-width backlinks", async ({ page }) 
 test("the editor keeps a usable height and accepts input", async ({ page }) => {
   await openFirstNote(page);
 
-  const edit = page.getByRole("button", { name: "Edit" });
-  if (await edit.count()) await edit.tap();
+  await page.getByRole("button", { name: "Edit", exact: true }).tap();
+  // The keyboard needs the room, and Save is at the bottom now.
+  await expect(page.locator(".app-bottombar")).toBeHidden();
 
   const cm = page.locator(".cm-editor");
   const [box, viewport] = await Promise.all([cm.boundingBox(), page.viewportSize()]);
@@ -65,8 +66,12 @@ test("the graph canvas fills the viewport with no page scroll", async ({ page })
   const vw = viewport?.width ?? 412;
   expect(canvas).toBeGreaterThan(0);
   expect(box?.width ?? 0).toBeGreaterThanOrEqual(vw - 1);
-  // Bottom edge reaches the viewport bottom (fills the space under the bar).
-  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThanOrEqual(vh - 1);
+  // It fills the space between the top bar and the bottom bar.
+  const bar = await page.locator(".app-bottombar").boundingBox();
+  const bottom = (box?.y ?? 0) + (box?.height ?? 0);
+  expect(bottom).toBeGreaterThanOrEqual((bar?.y ?? 0) - 1);
+  expect(bottom).toBeLessThanOrEqual((bar?.y ?? 0) + 1);
+  expect((bar?.y ?? 0) + (bar?.height ?? 0)).toBeGreaterThanOrEqual(vh - 1);
 
   const scroll = await page.evaluate(() => ({
     sh: document.documentElement.scrollHeight,

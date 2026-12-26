@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   ApiError,
@@ -47,7 +56,12 @@ import { TagSearchBox } from "./TagSearchBox";
 
 const SEARCH_DEBOUNCE_MS = 250;
 
-export function NoteBrowser() {
+/** What the bar at the bottom of a phone asks of the note browser. */
+export interface NoteBrowserHandle {
+  startNewNote: () => void;
+}
+
+export function NoteBrowser({ ref }: { ref?: Ref<NoteBrowserHandle> }) {
   const vault = useVault();
   const { refreshVaults } = useVaults();
   const { notes, error, loading, refreshNotes } = useNotes();
@@ -385,6 +399,17 @@ export function NoteBrowser() {
     }
   }
 
+  const canStartNew = !(loading || isOffline);
+  function startNewNote() {
+    setCreateError(null);
+    setIsPickerOpen(true);
+  }
+  useImperativeHandle(ref, () => ({
+    startNewNote: () => {
+      if (canStartNew) startNewNote();
+    },
+  }));
+
   if (error) {
     return (
       <p className="error-text" role="alert">
@@ -414,41 +439,45 @@ export function NoteBrowser() {
         <button
           type="button"
           className="btn btn-block"
-          onClick={() => {
-            setCreateError(null);
-            setIsPickerOpen(true);
-          }}
+          onClick={startNewNote}
           // Same reasoning as the Today button above: `notes` starts `[]`
           // before the initial fetch settles, so opening this before then
           // would make handleCreate's listTemplateOptions() check run
           // against an empty list and silently skip the template picker
           // even when a relevant template genuinely exists.
-          disabled={loading || isOffline}
+          disabled={!canStartNew}
         >
           + New note
         </button>
       )}
       {/* Both modals vanish if the vault turns out to be read-only while
           one is open (vault settings landing after the first paint). */}
-      {isPickerOpen && !vaultReadOnly && (
-        <FolderPickerModal
-          title="New note"
-          initialPath=""
-          confirmLabel="Create"
-          error={createError}
-          onConfirm={handleCreate}
-          onCancel={() => setIsPickerOpen(false)}
-        />
-      )}
-      {pendingCreate && !vaultReadOnly && (
-        <TemplatePickerModal
-          title="Choose a template"
-          options={pendingCreate.options}
-          pending={isCreatingNote}
-          error={templateError}
-          onConfirm={handleTemplateConfirm}
-          onCancel={handleTemplateCancel}
-        />
+      {/* On the body: the bar at the bottom of a phone opens them while the
+          drawer this is in is closed, and so inert. */}
+      {createPortal(
+        <>
+          {isPickerOpen && !vaultReadOnly && (
+            <FolderPickerModal
+              title="New note"
+              initialPath=""
+              confirmLabel="Create"
+              error={createError}
+              onConfirm={handleCreate}
+              onCancel={() => setIsPickerOpen(false)}
+            />
+          )}
+          {pendingCreate && !vaultReadOnly && (
+            <TemplatePickerModal
+              title="Choose a template"
+              options={pendingCreate.options}
+              pending={isCreatingNote}
+              error={templateError}
+              onConfirm={handleTemplateConfirm}
+              onCancel={handleTemplateCancel}
+            />
+          )}
+        </>,
+        document.body,
       )}
       <TagSearchBox counts={tagCounts} onQueryTextChange={setQueryText} />
       {results !== null ? (

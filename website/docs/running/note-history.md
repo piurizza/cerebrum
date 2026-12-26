@@ -62,7 +62,7 @@ and the server log says so.
 You need write access to the vault, as for the trash: an older version can hold
 what was removed since. Everyone with write access sees who made each change.
 
-Open a note and select **History**. The list has every version, the newest first,
+Open a note and select **History** in its **⋯** menu. The list has every version, the newest first,
 with who saved it. Select one to see how it differs from the note now, and
 **Restore this version** to save it again. That is a new version, so nothing is
 lost.

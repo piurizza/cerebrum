@@ -10,8 +10,12 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
+import { Icon, type IconName } from "./components/Icon";
 import { IosInstallHint } from "./components/IosInstallHint";
-import { NoteBrowser } from "./components/NoteBrowser/NoteBrowser";
+import {
+  NoteBrowser,
+  type NoteBrowserHandle,
+} from "./components/NoteBrowser/NoteBrowser";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { ReadOnlyBanner } from "./components/ReadOnlyBanner";
 import { ReloadPrompt } from "./components/ReloadPrompt";
@@ -19,9 +23,12 @@ import { VaultSwitcher } from "./components/VaultSwitcher";
 import { VaultUnavailableBanner } from "./components/VaultUnavailableBanner";
 import { useAuth } from "./context/AuthContext";
 import { NotesProvider } from "./context/NotesContext";
+import { useOffline } from "./context/OfflineContext";
 import { TagSelectionProvider } from "./context/TagSelectionContext";
+import { useTheme } from "./context/ThemeContext";
 import { useVault, useVaults, VaultProvider } from "./context/VaultContext";
 import { useZenMode, ZenModeProvider } from "./context/ZenModeContext";
+import { useVaultReadOnly } from "./hooks/useCanWrite";
 import { useFocusTrap } from "./hooks/useFocusTrap";
 import { useHomeNote } from "./hooks/useHomeNote";
 import { MOBILE_QUERY, useMediaQuery } from "./hooks/useMediaQuery";
@@ -84,6 +91,29 @@ export function VaultShell() {
   );
 }
 
+function PageLink({
+  to,
+  icon,
+  end = false,
+  children,
+}: {
+  to: string;
+  icon: IconName;
+  end?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <NavLink
+      to={to}
+      end={end}
+      className={({ isActive }) => (isActive ? "is-active" : undefined)}
+    >
+      <Icon name={icon} />
+      <span>{children}</span>
+    </NavLink>
+  );
+}
+
 export function AppShell() {
   const { logout } = useAuth();
   const vault = useVault();
@@ -97,6 +127,13 @@ export function AppShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawerRef = useRef<HTMLElement>(null);
   const hamburgerRef = useRef<HTMLButtonElement>(null);
+  const browserRef = useRef<NoteBrowserHandle>(null);
+  // Whether the drawer was opened to search.
+  const wantsSearch = useRef(false);
+  const { theme, toggleTheme } = useTheme();
+  const themeLabel = theme === "dark" ? "Use a light theme" : "Use a dark theme";
+  const { isOffline } = useOffline();
+  const vaultReadOnly = useVaultReadOnly();
   const location = useLocation();
 
   // Navigating (a nav link, a note, the graph) closes an open drawer. The
@@ -114,19 +151,23 @@ export function AppShell() {
     if (!isMobile) setDrawerOpen(false);
   }, [isMobile]);
 
-  // Escape closes the drawer. Focus return to the hamburger is handled by
+  const isDrawerOnTop = useFocusTrap(drawerRef, isMobile && drawerOpen, () =>
+    wantsSearch.current
+      ? (drawerRef.current?.querySelector<HTMLElement>(".search-box-input") ?? null)
+      : null,
+  );
+
+  // Escape closes the drawer, but not under a dialog opened from it. Focus return to the hamburger is handled by
   // useFocusTrap's restore (the hamburger is focused before we open, so it
   // is the trap's captured trigger).
   useEffect(() => {
     if (!isMobile || !drawerOpen) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setDrawerOpen(false);
+      if (event.key === "Escape" && isDrawerOnTop) setDrawerOpen(false);
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [isMobile, drawerOpen]);
-
-  useFocusTrap(drawerRef, isMobile && drawerOpen);
+  }, [isMobile, drawerOpen, isDrawerOnTop]);
 
   // Inert the sidebar when Zen mode has collapsed it, or when it is an
   // off-canvas drawer that is currently closed -- never for a merely
@@ -157,6 +198,7 @@ export function AppShell() {
               // restore target on open, and so a pointer toggle-to-close
               // still lands focus somewhere sane.
               hamburgerRef.current?.focus();
+              wantsSearch.current = false;
               setDrawerOpen((open) => !open);
             }}
           >
@@ -189,70 +231,63 @@ export function AppShell() {
           id="app-sidebar"
           ref={drawerRef}
           className={sidebarClass}
+          aria-label="Menu"
           inert={sidebarHidden}
           aria-hidden={sidebarHidden}
         >
           <h1 className="app-title">
             <Link to={vaultRoute(vault, "/")}>Cerebrum</Link>
           </h1>
-          <nav className="app-nav">
+          <nav className="app-nav" aria-label="Pages">
             {/* `end`, or every route would mark Home active. Home opens the
               vault's start note when it has one; otherwise the front page is
               the tag browser, which keeps the tags picked there, so this is the
               way back to them. With a start note, the Tags link is. */}
-            <NavLink
-              to={vaultRoute(vault, "/")}
-              end
-              className={({ isActive }) => (isActive ? "is-active" : undefined)}
-            >
+            <PageLink to={vaultRoute(vault, "/")} icon="home" end>
               Home
-            </NavLink>
-            {homeNote !== "" && (
-              <NavLink
-                to={vaultRoute(vault, "/tags")}
-                className={({ isActive }) => (isActive ? "is-active" : undefined)}
-              >
-                Tags
-              </NavLink>
-            )}
-            <NavLink
-              to={vaultRoute(vault, "/graph")}
-              className={({ isActive }) => (isActive ? "is-active" : undefined)}
-            >
-              Graph
-            </NavLink>
-            <NavLink
-              to={vaultRoute(vault, "/tasks")}
-              className={({ isActive }) => (isActive ? "is-active" : undefined)}
-            >
+            </PageLink>
+            <PageLink to={vaultRoute(vault, "/tasks")} icon="tasks">
               Tasks
-            </NavLink>
-            <NavLink
-              to={vaultRoute(vault, "/review")}
-              className={({ isActive }) => (isActive ? "is-active" : undefined)}
-            >
+            </PageLink>
+            <PageLink to={vaultRoute(vault, "/board")} icon="board">
+              Board
+            </PageLink>
+            <PageLink to={vaultRoute(vault, "/review")} icon="review">
               Review
-            </NavLink>
-            {showsProposals && (
-              <NavLink
-                to={vaultRoute(vault, "/proposals")}
-                className={({ isActive }) => (isActive ? "is-active" : undefined)}
-              >
-                Proposals{waiting > 0 && ` (${waiting})`}
-              </NavLink>
+            </PageLink>
+            {homeNote !== "" && (
+              <PageLink to={vaultRoute(vault, "/tags")} icon="tags">
+                Tags
+              </PageLink>
             )}
-            <NavLink
-              to="/settings"
-              className={({ isActive }) => (isActive ? "is-active" : undefined)}
-            >
-              Settings
-            </NavLink>
+            <PageLink to={vaultRoute(vault, "/graph")} icon="graph">
+              Graph
+            </PageLink>
+            {showsProposals && (
+              <PageLink to={vaultRoute(vault, "/proposals")} icon="proposals">
+                Proposals{waiting > 0 && ` (${waiting})`}
+              </PageLink>
+            )}
           </nav>
           <VaultSwitcher />
-          <NoteBrowser />
-          <button type="button" className="btn btn-block" onClick={logout}>
-            Log out
-          </button>
+          <NoteBrowser ref={browserRef} />
+          <div className="app-sidebar-foot">
+            <PageLink to="/settings" icon="settings">
+              Settings
+            </PageLink>
+            <button
+              type="button"
+              className="btn btn-sm btn-icon"
+              aria-label={themeLabel}
+              title={themeLabel}
+              onClick={toggleTheme}
+            >
+              <Icon name={theme === "dark" ? "sun" : "moon"} />
+            </button>
+            <button type="button" className="btn btn-sm" onClick={logout}>
+              Log out
+            </button>
+          </div>
         </aside>
         <main className="app-main" inert={isMobile && drawerOpen}>
           <VaultUnavailableBanner />
@@ -265,6 +300,46 @@ export function AppShell() {
             <Route path="/settings" element={<SettingsPage />} />
           </Routes>
         </main>
+
+        {/* The pages and actions used most, in reach of a thumb. index.css
+          shows it on a phone only, and not while a note is edited. */}
+        {isMobile && !isZen && (
+          <nav className="app-bottombar" aria-label="Shortcuts" inert={drawerOpen}>
+            <PageLink to={vaultRoute(vault, "/")} icon="home" end>
+              Home
+            </PageLink>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.currentTarget.focus();
+                wantsSearch.current = true;
+                setDrawerOpen(true);
+              }}
+            >
+              <Icon name="search" />
+              Search
+            </button>
+            {!vaultReadOnly && (
+              <button
+                type="button"
+                disabled={isOffline}
+                onClick={(event) => {
+                  event.currentTarget.focus();
+                  browserRef.current?.startNewNote();
+                }}
+              >
+                <Icon name="plus" />
+                New
+              </button>
+            )}
+            <PageLink to={vaultRoute(vault, "/tasks")} icon="tasks">
+              Tasks
+            </PageLink>
+            <PageLink to={vaultRoute(vault, "/board")} icon="board">
+              Board
+            </PageLink>
+          </nav>
+        )}
       </div>
     </TagSelectionProvider>
   );

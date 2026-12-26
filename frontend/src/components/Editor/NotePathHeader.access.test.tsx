@@ -45,6 +45,18 @@ const props = {
   onProposed: vi.fn(),
 };
 
+/** The entry of the note's menu, which is opened if it isn't yet. */
+function menuItem(name: string): HTMLElement | null {
+  if (screen.queryByRole("menu") === null) {
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+  }
+  return screen.queryByRole("menuitem", { name });
+}
+
+function choose(name: string) {
+  fireEvent.click(menuItem(name) as HTMLElement);
+}
+
 describe("NotePathHeader by access level", () => {
   it("lets a propose account propose a deletion, not rename", async () => {
     role = "propose";
@@ -54,8 +66,8 @@ describe("NotePathHeader by access level", () => {
 
     render(<NotePathHeader {...props} onProposed={onProposed} />);
 
-    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(menuItem("Rename")).toBeNull();
+    choose("Delete");
     expect(screen.getByText(/It stays until someone accepts that/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Propose" }));
     await waitFor(() => expect(onProposed).toHaveBeenCalledWith(proposal));
@@ -68,8 +80,8 @@ describe("NotePathHeader by access level", () => {
 
       render(<NotePathHeader {...props} />);
 
-      expect(screen.getByRole("button", { name: "Rename" })).toBeEnabled();
-      expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+      expect(menuItem("Rename")).not.toHaveAttribute("aria-disabled");
+      expect(menuItem("Delete")).not.toHaveAttribute("aria-disabled");
     },
   );
 
@@ -78,7 +90,7 @@ describe("NotePathHeader by access level", () => {
 
     render(<NotePathHeader {...props} />);
 
-    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(menuItem("Rename")).toBeNull();
+    expect(menuItem("Delete")).toBeNull();
   });
 });

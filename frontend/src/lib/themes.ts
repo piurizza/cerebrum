@@ -20,7 +20,7 @@ export const THEMES: readonly ThemeDefinition[] = [
     label: "Parchment",
     mode: "light",
     description: "Warm cream and amber, the default light theme.",
-    preview: { bg: "#f4ede0", text: "#1f1b16", accent: "#8a5a1e" },
+    preview: { bg: "#f4ede0", text: "#1f1b16", accent: "#7d5017" },
   },
   {
     id: "paper",

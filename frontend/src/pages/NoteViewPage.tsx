@@ -38,7 +38,6 @@ import {
 import { HistoryDialog } from "../components/History/HistoryDialog";
 import { ReadLogNotice } from "../components/ReadLogNotice";
 import { useOffline } from "../context/OfflineContext";
-import { useTheme } from "../context/ThemeContext";
 import { useIsHiddenVaultMiss, useVault, useVaults } from "../context/VaultContext";
 import { useZenMode } from "../context/ZenModeContext";
 import {
@@ -50,6 +49,7 @@ import {
 } from "../hooks/useCanWrite";
 import { useChangedElsewhere } from "../hooks/useChangedElsewhere";
 import { useDraft } from "../hooks/useDraft";
+import { MOBILE_QUERY, useMediaQuery } from "../hooks/useMediaQuery";
 import { localIsoDate } from "../lib/dailyNote";
 import { loadDraft, removeDraft, restoreDraft } from "../lib/drafts";
 import { setEditorDirty } from "../lib/editorDirty";
@@ -188,7 +188,7 @@ export function NoteViewPage() {
   const [vault, setVault] = useState(currentVault);
   const editorRef = useRef<HTMLDivElement>(null);
   const { isZen, toggleZen } = useZenMode();
-  const { theme, toggleTheme } = useTheme();
+  const isMobile = useMediaQuery(MOBILE_QUERY);
   const { isOffline } = useOffline();
   // Every edit entry point below is gated on canEdit (online and the
   // vault not read-only for the account), and the direct-write ones (task
@@ -842,7 +842,10 @@ export function NoteViewPage() {
           onCancel={handleConflictCancel}
         />
       )}
-      <div className="note-editor" ref={editorRef}>
+      <div
+        className={mode === "edit" ? "note-editor is-editing" : "note-editor"}
+        ref={editorRef}
+      >
         <NotePathHeader
           vault={vault}
           path={path}
@@ -872,24 +875,26 @@ export function NoteViewPage() {
           onShowHistory={
             hasHistory && !noDirectWrite ? () => setHistoryOpen(true) : undefined
           }
+          moreActions={
+            isZen || isMobile ? [] : [{ label: "Zen mode", onSelect: toggleZen }]
+          }
           actions={
             <>
-              <button
-                type="button"
-                className="btn btn-sm theme-toggle"
-                aria-pressed={theme === "dark"}
-                onClick={toggleTheme}
-              >
-                {theme === "dark" ? "Light" : "Dark"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm zen-toggle"
-                aria-pressed={isZen}
-                onClick={toggleZen}
-              >
-                {isZen ? "Exit Zen mode" : "Zen mode"}
-              </button>
+              {isZen && (
+                <button type="button" className="btn btn-sm" onClick={toggleZen}>
+                  Exit Zen mode
+                </button>
+              )}
+              {mode === "preview" && !vaultReadOnly && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => setMode("edit")}
+                  disabled={isOffline}
+                >
+                  Edit
+                </button>
+              )}
             </>
           }
         />
@@ -983,27 +988,28 @@ export function NoteViewPage() {
           />
         )}
 
-        <div className="note-editor-actions">
-          {/* "Saved" means nothing on a vault that can't be written; an
-              edit already in flight when read-only arrives still says so. */}
-          {(isDirty || !vaultReadOnly) && (
-            <span className="save-status">
-              {isDirty
-                ? "Unsaved changes"
-                : proposedContent === null
-                  ? "Saved"
-                  : "Proposed"}
-            </span>
-          )}
-          {!vaultReadOnly && (
-            <span className="shortcut-hint">
-              <kbd>{isMac ? "⌘" : "Ctrl"}</kbd>+<kbd>S</kbd> to{" "}
-              {proposesOnly ? "propose" : "save"}
-            </span>
-          )}
-          <span className="chrome-spacer" />
-          {mode === "edit" ? (
-            <>
+        {/* Only while there is something to save: reading needs none of it. */}
+        {(mode === "edit" || isDirty || proposedContent !== null) && (
+          <div className="note-editor-actions">
+            {/* "Saved" means nothing on a vault that can't be written; an
+                edit already in flight when read-only arrives still says so. */}
+            {(isDirty || !vaultReadOnly) && (
+              <span className={isDirty ? "save-status is-dirty" : "save-status"}>
+                {isDirty
+                  ? "Unsaved changes"
+                  : proposedContent === null
+                    ? "Saved"
+                    : "Proposed"}
+              </span>
+            )}
+            {!vaultReadOnly && (
+              <span className="shortcut-hint">
+                <kbd>{isMac ? "⌘" : "Ctrl"}</kbd>+<kbd>S</kbd> to{" "}
+                {proposesOnly ? "propose" : "save"}
+              </span>
+            )}
+            <span className="chrome-spacer" />
+            {mode === "edit" && (
               <button
                 type="button"
                 className="btn"
@@ -1012,36 +1018,25 @@ export function NoteViewPage() {
               >
                 Preview
               </button>
-              {!vaultReadOnly && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handleSaveWithError}
-                  disabled={saving || isOffline || isUploading}
-                >
-                  {isUploading
-                    ? "Uploading..."
-                    : saving
-                      ? "Saving..."
-                      : proposesOnly
-                        ? "Propose"
-                        : "Save"}
-                </button>
-              )}
-            </>
-          ) : (
-            !vaultReadOnly && (
+            )}
+            {!vaultReadOnly && (mode === "edit" || isDirty) && (
               <button
                 type="button"
-                className="btn btn-edit"
-                onClick={() => setMode("edit")}
-                disabled={isOffline}
+                className="btn btn-primary"
+                onClick={handleSaveWithError}
+                disabled={saving || isOffline || isUploading}
               >
-                Edit
+                {isUploading
+                  ? "Uploading..."
+                  : saving
+                    ? "Saving..."
+                    : proposesOnly
+                      ? "Propose"
+                      : "Save"}
               </button>
-            )
-          )}
-        </div>
+            )}
+          </div>
+        )}
         {saveError && (
           <p className="error-text save-error" role="alert">
             {saveError}
@@ -1051,7 +1046,7 @@ export function NoteViewPage() {
           <UnsavedTextPanel text={unsavedText} onDismiss={() => setUnsavedText(null)} />
         )}
       </div>
-      <aside className="note-backlinks">
+      <aside className="note-backlinks" aria-label="Backlinks">
         <h2>Backlinks</h2>
         <BacklinksPanel path={path} />
       </aside>

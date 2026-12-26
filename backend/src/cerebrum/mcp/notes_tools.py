@@ -2,12 +2,9 @@ from __future__ import annotations
 
 import logging
 import posixpath
-import re
 import sqlite3
-import unicodedata
 from collections.abc import Callable
 from datetime import datetime
-from pathlib import PurePosixPath
 from typing import Annotated, Any, cast
 
 import pydantic_core
@@ -31,13 +28,11 @@ from cerebrum.mcp.context import (
     INDEX_LAG_WARNING,
     NEEDS_WRITE,
     CursorArg,
-    NoteList,
     PageLimit,
     VaultArg,
     changing,
     get_auth_db,
     link_guidance,
-    note_list,
     offers_writes,
     record_mcp_activity,
     refused_cursors,
@@ -45,6 +40,7 @@ from cerebrum.mcp.context import (
     resolve_vault,
     resolve_vault_access,
 )
+from cerebrum.mcp.lean import NOTE_LIST, named, note_list
 from cerebrum.notes.models import Note, SearchHit
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.sections import NoSuchSectionError, best_section, read_section
@@ -146,18 +142,9 @@ def _shorten(text: str) -> str:
     return text[: _DESCRIPTION_LIMIT - 1].rstrip() + "…"
 
 
-def _words(text: str) -> list[str]:
-    return re.split(r"[\s_-]+", unicodedata.normalize("NFC", text).casefold())
-
-
 def _named_hit(hit: SearchHit) -> dict[str, Any]:
-    """The path, and the title where the file's name doesn't say it already."""
-    named: dict[str, Any] = {"path": hit.path}
-    if _words(hit.title) != _words(PurePosixPath(hit.path).stem):
-        named["title"] = hit.title
-    if hit.superseded_by:
-        named["superseded_by"] = hit.superseded_by
-    return named
+    replaced = {"superseded_by": hit.superseded_by} if hit.superseded_by else {}
+    return named(hit) | replaced
 
 
 def _lean_hit(hit: SearchHit, section: str | None = None) -> dict[str, Any]:
@@ -356,12 +343,14 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
     @mcp.tool(
         name="list-notes",
         description=(
-            "Call this to list notes by path: path, title, tags, timestamps, "
-            "no content (use get-note), and the total. To find a topic, use "
-            "search-notes. Narrow with `folder` (subfolders included) and "
+            "Call this to list notes by path: path, title if the file name "
+            "differs, tags, timestamps, no content (use get-note), and the "
+            "total. To find a topic, use search-notes. Narrow with `folder` "
+            "(subfolders included) and "
             "`changed_since`, a UTC time: files dated then or later, not "
             f"deletions. {INDEX_LAG_WARNING}"
         ),
+        output_schema=NOTE_LIST,
         annotations=_READ_ONLY_ANNOTATIONS,
     )
     # The arguments are the filters and the page, each optional.
@@ -371,7 +360,7 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         limit: PageLimit = 100,
         cursor: CursorArg = None,
         vault: VaultArg = None,
-    ) -> NoteList:
+    ) -> dict[str, Any]:
         conn = resolve_vault(app, vault, "read", indexed=True).conn
         with refused_cursors():
             return note_list(

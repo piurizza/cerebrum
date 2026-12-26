@@ -98,7 +98,7 @@ def test_paging_gives_every_note_once_while_notes_come_and_go(
     for step in range(3):
         page = _call(mcp, "list-notes", {"limit": 10, "cursor": cursor})
         seen += _paths(page)
-        cursor = _structured(page)["next_cursor"]
+        cursor = _structured(page).get("next_cursor")
         if step == 0:
             # One before the page's end, one after it, and the note the
             # cursor names removed.
@@ -122,7 +122,7 @@ def test_backlinks_page_by_the_same_cursor(
     assert _paths(first) == ["a.md", "b.md"]
     assert _paths(last) == ["c.md"]
     assert _structured(last)["total"] == 3
-    assert _structured(last)["next_cursor"] is None
+    assert "next_cursor" not in _structured(last)
 
 
 def _forged(value: object) -> str:

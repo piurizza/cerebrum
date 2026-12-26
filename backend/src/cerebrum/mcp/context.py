@@ -13,14 +13,13 @@ from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from cerebrum.activity import record_activity
 from cerebrum.auth import Caller
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.history import recorder as history
-from cerebrum.index.paging import InvalidCursorError, NotePage
-from cerebrum.notes.models import NoteMeta
+from cerebrum.index.paging import InvalidCursorError
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.read_only import (
     VaultFolderMissingError,
@@ -301,17 +300,6 @@ def folder_refusals_as_tool_errors(runtime: VaultRuntime) -> Iterator[None]:
         yield
     except VaultFolderMissingError as exc:
         raise _folder_missing(runtime.config.name) from exc
-
-
-class NoteList(BaseModel):
-    notes: list[NoteMeta]
-    total: int
-    # Pass as `cursor` for the next page; None on the last.
-    next_cursor: str | None
-
-
-def note_list(page: NotePage) -> NoteList:
-    return NoteList(notes=page.notes, total=page.total, next_cursor=page.next_cursor)
 
 
 @contextmanager

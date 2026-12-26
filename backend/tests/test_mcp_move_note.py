@@ -61,8 +61,10 @@ def test_move_note_relinks_and_says_how_many(vault: Path, garden: FastMCP) -> No
     assert "[[Garden shed]]" in _text(vault, "log.md")
     # The index follows, for every note the move changed.
     backlinks = _call(garden, "get-backlinks", {"path": "projects/Garden shed.md"})
-    assert [note.path for note in backlinks.data.notes] == ["log.md", "plan.md"]
-    titles = {n.path: n.title for n in _call(garden, "list-notes", {}).data.notes}
+    assert [note["path"] for note in backlinks.data["notes"]] == ["log.md", "plan.md"]
+    titles = {
+        n["path"]: n.get("title") for n in _call(garden, "list-notes", {}).data["notes"]
+    }
     assert titles["projects/Garden shed.md"] == "Shed"
     assert "shed.md" not in titles
 
@@ -83,7 +85,7 @@ def test_any_spelling_of_a_path_moves_the_same_note(
 
     assert result.content[0].text == "Moved to 'new/shed 2.md'; notes relinked: 2"
     assert "[[shed 2]]" in _text(vault, "log.md")
-    listed = [note.path for note in _call(garden, "list-notes", {}).data.notes]
+    listed = [note["path"] for note in _call(garden, "list-notes", {}).data["notes"]]
     assert sorted(listed) == ["log.md", "new/shed 2.md", "other.md", "plan.md"]
 
 
@@ -131,8 +133,8 @@ def test_a_deleted_note_is_restored_by_moving_it_back(
     move = {"path": trashed, "new_path": "d/x.md"}
     assert _call(garden, "move-note", move).content[0].text == "Restored 'd/x.md'"
     assert (vault / "d/x.md").read_bytes() == raw
-    listed = _call(garden, "list-notes", {"folder": "d"}).data.notes
-    assert [note.path for note in listed] == ["d/x.md"]
+    listed = _call(garden, "list-notes", {"folder": "d"}).data["notes"]
+    assert [note["path"] for note in listed] == ["d/x.md"]
     assert "No note exists" in _error(garden, trashed, "d/x.md")
 
 

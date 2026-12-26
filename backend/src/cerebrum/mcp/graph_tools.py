@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import FastAPI
 from fastmcp import FastMCP
@@ -17,13 +17,12 @@ from cerebrum.graph.service import (
 from cerebrum.mcp.context import (
     INDEX_LAG_WARNING,
     CursorArg,
-    NoteList,
     PageLimit,
     VaultArg,
-    note_list,
     refused_cursors,
     resolve_vault,
 )
+from cerebrum.mcp.lean import NOTE_LIST, note_list
 
 _READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "idempotentHint": True}
 
@@ -93,6 +92,7 @@ def register_graph_tools(mcp: FastMCP, app: FastAPI) -> None:
             "Call this to find the notes that link to a note (by path), "
             f"with their metadata, not content, by path. {INDEX_LAG_WARNING}"
         ),
+        output_schema=NOTE_LIST,
         annotations=_READ_ONLY_ANNOTATIONS,
     )
     def get_backlinks(
@@ -100,7 +100,7 @@ def register_graph_tools(mcp: FastMCP, app: FastAPI) -> None:
         limit: PageLimit = 100,
         cursor: CursorArg = None,
         vault: VaultArg = None,
-    ) -> NoteList:
+    ) -> dict[str, Any]:
         conn = resolve_vault(app, vault, "read", indexed=True).conn
         with refused_cursors():
             return note_list(get_backlinks_page(conn, path, limit=limit, cursor=cursor))

@@ -33,6 +33,10 @@ a word in a note's title or its `description` (a frontmatter field) counts
 for more than one in the text. Among equal matches the most recently updated
 note comes first.
 
+In a search of one or two words, and for a word such as `q3` in any search, the very word
+counts for more than a longer one: `cat` ranks a note about a cat above one about a
+category, and `room 3` ranks room 3 above room 30.
+
 Put words in quotes to find them side by side, in that order: `"garden shed"`
 finds notes with that phrase and not every note about a garden. Other forms of
 the words count too, as in "garden sheds". An id such as `ABC-123` or `v0.8.0`

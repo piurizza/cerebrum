@@ -19,7 +19,7 @@ import {
 } from "../api/client";
 import type { HistoryDialog as HistoryDialogType } from "../components/History/HistoryDialog";
 import { localIsoDate } from "../lib/dailyNote";
-import { loadDraft, removeAllDrafts, saveDraft } from "../lib/drafts";
+import { loadDraft, removeAllDrafts, removeDraft, saveDraft } from "../lib/drafts";
 import { TASK_CHANGED_MESSAGE } from "../lib/tasks";
 import { MAIN_VAULT } from "../lib/vaultRef";
 import { loadVaultSettings } from "../lib/vaultSettings";
@@ -1286,6 +1286,28 @@ describe("NoteViewPage by access level", () => {
     );
   });
 
+  it("asks again about the proposal once the note changed", async () => {
+    vaultRole = "propose";
+    mockGetProposals.mockResolvedValue({
+      total: 1,
+      proposals: [{ id: 5 } as Proposal],
+    });
+    mockGetNote.mockResolvedValue(makeNote({ content: BASE, version: "v1" }));
+    render(
+      <MemoryRouter>
+        <NoteViewPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("link", { name: "Your proposal" })).toBeVisible();
+    // Accepted by someone, and so no longer open.
+    mockGetProposals.mockResolvedValue({ total: 0, proposals: [] });
+    mockGetCurrentVersion.mockResolvedValue("v2");
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Your proposal" })).toBeNull(),
+    );
+  });
+
   it("goes on from the newer note after a proposal that kept mine", async () => {
     vaultRole = "propose";
     mockGetProposals.mockResolvedValue({ total: 0, proposals: [] });
@@ -1394,6 +1416,20 @@ describe("NoteViewPage draft", () => {
     await screen.findByText("Hello world");
     await typeInEditor("Hello");
     await waitFor(() => expect(kept()).toBe("Hello"), { timeout: 3000 });
+  });
+
+  it("writes it again when a save in another tab deleted it", async () => {
+    mockGetNote.mockResolvedValue(makeNote());
+    render(<NoteViewPage />);
+    await screen.findByText("Hello world");
+    await typeInEditor("Hello");
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    const key = Object.keys(window.localStorage).find((one) => one.endsWith(TEST_PATH));
+    removeDraft(MAIN_VAULT, TEST_PATH);
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
+    });
+    expect(kept()).toBe("Hello");
   });
 
   it("brings it back unsaved, in the editor", async () => {

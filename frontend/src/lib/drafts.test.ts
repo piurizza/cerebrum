@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Note } from "../types/note";
 import {
+  isDraftRemoval,
   loadDraft,
   moveDrafts,
   removeAllDrafts,
@@ -52,6 +53,18 @@ describe("drafts", () => {
       (path) => loadDraft("work", path) !== null,
     );
     expect(found).toEqual([true, false, true, true]);
+  });
+
+  it("tells another tab's removal of a note's draft from a logout", () => {
+    saveDraft(null, "a.md", draft);
+    const key = Object.keys(window.localStorage).find((one) => one.endsWith("/a.md"));
+    const removal = new StorageEvent("storage", { key, newValue: null });
+    expect(isDraftRemoval(removal, null, "a.md")).toBe(true);
+    expect(isDraftRemoval(removal, null, "b.md")).toBe(false);
+    const change = new StorageEvent("storage", { key, newValue: "{}" });
+    expect(isDraftRemoval(change, null, "a.md")).toBe(false);
+    removeAllDrafts();
+    expect(isDraftRemoval(removal, null, "a.md")).toBe(false);
   });
 
   it("never saves over a newer note unasked", () => {

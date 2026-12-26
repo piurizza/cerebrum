@@ -189,3 +189,37 @@ def test_reads_are_kept_90_days_at_most(admin: TestClient) -> None:
     assert prune_to_current_retention(db) == 1
     left = db.execute("SELECT action FROM activity WHERE at = ?", (old,)).fetchall()
     assert [row["action"] for row in left] == ["edit"]
+
+
+def test_a_write_that_gives_the_note_back_is_a_read_too(admin: TestClient) -> None:
+    bob = _person(admin, "bob")
+    _rule(admin, bob.id, "hr", "write")
+    for path in ("a.md", "daily/2027-01-01.md", "b.md"):
+        text = "- [ ] call\nsecret" if path == "a.md" else "secret"
+        saved = admin.put(f"/api/v/hr/notes/{path}", content=text)
+    (task,) = admin.get("/api/v/hr/tasks").json()
+    assert _switch(admin, True) == 204
+    answers = [
+        # Ticks nothing, so it is no change.
+        admin.post(
+            "/api/v/hr/tasks/done",
+            json={"path": "a.md", "line": task["line"], "text": "call", "done": False},
+            headers=bob.session,
+        ),
+        admin.patch(
+            "/api/v/hr/notes/b.md/properties",
+            json={"set": {"status": "open"}, "base_version": saved.json()["version"]},
+            headers=bob.session,
+        ),
+        admin.post(
+            "/api/v/hr/tasks",
+            json={"text": "x", "date": "2027-01-01"},
+            headers=bob.session,
+        ),
+    ]
+    assert ["secret" in answer.text or answer.text for answer in answers] == [True] * 3
+    assert [one["path"] for one in _reads(admin)] == [
+        "daily/2027-01-01.md",
+        "b.md",
+        "a.md",
+    ]

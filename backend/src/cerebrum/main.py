@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastmcp.server.http import StarletteWithLifespan
 
+from cerebrum import __version__
 from cerebrum.accounts.vault_identity import reconcile_vaults
 from cerebrum.accounts.vault_policy import warn_if_variable_shadows_main_default
 from cerebrum.accounts.vault_rules import backfill_agent_rules
@@ -525,7 +526,7 @@ def create_app() -> FastAPI:
     _configure_logging(settings.log_level)
     log_clients()
 
-    app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    app = FastAPI(title=settings.app_name, version=__version__, lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_cors_origins(),

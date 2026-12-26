@@ -6,7 +6,7 @@ from contextlib import contextmanager
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
-from cerebrum.activity import record_rest_activity, rest_change
+from cerebrum.activity import record_rest_activity, rest_change, rest_channel
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
@@ -24,6 +24,7 @@ from cerebrum.auth import Caller
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import InvalidNotePathError, NoteNotFoundError
+from cerebrum.read_log import record_read
 from cerebrum.tasks.models import (
     AddTaskRequest,
     IsoDay,
@@ -117,6 +118,8 @@ def add_task_endpoint(
         "task-add",
         note.path,
     )
+    # The answer holds the whole note.
+    record_read(auth_db, caller, rest_channel(caller), vault, note.path)
     return TaskWriteResponse(note=note, task=task, changed=True)
 
 
@@ -158,6 +161,7 @@ def set_task_done_endpoint(
             action,
             body.path,
         )
+    record_read(auth_db, caller, rest_channel(caller), vault, body.path)
     return TaskWriteResponse(note=note, task=task, changed=changed)
 
 

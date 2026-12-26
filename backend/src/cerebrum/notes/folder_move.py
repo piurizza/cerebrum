@@ -6,8 +6,10 @@ import logging
 import os
 import posixpath
 from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 
+from cerebrum.notes.file_lock import file_lock
 from cerebrum.notes.service import (
     InvalidNotePathError,
     NoteNotFoundError,
@@ -133,22 +135,40 @@ def _move_the_rest(folder: Path, new_folder: Path) -> None:
     with its files, and nothing at the new place is replaced."""
     for above, _, files in os.walk(folder, topdown=False):
         here = Path(above)
-        there = new_folder / here.relative_to(folder)
-        note = here.with_name(f"{here.name.removesuffix('.attachments')}.md")
-        if here.name.endswith(".attachments") and note.exists():
-            continue
-        try:
-            for name in os.listdir(here):
-                item = here / name
-                is_note = name in files and name.endswith(".md")
-                if item.is_symlink():
-                    _move_link(item, there / name, (folder, new_folder))
-                elif name in files and (not is_note or name.startswith(".")):
-                    _move_file(item, there / name)
-            if not os.listdir(here):
-                here.rmdir()
-        except OSError:
-            logger.exception("Can't move what else is in %s", here)
+        note = _note_of(folder, here)
+        # Someone may be moving that note elsewhere: its files, which go after it,
+        # are not to be taken in between.
+        with file_lock(note.resolve()) if note else nullcontext():
+            if (note is None or not note.exists()) and here.exists():
+                _move_files(here, files, (folder, new_folder))
+
+
+def _note_of(folder: Path, here: Path) -> Path | None:
+    """The note whose files are in `here`, if that is, or is in, an attachments
+    folder: one in `folder`, or `folder` itself."""
+    for above in (here, *here.parents):
+        if above.name.endswith(".attachments"):
+            return above.with_name(f"{above.name.removesuffix('.attachments')}.md")
+        if above == folder:
+            break
+    return None
+
+
+def _move_files(here: Path, files: list[str], move: tuple[Path, Path]) -> None:
+    folder, new_folder = move
+    there = new_folder / here.relative_to(folder)
+    try:
+        for name in os.listdir(here):
+            item = here / name
+            is_note = name in files and name.endswith(".md")
+            if item.is_symlink():
+                _move_link(item, there / name, move)
+            elif name in files and (not is_note or name.startswith(".")):
+                _move_file(item, there / name)
+        if not os.listdir(here):
+            here.rmdir()
+    except OSError:
+        logger.exception("Can't move what else is in %s", here)
 
 
 def _move_file(item: Path, there: Path) -> None:

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { removeDraft, saveDraft } from "../lib/drafts";
+import { isDraftRemoval, removeDraft, saveDraft } from "../lib/drafts";
 import type { VaultRef } from "../lib/vaultRef";
 
 const WRITE_AFTER_MS = 1000;
@@ -51,6 +51,16 @@ export function useDraft({
   useEffect(() => {
     if (loaded && !isDirty) removeDraft(loaded.vault, loaded.path);
   }, [loaded, isDirty]);
+
+  // Another tab that saves the same note deletes its draft, which may be this one's.
+  useEffect(() => {
+    if (!loaded) return;
+    function writeAgain(event: StorageEvent) {
+      if (loaded && isDraftRemoval(event, loaded.vault, loaded.path)) write.current();
+    }
+    window.addEventListener("storage", writeAgain);
+    return () => window.removeEventListener("storage", writeAgain);
+  }, [loaded]);
 
   useEffect(() => {
     function writeWhenHidden() {

@@ -278,3 +278,24 @@ def test_an_admin_who_owns_counts_as_an_owner(admin: TestClient) -> None:
     assert admin.put(path, json=body, headers=owner.session).status_code == 403
     _rule(admin, second.id, "hr", "owner")
     assert admin.put(path, json=body, headers=owner.session).status_code == 200
+
+
+def test_the_activity_log_keeps_a_vaults_tags_to_itself(
+    admin: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CEREBRUM_ACTIVITY_LOG", "true")
+    get_settings.cache_clear()
+    owner = _owner(admin, "ana")
+    admin.put(
+        "/api/v/hr/notes/a.md",
+        content="---\ntags: [layoffs]\n---\n",
+        headers=owner.session,
+    )
+    renamed = admin.post(
+        "/api/v/hr/tags/rename",
+        json={"tag": "layoffs", "new_tag": "changes"},
+        headers=owner.session,
+    )
+    assert renamed.status_code == 200, renamed.text
+    entries = admin.get("/api/activity?action=tag-rename").json()["entries"]
+    assert [entry["detail"] for entry in entries] == [None]

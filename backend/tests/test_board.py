@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 
 import pytest
@@ -9,6 +10,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cerebrum.index import board
+from tests.test_vault_owner_access import _person, _rule, admin, extra_vaults
+
+__all__ = ["admin", "extra_vaults"]
 
 
 @pytest.fixture(name="client")
@@ -190,3 +194,28 @@ def test_a_note_that_describes_no_board_says_why(
     assert says in answer.json()["detail"]
     assert client.get("/api/board", params={"path": "no.md"}).status_code == 404
     assert client.get("/api/board", params={"path": "../x.md"}).status_code == 400
+
+
+def test_a_deleted_board_is_not_for_a_reader(admin: TestClient) -> None:
+    admin.put("/api/v/hr/notes/plan.md", content="---\ntype: board\n---\n")
+    admin.delete("/api/v/hr/notes/plan.md")
+    (deleted,) = admin.get("/api/v/hr/trash").json()["notes"]
+    found = {}
+    for role in ("read", "write"):
+        person = _person(admin, role)
+        _rule(admin, person.id, "hr", role)
+        found[role] = admin.get(
+            "/api/v/hr/board",
+            params={"path": deleted["path"]},
+            headers=person.session,
+        ).status_code
+    assert found == {"read": 403, "write": 200}
+
+
+def test_many_boards_at_once_are_all_answered(client: TestClient) -> None:
+    def ask(number: int) -> int:
+        path = "/api/board" if number % 2 else "/api/tokens"
+        return client.get(path).status_code
+
+    with ThreadPoolExecutor(6) as pool:
+        assert set(pool.map(ask, range(400))) == {200}

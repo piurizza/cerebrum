@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from cerebrum.attachments.service import (
     attachment_dir_for_note,
     delete_attachment_dir,
+    file_in_the_way,
     move_attachment_dir,
 )
 from cerebrum.history import recorder as history
@@ -743,6 +744,20 @@ def _refuse_broken_title(title: str | None) -> None:
         raise InvalidNoteContentError("The title has a broken character") from exc
 
 
+def _refuse_attachments_move(vault_root: Path, path: str, new_path: str) -> None:
+    """Refuses a move that the note's attachments can't make."""
+    if not attachment_dir_for_note(vault_root, path).exists():
+        return
+    folder = attachment_dir_for_note(vault_root, new_path)
+    _refuse_too_long(folder, new_path)
+    if name := file_in_the_way(vault_root, path, new_path):
+        raise InvalidNotePathError(
+            new_path,
+            f"{folder.name} is there already, with another file named {name}; "
+            "move it away first",
+        )
+
+
 def move_note(
     vault_root: Path,
     path: str,
@@ -802,8 +817,8 @@ def move_note(
         # before anything has moved.
         parse_note(path, read_note_text(source))
         _refuse_broken_title(title)
-        if attachment_dir_for_note(vault_root, path).exists():
-            _refuse_too_long(attachment_dir_for_note(vault_root, new_path), new_path)
+        if is_relocation:
+            _refuse_attachments_move(vault_root, path, new_path)
 
         had_attachment_dir = False
         if is_relocation:

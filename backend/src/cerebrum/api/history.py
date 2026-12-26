@@ -28,6 +28,7 @@ from cerebrum.api.trash import (
     save_conflicts_as_http_errors,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import auth_write_lock
 from cerebrum.history.recorder import history_of
 from cerebrum.history.versions import (
     HistoryError,
@@ -393,10 +394,11 @@ def _usernames(
 ) -> dict[str | None, str]:
     accounts = {account for account in ids if account is not None}
     marks = ", ".join("?" * len(accounts))
-    rows = auth_db.execute(
-        f"SELECT id, username FROM users WHERE id IN ({marks})",  # noqa: S608
-        [int(account) for account in accounts],
-    )
+    with auth_write_lock:
+        rows = auth_db.execute(
+            f"SELECT id, username FROM users WHERE id IN ({marks})",  # noqa: S608
+            [int(account) for account in accounts],
+        ).fetchall()
     return {str(row["id"]): row["username"] for row in rows}
 
 

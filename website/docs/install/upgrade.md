@@ -58,9 +58,32 @@ docker compose up -d
 
 ## Go back to an older release
 
-Set `CEREBRUM_VERSION` in `.env` to the older version and run
-`docker compose up -d`. Check that release's upgrade notes: a release that
-moved where Cerebrum keeps its state needs that step undone too.
+Go back with the older release's own Compose file. A newer one can pass settings in a
+form that the older release refuses, and then the backend doesn't start. Your notes,
+accounts and `.env` stay. First check the upgrade notes of the release you leave, for
+anything to undo.
+
+**An install-script install:** run that release's installer. Delete a
+`CEREBRUM_VERSION` line in `.env` first, if there is one.
+
+```sh
+curl -fsSL https://github.com/piurizza/cerebrum/releases/download/v0.8.0/install.sh | sh
+```
+
+If you installed into another folder, put the same `CEREBRUM_INSTALL_DIR=...` in front of
+`sh`: without it, this makes a second, empty server.
+
+**A hand install:** set `CEREBRUM_VERSION=0.8.0` in `.env`, and then:
+
+```sh
+git checkout v0.8.0
+docker compose pull
+docker compose up -d
+```
+
+To upgrade again later, run `git checkout main` before the usual steps.
+
+A release that moved where Cerebrum keeps its state needs that step undone too.
 
 !!! warning "Going back to 0.4.0 or older"
     Releases before 0.5.0 don't know `CEREBRUM_AUTH_DB_PATH` or

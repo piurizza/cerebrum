@@ -276,19 +276,23 @@ def in_vault(vault: VaultRuntime, hit: SearchHit) -> VaultHit:
 
 
 def searchable_vaults(
-    state: State, auth_db: sqlite3.Connection, caller: Caller, names: list[str]
+    state: State,
+    auth_db: sqlite3.Connection,
+    caller: Caller,
+    names: list[str] | None,
 ) -> list[VaultRuntime]:
-    """The vaults `names`, each once. Refuses the first that is not there for
-    `caller`, and only then the first that can't be searched now: trying again
-    doesn't help against the former."""
+    """The vaults `names`, each once, or without any the main vault. Refuses the
+    first that is not there for `caller`, and only then the first that can't be
+    searched now: trying again doesn't help against the former."""
     runtimes = []
-    for name in dict.fromkeys(names):
+    for name in dict.fromkeys(names or [state.default_vault]):
         try:
             runtimes.append(access_vault(state, auth_db, caller, name, "read").runtime)
         except VaultNotFoundError as exc:
             # The same for a vault that doesn't exist and one the caller may
-            # not use, so that no names are learned.
-            raise Refusal(404, f"Vault not found: {name}", "vault_not_found") from exc
+            # not use, so that no names are learned: the main vault's neither.
+            detail = f"Vault not found: {name}" if names else "Vault not found"
+            raise Refusal(404, detail, "vault_not_found") from exc
     for runtime in runtimes:
         if runtime.status == "indexing":
             detail = "is still being indexed; try again soon"

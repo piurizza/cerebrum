@@ -292,8 +292,12 @@ export function NoteViewPage() {
     loaded !== null && !isOffline && !saving,
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another note has another proposal.
+  useEffect(() => setProposal(null), [currentVault, path, proposesOnly]);
+
+  // Again when the note changed, as that may be because the proposal was accepted.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above.
   useEffect(() => {
-    setProposal(null);
     if (!proposesOnly || !path) return;
     let cancelled = false;
     getProposals(currentVault, "open", path).then(
@@ -306,7 +310,7 @@ export function NoteViewPage() {
     return () => {
       cancelled = true;
     };
-  }, [currentVault, path, proposesOnly]);
+  }, [currentVault, path, proposesOnly, baseVersion, changedElsewhere]);
 
   useLayoutEffect(() => {
     buffer.current = content;

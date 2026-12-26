@@ -70,6 +70,22 @@ export function removeDraft(vault: VaultRef, path: string): void {
   }
 }
 
+/** Whether another tab has just deleted the draft of this note, but not by a logout,
+ * which begins with the key that says whose they are. */
+export function isDraftRemoval(
+  event: StorageEvent,
+  vault: VaultRef,
+  path: string,
+): boolean {
+  if (event.newValue !== null) return false;
+  try {
+    const user = window.localStorage.getItem(USER_KEY);
+    return user !== null && event.key === folderOf(user, vault) + path;
+  } catch {
+    return false;
+  }
+}
+
 /** The drafts of a folder's notes go where the notes went. */
 export function moveDrafts(
   vault: VaultRef,

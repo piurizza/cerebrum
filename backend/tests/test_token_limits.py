@@ -192,6 +192,12 @@ def test_a_token_that_ends_sets_up_nothing_that_would_outlive_it(
         ("PUT", "/instance-settings", {"token_max_days": 0}),
         ("PUT", "/vaults/work/preferences", {"home_note": "work"}),
         ("POST", "/vaults", {"name": "new"}),
+        ("DELETE", "/account/identity", {}),
+        (
+            "POST",
+            "/account/password",
+            {"current_password": "a", "new_password": "b"},
+        ),
     ]
     for method, path, body in changes:
         refused = _as(admin, token, method, path, **body)

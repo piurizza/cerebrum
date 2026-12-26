@@ -73,6 +73,7 @@ def test_a_signed_in_caller_reads_the_api_description(
     answer = authenticated_client.get("/api/openapi.json")
     assert answer.status_code == 200
     assert "/api/version" in answer.json()["paths"]
+    assert answer.json()["info"]["version"] == __version__
     nobody = authenticated_client.get(
         "/api/openapi.json", headers={"Authorization": ""}
     )

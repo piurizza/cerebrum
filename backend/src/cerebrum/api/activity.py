@@ -59,9 +59,10 @@ _SELECT = (
 )
 
 
-# The log without the paths of notes in vaults that aren't in `:readable`, for
-# the filter by path too.
-_HIDDEN = "path IS NOT NULL AND vault NOT IN (SELECT value FROM json_each(:readable))"
+# The log without the paths and tags of notes in vaults that aren't in `:readable`,
+# for the filter by path too. What an admin set in such a vault stays.
+_UNREADABLE = "vault NOT IN (SELECT value FROM json_each(:readable))"
+_HIDDEN = f"(path IS NOT NULL OR action = 'tag-rename') AND {_UNREADABLE}"
 _WITHOUT_PATHS = (
     "SELECT id, at, user_id, token_id, channel, vault, action,"
     f" CASE WHEN {_HIDDEN} THEN NULL ELSE path END AS path,"

@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, Stric
 
 from cerebrum.accounts.vault_access import rule_key
 from cerebrum.accounts.vault_policy import get_vault_policy
-from cerebrum.activity import record_rest_activity, rest_change
+from cerebrum.activity import record_rest_activity, rest_change, rest_channel
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
@@ -31,6 +31,7 @@ from cerebrum.index.search_query import property_key
 from cerebrum.notes.frontmatter_edit import Scalar
 from cerebrum.notes.models import Note
 from cerebrum.notes.service import set_note_properties
+from cerebrum.read_log import record_read
 from cerebrum.settings_store import current_settings
 from cerebrum.vaults import VaultRuntime
 
@@ -86,6 +87,7 @@ def patch_properties(
         )
     sync_note_in_index(vault.conn, vault.config.root, path)
     record_rest_activity(auth_db, caller, vault.config.name, "edit", path)
+    record_read(auth_db, caller, rest_channel(caller), vault, path)
     return note
 
 

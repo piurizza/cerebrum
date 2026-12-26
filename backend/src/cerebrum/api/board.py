@@ -20,18 +20,20 @@ from pydantic import (
 from cerebrum.api.deps import (
     get_auth_db,
     get_caller,
-    get_vault,
+    get_vault_access,
     refuse_unknown_query,
 )
-from cerebrum.api.trash import note_refusals_as_http_errors
+from cerebrum.api.trash import check_may_read_trash, note_refusals_as_http_errors
 from cerebrum.auth import Caller
+from cerebrum.auth_db import auth_write_lock
 from cerebrum.index.board import BoardColumn, board_query, read_board
 from cerebrum.index.db import search_notes
 from cerebrum.index.scope import NoteScope
 from cerebrum.index.search_query import property_key, property_text
 from cerebrum.notes.parser import parse_note
 from cerebrum.notes.service import read_note
-from cerebrum.vaults import VaultRuntime
+from cerebrum.notes.trash import in_trash
+from cerebrum.vaults import VaultAccess, VaultRuntime
 
 router = APIRouter()
 
@@ -92,25 +94,24 @@ class Board(BaseModel):
 def get_board(
     path: str | None = Query(None, description="A note with `type: board`."),
     limit: int = Query(100, ge=1, le=500, description="The most cards in a column."),
-    vault: VaultRuntime = Depends(get_vault),
+    access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> Board:
     """The notes with `type: task` in a column for each `status`, or the board a
     note describes with `query`, `group_by` and `columns`. Move a card with
     `PATCH /notes/{path}/properties` and the card's `version`."""
-    title = "Board"
-    board = _BoardNote()
+    vault = access.runtime
+    title, board = "Board", _BoardNote()
     if path is not None:
+        if in_trash(vault.config.root, path):
+            check_may_read_trash(access)
         title, board = _described(vault, path)
     columns = board.columns
     if columns is None:
         by_status = property_key(board.group_by) == "status"
         columns = ["todo", "doing", "done"] if by_status else []
     parsed = board_query(board.query)
-    you = auth_db.execute(
-        "SELECT username FROM users WHERE id = ?", (caller.user_id,)
-    ).fetchone()
     found = search_notes(
         vault.conn, "type:board", scope=NoteScope(keys=frozenset({"type"}))
     )
@@ -137,13 +138,21 @@ def get_board(
             if wanted.operator == ":" and wanted.value != "*" and not wanted.excluded
         },
         card_tags=list(parsed.include),
-        you=you["username"],
+        you=_username(auth_db, caller),
         boards=[
             BoardName(path=hit.path, title=hit.title)
             for hit in found
             if skipped == "/" or not hit.path.startswith(skipped)
         ],
     )
+
+
+def _username(auth_db: sqlite3.Connection, caller: Caller) -> str:
+    with auth_write_lock:
+        row = auth_db.execute(
+            "SELECT username FROM users WHERE id = ?", (caller.user_id,)
+        ).fetchone()
+    return str(row["username"])
 
 
 def _described(vault: VaultRuntime, path: str) -> tuple[str, _BoardNote]:

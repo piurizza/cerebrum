@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,7 +18,13 @@ from cerebrum.index.indexer import (
     rebuild_index,
 )
 from cerebrum.notes import service
-from cerebrum.notes.service import move_note, write_note
+from cerebrum.notes.folder_move import check_folder_move, move_folder
+from cerebrum.notes.service import (
+    InvalidNotePathError,
+    move_note,
+    retarget_note_links,
+    write_note,
+)
 from tests.mcp_test_support import issue_test_access_token, mcp_test_client
 
 _NOTES = {
@@ -221,3 +229,67 @@ def test_a_name_that_ends_in_a_space(
     write_note(vault, "odd /a.md", "a")
     assert _move(authenticated_client, "odd ", " odd ")[0] == 200
     assert (vault / "odd/a.md").is_file()
+
+
+def test_a_note_on_its_way_elsewhere_keeps_its_files(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("n", "stays"):
+        write_note(vault, f"old/{name}.md", "![x](n.attachments/x.png)\n")
+    (vault / "old/n.attachments").mkdir()
+    (vault / "old/n.attachments/x.png").write_bytes(b"png")
+    halfway, go_on = Event(), Event()
+    move_files = service.move_attachment_dir
+
+    def wait_halfway(root: Path, path: str, new_path: str) -> None:
+        if new_path == "else/n.md":
+            halfway.set()
+            go_on.wait(1)
+        move_files(root, path, new_path)
+
+    monkeypatch.setattr(service, "move_attachment_dir", wait_halfway)
+    with ThreadPoolExecutor(1) as pool:
+        moving = pool.submit(move_note, vault, "old/n.md", "else/n.md")
+        assert halfway.wait(5)
+        notes = check_folder_move(vault, "old", "new")
+        list(move_folder(vault, ("old", "new"), notes, lambda *_: []))
+        go_on.set()
+        moving.result()
+    assert (vault / "else/n.attachments/x.png").read_bytes() == b"png"
+    assert (vault / "new/stays.md").exists()
+    assert not (vault / "old").exists()
+
+
+def test_a_move_never_replaces_a_file_left_at_its_new_place(vault: Path) -> None:
+    write_note(vault, "a.md", "![x](a.attachments/x.png)\n")
+    for folder, data in (("a.attachments", b"mine"), ("b.attachments", b"other")):
+        (vault / folder).mkdir()
+        (vault / folder / "x.png").write_bytes(data)
+    with pytest.raises(InvalidNotePathError) as refused:
+        move_note(vault, "a.md", "b.md")
+    assert "another file named x.png" in (refused.value.reason or "")
+    assert (vault / "a.md").exists()
+    assert (vault / "b.attachments/x.png").read_bytes() == b"other"
+    # Nor one made outside Cerebrum, which can't be refused.
+    (vault / "a.md").rename(vault / "b.md")
+    retarget_note_links(vault, "a.md", "b.md")
+    assert (vault / "a.attachments/x.png").read_bytes() == b"mine"
+    assert (vault / "b.attachments/x.png").read_bytes() == b"other"
+    assert "a.attachments/x.png" in (vault / "b.md").read_text()
+    (vault / "b.md").rename(vault / "a.md")
+    # The same file is not in the way.
+    (vault / "b.attachments/x.png").write_bytes(b"mine")
+    move_note(vault, "a.md", "b.md")
+    assert not (vault / "a.attachments").exists()
+
+
+def test_a_folder_of_attachments_leaves_those_of_a_note_that_stays(
+    vault: Path,
+) -> None:
+    write_note(vault, "n.md", "![x](n.attachments/x.png)\n")
+    write_note(vault, "n.attachments/inner.md", "inner\n")
+    (vault / "n.attachments/x.png").write_bytes(b"png")
+    notes = check_folder_move(vault, "n.attachments", "new")
+    list(move_folder(vault, ("n.attachments", "new"), notes, lambda *_: []))
+    assert (vault / "new/inner.md").exists()
+    assert (vault / "n.attachments/x.png").exists()

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import filecmp
 import hashlib
 import io
 import os
@@ -257,6 +259,27 @@ async def save_attachment(
     return f"{attachment_dir.name}/{filename}"
 
 
+def file_in_the_way(
+    vault_root: Path, old_note_path: str, new_note_path: str
+) -> str | None:
+    """A name that both notes' attachment folders have for something else. The
+    second can be there without its note, when that was deleted outside
+    Cerebrum."""
+    old_dir = attachment_dir_for_note(vault_root, old_note_path)
+    new_dir = attachment_dir_for_note(vault_root, new_note_path)
+    if not old_dir.is_dir() or not new_dir.is_dir():
+        return None
+    for entry in old_dir.iterdir():
+        there = new_dir / entry.name
+        if os.path.lexists(there) and not (
+            entry.is_file()
+            and there.is_file()
+            and filecmp.cmp(entry, there, shallow=False)
+        ):
+            return entry.name
+    return None
+
+
 def move_attachment_dir(
     vault_root: Path, old_note_path: str, new_note_path: str
 ) -> None:
@@ -280,6 +303,8 @@ def move_attachment_dir(
         # collided in `move_note`'s `NoteAlreadyExistsError` check before
         # this ever runs), so merge file-by-file and drop `old_dir` rather
         # than nesting.
+        if name := file_in_the_way(vault_root, old_note_path, new_note_path):
+            raise FileExistsError(errno.EEXIST, "in the way", str(new_dir / name))
         for entry in old_dir.iterdir():
             shutil.move(str(entry), str(new_dir / entry.name))
         old_dir.rmdir()

@@ -52,10 +52,9 @@ def recall_notes(
     """The notes that answer the prompt, best first; often none. Several vaults
     take turns, and are refused, as in `GET /api/search-vaults`."""
     state = request.app.state
-    names = body.vaults or [state.default_vault]
     found = [
         [(vault, hit) for hit in recall(vault.conn, body.prompt, body.k)]
-        for vault in searchable_vaults(state, auth_db, caller, names)
+        for vault in searchable_vaults(state, auth_db, caller, body.vaults)
     ]
     return RecallAnswer(
         notes=[in_vault(vault, hit) for vault, hit in in_turn(found)[: body.k]]

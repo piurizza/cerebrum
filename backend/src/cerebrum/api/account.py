@@ -17,13 +17,15 @@ from cerebrum.accounts.service import (
 )
 from cerebrum.accounts.sessions import issue_session
 from cerebrum.api.auth import LoginResponse, set_refresh_cookie
-from cerebrum.api.deps import get_auth_db, require_full_caller
+from cerebrum.api.deps import get_auth_db, refuse_expiring, require_full_caller
 from cerebrum.api.errors import Refusal
 from cerebrum.settings import get_settings
 
 # The caller's own account is closed to a read-only token, reads included
-# (KTD4).
-router = APIRouter(dependencies=[Depends(require_full_caller)])
+# (KTD4), and one with an end date only reads.
+router = APIRouter(
+    dependencies=[Depends(require_full_caller), Depends(refuse_expiring)]
+)
 
 
 class ChangePasswordRequest(BaseModel):

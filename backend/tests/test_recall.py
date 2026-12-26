@@ -251,3 +251,15 @@ def test_what_it_does_not_take_is_refused(
     admin: TestClient, body: dict[str, Any]
 ) -> None:
     assert admin.post("/api/recall", json=body).status_code == 422
+
+
+def test_the_main_vaults_name_is_not_told_to_an_outsider(admin: TestClient) -> None:
+    outsider = sign_up_member(admin)
+    default = {"access_without_rule": "none"}
+    set_to = admin.put("/api/vaults/default/access-default", json=default)
+    assert set_to.status_code == 200, set_to.text
+
+    response = admin.post("/api/recall", json={"prompt": "apple"}, headers=outsider)
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Vault not found"

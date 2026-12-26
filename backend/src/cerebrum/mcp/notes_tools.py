@@ -413,7 +413,8 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         about = (
             f"Cut: the first {max_chars} of {len(note.content)} characters. "
             + (
-                f"Raise max_chars (at most {MAX_NOTE_CHARS}) to read more. "
+                f"Raise max_chars (at most {MAX_NOTE_CHARS}) or name a `section` "
+                "to read more. "
                 if max_chars < MAX_NOTE_CHARS
                 else "The rest can't be read here. "
             )

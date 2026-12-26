@@ -52,9 +52,9 @@ def test_search_hits_leave_out_what_is_empty_and_the_created_date(
     asyncio.run(run())
 
 
-# About 4,000 tokens for the whole tool list (it was 4,700 before the
-# descriptions were shortened).
-_TOOL_LIST_BUDGET_CHARS = 16_500
+# About 3,700 tokens for the whole tool list, with the output schemas that many
+# clients don't show the model.
+_TOOL_LIST_BUDGET_CHARS = 15_000
 
 
 def test_the_tool_list_stays_small(db: sqlite3.Connection) -> None:

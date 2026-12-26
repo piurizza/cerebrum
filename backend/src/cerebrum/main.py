@@ -14,6 +14,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastmcp.server.http import StarletteWithLifespan
+from starlette.middleware import Middleware
 
 from cerebrum import __version__
 from cerebrum.accounts.vault_identity import reconcile_vaults
@@ -37,6 +38,7 @@ from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.index.version import index_is_current
 from cerebrum.index.watcher import watch_vault
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
+from cerebrum.mcp.direct import DirectCalls
 from cerebrum.mcp.server import create_mcp_server
 from cerebrum.notes.service import vault_folder_ids
 from cerebrum.request_log import RememberClient, log_clients
@@ -562,7 +564,15 @@ def create_app() -> FastAPI:
 
     if settings.mcp_enabled:
         mcp = create_mcp_server(app)
-        mcp_app = mcp.http_app(path="/")
+        mcp_app = mcp.http_app(
+            path="/",
+            # No sessions: nothing here is ever sent to a client unasked, and an
+            # assistant goes on after a restart without connecting again. One
+            # JSON answer a call, as there is nothing to stream.
+            stateless_http=True,
+            json_response=True,
+            middleware=[Middleware(DirectCalls, server=mcp)],
+        )
         # `app.state.mcp_app` keeps pointing at the *unwrapped* app: the
         # lifespan above needs its real `.lifespan` attribute
         # (`StarletteWithLifespan`-specific), which a plain ASGI-callable

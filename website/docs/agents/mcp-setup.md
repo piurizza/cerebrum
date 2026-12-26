@@ -23,6 +23,9 @@ example `https://<machine>.<tailnet>.ts.net/api/mcp/`. It uses MCP's
 streamable HTTP transport, and the token goes in an `Authorization` header as
 `Bearer <token>`.
 
+Cerebrum keeps no MCP sessions, so an assistant goes on working after the server
+restarts or is upgraded.
+
 === "Claude Code"
 
     ```sh

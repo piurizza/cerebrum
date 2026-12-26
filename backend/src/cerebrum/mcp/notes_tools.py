@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import posixpath
 import re
@@ -11,6 +10,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Annotated, Any, cast
 
+import pydantic_core
 from fastapi import FastAPI
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -176,6 +176,19 @@ def _lean_hit(hit: SearchHit, section: str | None = None) -> dict[str, Any]:
     if section:
         lean["section"] = section
     return lean
+
+
+def _hits_answer(hits: list[dict[str, Any]], said: list[str]) -> ToolResult:
+    """What the library makes of the list, but made once: it converts a list
+    three times over, which took longer than the search."""
+    texts = [pydantic_core.to_json(hits).decode()]
+    if said:
+        texts.append(" ".join(said))
+    return ToolResult(
+        content=[TextContent(type="text", text=text) for text in texts],
+        structured_content={"result": hits},
+        meta={"fastmcp": {"wrap_result": True}},
+    )
 
 
 def _sections_to_read(
@@ -466,18 +479,7 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
                 "No note matches your query. These notes match "
                 f"{answer.corrected!r}, the nearest words the vault has."
             )
-        if not said:
-            return hits
-        return cast(
-            list[dict[str, Any]],
-            ToolResult(
-                content=[
-                    TextContent(type="text", text=json.dumps(hits, ensure_ascii=False)),
-                    TextContent(type="text", text=" ".join(said)),
-                ],
-                structured_content={"result": hits},
-            ),
-        )
+        return cast(list[dict[str, Any]], _hits_answer(hits, said))
 
 
 class _Proposing:

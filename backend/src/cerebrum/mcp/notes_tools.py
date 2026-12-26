@@ -3,9 +3,12 @@ from __future__ import annotations
 import json
 import logging
 import posixpath
+import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Annotated, Any, cast
 
 from fastapi import FastAPI
@@ -71,8 +74,9 @@ MAX_NOTE_CHARS = 190_000
 # A search names the section to read in a note longer than this, about 1,000
 # tokens. A shorter one costs little to read whole.
 LONG_NOTE_CHARS = 4_000
-# How many of the best hits are looked at for that.
-_HITS_WITH_SECTION = 5
+# How many of the best hits come with all there is to say about them. The rest
+# are there in case none of these is the note, for which their names do.
+_FULL_HITS = 5
 # The most characters of section names in a refusal or a cut note's answer.
 _SECTION_NAMES_CHARS = 2_000
 # Most hits an agent gets back: each one costs it context to read.
@@ -142,10 +146,24 @@ def _shorten(text: str) -> str:
     return text[: _DESCRIPTION_LIMIT - 1].rstrip() + "…"
 
 
+def _words(text: str) -> list[str]:
+    return re.split(r"[\s_-]+", unicodedata.normalize("NFC", text).casefold())
+
+
+def _named_hit(hit: SearchHit) -> dict[str, Any]:
+    """The path, and the title where the file's name doesn't say it already."""
+    named: dict[str, Any] = {"path": hit.path}
+    if _words(hit.title) != _words(PurePosixPath(hit.path).stem):
+        named["title"] = hit.title
+    if hit.superseded_by:
+        named["superseded_by"] = hit.superseded_by
+    return named
+
+
 def _lean_hit(hit: SearchHit, section: str | None = None) -> dict[str, Any]:
     """A search hit for an agent: what it needs to pick a note, and nothing
     empty. `created` is left out; every field costs the agent tokens."""
-    lean: dict[str, Any] = {"path": hit.path, "title": hit.title}
+    lean = _named_hit(hit)
     if hit.score is not None:
         lean["score"] = float(f"{hit.score:.2g}")
         lean["match"] = hit.match
@@ -155,8 +173,6 @@ def _lean_hit(hit: SearchHit, section: str | None = None) -> dict[str, Any]:
         lean["updated"] = hit.updated.date().isoformat()
     if hit.description:
         lean["description"] = _shorten(hit.description)
-    if hit.superseded_by:
-        lean["superseded_by"] = hit.superseded_by
     if section:
         lean["section"] = section
     return lean
@@ -167,7 +183,7 @@ def _sections_to_read(
 ) -> dict[str, str | None]:
     """The section where the words of `query` are, by path, for the long notes
     among the first `hits`."""
-    best = [hit.path for hit in hits[:_HITS_WITH_SECTION]]
+    best = [hit.path for hit in hits[:_FULL_HITS]]
     return {
         path: best_section(body)
         for path, body in marked_bodies(conn, query, best).items()
@@ -306,9 +322,10 @@ def _search_description(by_meaning: bool) -> str:
         "Call this to find notes about a topic, then read one with get-note. "
         f"{matches}, title and description above body. Quoted "
         "words must stand together. Returns at most 10 "
-        "hits (path, title, tags, updated, description), best first, no "
-        "content. A long note among the first has the `section` with the "
-        "words: pass it to get-note. `match`: whether a note has all or some "
+        "hits (path, title if the file name differs, tags, updated, "
+        "description), best first, no content; after the fifth only path and "
+        "title. A long note has the `section` with the words: pass it to "
+        "get-note. `match`: whether a note has all or some "
         "of the words, or is close in meaning; compare a `score` only within "
         "one `match`. "
         "'#tag' keeps notes with that tag or one nested under it "
@@ -430,7 +447,12 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
             scope=NoteScope(folder),
         )
         sections = _sections_to_read(conn, answer.corrected or query, answer.hits)
-        hits = [_lean_hit(hit, sections.get(hit.path)) for hit in answer.hits]
+        # A listing by filters has no best hits.
+        full = _FULL_HITS if answer.mode else SEARCH_LIMIT
+        hits = [
+            _lean_hit(hit, sections.get(hit.path)) if rank < full else _named_hit(hit)
+            for rank, hit in enumerate(answer.hits)
+        ]
         # Said beside the hits, which stay a list.
         said = []
         if answer.skipped is not None:

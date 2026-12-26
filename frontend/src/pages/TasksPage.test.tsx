@@ -218,7 +218,7 @@ describe("TasksPage lists", () => {
 
     const heading = await screen.findByRole("link", { name: "Groceries" });
     expect(heading).toHaveAttribute("href", "/notes/folder/a.md");
-    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open Buy milk" })).toHaveAttribute(
       "href",
       "/notes/folder/a.md?line=4",
     );

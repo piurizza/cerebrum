@@ -29,13 +29,16 @@ first column.
 ## Moving a card
 
 Drag it to another column, or choose the column in the list on the card and press
-**Move**, which also works with a keyboard and on a phone. That changes `status` in
+**Move**, which also works with a keyboard and on a phone, where you swipe from column
+to column. That changes `status` in
 the note, and its `updated` date. **Take it** puts your username in `assignee`, on a card that has none.
 
 If someone changed the note since you loaded the board, your move isn't made. Cerebrum
 says so and shows the card as it is now, so two people can't both take one task.
 
-In a column the card with the earliest `due` is first. Notes with a status that has no
+A card shows when the task is due, its priority, who has it and what it waits for. A date
+that is past stands out, except in **done**. In a column the card with the earliest `due`
+is first. Notes with a status that has no
 column get one of their own, after the others. Notes without a status are in **None**.
 Notes in the [templates](notes-and-templates.md#templates) folder are left out.
 

@@ -1605,25 +1605,81 @@ a {
 }
 
 .board-card {
+  position: relative;
   margin-bottom: 0.5rem;
-  padding: 0.5rem;
+  padding: 0.6rem 0.7rem;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
 
-.board-card[draggable="true"] {
-  cursor: grab;
+.board-card:hover {
+  border-color: var(--accent);
 }
 
-.board-card-facts {
-  margin: 0.25rem 0;
+/* The whole card opens the note, but for the buttons on it. */
+.board-card > a {
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.board-card > a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.board-card > a:focus-visible {
+  outline: none;
+}
+
+.board-card > a:focus-visible::after {
+  outline: 2px solid var(--accent);
+}
+
+.board-card:hover > a {
+  color: var(--accent);
+}
+
+/* What is known of a card or a task, each in a label of its own. */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.4rem 0;
+}
+
+.fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
   color: var(--text-muted);
-  font-size: 0.85rem;
+  font-size: 0.8rem;
+}
+
+.fact.is-late {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.fact .icon {
+  width: 0.9em;
+  height: 0.9em;
 }
 
 .board-card-actions {
+  position: relative;
+  z-index: 1;
+  /* Beside the buttons, the card is still the card. */
+  width: fit-content;
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
@@ -1843,10 +1899,52 @@ a {
 
 /* Padded so the first line of text sits level with the checkbox. */
 .task-row-body {
+  position: relative;
+  display: flex;
   flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
   min-width: 0;
-  padding: 0.6rem 0.25rem 0.6rem 0;
+  min-height: 2.75rem;
+  /* Room for the chevron at the end. */
+  padding: 0.6rem 2rem 0.6rem 0.25rem;
   overflow-wrap: anywhere;
+}
+
+/* The rest of the row, under what else can be used in it. */
+.task-row-open {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+}
+
+.task-row-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.task-row-body > .icon {
+  position: absolute;
+  right: 0.5rem;
+  width: 1rem;
+  height: 1rem;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+.task-row:hover {
+  background: var(--bg-subtle);
+}
+
+.task-row-text {
+  min-width: 0;
+}
+
+.task-row-text a,
+.task-row-undo {
+  position: relative;
+  z-index: 1;
 }
 
 .task-row-text code {
@@ -1867,7 +1965,6 @@ a {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem 0.6rem;
-  margin-left: 0.6rem;
   color: var(--text-muted);
   font-size: 0.8rem;
   vertical-align: baseline;
@@ -1878,21 +1975,11 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
-.task-row-state {
-  padding: 0 0.45rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-}
-
 .task-row-flag {
   padding: 0 0.45rem;
   border: 1px dashed var(--border);
   border-radius: 999px;
   color: var(--text-faint);
-}
-
-.task-row-open {
-  color: var(--accent);
 }
 
 .markdown-preview__task-hint,
@@ -2971,8 +3058,7 @@ a {
   .task-filter-folder,
   .task-filter-words,
   .task-tab,
-  .text-field,
-  .task-row-open {
+  .text-field {
     min-height: 44px;
   }
 
@@ -3087,10 +3173,23 @@ a {
     font-size: 16px;
   }
 
-  .task-row-open {
+  /* A column at a time, with the edge of the next one in sight. */
+  .board-columns {
+    margin-inline: -1rem;
+    padding-inline: 1rem;
+    scroll-padding-inline: 1rem;
+    scroll-snap-type: x mandatory;
+  }
+
+  .board-column {
+    flex: 0 0 min(88%, 20rem);
+    scroll-snap-align: start;
+  }
+
+  :is(.tasks-heading, .task-group-title) a {
     display: inline-flex;
     align-items: center;
-    padding-inline: 0.5rem;
+    min-height: 44px;
   }
 
   .btn-sm {

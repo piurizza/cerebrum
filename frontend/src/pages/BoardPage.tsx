@@ -16,18 +16,18 @@ import {
   putNote,
   setNoteProperties,
 } from "../api/client";
+import { Icon } from "../components/Icon";
+import { DueLabel } from "../components/Tasks/DueLabel";
 import { useRefreshNotesIfLoaded } from "../context/NotesContext";
 import { useVault } from "../context/VaultContext";
 import { useCanWrite } from "../hooks/useCanWrite";
 import { cardFileName, newCardText } from "../lib/board";
-import { localDateFromIso, localIsoDate } from "../lib/dailyNote";
 import { noteRoute, vaultRoute } from "../lib/routes";
 import type { Board } from "../types/note";
 
 type Column = Board["columns"][number];
 type Card = Column["cards"][number];
 
-const dayFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const NO_VALUE = "None";
 
 /** The vault's task notes in a column for each status, or the notes of a board
@@ -264,6 +264,7 @@ function BoardView({ boardPath }: { boardPath: string | null }) {
                   setTarget(index);
                 }}
                 onDrop={(event) => drop(event, column)}
+                onFocus={(event) => showColumn(event.currentTarget)}
               >
                 <h2>
                   {column.value ?? NO_VALUE} ({column.total})
@@ -292,7 +293,7 @@ function BoardView({ boardPath }: { boardPath: string | null }) {
                       >
                         {card.title}
                       </Link>
-                      <CardFacts card={card} />
+                      <CardFacts card={card} isDone={column.value === "done"} />
                       {canWrite && (
                         <div className="board-card-actions">
                           {card.can_move && (
@@ -353,6 +354,18 @@ function BoardView({ boardPath }: { boardPath: string | null }) {
   );
 }
 
+/** Scrolls the board sideways until `column` is in view as a whole: on a phone
+ * the browser stops at the column before when only part of a card shows. */
+function showColumn(column: HTMLElement) {
+  const board = column.parentElement;
+  if (board === null) return;
+  const left = column.offsetLeft - board.offsetLeft;
+  const isInView =
+    left >= board.scrollLeft &&
+    left + column.offsetWidth <= board.scrollLeft + board.clientWidth;
+  if (!isInView) board.scrollLeft = left;
+}
+
 function hasCard(column: Column, path: string): boolean {
   return column.cards.some((card) => card.path === path);
 }
@@ -403,22 +416,24 @@ function MoveTo({
   );
 }
 
-function CardFacts({ card }: { card: Card }) {
-  const facts = [
-    card.assignee,
-    card.due !== null && dueText(card.due),
-    card.priority !== null && `Priority ${card.priority}`,
-    card.blocked_by.length > 0 && `Waits for ${card.blocked_by.join(", ")}`,
-  ].filter(Boolean);
-  if (facts.length === 0) return null;
-  return <p className="board-card-facts">{facts.join(" · ")}</p>;
-}
-
-function dueText(due: string): string {
-  const day = /^\d{4}-\d{2}-\d{2}/.exec(due)?.[0];
-  if (day === undefined) return `Due ${due}`;
-  const late = day < localIsoDate(new Date()) ? ", past" : "";
-  return `Due ${dayFormatter.format(localDateFromIso(day))}${late}`;
+function CardFacts({ card, isDone }: { card: Card; isDone: boolean }) {
+  const { assignee, due, priority, blocked_by } = card;
+  if (!assignee && !due && priority === null && blocked_by.length === 0) return null;
+  return (
+    <p className="facts">
+      {due && <DueLabel due={due} isDone={isDone} />}
+      {priority !== null && <span className="fact">Priority {priority}</span>}
+      {assignee && (
+        <span className="fact" title="Assigned to">
+          <Icon name="person" />
+          {assignee}
+        </span>
+      )}
+      {blocked_by.length > 0 && (
+        <span className="fact">Waits for {blocked_by.join(", ")}</span>
+      )}
+    </p>
+  );
 }
 
 function NewCard({ onAdd }: { onAdd: (title: string) => Promise<boolean> }) {

@@ -71,10 +71,9 @@ describe("TaskRow", () => {
   it("opens the note at the task's line", () => {
     renderRow();
 
-    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute(
-      "href",
-      "/notes/garden/plan.md?line=7",
-    );
+    expect(
+      screen.getByRole("link", { name: "Open Water the herbs today" }),
+    ).toHaveAttribute("href", "/notes/garden/plan.md?line=7");
   });
 
   it("shows a done task ticked, with its done date as a date rather than the marker", () => {
@@ -99,7 +98,9 @@ describe("TaskRow", () => {
     renderRow({ toggle: "hidden" });
     expect(screen.queryByRole("checkbox")).toBeNull();
     // The rest of the row still shows.
-    expect(screen.getByRole("link", { name: "Open" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open Water the herbs today" }),
+    ).toBeInTheDocument();
   });
 
   it("offers Undo while the row is in its undo window", async () => {
@@ -128,5 +129,18 @@ describe("TaskRow", () => {
     renderRow({ task: makeTask({ in_progress: true, heading: "House" }) });
     expect(screen.getByText("In progress")).toBeVisible();
     expect(screen.getByText("House")).toBeVisible();
+  });
+
+  it("takes the day it is due out of the text", () => {
+    renderRow({ task: makeTask({ text: "Send the report due 2020-01-31" }) });
+    expect(screen.getByRole("checkbox", { name: "Send the report" })).toBeVisible();
+    expect(screen.getByText(/^Overdue: .*2020/)).toHaveClass("is-late");
+  });
+
+  it("isn't late once it is done", () => {
+    renderRow({
+      task: makeTask({ text: "Send it due 2020-01-31", done: true, done_date: null }),
+    });
+    expect(screen.getByText(/^Due .*2020/)).not.toHaveClass("is-late");
   });
 });

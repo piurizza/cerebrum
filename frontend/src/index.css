@@ -165,6 +165,7 @@
 }
 
 body {
+  accent-color: var(--accent);
   margin: 0;
   /* Atkinson Hyperlegible Next (bundled from @fontsource-variable in
      main.tsx, so no request leaves the server): designed and
@@ -1004,6 +1005,47 @@ a {
   margin: 0;
 }
 
+/* Template picker: one option a row */
+.template-picker-options {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.template-picker-tier-label {
+  margin: 0.75rem 0 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.template-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 6px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.template-picker-option:hover {
+  background: var(--bg-subtle);
+}
+
+.template-picker-option:has(:checked) {
+  background: var(--bg-subtle);
+  font-weight: 600;
+}
+
+.template-picker-option input {
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+  margin: 0;
+}
+
 .folder-breadcrumbs {
   display: flex;
   flex-wrap: wrap;
@@ -1242,7 +1284,8 @@ a {
 .note-editor .cm-editor {
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  overflow: hidden;
+  /* Not `hidden`: its find panel sticks to the screen, not to its end. */
+  overflow: clip;
 }
 
 .note-path-header {
@@ -1410,10 +1453,6 @@ a {
   margin-bottom: 0;
 }
 
-/* A soft accent-tinted highlight behind emphasized text -- reserves color
-   for the content itself rather than the chrome around it (matching the
-   confirmed visual probe), giving key phrases a "highlighter" look
-   instead of just bolding them. */
 .markdown-preview strong {
   font-weight: 700;
 }
@@ -1534,8 +1573,6 @@ a {
    apart from links in the task's text, so a tap on one isn't a tap on
    the other. A task's bullet is dropped, as the checkbox marks the item;
    a plain item in the same list keeps its own. */
-/* The boxes stand where the bullets of another list do, and a text over several
-   lines stays beside its own. */
 .markdown-preview .task-list-item {
   list-style: none;
   border-radius: 4px;
@@ -1547,19 +1584,20 @@ a {
   height: 1.15em;
   margin: 0 0.6em 0 0;
   vertical-align: -0.15em;
-  accent-color: var(--accent);
 }
 
 .task-checkbox:enabled {
   cursor: pointer;
 }
 
-/* A task opened from the list, for the moment it takes to spot it. */
+/* The boxes stand where the bullets of another list do, and a text over several
+   lines stays beside its own. */
 .markdown-preview .task-list-item > .task-checkbox,
 .markdown-preview .task-list-item > p > .task-checkbox {
   margin-left: -1.75em;
 }
 
+/* A task opened from the list, for the moment it takes to spot it. */
 .markdown-preview .task-list-item--highlight {
   background: var(--highlight-bg);
 }
@@ -3037,6 +3075,10 @@ a {
     padding: max(1.25rem, env(safe-area-inset-top))
       max(1.25rem, env(safe-area-inset-right)) max(1.25rem, env(safe-area-inset-bottom))
       max(1.25rem, env(safe-area-inset-left));
+  }
+
+  .template-picker-option {
+    min-height: 44px;
   }
 
   /* 16px keeps iOS Safari from zooming in on focus. */

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatLinkTarget,
   frontmatterLineCount,
+  hasMainHeading,
   relativeLinkPath,
   resolveAttachmentTarget,
   resolveLinkTarget,
@@ -244,5 +245,18 @@ describe("resolveAttachmentTarget with special characters", () => {
     expect(resolveAttachmentTarget("My Note.md", "<My Note.attachments/a b.png>")).toBe(
       "My Note.attachments/a b.png",
     );
+  });
+});
+
+describe("hasMainHeading", () => {
+  it.each([
+    ["# Title\n\nText", true],
+    ["---\ntags: [a]\n---\nText\n\n# Later", true],
+    ["```sh\n# a comment\n```\n\n# Title", true],
+    ["## Only a part", false],
+    ["```sh\n# a comment\n```\n\nText", false],
+    ["~~~\n# never closed\n", false],
+  ])("%j: %s", (content, expected) => {
+    expect(hasMainHeading(content)).toBe(expected);
   });
 });

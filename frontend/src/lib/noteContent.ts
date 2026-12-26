@@ -200,3 +200,13 @@ export function relativeLinkPath(sourcePath: string, targetPath: string): string
   const downSegments = [...targetDir.slice(commonLen), targetFilename];
   return [...upSegments, ...downSegments].join("/");
 }
+
+/** Whether a note's text has a `# Heading`, not counting a comment in a code
+ * block. */
+export function hasMainHeading(content: string): boolean {
+  const prose = stripFrontmatter(content).replace(
+    /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|$(?![\s\S]))/gm,
+    "",
+  );
+  return /^# \S/m.test(prose);
+}

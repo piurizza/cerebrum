@@ -1,5 +1,6 @@
 import { autocompletion } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
+import { search } from "@codemirror/search";
 import { EditorView } from "@codemirror/view";
 import CodeMirror from "@uiw/react-codemirror";
 import { useMemo, useRef, useState } from "react";
@@ -60,6 +61,8 @@ export function MarkdownEditor({
     () => [
       markdown(),
       editorTheme(theme),
+      // Named here, or an open find panel closes when any of these change.
+      search(),
       // The line being written stays clear of the note's bars, which the text
       // goes under when the page scrolls.
       EditorView.scrollMargins.of((view) => {
@@ -85,6 +88,13 @@ export function MarkdownEditor({
       ...(attach ? [attachFilesExtension(attach)] : []),
     ],
     [theme, vault, notes, currentPath, attach],
+  );
+
+  // The same object until it changes, as a new one sets the editor up again. A
+  // phone has no room to spare for them.
+  const basicSetup = useMemo(
+    () => ({ lineNumbers: !isMobile, foldGutter: !isMobile }),
+    [isMobile],
   );
 
   return (
@@ -125,8 +135,7 @@ export function MarkdownEditor({
         onChange={onChange}
         height="100%"
         theme="none"
-        // A phone has no room to spare for them.
-        basicSetup={{ lineNumbers: !isMobile, foldGutter: !isMobile }}
+        basicSetup={basicSetup}
         readOnly={readOnly}
         onCreateEditor={(view) => {
           viewRef.current = view;

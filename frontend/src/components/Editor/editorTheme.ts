@@ -8,7 +8,7 @@ import type { ThemeMode } from "../../lib/themes";
 // of every theme without knowing any of them.
 const LOOK = {
   "&": { backgroundColor: "var(--bg)", color: "var(--text)" },
-  "&.cm-focused": { outline: "2px solid var(--accent)", outlineOffset: "-2px" },
+  "&.cm-focused": { outline: "2px solid var(--accent)", outlineOffset: "0" },
   ".cm-content": { caretColor: "var(--text)", padding: "0.75rem 0" },
   ".cm-line": { padding: "0 0.75rem" },
   "&.cm-focused .cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--text)" },
@@ -40,16 +40,43 @@ const LOOK = {
     color: "var(--text)",
     borderColor: "var(--border)",
   },
+  // Clear of a long note's Save bar.
+  ".cm-panels.cm-panels-bottom": {
+    bottom: "calc(var(--bottombar-h) + var(--savebar-h))",
+  },
+  ".cm-panel.cm-search": { padding: "0.5rem 2.5rem 0.5rem 0.5rem" },
+  ".cm-panel.cm-search label": { fontSize: "0.85rem" },
+  ".cm-panel.cm-search [name=close]": { width: "2rem", height: "2rem" },
   ".cm-button": {
     backgroundImage: "none",
     backgroundColor: "var(--bg)",
-    borderColor: "var(--border)",
+    border: "1px solid var(--border-strong)",
+    borderRadius: "6px",
+    padding: "0.3rem 0.6rem",
+    fontSize: "0.85rem",
+    cursor: "pointer",
   },
   ".cm-textfield": {
     backgroundColor: "var(--bg)",
-    borderColor: "var(--border-strong)",
+    border: "1px solid var(--border-strong)",
+    borderRadius: "6px",
+    padding: "0.3rem 0.5rem",
+    fontSize: "0.85rem",
   },
-  ".cm-tooltip-autocomplete ul li[aria-selected]": {
+  ".cm-foldPlaceholder": {
+    backgroundColor: "var(--bg-subtle)",
+    borderColor: "var(--border)",
+    color: "var(--text-muted)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete": {
+    border: "1px solid var(--border-strong)",
+    borderRadius: "6px",
+    overflow: "hidden",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "inherit" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "0.35rem 0.6rem" },
+  ".cm-completionDetail": { fontStyle: "normal", opacity: "0.8" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": {
     backgroundColor: "var(--accent)",
     color: "var(--accent-fg)",
   },

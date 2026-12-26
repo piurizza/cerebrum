@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GraphResponse } from "../../types/note";
 
@@ -15,10 +15,16 @@ import type { GraphResponse } from "../../types/note";
 // isn't eligible, so each mocked file owns its own capture variable.
 // biome-ignore lint/suspicious/noExplicitAny: captured props mirror whatever shape NoteGraph passes; typing them narrowly would just re-describe the library's own (untyped-here) prop surface.
 let capturedProps: any = null;
+const mockGraphMethods = {
+  d3Force: () => undefined,
+  zoom: vi.fn(() => 1),
+  zoomToFit: vi.fn(),
+};
 vi.mock("react-force-graph-2d", () => ({
   // biome-ignore lint/suspicious/noExplicitAny: see capturedProps above.
   default: (props: any) => {
     capturedProps = props;
+    if (props.ref) props.ref.current = mockGraphMethods;
     return null;
   },
 }));
@@ -164,5 +170,20 @@ describe("NoteGraph", () => {
     }
     expect(drawAll([0, 200, 5])).toEqual([nodes[0].title, nodes[1].title]);
     expect(drawAll([0, 200, 400])).toHaveLength(3);
+  });
+
+  it("keeps the graph in view until someone moves it", async () => {
+    const { container } = render(<NoteGraph />);
+    await waitFor(() => expect(capturedProps?.graphData.nodes).toHaveLength(2));
+    mockGraphMethods.zoomToFit.mockClear();
+
+    capturedProps.onEngineTick();
+    capturedProps.onEngineStop();
+    expect(mockGraphMethods.zoomToFit).toHaveBeenCalledTimes(2);
+
+    fireEvent.wheel(container.firstElementChild as Element);
+    capturedProps.onEngineTick();
+    capturedProps.onEngineStop();
+    expect(mockGraphMethods.zoomToFit).toHaveBeenCalledTimes(2);
   });
 });

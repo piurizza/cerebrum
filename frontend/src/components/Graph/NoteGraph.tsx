@@ -46,7 +46,6 @@ const LABEL_LENGTH = 28;
 /** Up to this many notes the layout is worked out before the first picture. */
 const SETTLED_NODES = 300;
 const MAX_FIRST_ZOOM = 2.5;
-const PUSH_DISTANCE = 600;
 
 interface Box {
   left: number;
@@ -107,25 +106,32 @@ export function NoteGraph() {
   }, [graph]);
 
   const graphRef = useRef<ForceGraphMethods | undefined>(undefined);
+  const isSmall = graphData.nodes.length <= SETTLED_NODES;
   const isShown = size !== null;
   useEffect(() => {
+    if (!isShown) return;
     // Notes push each other away only when near, or those without a link would
-    // drift so far off that the rest is a dot.
-    if (isShown) graphRef.current?.d3Force("charge")?.distanceMax?.(PUSH_DISTANCE);
-  }, [isShown]);
+    // drift so far off that the rest is a dot. A small graph has room for longer
+    // links, and so for the names at both ends.
+    graphRef.current?.d3Force("charge")?.distanceMax?.(isSmall ? 150 : 600);
+    graphRef.current?.d3Force("link")?.distance?.(isSmall ? 60 : 30);
+  }, [isShown, isSmall]);
 
-  const isSmall = graphData.nodes.length <= SETTLED_NODES;
   const isTouched = useRef(false);
 
   /** Keeps all of it in view while it takes its shape, without blowing up a
    * small graph, and until someone moves or zooms it. */
   function fit() {
     if (isTouched.current || graphData.nodes.length === 0) return;
-    graphRef.current?.zoomToFit(0, 60);
+    graphRef.current?.zoomToFit(0, 48);
     if ((graphRef.current?.zoom() ?? 0) > MAX_FIRST_ZOOM) {
       graphRef.current?.zoom(MAX_FIRST_ZOOM, 0);
     }
   }
+
+  // Also once the layout has stopped, when nothing else would.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another size needs another fit.
+  useEffect(fit, [size]);
 
   const font = useMemo(() => getComputedStyle(document.body).fontFamily, []);
 
@@ -193,6 +199,7 @@ export function NoteGraph() {
           }}
           linkColor={() => (isSmall ? colors.link : colors.faintLink)}
           onEngineTick={fit}
+          onEngineStop={fit}
           onNodeClick={(node) => {
             if (!node.exists) return;
             navigate(noteRoute(vault, String(node.id)));

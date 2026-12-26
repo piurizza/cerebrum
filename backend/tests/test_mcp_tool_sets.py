@@ -17,7 +17,6 @@ from mcp.types import INVALID_PARAMS
 from cerebrum.mcp.proposal_tools import PROPOSAL_TOOLS
 from cerebrum.mcp.tool_sets import ToolSets
 from tests.mcp_test_support import (
-    INITIALIZE_PAYLOAD,
     MCP_HEADERS,
     issue_test_access_token,
     mcp_test_client,
@@ -32,18 +31,17 @@ Ask = Callable[..., dict[str, Any]]
 
 @contextmanager
 def _asking(vault: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Ask]:
-    """Sends one request in a session of its own at an address."""
+    """Sends one request to an address."""
     with mcp_test_client(vault, monkeypatch) as client:
         token = issue_test_access_token(client)
 
         def send(query: str, method: str, **params: object) -> dict[str, Any]:
             address = f"/api/mcp/{query}"
             headers = {**MCP_HEADERS, "Authorization": f"Bearer {token}"}
-            begun = client.post(address, json=INITIALIZE_PAYLOAD, headers=headers)
-            headers["mcp-session-id"] = begun.headers["mcp-session-id"]
             request = {"jsonrpc": "2.0", "id": 2, "method": method, "params": params}
-            answer = client.post(address, json=request, headers=headers).text
-            said: dict[str, Any] = json.loads(answer.split("data: ", 1)[1])
+            said: dict[str, Any] = client.post(
+                address, json=request, headers=headers
+            ).json()
             return said
 
         yield send

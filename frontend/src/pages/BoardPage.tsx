@@ -80,6 +80,8 @@ function BoardView({ boardPath }: { boardPath: string | null }) {
     const links = pageRef.current?.querySelectorAll<HTMLElement>("[data-card]") ?? [];
     const link = [...links].find((item) => item.dataset.card === focused);
     (link ?? pageRef.current?.querySelector("h1"))?.focus();
+    const column = link?.closest<HTMLElement>(".board-column");
+    if (column) showColumn(column);
     setFocused(null);
   }, [focused, saving]);
 
@@ -264,7 +266,13 @@ function BoardView({ boardPath }: { boardPath: string | null }) {
                   setTarget(index);
                 }}
                 onDrop={(event) => drop(event, column)}
-                onFocus={(event) => showColumn(event.currentTarget)}
+                // Only for the keyboard: a press that moved the board would end on
+                // another card, and drag that one.
+                onFocus={(event) => {
+                  if (event.target.matches(":focus-visible")) {
+                    showColumn(event.currentTarget);
+                  }
+                }}
               >
                 <h2>
                   {column.value ?? NO_VALUE} ({column.total})
@@ -424,8 +432,9 @@ function CardFacts({ card, isDone }: { card: Card; isDone: boolean }) {
       {due && <DueLabel due={due} isDone={isDone} />}
       {priority !== null && <span className="fact">Priority {priority}</span>}
       {assignee && (
-        <span className="fact" title="Assigned to">
+        <span className="fact">
           <Icon name="person" />
+          <span className="visually-hidden">Assigned to </span>
           {assignee}
         </span>
       )}

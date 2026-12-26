@@ -1941,7 +1941,7 @@ a {
   min-width: 0;
 }
 
-.task-row-text a,
+.task-row-text :is(a, button),
 .task-row-undo {
   position: relative;
   z-index: 1;

@@ -2,9 +2,12 @@ import { useId } from "react";
 import { Link } from "react-router-dom";
 import { useVault } from "../../context/VaultContext";
 import { localDateFromIso } from "../../lib/dailyNote";
+import { splitDue } from "../../lib/due";
 import { noteRoute } from "../../lib/routes";
 import type { TaskItem } from "../../types/note";
 import { InlineMarkdown } from "../Editor/InlineMarkdown";
+import { Icon } from "../Icon";
+import { DueLabel } from "./DueLabel";
 
 const doneDateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
@@ -30,8 +33,8 @@ interface TaskRowProps {
 }
 
 /** One task on the Tasks page: its checkbox, its text as inline markdown,
- * its done date and a link to it in its note. The checkbox sits apart
- * from the text, so a tap on a link in the text never ticks the task. */
+ * the day it is due or was done, and the rest of the row a link to it in its
+ * note. The checkbox sits apart, so a tap on a link never ticks the task. */
 export function TaskRow({
   task,
   toggle,
@@ -42,6 +45,8 @@ export function TaskRow({
 }: TaskRowProps) {
   const vault = useVault();
   const textId = useId();
+  const openId = useId();
+  const { text, due } = splitDue(task.text);
   const classes = ["task-row"];
   // Struck through while a tick can still be taken back; a task long done
   // on the Done tab just shows as ticked.
@@ -65,11 +70,22 @@ export function TaskRow({
         </label>
       )}
       <div className="task-row-body">
+        {/* Under the text, so that the links in it still work. */}
+        <Link
+          className="task-row-open"
+          to={`${noteRoute(vault, task.path)}?line=${task.line}`}
+          aria-labelledby={`${openId} ${textId}`}
+        >
+          <span id={openId} className="visually-hidden">
+            Open
+          </span>
+        </Link>
         <span id={textId} className="task-row-text">
-          <InlineMarkdown text={task.text} currentPath={task.path} />
+          <InlineMarkdown text={text} currentPath={task.path} />
         </span>
         <span className="task-row-meta">
-          {task.in_progress && <span className="task-row-state">In progress</span>}
+          {due && <DueLabel due={due} isDone={task.done} />}
+          {task.in_progress && <span className="fact">In progress</span>}
           {task.heading && <span className="task-row-note">{task.heading}</span>}
           {task.done && task.done_date && (
             <time className="task-row-date" dateTime={task.done_date}>
@@ -80,13 +96,6 @@ export function TaskRow({
           {outsideFilters && (
             <span className="task-row-flag">Outside the current filters</span>
           )}
-          <Link
-            className="task-row-open"
-            to={`${noteRoute(vault, task.path)}?line=${task.line}`}
-            aria-describedby={textId}
-          >
-            Open
-          </Link>
           {onUndo && (
             <button
               type="button"
@@ -98,6 +107,7 @@ export function TaskRow({
             </button>
           )}
         </span>
+        <Icon name="chevron" />
       </div>
     </li>
   );

@@ -95,7 +95,7 @@ describe("BoardPage", () => {
       "href",
       "/notes/a.md",
     );
-    expect(todo).toHaveTextContent(/ann · Due .*2020, past · Waits for a.md/);
+    expect(todo).toHaveTextContent(/Overdue: .*2020.*ann.*Waits for a.md/);
     expect(todo).toHaveTextContent("Showing the first 2 of 3.");
     expect(within(todo).queryByRole("button", { name: "Take b" })).toBeNull();
   });

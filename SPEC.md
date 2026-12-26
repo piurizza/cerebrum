@@ -1455,8 +1455,10 @@ how consistently each was cited as high-value across that research.
 - **`npm audit` flags a high-severity advisory in `react-router`** (RSC-mode
   CSRF bypass). Not applicable here — this app uses plain client-side
   routing, not React Router's RSC/framework mode. Revisit if that changes.
-- **The task list (`/tasks`) has no due dates, priorities or repeating
-  tasks**; that is a later area, not this one. Sub-tasks are listed one by
+- **The task list (`/tasks`) has no priorities or repeating tasks, and only
+  shows a due date**: `due 2027-01-15` (or Obsidian's 📅) at the end of a task
+  becomes a label in the browser (`lib/due.ts`), not something to sort or
+  filter by. A task note on the board has those. Sub-tasks are listed one by
   one, not grouped under their parent by indentation. Adding and ticking
   need a connection to the server (offline, the lists are read-only). A task
   ticked by typing `[x]` without a done marker has no date, so the Done tab

@@ -52,7 +52,9 @@ each earlier date.
 
 ![Tasks ticked in the last two weeks](../assets/screenshots/tasks-done.webp)
 
-A task's text shows its links and formatting, and beside it the heading it stands under. **Open** opens its note at the
+A task's text shows its links and formatting, and beside it the heading it stands under.
+A task that ends with `due 2027-01-15` shows that day as a label, which stands out once it
+is past. Selecting the row opens the note at the
 task and highlights it. If the task has moved since the list loaded, the note
 opens at the top.
 
@@ -77,8 +79,9 @@ AI assistants can list, add and tick tasks too; see
 
 ## Known limits
 
-- There are no due dates, priorities or repeating tasks. For a task with a status,
-  an owner or a due date, use a note of its own on the [board](board.md).
+- A day after `due` is only shown: the list isn't sorted or filtered by it, and there are
+  no priorities or repeating tasks. For a task with a status, an owner or a due date, use
+  a note of its own on the [board](board.md).
 - Sub-tasks are listed one by one, not grouped under the task above them. Programs get
   each task's `indent`.
 - Adding and ticking need a connection to the server.

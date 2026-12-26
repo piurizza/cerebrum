@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 // `:not(:disabled)` matters: ConfirmDialog and UnsavedChangesDialog both set
 // disabled={busy} on every action button at once while a request is in
@@ -45,21 +45,34 @@ function topmost(): symbol | undefined {
  * deactivates or unmounts -- the standard modal keyboard-accessibility
  * contract (R5). Returns whether this instance is topmost, so the caller's
  * own Escape-key handler can stay coordinated with the same arbitration
- * (see the module-level comment above). Used by `ConfirmDialog`,
+ * (see the module-level comment above). `initialFocus` can name another element
+ * to start at than the first. Used by `ConfirmDialog`,
  * `FolderPickerModal`, and `UnsavedChangesDialog`. */
 export function useFocusTrap(
   containerRef: RefObject<HTMLElement | null>,
   active: boolean,
+  initialFocus?: () => HTMLElement | null,
 ): boolean {
+  const initialFocusRef = useRef(initialFocus);
+  initialFocusRef.current = initialFocus;
   const [id] = useState(() => Symbol("focus-trap"));
+
+  const hasStarted = useRef(false);
 
   useEffect(() => {
     if (!active) return;
+    // Once, not each time a dialog above this one closes: by then the focus
+    // is inside.
+    const trigger = document.activeElement as HTMLElement | null;
+    hasStarted.current = false;
     activeTraps = [...activeTraps, id];
     notify();
     return () => {
+      const wasTopmost = topmost() === id;
       activeTraps = activeTraps.filter((trapId) => trapId !== id);
       notify();
+      // A dialog above keeps the focus.
+      if (wasTopmost) trigger?.focus();
     };
   }, [active, id]);
 
@@ -72,8 +85,6 @@ export function useFocusTrap(
   useEffect(() => {
     if (!active || !isTopmost) return;
 
-    const trigger = document.activeElement as HTMLElement | null;
-
     function focusableElements(): HTMLElement[] {
       const container = containerRef.current;
       return container
@@ -81,7 +92,13 @@ export function useFocusTrap(
         : [];
     }
 
-    focusableElements()[0]?.focus();
+    if (
+      !hasStarted.current ||
+      !containerRef.current?.contains(document.activeElement)
+    ) {
+      (initialFocusRef.current?.() ?? focusableElements()[0])?.focus();
+    }
+    hasStarted.current = true;
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Tab") return;
@@ -101,7 +118,6 @@ export function useFocusTrap(
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
-      trigger?.focus();
     };
   }, [active, isTopmost, containerRef]);
 

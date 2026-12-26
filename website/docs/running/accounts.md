@@ -28,8 +28,8 @@ See [Change settings in the app](settings-in-the-app.md).
 **Appearance** offers six colour themes for the device you are on: three
 light (Parchment, Paper and a high-contrast one) and three dark (Ember,
 Midnight and a high-contrast one). The choice applies at once and is kept in
-the browser, so each device can differ. The **Light**/**Dark** button on a
-note switches between the last light and the last dark theme you picked.
+the browser, so each device can differ. The sun or moon button at the
+foot of the sidebar switches between the last light and the last dark theme you picked.
 Diagrams follow only light or dark, so they look the same in every theme of a
 kind.
 

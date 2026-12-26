@@ -26,7 +26,10 @@ strikethrough, plus:
 - ` ```mermaid ` code blocks, drawn as diagrams. A diagram with a mistake shows
   the error and its source.
 
-**Zen mode** hides everything but the note; **Dark** switches the theme.
+What else can be done with a note is in the **⋯** menu beside **Edit**: rename it, see
+its history, copy its path or delete it. **Zen mode**, in the same menu on a computer,
+hides everything but the note. The sun or moon button at the foot of the sidebar
+switches between a light and a dark theme.
 
 ## Creating a note
 
@@ -100,6 +103,8 @@ A file is limited to 10 MB. To change the limit, set
 `MAX_ATTACHMENT_SIZE_BYTES`; in Docker the bundled web server follows it.
 
 ## Renaming, moving and deleting
+
+These are in the **⋯** menu of a note, except for folders:
 
 - **Rename** changes a note's title, its file name, its folder, or all three.
   Every link to it in other notes is updated, and its attached files move with it.

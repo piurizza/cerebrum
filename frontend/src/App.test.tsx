@@ -18,12 +18,30 @@ vi.mock("./components/OfflineBanner", () => ({
   OfflineBanner: () =>
     mockIsOffline() ? <p role="status">offline banner stub</p> : null,
 }));
+vi.mock("./context/OfflineContext", () => ({
+  useOffline: () => ({ isOffline: mockIsOffline() }),
+}));
+const mockNotes = vi.fn(() => ({ loading: false, error: null as string | null }));
+vi.mock("./context/NotesContext", () => ({
+  useNotes: () => mockNotes(),
+  NotesProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
 vi.mock("./components/IosInstallHint", () => ({ IosInstallHint: () => null }));
 // Uncontrolled input: its value survives parent re-renders but not an
 // unmount -- exactly the signal for "the drawer subtree is hidden with
 // CSS, never conditionally rendered".
+const startNewNote = vi.fn();
 vi.mock("./components/NoteBrowser/NoteBrowser", () => ({
-  NoteBrowser: () => <input aria-label="note-search-stub" defaultValue="" />,
+  NoteBrowser: ({ ref }: { ref: React.RefObject<unknown> }) => {
+    ref.current = { startNewNote };
+    return (
+      <input
+        aria-label="note-search-stub"
+        className="search-box-input"
+        defaultValue=""
+      />
+    );
+  },
 }));
 vi.mock("./pages/GraphViewPage", () => ({
   GraphViewPage: () => <div>graph page</div>,
@@ -43,6 +61,7 @@ vi.mock("./pages/HomePage", () => ({ HomePage: () => <div>tag browser page</div>
 vi.mock("./pages/StartPage", () => ({ StartPage: () => <div>home page</div> }));
 
 import { AppShell } from "./App";
+import { ThemeProvider } from "./context/ThemeContext";
 
 function setViewport(isMobile: boolean) {
   window.matchMedia = ((query: string) => ({
@@ -59,9 +78,11 @@ function setViewport(isMobile: boolean) {
 
 function renderShell(path = "/") {
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <AppShell />
-    </MemoryRouter>,
+    <ThemeProvider>
+      <MemoryRouter initialEntries={[path]}>
+        <AppShell />
+      </MemoryRouter>
+    </ThemeProvider>,
   );
 }
 
@@ -256,5 +277,69 @@ describe("AppShell start note", () => {
     renderShell("/tags");
 
     expect(screen.getByText("tag browser page")).toBeInTheDocument();
+  });
+});
+
+describe("AppShell bottom bar", () => {
+  const bar = () => screen.queryByRole("navigation", { name: "Shortcuts" });
+
+  it("is there on a phone only, and not in Zen mode", () => {
+    setViewport(false);
+    const { unmount } = renderShell();
+    expect(bar()).toBeNull();
+    unmount();
+
+    setViewport(true);
+    mockIsZen.mockReturnValue(true);
+    const zen = renderShell();
+    expect(bar()).toBeNull();
+    zen.unmount();
+
+    mockIsZen.mockReturnValue(false);
+    renderShell();
+    expect(bar()).toBeVisible();
+  });
+
+  it("opens the drawer at the search box, and the menu button at its top", async () => {
+    setViewport(true);
+    renderShell();
+    const search = screen.getByRole("button", { name: "Search" });
+    await userEvent.click(search);
+    expect(sidebar()).toHaveClass("is-open");
+    expect(screen.getByLabelText("note-search-stub")).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    expect(search).toHaveFocus();
+    await userEvent.click(menu());
+    expect(screen.getByLabelText("note-search-stub")).not.toHaveFocus();
+  });
+
+  it("starts a note, which a read-only vault has no button for", async () => {
+    setViewport(true);
+    const { unmount } = renderShell();
+    await userEvent.click(screen.getByRole("button", { name: "New" }));
+    expect(startNewNote).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Without the list of notes it couldn't tell what is there already.
+    mockNotes.mockReturnValueOnce({ loading: false, error: "Failed" });
+    const failed = renderShell();
+    expect(screen.getByRole("button", { name: "New" })).toBeDisabled();
+    failed.unmount();
+
+    setCachedVaultReadOnly(true);
+    renderShell();
+    expect(screen.queryByRole("button", { name: "New" })).toBeNull();
+  });
+});
+
+describe("AppShell theme button", () => {
+  it("switches between light and dark", async () => {
+    setViewport(false);
+    renderShell();
+    await userEvent.click(screen.getByRole("button", { name: "Use a dark theme" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    await userEvent.click(screen.getByRole("button", { name: "Use a light theme" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
   });
 });

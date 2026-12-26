@@ -30,7 +30,8 @@ install it again from the new one.
 
 ## Using it
 
-On a phone, the folder tree and search sit in a drawer behind the menu button.
+On a phone, a bar at the bottom has the front page, search, a new note, your tasks and
+the board. The folder tree and the other pages sit in a drawer behind the menu button.
 
 ![The drawer on a phone, with the folder tree](../assets/screenshots/phone-drawer.webp){ width="320" }
 

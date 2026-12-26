@@ -2,7 +2,8 @@
 
 A checkbox is enough for most [tasks](tasks.md). One that needs a status, an owner or
 a due date can be a note of its own, and the **Board** shows those notes in columns:
-**todo**, **doing** and **done**. Open it from the **Tasks** page.
+**todo**, **doing** and **done**. Open it from **Board** in the sidebar or,
+on a phone, in the bar at the bottom.
 
 ## A task note
 

@@ -48,6 +48,31 @@ test("primary drawer controls meet the 44px target", async ({ page }) => {
   }
 });
 
+test("the bottom bar and a note's controls meet the 44px target", async ({ page }) => {
+  await page.locator(".note-link").first().tap();
+  const more = page.getByRole("button", { name: "Note actions" });
+  await more.tap();
+  for (const locator of [
+    ...(await page.locator(".app-bottombar > *").all()),
+    page.getByRole("button", { name: "Edit", exact: true }),
+    more,
+    ...(await page.getByRole("menuitem").all()),
+  ]) {
+    const box = await locator.boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test("Search in the bottom bar opens the drawer at the search box", async ({
+  page,
+}) => {
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Search", exact: true }).tap();
+  await expect(page.locator(".app-sidebar")).toHaveClass(/is-open/);
+  await expect(page.getByRole("combobox", { name: "Search notes" })).toBeFocused();
+});
+
 test("note links in the tree meet the 44px target", async ({ page }) => {
   // The tree renders expanded, so a `.note-link` is already present.
   const link = page.locator(".note-link").first();

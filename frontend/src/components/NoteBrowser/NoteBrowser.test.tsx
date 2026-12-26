@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NoteConflictError, ProposedError } from "../../api/client";
@@ -92,7 +93,7 @@ vi.mock("../../context/OfflineContext", () => ({
 }));
 
 import { TagSelectionProvider } from "../../context/TagSelectionContext";
-import { NoteBrowser } from "./NoteBrowser";
+import { NoteBrowser, type NoteBrowserHandle } from "./NoteBrowser";
 
 const refreshNotes = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
 
@@ -1016,5 +1017,34 @@ describe("NoteBrowser Rename folder", () => {
     setCachedVaultReadOnly(true);
     renderBrowser();
     expect(screen.queryByRole("button", { name: /Rename folder/ })).toBeNull();
+  });
+});
+
+describe("NoteBrowser starting a note from elsewhere", () => {
+  function renderClosed() {
+    const ref = createRef<NoteBrowserHandle>();
+    render(
+      <MemoryRouter>
+        <TagSelectionProvider>
+          <aside inert data-testid="closed-drawer">
+            <NoteBrowser ref={ref} />
+          </aside>
+        </TagSelectionProvider>
+      </MemoryRouter>,
+    );
+    act(() => ref.current?.startNewNote());
+  }
+
+  it("asks outside of the closed drawer", () => {
+    setNotesState([]);
+    renderClosed();
+    const dialog = screen.getByRole("dialog", { name: "New note" });
+    expect(screen.getByTestId("closed-drawer")).not.toContainElement(dialog);
+  });
+
+  it("does nothing until the notes are there", () => {
+    setNotesState([], { loading: true });
+    renderClosed();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

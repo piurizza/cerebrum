@@ -33,6 +33,18 @@ beforeEach(() => {
   setCachedVaultReadOnly(null);
 });
 
+/** The entry of the note's menu, which is opened if it isn't yet. */
+function menuItem(name: string): HTMLElement | null {
+  if (screen.queryByRole("menu") === null) {
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+  }
+  return screen.queryByRole("menuitem", { name });
+}
+
+function choose(name: string) {
+  fireEvent.click(menuItem(name) as HTMLElement);
+}
+
 // Regression coverage for review finding #3 (2026-08-31 code review): this
 // file did not exist before -- the `disabled={readOnly}` JSX on Rename and
 // Delete was never rendered or asserted anywhere in the suite (the only
@@ -53,8 +65,8 @@ describe("NotePathHeader offline gating (R3)", () => {
   it("enables Rename and Delete when online (default)", () => {
     render(<NotePathHeader {...baseProps} />);
 
-    expect(screen.getByRole("button", { name: "Rename" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+    expect(menuItem("Rename")).not.toHaveAttribute("aria-disabled");
+    expect(menuItem("Delete")).not.toHaveAttribute("aria-disabled");
   });
 
   it("disables Rename and Delete while offline", () => {
@@ -62,8 +74,8 @@ describe("NotePathHeader offline gating (R3)", () => {
     // is the offline case.
     render(<NotePathHeader {...baseProps} readOnly={true} />);
 
-    expect(screen.getByRole("button", { name: "Rename" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(menuItem("Rename")).toHaveAttribute("aria-disabled", "true");
+    expect(menuItem("Delete")).toHaveAttribute("aria-disabled", "true");
   });
 });
 
@@ -84,9 +96,9 @@ describe("NotePathHeader read-only vault", () => {
 
     render(<NotePathHeader {...baseProps} readOnly={true} />);
 
-    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Copy path" })).toBeEnabled();
+    expect(menuItem("Rename")).toBeNull();
+    expect(menuItem("Delete")).toBeNull();
+    expect(menuItem("Copy path")).not.toHaveAttribute("aria-disabled");
     expect(screen.getByText("notes/example.md")).toBeInTheDocument();
   });
 
@@ -95,8 +107,8 @@ describe("NotePathHeader read-only vault", () => {
 
     render(<NotePathHeader {...baseProps} readOnly={false} />);
 
-    expect(screen.getByRole("button", { name: "Rename" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+    expect(menuItem("Rename")).not.toHaveAttribute("aria-disabled");
+    expect(menuItem("Delete")).not.toHaveAttribute("aria-disabled");
   });
 });
 
@@ -115,10 +127,10 @@ describe("NotePathHeader rename form", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    choose("Rename");
 
     expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
   });
 });
 
@@ -145,7 +157,7 @@ describe("NotePathHeader delete", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    choose("Delete");
 
     expect(await screen.findByText(question)).toBeInTheDocument();
   });
@@ -173,12 +185,49 @@ describe("NotePathHeader delete", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    choose("Delete");
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(mockRefreshNotes).toHaveBeenCalled());
     expect(onDeleted).not.toHaveBeenCalled();
 
     finishRefresh();
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("NotePathHeader focus", () => {
+  const props = {
+    vault: MAIN_VAULT,
+    path: "notes/example.md",
+    title: "Example",
+    created: null,
+    updated: null,
+    onRenamed: vi.fn(),
+    onDeleted: vi.fn(),
+    onProposed: vi.fn(),
+  };
+
+  it("goes to the form that opens, and back to the menu's button", () => {
+    render(<NotePathHeader {...props} />);
+    const cancel = () => screen.getByRole("button", { name: "Cancel" });
+
+    choose("Delete");
+    expect(cancel()).toHaveFocus();
+    fireEvent.click(cancel());
+    expect(screen.getByRole("button", { name: "Note actions" })).toHaveFocus();
+
+    choose("Rename");
+    expect(screen.getByLabelText("Title")).toHaveFocus();
+    fireEvent.click(cancel());
+    expect(screen.getByRole("button", { name: "Note actions" })).toHaveFocus();
+  });
+
+  it("has no rename while text is unsaved, and says why", () => {
+    render(<NotePathHeader {...props} hasUnsavedText />);
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    const rename = screen.getByRole("menuitem", {
+      name: /Rename.*Save the note first/,
+    });
+    expect(rename).toHaveAttribute("aria-disabled", "true");
   });
 });

@@ -41,7 +41,7 @@ level. See [0.8.0](../upgrade/0.8.0.md).
 |---|---|---|
 | `list-notes` | `folder`, `changed_since`, `limit`, `cursor`, all optional | Notes by path, each with its path, title, tags, creation date and last update; see [Long lists](#long-lists). `folder` includes its subfolders. |
 | `get-note` | `path`, and `section` and `max_chars`, both optional | The note's markdown as stored, frontmatter included. With `section`, only one part of it; see [Long notes](#long-notes). A second text block, `version: ...`, gives the note's version; it is not part of the note. When the note [needs repair](../features/notes-and-templates.md#notes-that-need-repair), a third block says why; `edit-note` or `update-note` can then correct it. A note longer than `max_chars` (100,000 characters unless given, at most 190,000) is cut; the second block then says so, and gives no version. |
-| `search-notes` | `query`, `mode`, `folder` | Full-text search, and search by meaning when it is on for agents, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out), how well it matched and, for a [long note](#long-notes), the section to read. |
+| `search-notes` | `query`, `mode`, `folder` | Full-text search, and search by meaning when it is on for agents, with `#tag` filters; see below. Returns at most 10 notes, best first, each with its path, title, tags, last-updated date and `description` (empty ones left out), how well it matched and, for a [long note](#long-notes), the section to read. A title that only repeats the file's name is left out, and after the fifth hit of a search with words there is only the path, title and `superseded_by`. |
 | `get-graph` | `path`, `depth`, both optional | How notes are linked, including links to notes that don't exist yet. With `path`, the notes up to `depth` links away from that one (default 1, at most 3), in either direction. Without it, the whole vault. At most 200 notes and 1,000 links: when more match, `truncated` says how many were left out and how to narrow. |
 | `get-backlinks` | `path`, and `limit` and `cursor`, both optional | The notes that link to a note, by path; see [Long lists](#long-lists). |
 | `list-tasks` | `status`, `days`, `tags`, `folder`, `text`, `limit`, all optional | Open tasks, or with `status` `done` the tasks ticked in the last `days` days (default 14). Each comes with its note's path, the task's line and its done date. `limit` is 100 unless given, at most 500, and `total` counts the tasks before it. |
@@ -158,8 +158,8 @@ tomorrow. A daily note created this way gets an English date heading, such as
 | `bread #cooking` | Tagged `cooking` and containing "bread" |
 | `status:open due<2027-01-15` | With these [properties](../features/tags-and-search.md#filtering-by-property) in the frontmatter |
 
-A note's `description` frontmatter counts like its title, and every hit
-carries it, so an agent can pick the right note without opening several.
+A note's `description` frontmatter counts like its title, and the first five hits
+carry it, so an agent can pick the right note without opening several.
 When it connects, the server tells the agent to search with a few distinctive
 keywords, read the best hit with `get-note`, or only its `section` if it names one, and search again with other
 words if the hits look off. With [search by meaning](../features/tags-and-search.md#search-by-meaning)
@@ -167,7 +167,7 @@ on, it is told that a short phrase in any language works too. A search by
 meaning always returns the closest notes, even when none is about the query,
 so the tool tells the agent to check the titles before relying on a hit.
 An agent can pick `keyword`, `hybrid` or `meaning` for one search with `mode`,
-and is told when meaning could not be used. Each hit has a `match` (`all` or
+and is told when meaning could not be used. Each of the first five hits has a `match` (`all` or
 `some` of the words, or `meaning`) and a `score`.
 `CEREBRUM_MCP_SEARCH_BY_MEANING=false` keeps `search-notes` keyword-only, with
 the keyword instructions, unless the agent passes a `mode`. The web app and

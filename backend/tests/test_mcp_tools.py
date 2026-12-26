@@ -140,7 +140,7 @@ def test_search_notes_filters_by_tag(vault: Path, db: sqlite3.Connection) -> Non
     asyncio.run(run())
 
 
-def test_search_notes_returns_at_most_ten_hits_with_descriptions(
+def test_search_notes_returns_at_most_ten_hits_the_first_five_described(
     vault: Path, db: sqlite3.Connection
 ) -> None:
     for i in range(12):
@@ -156,7 +156,9 @@ def test_search_notes_returns_at_most_ten_hits_with_descriptions(
         async with Client(mcp) as client:
             result = await client.call_tool("search-notes", {"query": "meeting"})
             assert len(result.data) == 10
-            assert all(item["description"] for item in result.data)
+            assert ["description" in hit for hit in result.data] == [True] * 5 + [
+                False
+            ] * 5
 
     asyncio.run(run())
 

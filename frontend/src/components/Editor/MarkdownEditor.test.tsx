@@ -68,7 +68,7 @@ beforeEach(() => {
 });
 
 describe("MarkdownEditor", () => {
-  it("passes value/onChange/theme through to CodeMirror unchanged", () => {
+  it("passes value and onChange through to CodeMirror unchanged", () => {
     const onChange = vi.fn();
 
     render(
@@ -82,7 +82,8 @@ describe("MarkdownEditor", () => {
 
     expect(capturedProps.value).toBe("hello world");
     expect(capturedProps.onChange).toBe(onChange);
-    expect(capturedProps.theme).toBe("light");
+    // Its own look comes with the extensions (editorTheme).
+    expect(capturedProps.theme).toBe("none");
     expect(capturedProps.readOnly).toBe(false);
   });
 
@@ -121,7 +122,7 @@ describe("MarkdownEditor", () => {
     );
 
     expect(capturedProps.readOnly).toBe(false);
-    expect(capturedProps.extensions).toHaveLength(3);
+    expect(capturedProps.extensions).toHaveLength(5);
     expect(mockAttachFilesTo).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Attach a file" })).toBeNull();
   });
@@ -137,9 +138,9 @@ describe("MarkdownEditor", () => {
     );
 
     // markdown(), autocompletion({ override: [noteLinkCompletionSource(...)] }),
-    // attachFilesExtension(...) -- and the margins that keep the caret clear of the
-    // note's bars -- four entries wired in.
-    expect(capturedProps.extensions).toHaveLength(4);
+    // attachFilesExtension(...), the look (editorTheme) and the margins that keep
+    // the caret clear of the note's bars -- five entries wired in.
+    expect(capturedProps.extensions).toHaveLength(6);
     expect(mockNoteLinkCompletionSource).toHaveBeenCalledWith(
       MAIN_VAULT,
       notes,

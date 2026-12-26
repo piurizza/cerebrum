@@ -1,12 +1,15 @@
 import { autocompletion } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
+import { search } from "@codemirror/search";
 import { EditorView } from "@codemirror/view";
 import CodeMirror from "@uiw/react-codemirror";
 import { useMemo, useRef, useState } from "react";
 import { useNotes } from "../../context/NotesContext";
 import { useTheme } from "../../context/ThemeContext";
+import { MOBILE_QUERY, useMediaQuery } from "../../hooks/useMediaQuery";
 import type { VaultRef } from "../../lib/vaultRef";
 import { ACCEPTED_FILES, attachFilesExtension, attachFilesTo } from "./attachFiles";
+import { editorTheme } from "./editorTheme";
 import { noteLinkCompletionSource } from "./noteLinkCompletion";
 
 interface MarkdownEditorProps {
@@ -42,6 +45,7 @@ export function MarkdownEditor({
   onUploads,
 }: MarkdownEditorProps) {
   const { theme } = useTheme();
+  const isMobile = useMediaQuery(MOBILE_QUERY);
   const { notes } = useNotes();
   const [attachError, setAttachError] = useState<string | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -56,6 +60,9 @@ export function MarkdownEditor({
   const extensions = useMemo(
     () => [
       markdown(),
+      editorTheme(theme),
+      // Named here, or an open find panel closes when any of these change.
+      search(),
       // The line being written stays clear of the note's bars, which the text
       // goes under when the page scrolls.
       EditorView.scrollMargins.of((view) => {
@@ -80,7 +87,14 @@ export function MarkdownEditor({
       // while offline (review finding #2, 2026-08-31 code review).
       ...(attach ? [attachFilesExtension(attach)] : []),
     ],
-    [vault, notes, currentPath, attach],
+    [theme, vault, notes, currentPath, attach],
+  );
+
+  // The same object until it changes, as a new one sets the editor up again. A
+  // phone has no room to spare for them.
+  const basicSetup = useMemo(
+    () => ({ lineNumbers: !isMobile, foldGutter: !isMobile }),
+    [isMobile],
   );
 
   return (
@@ -120,7 +134,8 @@ export function MarkdownEditor({
         extensions={extensions}
         onChange={onChange}
         height="100%"
-        theme={theme}
+        theme="none"
+        basicSetup={basicSetup}
         readOnly={readOnly}
         onCreateEditor={(view) => {
           viewRef.current = view;

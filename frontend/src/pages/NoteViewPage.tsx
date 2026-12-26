@@ -55,7 +55,11 @@ import { loadDraft, removeDraft, restoreDraft } from "../lib/drafts";
 import { setEditorDirty } from "../lib/editorDirty";
 import { formatTimestamp } from "../lib/formatDate";
 import { mergeNote } from "../lib/mergeNote";
-import { frontmatterLineCount, stripFrontmatter } from "../lib/noteContent";
+import {
+  frontmatterLineCount,
+  hasMainHeading,
+  stripFrontmatter,
+} from "../lib/noteContent";
 import { noteRoute, vaultRoute } from "../lib/routes";
 import { isTaskChangedError, TASK_CHANGED_MESSAGE, taskOnLine } from "../lib/tasks";
 import { currentVaultInfo, type VaultRef } from "../lib/vaultRef";
@@ -898,6 +902,11 @@ export function NoteViewPage() {
             </>
           }
         />
+
+        {/* Every page has a heading, for who goes from one to the next. */}
+        {(mode === "edit" || !hasMainHeading(content)) && (
+          <h1 className="visually-hidden">{title}</h1>
+        )}
 
         <ReadLogNotice />
         {problem && (

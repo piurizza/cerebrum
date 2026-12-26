@@ -430,6 +430,25 @@ def snippets_of(
     return {row["path"]: _cut(row["text"]) for row in rows if "\x02" in row["text"]}
 
 
+def marked_bodies(
+    conn: sqlite3.Connection, query: str, paths: list[str]
+) -> dict[str, str]:
+    """By path, the body of each of `paths` that has words of `query`, or a title
+    that does, with each word between a \\x02 and a \\x03."""
+    match = fts_query(parse_for(conn, query).text)
+    if not match or not paths:
+        return {}
+    sql = """
+        SELECT n.path, highlight(notes_fts, 1, char(2), char(3)) AS body
+        FROM notes_fts
+        JOIN notes n ON n.id = notes_fts.rowid
+        WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
+    """
+    with write_lock:
+        rows = conn.execute(sql, (json.dumps(paths), match)).fetchall()
+    return {row["path"]: row["body"] for row in rows}
+
+
 def _cut(marked: str) -> str:
     """A snippet on one line and at most about `SNIPPET_CHARS` long: SQLite
     counts words, and a line of Chinese, a long address or a rule of dashes

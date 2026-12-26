@@ -27,15 +27,16 @@ from cerebrum.settings import get_settings
 SEARCH_INSTRUCTIONS = (
     "To recall something from the vault, call search-notes with a few "
     "distinctive keywords, not a full sentence. Read the best hit with "
-    "get-note and answer from it. Only the 10 best hits come back; if they "
-    "look off, search again with different words."
+    "get-note, with its `section` if it has one, and answer from it. Only the "
+    "10 best hits come back; if they look off, search again with different words."
 )
 # The same with search by meaning on: a short phrase in any language finds
 # notes worded otherwise, so keywords are no longer required.
 MEANING_SEARCH_INSTRUCTIONS = (
     "To recall something from the vault, call search-notes with a short "
     "phrase or a few keywords, in any language: it matches by meaning too. "
-    "Read the best hit with get-note and answer from it. Only the 10 best "
+    "Read the best hit with get-note, with its `section` if it has one, and "
+    "answer from it. Only the 10 best "
     "hits come back; if they look off, search again with different words."
 )
 

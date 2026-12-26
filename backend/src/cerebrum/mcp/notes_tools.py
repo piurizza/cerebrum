@@ -17,6 +17,7 @@ from pydantic import Field
 
 from cerebrum.accounts.vault_access import at_least
 from cerebrum.auth import Caller
+from cerebrum.index.db import marked_bodies
 from cerebrum.index.indexer import move_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
@@ -43,6 +44,7 @@ from cerebrum.mcp.context import (
 )
 from cerebrum.notes.models import Note, SearchHit
 from cerebrum.notes.parser import InvalidNoteContentError
+from cerebrum.notes.sections import NoSuchSectionError, best_section, read_section
 from cerebrum.notes.service import (
     InvalidNotePathError,
     NoteAlreadyExistsError,
@@ -66,6 +68,13 @@ logger = logging.getLogger(__name__)
 # The longest note get-note gives whole: under `MAX_ANSWER_CHARS`, with room
 # for the blocks after the text.
 MAX_NOTE_CHARS = 190_000
+# A search names the section to read in a note longer than this, about 1,000
+# tokens. A shorter one costs little to read whole.
+LONG_NOTE_CHARS = 4_000
+# How many of the best hits are looked at for that.
+_HITS_WITH_SECTION = 5
+# The most characters of section names in a refusal or a cut note's answer.
+_SECTION_NAMES_CHARS = 2_000
 # Most hits an agent gets back: each one costs it context to read.
 SEARCH_LIMIT = 10
 _READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "idempotentHint": True}
@@ -112,6 +121,10 @@ _BaseVersion = Annotated[
         )
     ),
 ]
+_SectionArg = Annotated[
+    str | None,
+    Field(description="A heading, such as a hit's `section`; 'Above > Heading' too"),
+]
 _DeleteBaseVersion = Annotated[
     str | None,
     Field(description="Refuse if the note changed since this version"),
@@ -129,7 +142,7 @@ def _shorten(text: str) -> str:
     return text[: _DESCRIPTION_LIMIT - 1].rstrip() + "…"
 
 
-def _lean_hit(hit: SearchHit) -> dict[str, Any]:
+def _lean_hit(hit: SearchHit, section: str | None = None) -> dict[str, Any]:
     """A search hit for an agent: what it needs to pick a note, and nothing
     empty. `created` is left out; every field costs the agent tokens."""
     lean: dict[str, Any] = {"path": hit.path, "title": hit.title}
@@ -144,7 +157,71 @@ def _lean_hit(hit: SearchHit) -> dict[str, Any]:
         lean["description"] = _shorten(hit.description)
     if hit.superseded_by:
         lean["superseded_by"] = hit.superseded_by
+    if section:
+        lean["section"] = section
     return lean
+
+
+def _sections_to_read(
+    conn: sqlite3.Connection, query: str, hits: list[SearchHit]
+) -> dict[str, str | None]:
+    """The section where the words of `query` are, by path, for the long notes
+    among the first `hits`."""
+    best = [hit.path for hit in hits[:_HITS_WITH_SECTION]]
+    return {
+        path: best_section(body)
+        for path, body in marked_bodies(conn, query, best).items()
+        if len(body) > LONG_NOTE_CHARS
+    }
+
+
+def _listed(names: list[str]) -> str:
+    listed = ""
+    for number, name in enumerate(names):
+        if len(listed) + len(name) > _SECTION_NAMES_CHARS:
+            return f"{listed}; and {len(names) - number} more"
+        listed += f"; {name!r}" if listed else repr(name)
+    return listed
+
+
+def _repair_notice(note: Note) -> list[TextContent]:
+    """A block of its own, so an agent that sends the text back repaired doesn't
+    save it."""
+    if note.problem is None:
+        return []
+    return [
+        TextContent(
+            type="text",
+            text="This note needs repair; until then it has no title or "
+            "tags, and append-to-note and set-task-done are refused. "
+            f"{note.problem}",
+        )
+    ]
+
+
+def _section_answer(note: Note, name: str, max_chars: int) -> ToolResult:
+    """The part of a note under one heading, and which part it is. Without a
+    version: with one, update-note would replace the whole note with it."""
+    try:
+        text, inner = read_section(note.content, name)
+    except NoSuchSectionError as exc:
+        what = "Several sections" if exc.matched else "No section"
+        raise ToolError(
+            f"{what} of '{note.path}' named {name!r}. "
+            + (f"It has: {_listed(exc.names)}" if exc.names else "It has no headings")
+        ) from exc
+    about = f"This section only, of a note of {len(note.content)} characters."
+    if inner:
+        about += f" Read its own sections one by one: {_listed(inner)}"
+    if len(text) > max_chars:
+        about = f"Cut: the first {max_chars} of {len(text)} characters. {about}"
+    return ToolResult(
+        content=[
+            TextContent(type="text", text=text[:max_chars]),
+            TextContent(type="text", text=about),
+            *_repair_notice(note),
+        ]
+    )
 
 
 def _invalid_path_error(path: str, exc: InvalidNotePathError) -> ToolError:
@@ -230,8 +307,10 @@ def _search_description(by_meaning: bool) -> str:
         f"{matches}, title and description above body. Quoted "
         "words must stand together. Returns at most 10 "
         "hits (path, title, tags, updated, description), best first, no "
-        "content. `match`: whether a note has all or some of the words, or is "
-        "close in meaning; compare a `score` only within one `match`. "
+        "content. A long note among the first has the `section` with the "
+        "words: pass it to get-note. `match`: whether a note has all or some "
+        "of the words, or is close in meaning; compare a `score` only within "
+        "one `match`. "
         "'#tag' keeps notes with that tag or one nested under it "
         "('#work' matches 'work/clientA'), '-#tag' drops them, "
         "'#\"two words\"' quotes a tag with a space; several tags must all "
@@ -281,13 +360,15 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
             "Call this to read a note by vault-relative path (e.g. "
             "'projects/cerebrum.md'). Returns the markdown as stored, "
             "frontmatter included, then its version (for base_version) in a "
-            "separate block that is not part of the note. A note over "
-            "`max_chars` is cut, which a block says, and has no version."
+            "separate block that is not part of the note. With `section`, only "
+            "the part under that heading, enough for edit-note. A section, or a "
+            "note cut at `max_chars`, has no version."
         ),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
     def get_note(
         path: str,
+        section: _SectionArg = None,
         max_chars: Annotated[int, Field(ge=1, le=MAX_NOTE_CHARS)] = 100_000,
         vault: VaultArg = None,
     ) -> ToolResult:
@@ -307,6 +388,8 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         record_read(
             get_auth_db(app), require_caller(), "mcp", access.runtime, note.path
         )
+        if section:
+            return _section_answer(note, section, max_chars)
         # A cut note gets no version: with one, update-note would replace the
         # whole note with the part the caller read.
         cut = len(note.content) > max_chars
@@ -325,18 +408,7 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
             TextContent(type="text", text=note.content[:max_chars]),
             TextContent(type="text", text=about),
         ]
-        # A block of its own, so an agent that sends the text back repaired
-        # doesn't save it.
-        if note.problem is not None:
-            content.append(
-                TextContent(
-                    type="text",
-                    text="This note needs repair; until then it has no title or "
-                    "tags, and append-to-note and set-task-done are refused. "
-                    f"{note.problem}",
-                )
-            )
-        return ToolResult(content=content)
+        return ToolResult(content=[*content, *_repair_notice(note)])
 
     @mcp.tool(
         name="search-notes",
@@ -349,14 +421,16 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         folder: str = "",
         vault: VaultArg = None,
     ) -> list[dict[str, Any]]:
+        conn = resolve_vault(app, vault, "read", indexed=True).conn
         answer = hybrid.answer(
-            resolve_vault(app, vault, "read", indexed=True).conn,
+            conn,
             query,
             SEARCH_LIMIT,
             mode=mode or (None if by_meaning else "keyword"),
             scope=NoteScope(folder),
         )
-        hits = [_lean_hit(hit) for hit in answer.hits]
+        sections = _sections_to_read(conn, answer.corrected or query, answer.hits)
+        hits = [_lean_hit(hit, sections.get(hit.path)) for hit in answer.hits]
         # Said beside the hits, which stay a list.
         said = []
         if answer.skipped is not None:

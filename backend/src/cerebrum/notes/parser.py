@@ -191,6 +191,12 @@ def extract_note_wikilinks(body: str) -> list[ParsedWikilink]:
     ]
 
 
+def heading_text(line: str) -> str | None:
+    """The text of a heading line, maybe empty, and None for another line."""
+    heading = _HEADING_LINE_PATTERN.match(line.rstrip())
+    return heading and _CLOSING_HASHES.sub("", heading[1] or "").strip()
+
+
 def extract_tasks(raw_content: str, body_line: int | None = None) -> list[ParsedTask]:
     """Extract every open/closed markdown checkbox line from a note's raw
     file content, skipping the frontmatter and any line inside a fenced
@@ -216,9 +222,8 @@ def extract_tasks(raw_content: str, body_line: int | None = None) -> list[Parsed
     ):
         if fenced:
             continue
-        if (above := _HEADING_LINE_PATTERN.match(line.rstrip())) is not None:
-            text = _CLOSING_HASHES.sub("", above[1] or "").strip()
-            heading = text or None
+        if (above := heading_text(line)) is not None:
+            heading = above or None
             continue
         match = _TASK_LINE_PATTERN.match(line)
         if match:

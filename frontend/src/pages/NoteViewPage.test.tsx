@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -1569,5 +1570,26 @@ describe("NoteViewPage changed elsewhere", () => {
     await screen.findByText("Hello world");
     await comeBack();
     expect(await screen.findByText(/deleted or moved somewhere else/)).toBeVisible();
+  });
+});
+
+describe("NoteViewPage Zen mode", () => {
+  it("is entered from the note's menu and left with a button", async () => {
+    mockGetNote.mockResolvedValue(makeNote());
+    const toggleZen = vi.fn();
+    mockUseZenMode.mockReturnValue({ isZen: false, toggleZen });
+    const { unmount } = render(<NoteViewPage />);
+    await screen.findByTestId("markdown-preview");
+    expect(screen.queryByRole("button", { name: "Exit Zen mode" })).toBeNull();
+    expect(capturedHeaderProps.moreActions).toEqual([
+      { label: "Zen mode", onSelect: toggleZen },
+    ]);
+    unmount();
+
+    mockUseZenMode.mockReturnValue({ isZen: true, toggleZen });
+    render(<NoteViewPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "Exit Zen mode" }));
+    expect(toggleZen).toHaveBeenCalledTimes(1);
+    expect(capturedHeaderProps.moreActions).toEqual([]);
   });
 });

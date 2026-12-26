@@ -989,58 +989,60 @@ export function NoteViewPage() {
         )}
 
         {/* Only while there is something to save: reading needs none of it. */}
-        {(mode === "edit" || isDirty || proposedContent !== null) && (
-          <div className="note-editor-actions">
-            {/* "Saved" means nothing on a vault that can't be written; an
+        {(mode === "edit" || isDirty || proposedContent !== null || saveError) && (
+          <div className="note-editor-foot">
+            {saveError && (
+              <p className="error-text save-error" role="alert">
+                {saveError}
+              </p>
+            )}
+            <div className="note-editor-actions">
+              {/* "Saved" means nothing on a vault that can't be written; an
                 edit already in flight when read-only arrives still says so. */}
-            {(isDirty || !vaultReadOnly) && (
-              <span className={isDirty ? "save-status is-dirty" : "save-status"}>
-                {isDirty
-                  ? "Unsaved changes"
-                  : proposedContent === null
-                    ? "Saved"
-                    : "Proposed"}
-              </span>
-            )}
-            {!vaultReadOnly && (
-              <span className="shortcut-hint">
-                <kbd>{isMac ? "⌘" : "Ctrl"}</kbd>+<kbd>S</kbd> to{" "}
-                {proposesOnly ? "propose" : "save"}
-              </span>
-            )}
-            <span className="chrome-spacer" />
-            {mode === "edit" && (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setMode("preview")}
-                disabled={isUploading}
-              >
-                Preview
-              </button>
-            )}
-            {!vaultReadOnly && (mode === "edit" || isDirty) && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleSaveWithError}
-                disabled={saving || isOffline || isUploading}
-              >
-                {isUploading
-                  ? "Uploading..."
-                  : saving
-                    ? "Saving..."
-                    : proposesOnly
-                      ? "Propose"
-                      : "Save"}
-              </button>
-            )}
+              {(isDirty || !vaultReadOnly) && (
+                <span className={isDirty ? "save-status is-dirty" : "save-status"}>
+                  {isDirty
+                    ? "Unsaved changes"
+                    : proposedContent === null
+                      ? "Saved"
+                      : "Proposed"}
+                </span>
+              )}
+              {!vaultReadOnly && (
+                <span className="shortcut-hint">
+                  <kbd>{isMac ? "⌘" : "Ctrl"}</kbd>+<kbd>S</kbd> to{" "}
+                  {proposesOnly ? "propose" : "save"}
+                </span>
+              )}
+              <span className="chrome-spacer" />
+              {mode === "edit" && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setMode("preview")}
+                  disabled={isUploading}
+                >
+                  Preview
+                </button>
+              )}
+              {!vaultReadOnly && (mode === "edit" || isDirty) && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleSaveWithError}
+                  disabled={saving || isOffline || isUploading}
+                >
+                  {isUploading
+                    ? "Uploading..."
+                    : saving
+                      ? "Saving..."
+                      : proposesOnly
+                        ? "Propose"
+                        : "Save"}
+                </button>
+              )}
+            </div>
           </div>
-        )}
-        {saveError && (
-          <p className="error-text save-error" role="alert">
-            {saveError}
-          </p>
         )}
         {unsavedText !== null && (
           <UnsavedTextPanel text={unsavedText} onDismiss={() => setUnsavedText(null)} />

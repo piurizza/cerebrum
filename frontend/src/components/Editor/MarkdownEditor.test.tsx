@@ -121,7 +121,7 @@ describe("MarkdownEditor", () => {
     );
 
     expect(capturedProps.readOnly).toBe(false);
-    expect(capturedProps.extensions).toHaveLength(2);
+    expect(capturedProps.extensions).toHaveLength(3);
     expect(mockAttachFilesTo).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Attach a file" })).toBeNull();
   });
@@ -137,8 +137,9 @@ describe("MarkdownEditor", () => {
     );
 
     // markdown(), autocompletion({ override: [noteLinkCompletionSource(...)] }),
-    // attachFilesExtension(...) -- three entries wired in.
-    expect(capturedProps.extensions).toHaveLength(3);
+    // attachFilesExtension(...) -- and the margins that keep the caret clear of the
+    // note's bars -- four entries wired in.
+    expect(capturedProps.extensions).toHaveLength(4);
     expect(mockNoteLinkCompletionSource).toHaveBeenCalledWith(
       MAIN_VAULT,
       notes,

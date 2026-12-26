@@ -10,8 +10,8 @@ const GROUPS: { mode: ThemeMode; label: string }[] = [
 /** Pick the colour theme for this device. Each theme is a radio with a
  * swatch of its own background, text and accent, so the choice is visible
  * before it is made. The choice applies at once and is kept in this
- * browser; the Light/Dark button on a note switches between the last light
- * and the last dark theme picked here. */
+ * browser; the button at the foot of the sidebar switches between the last
+ * light and the last dark theme picked here. */
 export function AppearanceSection() {
   const { themeId, setThemeId } = useTheme();
   const name = useId();

@@ -21,6 +21,11 @@ vi.mock("./components/OfflineBanner", () => ({
 vi.mock("./context/OfflineContext", () => ({
   useOffline: () => ({ isOffline: mockIsOffline() }),
 }));
+const mockNotes = vi.fn(() => ({ loading: false, error: null as string | null }));
+vi.mock("./context/NotesContext", () => ({
+  useNotes: () => mockNotes(),
+  NotesProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
 vi.mock("./components/IosInstallHint", () => ({ IosInstallHint: () => null }));
 // Uncontrolled input: its value survives parent re-renders but not an
 // unmount -- exactly the signal for "the drawer subtree is hidden with
@@ -315,6 +320,12 @@ describe("AppShell bottom bar", () => {
     await userEvent.click(screen.getByRole("button", { name: "New" }));
     expect(startNewNote).toHaveBeenCalledTimes(1);
     unmount();
+
+    // Without the list of notes it couldn't tell what is there already.
+    mockNotes.mockReturnValueOnce({ loading: false, error: "Failed" });
+    const failed = renderShell();
+    expect(screen.getByRole("button", { name: "New" })).toBeDisabled();
+    failed.unmount();
 
     setCachedVaultReadOnly(true);
     renderShell();

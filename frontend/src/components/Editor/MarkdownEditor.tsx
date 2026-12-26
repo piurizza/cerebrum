@@ -1,6 +1,6 @@
 import { autocompletion } from "@codemirror/autocomplete";
 import { markdown } from "@codemirror/lang-markdown";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 import CodeMirror from "@uiw/react-codemirror";
 import { useMemo, useRef, useState } from "react";
 import { useNotes } from "../../context/NotesContext";
@@ -56,6 +56,17 @@ export function MarkdownEditor({
   const extensions = useMemo(
     () => [
       markdown(),
+      // The line being written stays clear of the note's bars, which the text
+      // goes under when the page scrolls.
+      EditorView.scrollMargins.of((view) => {
+        const note = view.dom.closest(".note-editor");
+        const height = (bar: string) =>
+          note?.querySelector<HTMLElement>(bar)?.offsetHeight ?? 0;
+        return {
+          top: height(".note-path-header"),
+          bottom: height(".note-editor-foot"),
+        };
+      }),
       autocompletion({
         override: [noteLinkCompletionSource(vault, notes, currentPath)],
       }),

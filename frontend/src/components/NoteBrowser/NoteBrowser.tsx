@@ -399,7 +399,7 @@ export function NoteBrowser({ ref }: { ref?: Ref<NoteBrowserHandle> }) {
     }
   }
 
-  const canStartNew = !(loading || isOffline);
+  const canStartNew = !(loading || isOffline || error);
   function startNewNote() {
     setCreateError(null);
     setIsPickerOpen(true);

@@ -101,10 +101,13 @@ describe("themes", () => {
     }
     // An error's text on its own ground.
     expect(contrast(colors.danger, colors["danger-bg"])).toBeGreaterThanOrEqual(4.5);
-    // The outline of a field. `--border-strong` is 70% of --text-faint over --bg.
+    // The outline of a field, --text-faint thinned out over --bg.
+    const part = css.match(
+      /--border-strong: color-mix\(in srgb, var\(--text-faint\) (\d+)%, var\(--bg\)\)/,
+    )?.[1];
     const outline = colors["border-strong"]
       ? colors.border
-      : mix(colors["text-faint"], colors.bg, 0.7);
+      : mix(colors["text-faint"], colors.bg, Number(part) / 100);
     for (const ground of ["bg", "bg-sidebar"]) {
       expect(
         contrast(outline, colors[ground]),

@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   deleteNote,
   errorMessage,
@@ -75,6 +75,21 @@ export function NotePathHeader({
   const [keptDays, setKeptDays] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // The menu that opened the form is gone while it shows, so the focus goes to
+  // the form, and back to the menu's button after a cancel.
+  const formRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const isFormOpen = isRenaming || isConfirmingDelete;
+  const wasFormOpen = useRef(false);
+  useEffect(() => {
+    if (isFormOpen) {
+      formRef.current?.querySelector<HTMLElement>("input, .is-cancel")?.focus();
+    } else if (wasFormOpen.current) {
+      barRef.current?.querySelector<HTMLElement>("[aria-haspopup]")?.focus();
+    }
+    wasFormOpen.current = isFormOpen;
+  }, [isFormOpen]);
 
   async function handleCopy() {
     await navigator.clipboard.writeText(path);
@@ -164,7 +179,7 @@ export function NotePathHeader({
 
   if (isConfirmingDelete) {
     return (
-      <div className="note-path-header delete-confirm">
+      <div className="note-path-header is-form delete-confirm" ref={formRef}>
         <span>
           {noDirectWrite
             ? "Propose to delete this note? It stays until someone accepts that."
@@ -187,7 +202,7 @@ export function NotePathHeader({
         </button>
         <button
           type="button"
-          className="btn"
+          className="btn is-cancel"
           onClick={() => setIsConfirmingDelete(false)}
           disabled={deleting}
         >
@@ -204,7 +219,7 @@ export function NotePathHeader({
 
   if (isRenaming) {
     return (
-      <>
+      <div className="note-path-header is-form" ref={formRef}>
         <form onSubmit={handleRename} className="rename-form">
           <div className="rename-field">
             Path
@@ -254,7 +269,7 @@ export function NotePathHeader({
             onCancel={() => setIsPickerOpen(false)}
           />
         )}
-      </>
+      </div>
     );
   }
 
@@ -287,7 +302,7 @@ export function NotePathHeader({
 
   return (
     <>
-      <div className="note-path-header is-bar">
+      <div className="note-path-header is-bar" ref={barRef}>
         <code className="note-path">{path}</code>
         <span className="note-copied" role="status">
           {copied && "Copied"}

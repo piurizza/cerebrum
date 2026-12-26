@@ -194,3 +194,40 @@ describe("NotePathHeader delete", () => {
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("NotePathHeader focus", () => {
+  const props = {
+    vault: MAIN_VAULT,
+    path: "notes/example.md",
+    title: "Example",
+    created: null,
+    updated: null,
+    onRenamed: vi.fn(),
+    onDeleted: vi.fn(),
+    onProposed: vi.fn(),
+  };
+
+  it("goes to the form that opens, and back to the menu's button", () => {
+    render(<NotePathHeader {...props} />);
+    const cancel = () => screen.getByRole("button", { name: "Cancel" });
+
+    choose("Delete");
+    expect(cancel()).toHaveFocus();
+    fireEvent.click(cancel());
+    expect(screen.getByRole("button", { name: "Note actions" })).toHaveFocus();
+
+    choose("Rename");
+    expect(screen.getByLabelText("Title")).toHaveFocus();
+    fireEvent.click(cancel());
+    expect(screen.getByRole("button", { name: "Note actions" })).toHaveFocus();
+  });
+
+  it("has no rename while text is unsaved, and says why", () => {
+    render(<NotePathHeader {...props} hasUnsavedText />);
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    const rename = screen.getByRole("menuitem", {
+      name: /Rename.*Save the note first/,
+    });
+    expect(rename).toHaveAttribute("aria-disabled", "true");
+  });
+});

@@ -46,6 +46,12 @@
   --danger-bg: light-dark(#f3e3da, #3a241c);
   --highlight-bg: light-dark(rgb(125 80 23 / 20%), rgb(217 165 74 / 22%));
   --border-strong: color-mix(in srgb, var(--text-faint) 70%, var(--bg));
+  /* What is taken at the bottom of the screen: by the phone's bar, and by a
+     note's Save. On the root, as the update notice is outside the layout. */
+  --bottombar-h: 0px;
+  --savebar-h: 0px;
+  /* What takes the focus isn't left under them, nor under a note's header. */
+  scroll-padding: 4.25rem 0 calc(var(--bottombar-h) + var(--savebar-h) + 0.5rem);
   --radius: 8px;
   --transition: 120ms ease;
 }
@@ -218,6 +224,8 @@ a {
   position: sticky;
   top: 0;
   height: 100dvh;
+  /* What takes the focus isn't left under the foot. */
+  scroll-padding-bottom: 4.5rem;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -478,11 +486,8 @@ a {
   margin-bottom: 1rem;
 }
 
-/* Size variant only -- shared by every former `.btn-copy` consumer (Copy
-   path/Rename/Delete, + New folder, Settings' token/account actions).
-   Deliberately carries no de-emphasis: that's a separate, narrower class
-   applied only to the note-path action row (see `.note-actions .btn`
-   below), so Settings' destructive actions stay at full visual weight. */
+/* Size variant only: carries no de-emphasis, so Settings' destructive actions
+   stay at full visual weight. */
 .btn-sm {
   padding: 0.2rem 0.5rem;
   font-size: 0.8rem;
@@ -1245,13 +1250,21 @@ a {
 
 /* The note's path, Edit and the menu: one row, in reach however far down a
    long note is scrolled. */
-.note-path-header.is-bar {
+/* In view however far down the note is. */
+.note-path-header:is(.is-bar, .is-form) {
   position: sticky;
   top: 0;
   z-index: 10;
-  flex-wrap: nowrap;
   min-height: 2.75rem;
   background: var(--bg);
+}
+
+.note-path-header.is-bar {
+  flex-wrap: nowrap;
+}
+
+.note-path-header.is-form {
+  padding: 0.5rem 0;
 }
 
 .is-bar .note-path {
@@ -1934,17 +1947,24 @@ a {
   border: 0;
 }
 
+:root:has(.note-editor-foot) {
+  --savebar-h: 4.5rem;
+}
+
+/* Save, and why it failed, stay in view however long the text is. */
+.note-editor-foot {
+  position: sticky;
+  bottom: var(--bottombar-h);
+  z-index: 10;
+  background: var(--bg);
+}
+
 .note-editor-actions {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  /* Save stays in view however long the text is. */
-  position: sticky;
-  bottom: 0;
-  z-index: 10;
   padding: 0.75rem 0 max(0.75rem, env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
-  background: var(--bg);
 }
 
 .save-status {
@@ -2110,7 +2130,8 @@ a {
    indicator. */
 .pwa-toast {
   position: fixed;
-  inset: auto 0 0;
+  /* Above the phone's bottom bar and a note's Save. */
+  inset: auto 0 calc(var(--bottombar-h) + var(--savebar-h));
   z-index: 110;
   display: flex;
   flex-wrap: wrap;
@@ -2730,7 +2751,6 @@ a {
 @media (max-width: 768px) {
   .app-layout {
     --topbar-h: calc(3rem + env(safe-area-inset-top));
-    --bottombar-h: calc(3.5rem + env(safe-area-inset-bottom));
     flex-direction: column;
   }
 
@@ -2860,15 +2880,14 @@ a {
   }
 
   /* Save takes its place, and the keyboard needs the room. */
-  .app-layout:is(:has(.note-editor.is-editing), :not(:has(.app-bottombar))) {
-    --bottombar-h: 0px;
+  :root:has(.app-bottombar):not(:has(.note-editor.is-editing)) {
+    --bottombar-h: calc(3.5rem + env(safe-area-inset-bottom));
   }
 
   .app-layout:has(.note-editor.is-editing) .app-bottombar {
     display: none;
   }
 
-  .note-editor-actions,
   .ios-install-hint {
     bottom: var(--bottombar-h);
   }

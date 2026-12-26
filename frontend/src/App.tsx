@@ -22,7 +22,7 @@ import { ReloadPrompt } from "./components/ReloadPrompt";
 import { VaultSwitcher } from "./components/VaultSwitcher";
 import { VaultUnavailableBanner } from "./components/VaultUnavailableBanner";
 import { useAuth } from "./context/AuthContext";
-import { NotesProvider } from "./context/NotesContext";
+import { NotesProvider, useNotes } from "./context/NotesContext";
 import { useOffline } from "./context/OfflineContext";
 import { TagSelectionProvider } from "./context/TagSelectionContext";
 import { useTheme } from "./context/ThemeContext";
@@ -133,6 +133,7 @@ export function AppShell() {
   const { theme, toggleTheme } = useTheme();
   const themeLabel = theme === "dark" ? "Use a light theme" : "Use a dark theme";
   const { isOffline } = useOffline();
+  const { loading, error } = useNotes();
   const vaultReadOnly = useVaultReadOnly();
   const location = useLocation();
 
@@ -322,7 +323,8 @@ export function AppShell() {
             {!vaultReadOnly && (
               <button
                 type="button"
-                disabled={isOffline}
+                // As for the button in the drawer, which has the reasons.
+                disabled={isOffline || loading || error !== null}
                 onClick={(event) => {
                   event.currentTarget.focus();
                   browserRef.current?.startNewNote();

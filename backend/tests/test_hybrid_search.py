@@ -164,6 +164,16 @@ def test_ae2_an_exact_title_match_stays_first(indexed: sqlite3.Connection) -> No
     assert _paths(indexed, "Orto sul balcone")[0] == "orto.md"
 
 
+def test_the_very_word_comes_before_a_longer_one(
+    indexed: sqlite3.Connection, vault: Path
+) -> None:
+    for name, room in (("x", "3"), *((letter, "30") for letter in "abcdef")):
+        write_note(vault, f"note-{name}.md", f"# Other\n\nroom {room} is free\n")
+    rebuild_index(indexed, vault)
+
+    assert _paths(indexed, "room 3")[0] == "note-x.md"
+
+
 def test_a_note_matching_some_of_the_words_is_still_returned(
     indexed: sqlite3.Connection,
 ) -> None:

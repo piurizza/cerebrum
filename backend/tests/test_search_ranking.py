@@ -219,3 +219,59 @@ def test_a_note_holding_an_id_comes_before_those_with_a_part_of_it(
 
     assert hits[0] == "holder.md"
     assert len(hits) > 2  # the notes with a part of it still match
+
+
+FILLER = "lorem ipsum " * 20
+
+
+@pytest.mark.parametrize(
+    ("query", "exact", "longer"),
+    [
+        ("cat", "cat", "category"),
+        ("cats", "cat", "category"),
+        ("API-12", "API-12", "API-120"),
+        ("room 3", "room 3", "room 30"),
+        ("goals of the q3 plan", "goals of the q3 plan", "goals of the q30 plan"),
+        ("word3", "word3", "word39"),
+    ],
+)
+def test_a_note_with_the_very_word_comes_before_longer_ones(
+    vault: Path, db: sqlite3.Connection, query: str, exact: str, longer: str
+) -> None:
+    others = {
+        f"note-{letter}.md": f"# Other\n\n{longer} {FILLER}\n" for letter in "abcdefgh"
+    }
+    _index(vault, db, {"note-x.md": f"# Other\n\n{exact} {FILLER}\n", **others})
+
+    found = [hit.path for hit in search_notes(db, query)]
+    assert found[0] == "note-x.md"
+    # The others are still found, after it.
+    assert len(found) == 9
+
+
+@pytest.mark.parametrize(
+    ("query", "title", "mention"),
+    [
+        (
+            "issue API-12",
+            "API-12 login fails",
+            "the api was down, an issue for 12 people",
+        ),
+        ("deploy server", "Deploying the server", "nice to deploy on a server"),
+        # Still being typed.
+        ("pro", "Projects of the year", "pro and con"),
+        ("garden sh", "Garden shed", "sh is a shell"),
+    ],
+)
+def test_a_note_on_the_topic_stays_before_a_passing_mention(
+    vault: Path, db: sqlite3.Connection, query: str, title: str, mention: str
+) -> None:
+    _index(
+        vault,
+        db,
+        {
+            "topic.md": f"# {title}\n\n{title}. {FILLER}\n",
+            "journal.md": f"# Journal\n\n{FILLER * 8}{mention} {FILLER * 8}\n",
+        },
+    )
+    assert [hit.path for hit in search_notes(db, query)][0] == "topic.md"

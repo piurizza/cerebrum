@@ -186,7 +186,7 @@ def test_read_tools_read_the_vault_they_name(vaults: _Vaults) -> None:
         graph = _call(vaults.mcp, "get-graph", {"vault": name})
 
         assert f"title: {name} A" in note.content[0].text
-        assert [item.title for item in listed.data.notes] == [f"{name} A"]
+        assert [item["title"] for item in listed.data["notes"]] == [f"{name} A"]
         assert [item["title"] for item in found.data] == [f"{name} A"]
         assert [node.title for node in graph.data.nodes] == [f"{name} A"]
         assert _call(vaults.mcp, "get-backlinks", {"path": "a.md", "vault": name})

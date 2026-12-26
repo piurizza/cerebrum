@@ -145,3 +145,30 @@ def test_a_title_is_left_out_only_when_the_name_says_it(
         path=path, title=title, tags=[], created=None, updated=None, description=None
     )
     assert _named_hit(hit) == {"path": path, **({} if is_said else {"title": title})}
+
+
+def test_a_listed_note_has_nothing_empty_and_no_title_twice(
+    vault: Path, db: sqlite3.Connection
+) -> None:
+    _write_note(vault, "team-note.md", "# Team Note\n\n[x](full.md)")
+    _write_note(
+        vault,
+        "full.md",
+        "---\ntitle: All of it\ntags: [work]\ncreated: 2026-12-01T10:00:00\n---\nx",
+    )
+    for path in ("team-note.md", "full.md"):
+        upsert_note(db, vault, path)
+    mcp = _mcp_server(db)
+
+    async def run() -> None:
+        async with Client(mcp) as client:
+            listed = await client.call_tool("list-notes", {})
+            full, plain = listed.data["notes"]
+            assert plain == {"path": "team-note.md"}
+            assert full.pop("created").startswith("2026-12-01T10:00:00")
+            assert full == {"path": "full.md", "title": "All of it", "tags": ["work"]}
+            assert listed.data.keys() == {"notes", "total"}
+            linked = await client.call_tool("get-backlinks", {"path": "full.md"})
+            assert linked.data == {"notes": [plain], "total": 1}
+
+    asyncio.run(run())

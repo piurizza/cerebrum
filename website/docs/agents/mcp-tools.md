@@ -68,7 +68,8 @@ note. `edit-note` works after reading only a section.
 `list-notes` and `get-backlinks` answer with `notes`, the `total` that match,
 and `next_cursor`. `limit` sets how many notes come at once: 100 unless given,
 at most 500. To get the next ones, repeat the call with `next_cursor` as
-`cursor`; on the last page it is null. Notes added or deleted in between never
+`cursor`; the last page has none. A note has no empty fields, and no title when
+the file's name says the same. Notes added or deleted in between never
 make a page skip or repeat another note.
 
 `changed_since` takes a UTC time, such as `2026-12-01T08:00:00Z`, and keeps the

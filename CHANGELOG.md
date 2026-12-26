@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.10.0](https://github.com/piurizza/cerebrum/compare/v0.9.0...v0.10.0) (2026-12-26)
+
+
+### Features
+
+* make search answers shorter for assistants ([#183](https://github.com/piurizza/cerebrum/issues/183)) ([b0b9086](https://github.com/piurizza/cerebrum/commit/b0b90862db0dbce328c9b2c7a0272566a91d7358))
+* offer a small tool set for memory agents ([#184](https://github.com/piurizza/cerebrum/issues/184)) ([efeaa27](https://github.com/piurizza/cerebrum/commit/efeaa27f2c19742d163b3fc944e1e6b817b24dc3))
+* read one section of a long note ([#181](https://github.com/piurizza/cerebrum/issues/181)) ([c71d3c9](https://github.com/piurizza/cerebrum/commit/c71d3c9db35fd5516f30ef7868b61574ae1bde62))
+
+
+### Bug Fixes
+
+* rank the exact word above longer ones, and shorten the note lists ([#186](https://github.com/piurizza/cerebrum/issues/186)) ([8de22d2](https://github.com/piurizza/cerebrum/commit/8de22d2f8e5b988361052a4d42c4d6ed5fe4b766))
+
+
+### Performance Improvements
+
+* answer assistants' tool calls faster ([#185](https://github.com/piurizza/cerebrum/issues/185)) ([03fee5b](https://github.com/piurizza/cerebrum/commit/03fee5b633c42e035373542823428d29bdff6ef8))
+
 ## [0.9.0](https://github.com/piurizza/cerebrum/compare/v0.8.0...v0.9.0) (2026-12-26)
 
 

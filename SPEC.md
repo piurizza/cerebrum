@@ -71,34 +71,34 @@ uses none of it behaves as before, with nothing new to configure.
   Two things are not moments. A calendar day (a daily note, the day a task was
   ticked) is the day where the person is: the browser's, or the time zone in
   Settings for MCP. A date somebody typed into a note stays as written.
-- <a id="history"></a>**History is a git repository beside the index**, off
+- <a id="history"></a>**History is a SQLite file beside the index**, off
   unless `CEREBRUM_HISTORY` or a vault's `history` key turns it on, and never
-  for a read-only vault. It is bare, in `<index file>-history/notes.git`: the
-  vault never becomes a checkout, and one that is somebody's stays as it was.
-  One commit is one change, with all the notes it touched: a save, or a move
-  with the notes it relinked. Author is the account's id, never a name or an
-  address; the channel and the action are trailers.
-  - **A save never waits for git.** The code that writes a note file adds the
-    bytes to a journal (`journal.sqlite3`, beside the repository) under the
-    file's lock, so order and authors are right when two callers save one note.
-    A task turns the journal into commits every second (`git fast-import`). The
-    last commit names the last journal entry it holds, so a killed server neither
-    loses nor repeats one. A failure is logged and tried again, and never fails
-    a save. With 500 MB waiting, no more is added; the next scan catches up.
+  for a read-only vault: `<index file>-history/history.sqlite3`. One row is what
+  one change did to one note: who (the account's id, never a name or an address),
+  through what, when, and the text. Not the index's own file: that one can be
+  made again, this one can't.
+  - **A save writes its version itself**, under the lock of the note's file, so
+    order and authors are right when two callers save one note, and a killed
+    server loses no version of a save it confirmed. A failure is logged, never
+    fails a save, and shows as `failed` in the server's status; the next scan
+    records what was missed.
+  - **A text is kept as its difference from the version before**, by itself after
+    50 such steps, and with its hash, so that damage is found and not served. A
+    damaged version doesn't stop the ones after it.
   - **Other programs' changes** are found by a scan at start and every
-    `WATCHER_BACKSTOP_INTERVAL_SECONDS`, and committed as `outside`. A save that
+    `WATCHER_BACKSTOP_INTERVAL_SECONDS`, and recorded as `outside`. A save that
     is about to replace such a version records it first.
-  - **Retention** (`CEREBRUM_HISTORY_RETENTION_DAYS`, 365; 0 keeps all) moves the
-    repository's shallow boundary to the newest commit older than that, daily,
-    and removes what is unreachable. No commit is rewritten. A purge from the
-    trash leaves the versions until then, so a mistaken one can be undone.
-  - **Which commit touched which note** is kept in `versions.sqlite3`, beside
-    the repository and read back from it, since git needs seconds for that in a
-    big vault. A lost or damaged one is made again. A note's history follows it
-    through moves, by the two paths of the move's commit, and stops where another
+  - **Retention** (`CEREBRUM_HISTORY_RETENTION_DAYS`, 365; 0 keeps all) drops,
+    daily, the versions that were replaced or deleted before that. A later one
+    built on a dropped one gets its whole text first, and the file is cleared of
+    what was dropped. A purge from the trash leaves the versions until then, so a
+    mistaken one can be undone.
+  - **A note's history follows it through moves**, and stops where another
     note had left the path. So the versions of a deleted note are out of reach
-    once another note was moved to its path. When retention cuts, each note keeps the entry of
-    its last change; made again after a cut, that entry has no author.
+    once another note was moved to its path.
+  - **Why not git**, which an earlier draft used: it is as fast and as small, but
+    needs its own program, a journal before it, a second index to say which change
+    touched which note, and more memory, and is built to forget nothing.
   - **Reading a version needs write access**, as the trash does: it can hold
     what was removed since. A restore is a save of the old text, with a version
     check, so it is a version itself. Whoever may write also sees the names of
@@ -107,10 +107,13 @@ uses none of it behaves as before, with nothing new to configure.
     History dialog compares a version with the note as it is; Settings, Trash
     also lists the deleted notes that only the history has. The service worker
     keeps no version for offline use, or removed text would stay in browsers.
-  - **The change feed** (`GET /changes`) reads the same index, in the order of the
-    commits, so a poller misses nothing and gets nothing twice. A cursor names a
-    commit and a note, not a row, and so outlives the index. `changed_since` on
-    the lists stays what it is, a filter by file date.
+  - **The change feed** (`GET /changes`) gives the rows in their order, so a
+    poller misses nothing. Only a change that was still being made can come twice:
+    its last version replaces the one told. A cursor names a row and is
+    signed with a secret made at each start of the server: a reader can't make
+    one up to see the names of notes deleted before, and one from before an older
+    backup was put back is refused. `changed_since` on the lists stays what it is,
+    a filter by file date.
   - Attachments are left out: they would inflate it. Removing a vault in the app
     keeps its history, as it keeps its notes.
 - **Hidden files and folders are not notes.** Anything whose path has a
@@ -464,9 +467,8 @@ directly (vim, sync tools, etc. -- see the `WATCHER_*` settings in the
 best-effort and self-heals via the next rescan if it ever drifts.
 
 **Backup:** `python -m cerebrum.backup` writes a `tar.gz` to standard output while the
-server runs: every vault, the accounts database as one consistent copy, and each history
-(its journal first, then the repository's refs, then its objects, tried again when git
-rewrites them or clears out old versions meanwhile). A file is read whole before it goes
+server runs: every vault, and the accounts database and each history as consistent
+copies, each made in a temporary file first. A file is read whole before it goes
 into the archive, and again when it changed meanwhile; the folders are read again until
 nothing in them is new, so that a note moved during the copy is there. Without the search
 index and `.env`. It ends with 1 and says

@@ -50,9 +50,8 @@ certain vaults is refused.
   `WATCHER_ENABLED=false` they show only after a restart.
 - `meaning` counts the notes that search by meaning can find; it is `null` with that
   search off. Right after you turn it on, `embedded` climbs until it reaches `notes`.
-- `history` is `waiting` while versions are still to be written. That lasts seconds.
-  `failed` means that it is on and could not be opened, so no versions are kept: the
-  backend's log says why.
+- `history` is `failed` when it is on and could not be opened, so no versions are kept,
+  or when the last version could not be written: the backend's log says why.
 
 ## Metrics
 

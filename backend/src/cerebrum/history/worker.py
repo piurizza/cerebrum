@@ -1,5 +1,5 @@
-"""The background task that turns saves into commits, finds what other
-programs changed, and drops versions past the retention."""
+"""The background task that finds what other programs changed, and drops
+versions past the retention."""
 
 from __future__ import annotations
 
@@ -14,18 +14,17 @@ from fastapi import FastAPI
 
 from cerebrum.background import run_to_end
 from cerebrum.history import recorder
-from cerebrum.history.journal import Change
-from cerebrum.history.recorder import BATCH_BYTES, VaultHistory
+from cerebrum.history.versions import Change, VaultHistory
 from cerebrum.notes.file_lock import file_lock
 from cerebrum.notes.service import iter_note_paths
 from cerebrum.settings import VaultConfig, get_settings
 
 logger = logging.getLogger(__name__)
 
-COMMIT_INTERVAL_SECONDS = 1
+ROUND_SECONDS = 1
 TIDY_INTERVAL_SECONDS = 60 * 60
 FORGET_INTERVAL_SECONDS = 24 * 60 * 60
-# After git failed, so that a lasting problem doesn't fill the log.
+# After a failure, so that a lasting problem doesn't fill the log.
 RETRY_SECONDS = 60
 # A file this fresh can change again without its times showing it.
 _SETTLED_NANOSECONDS = 2_000_000_000
@@ -51,47 +50,41 @@ class Scan:
 
     def run(self, history: VaultHistory) -> None:
         change = recorder.outside("edit")
-        size = 0
         files: set[str] = set()
         for path in iter_note_paths(history.root):
-            read = self._look(history, change, path)
-            if read is None:
-                continue  # a link; the note it leads to is listed itself
-            files.add(path)
-            size += read
-            if size > BATCH_BYTES:
-                history.commit()
-                change, size = recorder.outside("edit"), 0
+            if self._look(history, change, path):
+                files.add(path)
         for path in history.paths():
             if path not in files:
                 self._look_for_missing(history, change, path)
 
-    def _look(self, history: VaultHistory, change: Change, path: str) -> int | None:
+    def _look(self, history: VaultHistory, change: Change, path: str) -> bool:
         """Record the note at `path` when it is not as the history knows it.
-        Returns the bytes read, None when no file is there."""
+        False when no file is there, or a link: the note it leads to is listed
+        itself."""
         file = history.root / path
         try:
             now = file.lstat()
             if not _is_file(file, now, history.root):
-                return None
+                return False
             if self._seen.get(path) == _look_of(now):
-                return 0
+                return True
             # Under the lock no save is half noted.
             with file_lock(file):
                 now = file.lstat()
                 if not _is_file(file, now, history.root):
-                    return None
+                    return False
                 content = file.read_bytes()
                 history.record(change, [(path, content)])
         except (FileNotFoundError, NotADirectoryError):
-            return None
+            return False
         except OSError as exc:
             logger.warning("the history could not read %s: %s", file, exc)
-            return 0
+            return True
         age = time.time_ns() - max(now.st_mtime_ns, now.st_ctime_ns)
         if age > _SETTLED_NANOSECONDS:
             self._seen[path] = _look_of(now)
-        return len(content)
+        return True
 
     def _look_for_missing(
         self, history: VaultHistory, change: Change, path: str
@@ -143,18 +136,15 @@ class Rounds:
         if history is not self.history:
             self._start_over(history)
         return now >= self.paused and (
-            history.has_work
-            or now >= min(self.next_scan, self.next_tidy, self.next_forget)
+            now >= min(self.next_scan, self.next_tidy, self.next_forget)
         )
 
     def run(self, now: float, history: VaultHistory) -> None:
         settings = get_settings()
         try:
-            history.commit()
             if now >= self.next_scan and history.root.is_dir():
                 self.next_scan = now + settings.watcher_backstop_interval_seconds
                 self.scan.run(history)
-                history.commit()
             if now >= self.next_tidy:
                 self.next_tidy = now + TIDY_INTERVAL_SECONDS
                 history.tidy()
@@ -162,7 +152,6 @@ class Rounds:
                 days = settings.cerebrum_history_retention_days
                 if days and history.forget_before(int(time.time()) - days * 86_400):
                     logger.info("dropped versions older than %d days", days)
-                    history.commit()
                 self.next_forget = now + FORGET_INTERVAL_SECONDS
         except Exception as exc:  # noqa: BLE001 -- the other vaults still have theirs
             self.paused = now + RETRY_SECONDS
@@ -170,10 +159,10 @@ class Rounds:
 
 
 async def run_history(app: FastAPI) -> None:
-    """Until cancelled. What is waiting then is committed at the next start."""
+    """Until cancelled."""
     rounds: dict[str, Rounds] = {}
     while True:
-        await asyncio.sleep(COMMIT_INTERVAL_SECONDS)
+        await asyncio.sleep(ROUND_SECONDS)
         for name, runtime in list(app.state.vaults.items()):
             if runtime.removed or not runtime.available:
                 continue

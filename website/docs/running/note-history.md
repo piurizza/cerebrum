@@ -45,12 +45,17 @@ vault in the app, the history folder stays as it is: delete it yourself.
 ## Where it is
 
 In a folder `index.sqlite3-history` next to the vault's search index: in `data/` with the
-install script since 0.9.0, else in `vault/.cerebrum/`. Your notes stay plain files. If the vault is a
-git repository of your own, this one doesn't touch it: keep `.cerebrum/` ignored
-there.
+install script since 0.9.0, else in `vault/.cerebrum/`. It is one SQLite database,
+`history.sqlite3`. Your notes stay plain files. If the vault is a git repository of
+your own, keep `.cerebrum/` ignored there.
 
-Outside Docker, Cerebrum needs the `git` program. Without it, notes are saved as
-usual, no history is kept, and the server log says so.
+A version is kept as what is different from the one before it, so a small change to a
+long note takes little space. The database is therefore not made to be read by other
+programs: use the app or the API. To copy it while Cerebrum runs, use the
+[backup command](backups.md).
+
+When the history can't be opened, notes are saved as usual, no versions are kept,
+and the server log says so.
 
 ## Reading and restoring
 
@@ -111,22 +116,3 @@ one is there. Changes by other programs come when Cerebrum finds them, within 5
 minutes. An answer of `410` means the cursor is older than what the history keeps:
 take a new one first, then read the notes again. With read access you see changes
 from your first cursor on, without account names.
-
-### With git
-
-On the machine that holds the vault folder, from the folder above `vault/`,
-and with `vault/.cerebrum` instead of `data` where the history is there:
-
-```sh
-# Every version of one note, with the changes
-git --git-dir=data/index.sqlite3-history/notes.git log -p main -- projects/plan.md
-
-# One older version, by the name the log gives it
-git --git-dir=data/index.sqlite3-history/notes.git show 1a2b3c4:projects/plan.md
-```
-
-git shows UTC too; add `--date=local` to `log` for your own time. Once old versions
-were dropped, git names the author of its oldest commit for every note that is
-older; the API still knows who it was.
-
-Only read it: a commit made by hand can confuse Cerebrum.

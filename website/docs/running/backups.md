@@ -40,6 +40,9 @@ copied beside it, as Cerebrum can't see that file; copy `compose.override.yaml` 
 hand install `docker-compose.override.yml`) too if you have one. The `umask 077` keeps
 both readable only by you.
 
+A note history over 16 MB is first copied to the container's `/tmp`, so that needs as much
+free space.
+
 When something can't be read, the command says what, and ends with an error after it
 has written the rest. So check that it succeeded before you delete an older backup.
 People can go on writing meanwhile: each file is copied whole, as it was at one moment.

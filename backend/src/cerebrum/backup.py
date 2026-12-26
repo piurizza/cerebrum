@@ -10,7 +10,6 @@ program can't see."""
 
 from __future__ import annotations
 
-import errno
 import io
 import os
 import shutil
@@ -25,13 +24,12 @@ from contextlib import closing
 from pathlib import Path
 from typing import BinaryIO
 
+from cerebrum.history.versions import FILE_NAME as HISTORY_FILE
 from cerebrum.history.worker import history_folder
 from cerebrum.runtime_vaults import list_removed, live_runtime_names, runtime_config
 from cerebrum.settings import Settings, VaultConfig, get_settings
 
 _SIDE_FILES = ("", "-wal", "-shm", "-journal")
-# Of a repository: what git or the server is only writing.
-_NOT_KEPT = ("tmp_", "cerebrum-unfinished")
 # How often to try what changes during the copy.
 _TRIES = 10
 
@@ -65,8 +63,13 @@ class Backup:
             own |= {Path(f"{index}{end}") for end in _SIDE_FILES}
             history = history_folder(config).resolve()
             own.add(history)
-            if history.is_dir():
-                self._add_history(history, self._name(history, config.name))
+            # Without its file it is said to be missing, unless it is off: what an
+            # unreleased Cerebrum kept with git may be there.
+            if history.is_dir() and (
+                config.history or (history / HISTORY_FILE).exists()
+            ):
+                name = f"{self._name(history, config.name)}/{HISTORY_FILE}"
+                self._add_database(history / HISTORY_FILE, name)
         for config in self._vaults:
             self._add_folder(config.root.resolve(), own)
 
@@ -138,66 +141,34 @@ class Backup:
     def _add_database(self, file: Path, name: str) -> None:
         """A copy as of one moment, whatever is being written."""
         try:
-            with closing(
-                sqlite3.connect(f"{file.as_uri()}?mode=ro", uri=True, timeout=30)
-            ) as db:
-                content = db.serialize()
-        except sqlite3.Error as exc:
+            content = _database_copy(file)
+        except (sqlite3.Error, OSError) as exc:
             self.problems.append(f"{file}: {exc}")
             return
-        about = tarfile.TarInfo(name)
-        about.size, about.mode, about.mtime = len(content), 0o600, int(time.time())
-        about.uid, about.gid = os.getuid(), os.getgid()
-        self._archive.addfile(about, io.BytesIO(content))
+        with content:
+            about = tarfile.TarInfo(name)
+            about.size, about.mode = content.seek(0, os.SEEK_END), 0o600
+            about.mtime = int(time.time())
+            about.uid, about.gid = os.getuid(), os.getgid()
+            content.seek(0)
+            self._archive.addfile(about, content)
 
-    def _add_history(self, folder: Path, name: str) -> None:
-        # Before the repository: a version that moves from one to the other is
-        # then in both, which the server sorts out, and not in neither.
-        self._add_database(folder / "journal.sqlite3", f"{name}/journal.sqlite3")
-        repository = folder / "notes.git"
-        if not repository.is_dir():
-            self.problems.append(f"{repository} is not there")
-            return
-        reason = ""
-        for _ in range(_TRIES):
-            try:
-                oldest = _content(repository / "shallow")
-                self._add_repository(repository, f"{name}/notes.git")
-                # Clearing out old versions during the copy takes files away that
-                # an older `shallow` still asks for.
-                if _content(repository / "shallow") == oldest:
-                    return
-                reason = "old versions were being cleared out"
-            except _ChangingError:
-                reason = "it was changing"
-            except OSError as exc:
-                reason = f"{exc.filename or repository}: {exc.strerror}"
-        self.problems.append(f"{repository}, whole: {reason}")
 
-    def _add_repository(self, folder: Path, name: str) -> None:
-        """What names the versions first, then the versions: whatever is named is
-        there by then. In an archive the last of two files with a name counts, so
-        a second try replaces the first."""
-        versions = folder / "objects"
-        for part, but in ((folder, {versions}), (versions, set[Path]())):
-            unread: list[str] = []
-            for file in _files(part, but, unread):
-                if file.suffix != ".lock" and not file.name.startswith(_NOT_KEPT):
-                    inside = file.relative_to(folder).as_posix()
-                    self._add_file(file, f"{name}/{inside}")
-            if unread:
-                raise OSError(errno.EIO, unread[0], str(part))
+def _database_copy(file: Path) -> BinaryIO:
+    uri = f"{file.as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
+        if file.stat().st_size <= _IN_MEMORY:
+            return io.BytesIO(db.serialize())
+        # A history can be larger than the memory.
+        with tempfile.NamedTemporaryFile(prefix="cerebrum-") as copy:
+            with closing(sqlite3.connect(copy.name)) as to:
+                db.backup(to)
+            # Readable until it is closed, though it has no name any more.
+            return open(copy.name, "rb")
 
 
 def _state(file: os.stat_result) -> tuple[int, int, int]:
     return file.st_ino, file.st_size, file.st_mtime_ns
-
-
-def _content(file: Path) -> bytes:
-    try:
-        return file.read_bytes()
-    except FileNotFoundError:
-        return b""
 
 
 def _vaults(settings: Settings, problems: list[str]) -> list[VaultConfig]:

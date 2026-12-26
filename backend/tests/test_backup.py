@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 import shutil
 import sqlite3
-import subprocess
 import tarfile
 from collections import Counter
 from collections.abc import Callable
@@ -105,47 +105,26 @@ def test_what_is_in_it(settings: Settings, tmp_path: Path) -> None:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
 
-def test_the_history_works_after_a_restore(
-    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_history_works_after_a_restore(settings: Settings, tmp_path: Path) -> None:
     auth_db.connect(settings.auth_db_path).close()
     root = settings.cerebrum_vault_path
-    folder = history_folder(settings.vault_configs()[0])
-    recorder.attach(root, folder)
+    recorder.attach(root, history_folder(settings.vault_configs()[0]))
     history = recorder.history_of(root)
     assert history is not None
-    write_note(root, "a.md", "committed")
-    history.commit()
-    write_note(root, "a.md", "waiting")
-    add_file = backup.Backup._add_file  # pylint: disable=protected-access
-    left = [1]
-
-    def while_git_works(self: backup.Backup, file: Path, name: str) -> None:
-        if "/objects/" in name and left:
-            left.pop()
-            write_note(root, "b.md", "during the copy")
-            history.commit()
-            raise FileNotFoundError(file)
-        add_file(self, file, name)
-
-    monkeypatch.setattr(backup.Backup, "_add_file", while_git_works)
+    write_note(root, "a.md", "first")
+    write_note(root, "a.md", "second")
+    # Still open, so the last versions are in its write-ahead log.
     out, problems = _unpacked(settings, tmp_path / "out")
+    write_note(root, "a.md", "after the copy")
     recorder.detach(root)
     assert not problems
 
-    subprocess.run(
-        ["git", "-C", out / "data/index.sqlite3-history/notes.git", "fsck", "--strict"],
-        check=True,
-        env={**os.environ, "GIT_CONFIG_COUNT": "1"}
-        | {"GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"},
-    )
     recorder.attach(out / "vault", out / "data/index.sqlite3-history")
     again = recorder.history_of(out / "vault")
     assert again is not None
-    again.commit()
-    texts = [again.text(one.id, "a.md") for one in again.versions("a.md", None, 9)]
+    texts = [again.text(one.n, "a.md") for one in again.versions("a.md", None, 9)]
     recorder.detach(out / "vault")
-    assert [b"waiting" in (text or b"") for text in texts] == [True, False]
+    assert [b"second" in (text or b"") for text in texts] == [True, False]
 
 
 def test_what_is_missing_is_said(settings: Settings, tmp_path: Path) -> None:
@@ -238,40 +217,41 @@ def test_histories_with_the_same_file_name_are_kept_apart(
     out, problems = _unpacked(settings, tmp_path / "out")
     assert not problems
     for place in ("data/work", "other/default"):
-        assert (out / place / "index.sqlite3-history/notes.git/HEAD").is_file()
+        assert (out / place / "index.sqlite3-history/history.sqlite3").is_file()
 
 
-def test_old_versions_cleared_out_during_the_copy(
+def test_a_history_without_its_file_is_said(settings: Settings, tmp_path: Path) -> None:
+    auth_db.connect(settings.auth_db_path).close()
+    folder = history_folder(settings.vault_configs()[0])
+    folder.mkdir(parents=True)
+    _, problems = _unpacked(settings, tmp_path / "off")
+    assert not problems
+    settings.cerebrum_history = True
+    _, problems = _unpacked(settings, tmp_path / "on")
+    assert len(problems) == 1 and "history.sqlite3" in problems[0]
+
+
+def test_a_large_history_is_copied_through_a_file(
     settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     auth_db.connect(settings.auth_db_path).close()
     root = settings.cerebrum_vault_path
-    folder = history_folder(settings.vault_configs()[0])
-    recorder.attach(root, folder)
+    recorder.attach(root, history_folder(settings.vault_configs()[0]))
     write_note(root, "a.md", "one")
-    recorder.detach(root)
-    shallow = folder / "notes.git" / "shallow"
-    heads: list[Path] = []
-
-    def change(file: Path, times: int) -> None:
-        if file.name == "HEAD":
-            heads.append(file)
-            if times == 1:
-                shallow.write_text("0" * 40)
-
-    _meanwhile(monkeypatch, change)
-    _, problems = _unpacked(settings, tmp_path / "out")
+    monkeypatch.setattr(backup, "_IN_MEMORY", 0)
+    out, problems = _unpacked(settings, tmp_path / "out")
     assert not problems
-    assert len(heads) == 2
+    copy = out / "data/index.sqlite3-history/history.sqlite3"
+    with closing(sqlite3.connect(copy)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert db.execute("SELECT count(*) FROM versions").fetchone() == (1,)
 
+    # Without room for it, the rest is still in the backup.
+    def full(**_: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
 
-def test_a_history_without_its_repository_is_said(
-    settings: Settings, tmp_path: Path
-) -> None:
-    auth_db.connect(settings.auth_db_path).close()
-    folder = history_folder(settings.vault_configs()[0])
-    recorder.attach(settings.cerebrum_vault_path, folder)
-    recorder.detach(settings.cerebrum_vault_path)
-    shutil.rmtree(folder / "notes.git")
-    _, problems = _unpacked(settings, tmp_path / "out")
-    assert problems == [f"{folder / 'notes.git'} is not there"]
+    monkeypatch.setattr(backup.tempfile, "NamedTemporaryFile", full)
+    out, problems = _unpacked(settings, tmp_path / "full")
+    recorder.detach(root)
+    assert (out / "vault/a.md").is_file()
+    assert len(problems) == 2 and all("No space" in problem for problem in problems)

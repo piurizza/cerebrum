@@ -2101,7 +2101,7 @@ Returns: [`VersionInfo`](#versioninfo)
 | `note_problems` | integer | yes |
 | `watching` | boolean | yes |
 | `meaning` | [`MeaningStatus`](#meaningstatus) or null | yes |
-| `history` | `off` or `on` or `waiting` or `failed` | yes |
+| `history` | `off` or `on` or `failed` | yes |
 
 ### VaultHit
 

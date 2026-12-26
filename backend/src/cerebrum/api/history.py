@@ -28,9 +28,13 @@ from cerebrum.api.trash import (
     save_conflicts_as_http_errors,
 )
 from cerebrum.auth import Caller
-from cerebrum.history.recorder import VaultHistory, history_of
-from cerebrum.history.repository import HistoryError
-from cerebrum.history.versions import BEGINNING, Version
+from cerebrum.history.recorder import history_of
+from cerebrum.history.versions import (
+    HistoryError,
+    VaultHistory,
+    Version,
+    is_beginning,
+)
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.models import Note
 from cerebrum.notes.service import (
@@ -51,20 +55,21 @@ NO_HISTORY = "No history is kept for this vault"
 CURSOR_TOO_OLD = "The history doesn't go back to this cursor. Start again without it."
 NO_VERSION = "The history doesn't have this version, or not any more"
 
-_VERSION_ID = r"^[0-9a-f]{40}$"
+# SQLite's largest number is above it.
+_NUMBER = "[1-9][0-9]{0,17}"
+_VERSION_ID = f"^{_NUMBER}$"
 
 
 class _VersionId(StringConvertor):
     """Leaves the notes in a folder named `history` to the note routes."""
 
-    regex = "[0-9a-f]{40}"
+    regex = _NUMBER
 
 
 register_url_convertor("version_id", _VersionId())
 
-_CHANGE_CURSOR = r"^[0-9a-f]{40}(:([0-9a-f]{2})+)?$"
-# SQLite's largest number is above it.
-_CURSOR = r"^[1-9][0-9]{0,17}:"
+_CHANGE_CURSOR = f"^{_NUMBER}-(0|{_NUMBER})-[0-9a-f]{{16}}$"
+_CURSOR = f"^{_NUMBER}:"
 
 
 class NoteVersion(BaseModel):
@@ -78,8 +83,7 @@ class NoteVersion(BaseModel):
     # `web`, `api`, `mcp` or `outside`.
     channel: str
     # `create`, `edit`, `move`, `delete`, `restore`, `task-add`, `task-done`,
-    # `task-undone`; `relink` when only links changed, as another note moved;
-    # `start` for how the note was when the history begins.
+    # `task-undone`; `relink` when only links changed, as another note moved.
     action: str
     # The note was deleted, so there is no text to read or restore.
     deleted: bool
@@ -189,9 +193,10 @@ def list_changes(
     auth_db: sqlite3.Connection = Depends(get_auth_db),
 ) -> NoteChanges:
     """What changed in the vault since the last call, note by note, with
-    nothing missed and nothing twice. Take a cursor first, then read the notes,
-    then ask for the changes after it. 410 when the cursor is older than what
-    the history keeps: start again. Any reader may ask."""
+    nothing missed. A change that was still being made can come twice. Take a
+    cursor first, then read the notes, then ask for the changes after it. 410
+    when the cursor is older than what the history keeps: start again. Any
+    reader may ask."""
     with _failures_as_http_errors():
         if after is None:
             return NoteChanges(changes=[], cursor=history.now(), more=False)
@@ -200,7 +205,7 @@ def list_changes(
         raise HTTPException(status_code=410, detail=CURSOR_TOO_OLD)
     page, cursor, more = found
     may_write = at_least(access.role, "write")
-    if page and after == BEGINNING and not may_write:
+    if page and after is not None and is_beginning(after) and not may_write:
         # A reader gets what happens from now on, not the names of the notes
         # deleted before.
         raise HTTPException(status_code=410, detail=CURSOR_TOO_OLD)
@@ -251,7 +256,7 @@ def list_deleted_notes(
                 path=note.path,
                 deleted_at=datetime.fromtimestamp(note.at, UTC),
                 username=names.get(note.account),
-                version=note.last_id,
+                version=str(note.last),
             )
             for note in page
         ],
@@ -283,7 +288,7 @@ def list_note_versions(
     return NoteHistory(
         versions=[_listed(version, names) for version in page],
         # The next version says where to go on: this one can be a move.
-        next_cursor=f"{found[limit].seq + 1}:{found[limit].path}"
+        next_cursor=f"{found[limit].n + 1}:{found[limit].path}"
         if len(found) > limit
         else None,
     )
@@ -362,7 +367,7 @@ def _checked(history: VaultHistory, path: str) -> str:
 
 def _text(history: VaultHistory, version: str, path: str) -> str:
     with _failures_as_http_errors():
-        content = history.text(version, path)
+        content = history.text(int(version), path)
     if content is None:
         raise HTTPException(status_code=404, detail=NO_VERSION)
     return decode_note(content)
@@ -370,7 +375,7 @@ def _text(history: VaultHistory, version: str, path: str) -> str:
 
 def _listed(version: Version, names: dict[str | None, str]) -> NoteVersion:
     return NoteVersion(
-        id=version.id,
+        id=str(version.n),
         path=version.path,
         at=datetime.fromtimestamp(version.at, UTC),
         user_id=None if version.account is None else int(version.account),

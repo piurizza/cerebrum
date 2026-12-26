@@ -65,9 +65,10 @@ export interface paths {
         /**
          * List Changes
          * @description What changed in the vault since the last call, note by note, with
-         *     nothing missed and nothing twice. Take a cursor first, then read the notes,
-         *     then ask for the changes after it. 410 when the cursor is older than what
-         *     the history keeps: start again. Any reader may ask.
+         *     nothing missed. A change that was still being made can come twice. Take a
+         *     cursor first, then read the notes, then ask for the changes after it. 410
+         *     when the cursor is older than what the history keeps: start again. Any
+         *     reader may ask.
          */
         get: operations["list_changes_api_v__vault__changes_get"];
         put?: never;
@@ -3022,7 +3023,7 @@ export interface components {
              * History
              * @enum {string}
              */
-            history: "off" | "on" | "waiting" | "failed";
+            history: "off" | "on" | "failed";
         };
         /** VaultHit */
         VaultHit: {

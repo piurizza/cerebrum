@@ -1,5 +1,88 @@
 # Changelog
 
+## [0.9.0](https://github.com/piurizza/cerebrum/compare/v0.8.0...v0.9.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* bound every answer of the MCP reading tools ([#130](https://github.com/piurizza/cerebrum/issues/130))
+* the MCP tool `update-note` requires `base_version` (pass `*` for the old behaviour), `get-note` returns two text blocks, and write answers end with the note's version.
+
+### Features
+
+* a backup command, a poll interval and the API description ([#167](https://github.com/piurizza/cerebrum/issues/167)) ([a4d229e](https://github.com/piurizza/cerebrum/commit/a4d229ef0773750b5ca072885bd629c5ae8fc335))
+* a board of task notes, with a column for each status ([#163](https://github.com/piurizza/cerebrum/issues/163)) ([3733ce7](https://github.com/piurizza/cerebrum/commit/3733ce728c7d050be169446985bdd4e9feafb4fd))
+* a new install keeps the accounts outside the notes folder ([#161](https://github.com/piurizza/cerebrum/issues/161)) ([0108e21](https://github.com/piurizza/cerebrum/commit/0108e212415b45812d2a4eee90f572825653f8ad))
+* a new password by a link, and reactivating or erasing an account ([#159](https://github.com/piurizza/cerebrum/issues/159)) ([477d29c](https://github.com/piurizza/cerebrum/commit/477d29c530ac5f8cf3b42caa3d04b9adb711ed75))
+* API tokens that end, or are for certain vaults only ([#153](https://github.com/piurizza/cerebrum/issues/153)) ([7a27e13](https://github.com/piurizza/cerebrum/commit/7a27e1374426db7b92a9d3e864c67261ab6ecb96))
+* attach PDF, Office and CSV files to a note ([#160](https://github.com/piurizza/cerebrum/issues/160)) ([4553c70](https://github.com/piurizza/cerebrum/commit/4553c7039ec8d654e2b87e28ac79d861d5c871c2))
+* bound every answer of the MCP reading tools ([#130](https://github.com/piurizza/cerebrum/issues/130)) ([a336211](https://github.com/piurizza/cerebrum/commit/a33621183fcb348b5a829bad5e402afbed899366))
+* edit instance settings and vault preferences in the app ([#109](https://github.com/piurizza/cerebrum/issues/109)) ([ce93237](https://github.com/piurizza/cerebrum/commit/ce93237f8ab22bbdefe94076ace15a31921b58bc))
+* errors of the API have a code, and bad paths and texts are refused ([#164](https://github.com/piurizza/cerebrum/issues/164)) ([f7b2191](https://github.com/piurizza/cerebrum/commit/f7b2191afa7917d6938b54a636a53b4f235ca3ae))
+* filter the activity log by action and path ([#125](https://github.com/piurizza/cerebrum/issues/125)) ([fb748ea](https://github.com/piurizza/cerebrum/commit/fb748ea6ae40af3f93ed4001e78ac63553a7ddb9))
+* give a vault to a group of the sign-in provider ([#157](https://github.com/piurizza/cerebrum/issues/157)) ([920e0b3](https://github.com/piurizza/cerebrum/commit/920e0b3bda0c6160ca8ffc43bd01e4c4951b608f))
+* give the notes that answer a whole prompt ([#144](https://github.com/piurizza/cerebrum/issues/144)) ([b064026](https://github.com/piurizza/cerebrum/commit/b064026d2f4ed10d53c9bb388074acd19055662c))
+* keep a note's buttons and the main pages in reach ([#177](https://github.com/piurizza/cerebrum/issues/177)) ([181824d](https://github.com/piurizza/cerebrum/commit/181824dd0b34a7e71eb2fc93a44fe1faca9a1c5b))
+* keep agents' MCP search keyword-only with CEREBRUM_MCP_SEARCH_BY_MEANING ([#110](https://github.com/piurizza/cerebrum/issues/110)) ([30a8678](https://github.com/piurizza/cerebrum/commit/30a867844060070526d1c810450d49b5311db6ae))
+* keep deleted notes in a trash for 30 days ([#140](https://github.com/piurizza/cerebrum/issues/140)) ([bcaa4cc](https://github.com/piurizza/cerebrum/commit/bcaa4ccc5735bd0edcbc22be5707fef0bb5845f3))
+* keep every version of a note ([#146](https://github.com/piurizza/cerebrum/issues/146)) ([851dc17](https://github.com/piurizza/cerebrum/commit/851dc177e10c74642551fa538d295443acf3d6d6))
+* keep unsaved text, and say when an open note changed ([#172](https://github.com/piurizza/cerebrum/issues/172)) ([dc9f6b2](https://github.com/piurizza/cerebrum/commit/dc9f6b2530a5ad67b05e33864b0cf373b1290b3c))
+* limit requests and wrong passwords per address, not per account ([#154](https://github.com/piurizza/cerebrum/issues/154)) ([33f3e72](https://github.com/piurizza/cerebrum/commit/33f3e72aa2775451b723d09f6318eb35f6d6b339))
+* list and repair notes with broken frontmatter ([#121](https://github.com/piurizza/cerebrum/issues/121)) ([e0f9d2b](https://github.com/piurizza/cerebrum/commit/e0f9d2bfcefef16dc405078c980f60994cdf2ded))
+* list the notes to review and set a note's properties ([#152](https://github.com/piurizza/cerebrum/issues/152)) ([7eb3ead](https://github.com/piurizza/cerebrum/commit/7eb3ead6d6089e9b09e4c4cbe1b784a67c78b27f))
+* list what changed in a vault since a cursor ([#149](https://github.com/piurizza/cerebrum/issues/149)) ([8718cfd](https://github.com/piurizza/cerebrum/commit/8718cfdb9d60ad80f046ac9c999203d0798068a2))
+* list, restore and purge deleted notes in the web app ([#141](https://github.com/piurizza/cerebrum/issues/141)) ([3f2b529](https://github.com/piurizza/cerebrum/commit/3f2b52980faeeb871560c60038711c68b6c8ce13))
+* log who reads which note, for a vault an admin chooses ([#162](https://github.com/piurizza/cerebrum/issues/162)) ([1ba2be6](https://github.com/piurizza/cerebrum/commit/1ba2be67c1810492f15c02447cf93709c25827ed))
+* name the notes in the graph and give the editor the theme's look ([#179](https://github.com/piurizza/cerebrum/issues/179)) ([3406d1f](https://github.com/piurizza/cerebrum/commit/3406d1fa52c9d75af08b851bb300075c48dec975))
+* placeholders in templates, and a heading of one's own for daily notes ([#169](https://github.com/piurizza/cerebrum/issues/169)) ([d7929d1](https://github.com/piurizza/cerebrum/commit/d7929d1ac4f67059d49bd109a95cb67dff81aab3))
+* propose a change to a note instead of being refused ([#156](https://github.com/piurizza/cerebrum/issues/156)) ([7fdc289](https://github.com/piurizza/cerebrum/commit/7fdc289ac7186f237932fea8afdc1c0d104e45b6))
+* read and restore older versions of a note ([#147](https://github.com/piurizza/cerebrum/issues/147)) ([1f93fab](https://github.com/piurizza/cerebrum/commit/1f93fabae91ffe3a4163e43c7dfafb3ce334dcb3))
+* read long lists a page at a time over the API ([#131](https://github.com/piurizza/cerebrum/issues/131)) ([9795b5c](https://github.com/piurizza/cerebrum/commit/9795b5c7009839a3e360950187b8e293f21ccdfb))
+* refuse a stale replace over MCP ([#113](https://github.com/piurizza/cerebrum/issues/113)) ([a37e5e7](https://github.com/piurizza/cerebrum/commit/a37e5e7e556805c6d82925addb0aa9d7a28306ae))
+* rename a folder, with the links to its notes ([#171](https://github.com/piurizza/cerebrum/issues/171)) ([2828e40](https://github.com/piurizza/cerebrum/commit/2828e4069e433006a56152a49f4a6f88d13bcab8))
+* rename a tag in every note ([#170](https://github.com/piurizza/cerebrum/issues/170)) ([a3f6571](https://github.com/piurizza/cerebrum/commit/a3f657171aca8b7870817bde0b22e661b0c85255))
+* rename and move notes over MCP ([#136](https://github.com/piurizza/cerebrum/issues/136)) ([ce5240a](https://github.com/piurizza/cerebrum/commit/ce5240adf9e0c8d885a27281ce3a9b880a3943b0))
+* report the running version and commit ([#128](https://github.com/piurizza/cerebrum/issues/128)) ([660f9b9](https://github.com/piurizza/cerebrum/commit/660f9b9cb80f2fce613af8865929c3834faa643e))
+* say how each search hit matched, and let a search be narrowed ([#138](https://github.com/piurizza/cerebrum/issues/138)) ([dafc2bf](https://github.com/piurizza/cerebrum/commit/dafc2bfa96bcdfaf0d46875b6a76807668f3d7c6))
+* say whether ticking a task changed it ([#139](https://github.com/piurizza/cerebrum/issues/139)) ([2c59a2c](https://github.com/piurizza/cerebrum/commit/2c59a2ca9eda9795a018d1a65149be6ef80558bd))
+* search finds deployment for deploy, and near words when it finds nothing ([#166](https://github.com/piurizza/cerebrum/issues/166)) ([246781c](https://github.com/piurizza/cerebrum/commit/246781c3fd920fefea0371523c1192f4006d7c77))
+* search for exact phrases and ids ([#137](https://github.com/piurizza/cerebrum/issues/137)) ([42b65fe](https://github.com/piurizza/cerebrum/commit/42b65fe44f3146a71cb4ff7cfae4f61a1d206123))
+* search notes by their frontmatter ([#150](https://github.com/piurizza/cerebrum/issues/150)) ([e05b313](https://github.com/piurizza/cerebrum/commit/e05b313a052a4f9931969a34a4f02cde9511b771))
+* search several vaults in one call ([#143](https://github.com/piurizza/cerebrum/issues/143)) ([b4a6887](https://github.com/piurizza/cerebrum/commit/b4a6887379b236852c72dcb17da092379bb1964a))
+* show due dates as labels and make a phone's board swipe ([#178](https://github.com/piurizza/cerebrum/issues/178)) ([37d844d](https://github.com/piurizza/cerebrum/commit/37d844df6f8867a207325fda13b8c076c3be62ea))
+* tasks in progress, and the heading and indent of a task ([#168](https://github.com/piurizza/cerebrum/issues/168)) ([6f62233](https://github.com/piurizza/cerebrum/commit/6f622331915c1c9ec3d775fe944e7eaddd7908c9))
+* tell an admin, and Prometheus, how the server is doing ([#155](https://github.com/piurizza/cerebrum/issues/155)) ([6f52640](https://github.com/piurizza/cerebrum/commit/6f526407d619af40b8ea2e475402bdcce43b1ad5))
+* tell replaced and repeated notes apart ([#151](https://github.com/piurizza/cerebrum/issues/151)) ([ce9180a](https://github.com/piurizza/cerebrum/commit/ce9180a95bc9c6d9da9174d565e05dbcf823a819))
+* the log says who was refused what, and from which address ([#165](https://github.com/piurizza/cerebrum/issues/165)) ([ac45a18](https://github.com/piurizza/cerebrum/commit/ac45a180b1a3c5f422f8b45093935d38adc4eae8))
+* vaults that an admin reads only with a rule ([#158](https://github.com/piurizza/cerebrum/issues/158)) ([053209c](https://github.com/piurizza/cerebrum/commit/053209c521e0f9b2ab32fc43a23cf2e03cca220b))
+* **web:** show a note's history and restore a version ([#148](https://github.com/piurizza/cerebrum/issues/148)) ([2e7e395](https://github.com/piurizza/cerebrum/commit/2e7e3956145eb6e7c75ed0728fe804cc3ca5701b))
+
+
+### Bug Fixes
+
+* a killed server or a full disk no longer empties a note ([#175](https://github.com/piurizza/cerebrum/issues/175)) ([4478cb6](https://github.com/piurizza/cerebrum/commit/4478cb67f43ca4c47c9e7852229ff57ad64c7d1f))
+* change only Cerebrum's own lines when saving a note ([#119](https://github.com/piurizza/cerebrum/issues/119)) ([c6b66ea](https://github.com/piurizza/cerebrum/commit/c6b66ea19370bd2b8157fc227cc7f95ec7066084))
+* **deps:** clear the dependency scan's advisories ([#115](https://github.com/piurizza/cerebrum/issues/115)) ([98f93e5](https://github.com/piurizza/cerebrum/commit/98f93e5ea4134d386efc2ae76ac83d5f639202d6))
+* end the session on the server at logout ([#123](https://github.com/piurizza/cerebrum/issues/123)) ([d793d40](https://github.com/piurizza/cerebrum/commit/d793d40768a97b0265700184ec253a6bc64faed6))
+* give no version after an append or edit over MCP ([#117](https://github.com/piurizza/cerebrum/issues/117)) ([832e662](https://github.com/piurizza/cerebrum/commit/832e6627f7df7db33f253de5b3061b217c4c8df7))
+* keep a note's front matter on save ([#118](https://github.com/piurizza/cerebrum/issues/118)) ([826bbfe](https://github.com/piurizza/cerebrum/commit/826bbfe2941e605927c34d4f435205cd871ffd5e))
+* keep links right when a folder or a self-linking note is renamed ([#134](https://github.com/piurizza/cerebrum/issues/134)) ([36c507e](https://github.com/piurizza/cerebrum/commit/36c507ec3a4957ec452f088c05ff50da23cdc6be))
+* keep text between rules, and add nothing on a rename ([#122](https://github.com/piurizza/cerebrum/issues/122)) ([2ff83e0](https://github.com/piurizza/cerebrum/commit/2ff83e07e84caefb5f9cca1de621e8fbf39fbb09))
+* keep the app working when the backend's address changes ([#114](https://github.com/piurizza/cerebrum/issues/114)) ([0ecb13b](https://github.com/piurizza/cerebrum/commit/0ecb13badac2ea082ccef7d652206ed7856a39b9))
+* refuse a vault rule on an admin account ([#126](https://github.com/piurizza/cerebrum/issues/126)) ([db7295f](https://github.com/piurizza/cerebrum/commit/db7295f79cff5c3d00f774bdc35f2448c5bcf14b))
+* refuse to save notes in hidden folders ([#120](https://github.com/piurizza/cerebrum/issues/120)) ([9607a33](https://github.com/piurizza/cerebrum/commit/9607a33c6c375ddf58dfb854627a5d9c7c6e1d30))
+* refuse unknown query parameters on list routes ([#124](https://github.com/piurizza/cerebrum/issues/124)) ([1a3da70](https://github.com/piurizza/cerebrum/commit/1a3da70dd967a68a6061cd05caca769013e716fa))
+* show every page in the menu, and dialogs whole on a phone ([#173](https://github.com/piurizza/cerebrum/issues/173)) ([8b51e02](https://github.com/piurizza/cerebrum/commit/8b51e02e5b046888db98e1e0ab8e9cf2b5dd4168))
+* stop offering the propose level until proposals exist ([#127](https://github.com/piurizza/cerebrum/issues/127)) ([4ccdf49](https://github.com/piurizza/cerebrum/commit/4ccdf499170ab6db7715773055c17a535b690dcf))
+* wait for background work before closing the databases ([#132](https://github.com/piurizza/cerebrum/issues/132)) ([d23ca38](https://github.com/piurizza/cerebrum/commit/d23ca3804892835115dbe82b9d7c6fb81b9f9a34))
+* what the last review before 0.9.0 found ([#180](https://github.com/piurizza/cerebrum/issues/180)) ([0af9e0d](https://github.com/piurizza/cerebrum/commit/0af9e0d975f92956d14f2b69368cc6af86d24a50))
+
+
+### Performance Improvements
+
+* agents' calls skip the REST routes, and a save is indexed once ([#174](https://github.com/piurizza/cerebrum/issues/174)) ([cd9d5fd](https://github.com/piurizza/cerebrum/commit/cd9d5fd596a7c8a534c31bcff783b387ee4047c0))
+* read only the notes a rename can concern ([#133](https://github.com/piurizza/cerebrum/issues/133)) ([2fa68b5](https://github.com/piurizza/cerebrum/commit/2fa68b57e067cb71f9c720f46826d353898bfc8e))
+
 ## [0.8.0](https://github.com/piurizza/cerebrum/compare/v0.7.1...v0.8.0) (2026-12-13)
 
 

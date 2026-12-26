@@ -107,7 +107,9 @@ ignore_missing_imports = true
 py-version = "3.12"
 source-roots = ["src"]
 recursive = true
-jobs = 0
+# One process: `dill`, which pylint needs for more, fails on Python 3.15
+# (0.4.1 reads the removed `co_lnotab`). Back to 0 once a newer one is out.
+jobs = 1
 
 [tool.pylint.messages_control]
 disable = [

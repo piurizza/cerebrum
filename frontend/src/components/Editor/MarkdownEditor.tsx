@@ -5,8 +5,10 @@ import CodeMirror from "@uiw/react-codemirror";
 import { useMemo, useRef, useState } from "react";
 import { useNotes } from "../../context/NotesContext";
 import { useTheme } from "../../context/ThemeContext";
+import { MOBILE_QUERY, useMediaQuery } from "../../hooks/useMediaQuery";
 import type { VaultRef } from "../../lib/vaultRef";
 import { ACCEPTED_FILES, attachFilesExtension, attachFilesTo } from "./attachFiles";
+import { editorTheme } from "./editorTheme";
 import { noteLinkCompletionSource } from "./noteLinkCompletion";
 
 interface MarkdownEditorProps {
@@ -42,6 +44,7 @@ export function MarkdownEditor({
   onUploads,
 }: MarkdownEditorProps) {
   const { theme } = useTheme();
+  const isMobile = useMediaQuery(MOBILE_QUERY);
   const { notes } = useNotes();
   const [attachError, setAttachError] = useState<string | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -56,6 +59,7 @@ export function MarkdownEditor({
   const extensions = useMemo(
     () => [
       markdown(),
+      editorTheme(theme),
       // The line being written stays clear of the note's bars, which the text
       // goes under when the page scrolls.
       EditorView.scrollMargins.of((view) => {
@@ -80,7 +84,7 @@ export function MarkdownEditor({
       // while offline (review finding #2, 2026-08-31 code review).
       ...(attach ? [attachFilesExtension(attach)] : []),
     ],
-    [vault, notes, currentPath, attach],
+    [theme, vault, notes, currentPath, attach],
   );
 
   return (
@@ -120,7 +124,9 @@ export function MarkdownEditor({
         extensions={extensions}
         onChange={onChange}
         height="100%"
-        theme={theme}
+        theme="none"
+        // A phone has no room to spare for them.
+        basicSetup={{ lineNumbers: !isMobile, foldGutter: !isMobile }}
         readOnly={readOnly}
         onCreateEditor={(view) => {
           viewRef.current = view;

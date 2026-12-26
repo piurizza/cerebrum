@@ -236,9 +236,9 @@ export function AppShell() {
           inert={sidebarHidden}
           aria-hidden={sidebarHidden}
         >
-          <h1 className="app-title">
+          <div className="app-title">
             <Link to={vaultRoute(vault, "/")}>Cerebrum</Link>
-          </h1>
+          </div>
           <nav className="app-nav" aria-label="Pages">
             {/* `end`, or every route would mark Home active. Home opens the
               vault's start note when it has one; otherwise the front page is

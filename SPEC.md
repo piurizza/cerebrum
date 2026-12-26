@@ -657,9 +657,10 @@ sentence may. A note's body can be `MAX_ATTACHMENT_SIZE_BYTES` at most.
 - **CodeMirror 6** (`@uiw/react-codemirror` + `@codemirror/lang-markdown`)
   for the markdown editor — purpose-built for markdown, the same editing
   engine Obsidian itself uses, lighter than Monaco and far more capable
-  than a bare `<textarea>`. Theme (`light`/`dark`) tracks the OS color
-  scheme live via a shared `usePrefersDark()` hook, so editor text stays
-  readable regardless of system theme.
+  than a bare `<textarea>`. Its look (`components/Editor/editorTheme.ts`) is
+  made of the page's own colour tokens, so it follows every theme, and tells
+  the parts of a text apart by weight and slant more than by colour. Long
+  lines wrap; a phone has no line numbers.
 - **react-markdown + remark-gfm** for the rendered preview mode (Edit /
   Preview toggle on the note editor). Frontmatter is stripped client-side
   before rendering (`lib/noteContent.ts`); inter-note links are resolved

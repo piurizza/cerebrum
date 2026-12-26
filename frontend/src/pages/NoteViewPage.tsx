@@ -899,6 +899,11 @@ export function NoteViewPage() {
           }
         />
 
+        {/* Every page has a heading, for who goes from one to the next. */}
+        {(mode === "edit" || !/^# \S/m.test(stripFrontmatter(content))) && (
+          <h1 className="visually-hidden">{title}</h1>
+        )}
+
         <ReadLogNotice />
         {problem && (
           <div className="note-problem" role="status">

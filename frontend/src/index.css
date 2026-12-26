@@ -247,6 +247,10 @@ a {
   margin: 0 0 0.9rem;
 }
 
+.graph-canvas {
+  height: 100%;
+}
+
 .app-title a {
   display: inline-block;
   padding: 0.25rem 0.5rem;
@@ -1411,9 +1415,7 @@ a {
    confirmed visual probe), giving key phrases a "highlighter" look
    instead of just bolding them. */
 .markdown-preview strong {
-  background: var(--highlight-bg);
-  padding: 0 0.15em;
-  border-radius: 3px;
+  font-weight: 700;
 }
 
 .markdown-preview h1,
@@ -1532,6 +1534,8 @@ a {
    apart from links in the task's text, so a tap on one isn't a tap on
    the other. A task's bullet is dropped, as the checkbox marks the item;
    a plain item in the same list keeps its own. */
+/* The boxes stand where the bullets of another list do, and a text over several
+   lines stays beside its own. */
 .markdown-preview .task-list-item {
   list-style: none;
   border-radius: 4px;
@@ -1551,6 +1555,11 @@ a {
 }
 
 /* A task opened from the list, for the moment it takes to spot it. */
+.markdown-preview .task-list-item > .task-checkbox,
+.markdown-preview .task-list-item > p > .task-checkbox {
+  margin-left: -1.75em;
+}
+
 .markdown-preview .task-list-item--highlight {
   background: var(--highlight-bg);
 }

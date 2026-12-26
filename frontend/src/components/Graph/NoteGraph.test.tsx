@@ -132,4 +132,37 @@ describe("NoteGraph", () => {
 
     expect(mockNavigate).not.toHaveBeenCalled();
   });
+
+  it("names the notes, those with the most links first, and none over another", async () => {
+    mockGetGraph.mockResolvedValue({
+      nodes: [
+        { path: "lone.md", title: "Lone", exists: true },
+        { path: "hub.md", title: "Hub", exists: true },
+        { path: "a.md", title: "A", exists: true },
+      ],
+      edges: [{ source: "a.md", target: "hub.md" }],
+    });
+    render(<NoteGraph />);
+    await waitFor(() => expect(capturedProps?.graphData.nodes).toHaveLength(3));
+    const { nodes } = capturedProps.graphData;
+    expect(nodes[2].title).toBe("Lone");
+
+    const drawn: string[] = [];
+    const canvas = {
+      measureText: (text: string) => ({ width: text.length * 6 }),
+      strokeText: () => {},
+      fillText: (text: string) => drawn.push(text),
+    };
+    function drawAll(places: number[]) {
+      drawn.length = 0;
+      // The layout writes the places onto the nodes.
+      places.forEach((x, i) => {
+        Object.assign(nodes[i], { x, y: 0 });
+      });
+      capturedProps.onRenderFramePost(canvas, 1);
+      return drawn;
+    }
+    expect(drawAll([0, 200, 5])).toEqual([nodes[0].title, nodes[1].title]);
+    expect(drawAll([0, 200, 400])).toHaveLength(3);
+  });
 });

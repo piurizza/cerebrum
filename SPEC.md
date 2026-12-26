@@ -736,7 +736,7 @@ sentence may. A note's body can be `MAX_ATTACHMENT_SIZE_BYTES` at most.
 
 ## 8. Deployment
 
-- `backend/Dockerfile`: `ghcr.io/astral-sh/uv:python3.14-bookworm-slim`
+- `backend/Dockerfile`: `ghcr.io/astral-sh/uv:python3.15-trixie-slim`
   base, `uv sync --frozen --no-dev`, runs `uvicorn cerebrum.main:app`.
 - `frontend/Dockerfile`: multi-stage — `node:22-alpine` builds the static
   bundle, `nginx:alpine` serves it and reverse-proxies `/api/` to the

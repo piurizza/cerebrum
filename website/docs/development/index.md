@@ -7,7 +7,7 @@ How to work on Cerebrum itself. To contribute, also read
 
 | Folder | What it is |
 |---|---|
-| `backend/` | The API server: FastAPI with SQLite, Python 3.14 (3.12 or newer works), managed with uv. |
+| `backend/` | The API server: FastAPI with SQLite, Python 3.15 (3.12 or newer works), managed with uv. |
 | `frontend/` | The web app: React, Vite and TypeScript. Served by nginx in Docker. |
 | `desktop/` | The desktop app: a Tauri v2 window onto a running server. |
 | `website/` | This documentation site, built with Zensical. |

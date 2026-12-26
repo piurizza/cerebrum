@@ -1,4 +1,4 @@
-FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS build
+FROM ghcr.io/astral-sh/uv:python3.15-trixie-slim AS build
 
 WORKDIR /app
 # `copy`, not uv's default hardlink: the cache mount below is a separate
@@ -17,7 +17,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # runtime image is plain Python with the finished venv copied in. Same
 # Python base as the uv image above -- the venv's interpreter symlink
 # points at /usr/local/bin/python3, which this image provides too.
-FROM python:3.14-slim-bookworm
+FROM python:3.15-slim-trixie
 
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/piurizza/cerebrum/compare/v0.10.0...v0.10.1) (2026-12-26)
+
+
+### Performance Improvements
+
+* run the server on Python 3.15 ([#187](https://github.com/piurizza/cerebrum/issues/187)) ([eff0de3](https://github.com/piurizza/cerebrum/commit/eff0de3441bf13d48aafdc078c2fc545a04c5aa3))
+
 ## [0.10.0](https://github.com/piurizza/cerebrum/compare/v0.9.0...v0.10.0) (2026-12-26)
 
 

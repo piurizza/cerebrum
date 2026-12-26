@@ -64,8 +64,8 @@ NEEDS_WRITE = "Needs write access: propose is not enough."
 INDEX_LAG_WARNING = "Reads the index, which can lag a just-made write."
 
 # The `vault` argument every vault-scoped tool takes, described for a
-# server with several vaults. With one, `OneVaultServer` swaps the
-# description: there is no list-vaults to point to.
+# server with several vaults. With one, `OneVaultServer` leaves it out of the
+# listed tools.
 VaultArg = Annotated[
     str | None,
     Field(description="Vault name from list-vaults; omit for the main vault."),
@@ -75,7 +75,6 @@ VaultArg = Annotated[
 # that asks for more is told, instead of taking a cut list for all of it.
 PageLimit = Annotated[int, Field(ge=1, le=500)]
 CursorArg = Annotated[str | None, Field(description="next_cursor of the previous page")]
-_ONE_VAULT_ARG = "Leave it out; this server has one vault."
 
 # What the note-writing tools tell an assistant about links. The link format
 # can be changed in the app while the server runs, but a tool's description is
@@ -417,9 +416,10 @@ class AnswerLimit(Middleware):
 
 class OneVaultServer(Middleware):
     """On a server with one vault, which offers no list-vaults, say in the
-    listed tools what list-vaults would: every tool's `vault` argument is one
-    to leave out, and the note-writing tools name the vault's link format as
-    it is now. Rewrites the listed tools only; calls never read them."""
+    listed tools what list-vaults would: the note-writing tools name the vault's
+    link format as it is now. Every tool's `vault` argument is left out, as each
+    costs a session tokens; a client that sends it all the same is answered.
+    Rewrites the listed tools only; calls never read them."""
 
     def __init__(self, app: FastAPI) -> None:
         self._app = app
@@ -432,7 +432,7 @@ class OneVaultServer(Middleware):
         state = self._app.state
         guidance = _LINK_GUIDANCE[state.vaults[state.default_vault].config.link_format]
         return [
-            _describe_vault_argument(_name_link_format(tool, guidance))
+            _without_vault_argument(_name_link_format(tool, guidance))
             for tool in await call_next(context)
         ]
 
@@ -461,6 +461,13 @@ class ProposalTools(Middleware):
         return [tool for tool in tools if tool.name not in self._names]
 
 
+def link_guidance_in(tool: Tool) -> str:
+    """What a listed tool that writes notes says about links."""
+    said = tool.description or ""
+    known = (_MIXED_LINK_GUIDANCE, *_LINK_GUIDANCE.values())
+    return next((guidance for guidance in known if guidance in said), "")
+
+
 def _name_link_format(tool: Tool, guidance: str) -> Tool:
     if _LIVE_LINK_GUIDANCE not in (tool.description or ""):
         return tool
@@ -468,11 +475,11 @@ def _name_link_format(tool: Tool, guidance: str) -> Tool:
     return tool.model_copy(update={"description": description})
 
 
-def _describe_vault_argument(tool: Tool) -> Tool:
+def _without_vault_argument(tool: Tool) -> Tool:
     if "vault" not in tool.parameters.get("properties", {}):
         return tool
     parameters = copy.deepcopy(tool.parameters)
-    parameters["properties"]["vault"]["description"] = _ONE_VAULT_ARG
+    del parameters["properties"]["vault"]
     return tool.model_copy(update={"parameters": parameters})
 
 

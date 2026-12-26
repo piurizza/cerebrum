@@ -26,7 +26,7 @@ streamable HTTP transport, and the token goes in an `Authorization` header as
 === "Claude Code"
 
     ```sh
-    claude mcp add --transport http cerebrum https://<your-address>/api/mcp/ \
+    claude mcp add --transport http cerebrum "https://<your-address>/api/mcp/" \
       --header "Authorization: Bearer <token>"
     ```
 
@@ -89,6 +89,23 @@ streamable HTTP transport, and the token goes in an `Authorization` header as
 
 Configuration formats change between client versions; if one of these doesn't
 match yours, check the client's documentation.
+
+### For an agent that uses Cerebrum as its memory
+
+Every session pays for the list of tools in tokens. An agent that only recalls and
+saves notes needs five of them: add `?tools=memory` to the address.
+
+```text
+https://<your-address>/api/mcp/?tools=memory
+```
+
+It then sees `search-notes`, `get-note`, `create-note`, `append-to-note` and
+`edit-note`, with shorter descriptions: about 500 tokens instead of 2,500. On a server with
+[several vaults](../running/several-vaults.md) it also sees `list-vaults`, and with
+[propose access](../features/proposals.md) the tools for its proposals.
+
+This saves tokens and is not a limit on access. To keep an agent from changing
+notes, use a [read-only token](../running/agents-and-access.md#read-only-tokens).
 
 ## 3. Try it
 

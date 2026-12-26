@@ -20,6 +20,7 @@ from cerebrum.mcp.graph_tools import register_graph_tools
 from cerebrum.mcp.notes_tools import register_notes_tools
 from cerebrum.mcp.proposal_tools import PROPOSAL_TOOLS, register_proposal_tools
 from cerebrum.mcp.task_tools import register_task_tools
+from cerebrum.mcp.tool_sets import ToolSets
 from cerebrum.mcp.vault_tools import register_vault_tools
 from cerebrum.settings import get_settings
 
@@ -74,6 +75,7 @@ def create_mcp_server(app: FastAPI) -> FastMCP:
     )
     _hide_what_is_empty(mcp)
     mcp.add_middleware(RefusedCalls(app))
+    mcp.add_middleware(ToolSets(settings.mcp_search_by_meaning))
     register_vault_tools(mcp, app, configs)
     register_notes_tools(mcp, app, configs)
     register_graph_tools(mcp, app)

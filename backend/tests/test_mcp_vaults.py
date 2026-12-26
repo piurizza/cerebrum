@@ -38,6 +38,13 @@ class _Vaults:
     sign_in_as: Callable[..., None]
 
 
+@pytest.fixture(autouse=True)
+def _forget_settings() -> Iterator[None]:
+    """Leave no other test the settings of these: after `monkeypatch` is undone."""
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.fixture
 def vaults(
     vault: Path,
@@ -298,7 +305,6 @@ def test_a_multi_vault_server_with_only_read_only_vaults_offers_no_writes(
 # offers: list-vaults only exists with more than one vault.
 
 _SEVERAL_VAULTS_ARG = "Vault name from list-vaults; omit for the main vault."
-_ONE_VAULT_ARG = "Leave it out; this server has one vault."
 
 
 def _vault_argument_descriptions(mcp: FastMCP) -> set[str]:
@@ -325,14 +331,13 @@ def test_the_vault_argument_points_to_list_vaults_with_several_vaults(
     )
 
 
-def test_a_single_vault_says_to_leave_the_vault_argument_out(
+def test_a_single_vault_says_to_leave_a_wrong_one_out(
     db: sqlite3.Connection,
 ) -> None:
     mcp = _mcp_server(db)
 
     unknown = _call(mcp, "list-notes", {"vault": "nope"}, raise_on_error=False)
 
-    assert _vault_argument_descriptions(mcp) == {_ONE_VAULT_ARG}
     assert _error(unknown) == (
         "No vault named 'nope'; this server has one vault, so leave `vault` out"
     )

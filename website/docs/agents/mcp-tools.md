@@ -1,6 +1,8 @@
 # Tools
 
-Paths are relative to the vault root, such as `projects/garden-shed.md`.
+Paths are relative to the vault root, such as `projects/garden-shed.md`. An agent that
+only recalls and saves notes can do with
+[five of these tools](mcp-setup.md#for-an-agent-that-uses-cerebrum-as-its-memory).
 
 ## Choosing a vault
 

@@ -18,6 +18,7 @@ from cerebrum.api.trash import note_refusals_as_http_errors
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import move_in_index
+from cerebrum.index.own_moves import noted_in
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.notes.folder_move import (
     FolderExistsError,
@@ -64,7 +65,9 @@ def _move_each(
     root = vault.config.root
     moved = 0
     failed: list[str] = []
-    steps = move_folder(root, move, notes, notes_to_relink(vault.index))
+    steps = move_folder(
+        root, move, notes, notes_to_relink(vault.index), noted_in(vault.index)
+    )
     while True:
         # Each on its own, or the history can't tell which note became which.
         with rest_change(root, caller, "move"):

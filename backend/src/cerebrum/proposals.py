@@ -8,8 +8,8 @@ accepts a text other than the one they read."""
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,6 +23,7 @@ from cerebrum.activity import Channel
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore, Connection, one
 from cerebrum.history import recorder as history
+from cerebrum.notes.file_lock import named_lock
 from cerebrum.notes.models import Note
 from cerebrum.notes.parser import parse_note
 from cerebrum.notes.service import (
@@ -46,9 +47,11 @@ MOST_CHARACTERS = 1_000_000
 # How long a decided proposal can still be looked up.
 DECIDED_KEPT_DAYS = 90
 
-# Held from the look at a proposal to the end of what is done with it, so of
-# two people deciding at once one finds it decided.
-_deciding = threading.RLock()
+
+def _deciding(config: VaultConfig) -> AbstractContextManager[None]:
+    """Held from the look at a proposal to the end of what is done with it, so of
+    two people deciding at once one finds it decided. Taken before a note's lock."""
+    return named_lock(f"proposals {rule_key(config)}")
 
 
 class ProposalError(Exception):
@@ -147,7 +150,7 @@ class VaultProposals:
     ) -> Proposal:
         """Propose `text` for the note at `path`, new or not, under the
         conditions a save has (`write_note`), and refused as one is."""
-        with _deciding:
+        with _deciding(self._config):
             base = _base(self._config.root, path)
             mine = self.open_for(int(caller.user_id), path)
             if must_not_exist:
@@ -174,7 +177,7 @@ class VaultProposals:
     ) -> Proposal:
         """Propose what `change` makes of the text the caller already proposed for
         the note, or of the note: a second change adds to the first."""
-        with _deciding:
+        with _deciding(self._config):
             mine = self.open_for(int(caller.user_id), path)
             if mine is not None and mine.text is not None:
                 text = change(mine.text)
@@ -194,12 +197,13 @@ class VaultProposals:
         *,
         expected_version: str | None = None,
     ) -> Proposal:
-        base = _base(self._config.root, path)
-        if base.version is None:
-            raise NoteNotFoundError(path)
-        if expected_version is not None and base.version != expected_version:
-            raise NoteVersionConflictError(path)
-        return self._put(caller, channel, path, None, base)
+        with _deciding(self._config):
+            base = _base(self._config.root, path)
+            if base.version is None:
+                raise NoteNotFoundError(path)
+            if expected_version is not None and base.version != expected_version:
+                raise NoteVersionConflictError(path)
+            return self._put(caller, channel, path, None, base)
 
     def _put(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -209,7 +213,7 @@ class VaultProposals:
         text: str | None,
         base: _Base,
     ) -> Proposal:
-        """`text` is None to delete the note."""
+        """`text` is None to delete the note. The caller holds `_deciding`."""
         if text is not None:
             _check_text(path, text)
         if "\0" in f"{text or ''}{base.text or ''}":
@@ -218,7 +222,7 @@ class VaultProposals:
             )
         now = datetime.now(UTC)
         user_id = int(caller.user_id)
-        with _deciding, self._db.writing() as conn:
+        with self._db.writing() as conn:
             self._forget_decided(conn)
             mine = one(
                 conn.execute(
@@ -324,7 +328,7 @@ class VaultProposals:
         """Put `text` in place of the proposed one. Its author wrote it looking at
         the note at `version` (None for no note), so that is the note it is made
         from now; `NoteVersionConflictError` when the note is not there."""
-        with _deciding:
+        with _deciding(self._config):
             found = self._open(proposal_id, revision)
             if found.kind == "delete":
                 raise ProposalError(
@@ -354,7 +358,7 @@ class VaultProposals:
             )
 
     def withdraw(self, proposal_id: int) -> Proposal:
-        with _deciding:
+        with _deciding(self._config):
             self._open(proposal_id, self.get(proposal_id).revision)
             self._decide(proposal_id, "withdrawn", None, None)
         return self.get(proposal_id)
@@ -363,7 +367,7 @@ class VaultProposals:
         self, reviewer: Caller, proposal_id: int, revision: int, reason: str
     ) -> Proposal:
         """The text stays for its author, who may propose it again changed."""
-        with _deciding:
+        with _deciding(self._config):
             self._open(proposal_id, revision)
             self._decide(proposal_id, "rejected", int(reviewer.user_id), reason)
         return self.get(proposal_id)
@@ -386,7 +390,7 @@ class VaultProposals:
 
         The note is written before the proposal is marked, so a server killed
         in between leaves one that can only be found out of date."""
-        with _deciding:
+        with _deciding(self._config):
             found = self._open(proposal_id, revision)
             root = self._config.root
             note = trashed = None
@@ -440,7 +444,7 @@ def follow_move(
 ) -> None:
     """The note at `old` is now at `new`, and so are the proposals for it. One
     whose author has another for `new` stays."""
-    with _deciding, auth_db.writing() as conn:
+    with _deciding(config), auth_db.writing() as conn:
         conn.execute(
             "UPDATE proposals AS p SET path = %s, revision = revision + 1"
             f" WHERE vault_id = {VAULT_ID_OF_KEY} AND path = %s AND state = 'open'"

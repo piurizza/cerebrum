@@ -7,7 +7,13 @@ import os
 import posixpath
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import (
+    AbstractContextManager,
+    ExitStack,
+    contextmanager,
+    nullcontext,
+    suppress,
+)
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -18,7 +24,6 @@ from cerebrum.attachments.service import (
     move_attachment_dir,
 )
 from cerebrum.history import recorder as history
-from cerebrum.notes import own_moves
 from cerebrum.notes.file_lock import file_lock
 from cerebrum.notes.frontmatter_edit import Scalar
 from cerebrum.notes.models import Note, ParsedNote
@@ -47,6 +52,10 @@ logger = logging.getLogger(__name__)
 NotesToRead = Callable[
     [Path, tuple[str, str], Sequence[str], Mapping[str, str]], Sequence[str]
 ]
+
+# What to do around the rename of a note, given its old and new path: tell whoever
+# watches the folder that it is ours (`index/own_moves.py`).
+NoteTheMove = Callable[[str, str], AbstractContextManager[None]]
 
 # Said of a file the server may not open: not its path, which is the server's.
 NO_PERMISSION = "the server has no permission to read it"
@@ -758,12 +767,14 @@ def _refuse_attachments_move(vault_root: Path, path: str, new_path: str) -> None
         )
 
 
-def move_note(
+def move_note(  # pylint: disable=too-many-arguments,too-many-locals
     vault_root: Path,
     path: str,
     new_path: str,
     title: str | None = None,
     notes_to_read: NotesToRead | None = None,
+    *,
+    note_the_move: NoteTheMove = lambda _old, _new: nullcontext(),
 ) -> tuple[Note, list[str]]:
     """Relocate a note on disk and keep markdown links pointing at it correct.
 
@@ -790,7 +801,7 @@ def move_note(
     file relocation or link rewriting.
 
     `notes_to_read` narrows the notes read to find links (`NotesToRead`);
-    without it every note is.
+    without it every note is. `note_the_move` is entered around the rename.
 
     Returns the moved note and the vault-relative paths of any OTHER
     notes whose link text was rewritten, so the caller can keep the
@@ -823,12 +834,8 @@ def move_note(
         had_attachment_dir = False
         if is_relocation:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            own_moves.remember(source, destination)
-            try:
+            with note_the_move(path, new_path):
                 source.rename(destination)
-            except OSError:
-                own_moves.forget(source, destination)
-                raise
             history.moved(source, destination)
             had_attachment_dir = attachment_dir_for_note(vault_root, path).exists()
             move_attachment_dir(vault_root, path, new_path)

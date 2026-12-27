@@ -19,9 +19,8 @@ from cerebrum.accounts.vault_access import at_least
 from cerebrum.auth import Caller
 from cerebrum.index.db import marked_bodies
 from cerebrum.index.index_file import IndexFile
-from cerebrum.index.indexer import move_in_index
-from cerebrum.index.indexer import remove_note as remove_note_from_index
-from cerebrum.index.indexer import upsert_note as upsert_note_in_index
+from cerebrum.index.indexer import move_in_index, sync_note_in_index
+from cerebrum.index.own_moves import noted_in
 from cerebrum.index.paging import list_notes_page
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.index.scope import NoteScope
@@ -732,14 +731,7 @@ def _register_delete_tool(mcp: FastMCP, app: FastAPI) -> None:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
             raise _invalid_path_error(path, exc) from exc
-        # Same reasoning as the upsert in _sync_index: the file is gone, so a
-        # failed index update must not report the delete as failed.
-        try:
-            remove_note_from_index(runtime.index, path)
-        except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
-            logger.exception(
-                "Failed to update index for %s after a successful delete", path
-            )
+        _sync_index(runtime, path)
         detail: dict[str, object] | None = {"trash": trashed} if trashed else None
         record_mcp_activity(app, runtime, "delete", path, detail)
         if trashed is None:
@@ -781,6 +773,7 @@ def _register_move_tool(mcp: FastMCP, app: FastAPI) -> None:
                     path,
                     new_path,
                     notes_to_read=notes_to_relink(runtime.index),
+                    note_the_move=noted_in(runtime.index),
                 )
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
@@ -855,11 +848,4 @@ def _modify_and_sync_index(
 
 
 def _sync_index(runtime: VaultRuntime, path: str) -> None:
-    # The file (source of truth) is already saved. An index-write failure
-    # here must not turn a successful save into a misleading tool error --
-    # the index is a disposable cache and self-heals on the next startup
-    # rescan (see SPEC.md), mirroring `api/notes.py`'s `put_note` idiom.
-    try:
-        upsert_note_in_index(runtime.index, runtime.config.root, path)
-    except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
-        logger.exception("Failed to update index for %s after a successful write", path)
+    sync_note_in_index(runtime.index, runtime.config.root, path)

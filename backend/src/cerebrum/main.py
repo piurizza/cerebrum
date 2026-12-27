@@ -46,6 +46,7 @@ from cerebrum.index.word_worker import WordWorker
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.direct import DirectCalls
 from cerebrum.mcp.server import create_mcp_server
+from cerebrum.notes import file_lock
 from cerebrum.notes.service import vault_folder_ids
 from cerebrum.request_log import RememberClient, log_clients
 from cerebrum.runtime_vaults import (
@@ -453,6 +454,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _check_settings_at_startup(app, settings)
     sys.setswitchinterval(THREAD_TURN_SECONDS)
     async with AsyncExitStack() as stack:
+        # Before anything changes a note.
+        file_lock.share(settings.auth_db_path.with_name("notes.lock"))
+        stack.callback(file_lock.unshare)
         app.state.database = _open_database(settings, stack)
         # Before the vaults: the runtime vaults are recorded in it (KTD12).
         app.state.auth_db = AccountsStore(app.state.database)

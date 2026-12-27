@@ -14,6 +14,7 @@ from cerebrum.notes.service import (
     InvalidNotePathError,
     NoteNotFoundError,
     NotesToRead,
+    NoteTheMove,
     iter_note_paths,
     move_note,
     resolve_written_note_path,
@@ -88,6 +89,7 @@ def move_folder(
     move: tuple[str, str],
     notes: list[str],
     notes_to_read: NotesToRead,
+    note_the_move: NoteTheMove = lambda _old, _new: nullcontext(),
 ) -> Iterator[tuple[str, list[str] | None]]:
     """Move `notes` one after another, each as `move_note` does, so that every
     link keeps reaching its note, and then what else is in the folder. Gives
@@ -104,6 +106,7 @@ def move_folder(
                 path,
                 moved_path(path, folder, new_folder),
                 notes_to_read=notes_to_read,
+                note_the_move=note_the_move,
             )
         except NoteNotFoundError:
             continue  # deleted or moved meanwhile

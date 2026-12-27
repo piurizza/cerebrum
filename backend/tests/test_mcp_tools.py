@@ -475,7 +475,7 @@ def test_create_note_succeeds_even_when_index_sync_fails(
     def _boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("index boom")
 
-    monkeypatch.setattr("cerebrum.mcp.notes_tools.upsert_note_in_index", _boom)
+    monkeypatch.setattr("cerebrum.index.indexer.upsert_note", _boom)
 
     async def run() -> None:
         async with Client(mcp) as client:
@@ -841,7 +841,7 @@ def test_delete_note_succeeds_even_when_index_sync_fails(
     def _boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("index boom")
 
-    monkeypatch.setattr("cerebrum.mcp.notes_tools.remove_note_from_index", _boom)
+    monkeypatch.setattr("cerebrum.index.indexer.remove_note", _boom)
 
     result = _call(mcp_with_vault, "delete-note", {"path": "a.md"})
 

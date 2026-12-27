@@ -78,13 +78,14 @@ exists.
 "Too many wrong passwords" says how long to wait; signing in from another
 device's address works at once. If the password is lost, another admin can make you a
 [link to set a new one](../running/accounts.md#a-new-password-for-someone-else).
-Without another admin you can start the accounts over, which keeps every note but removes every account, session and
-API token:
+Without another admin you can start the accounts over, which keeps every note and its history but removes every account, session and
+API token, all access rules and what was set in the app:
 
 ```sh
 docker compose stop backend
 docker compose exec database psql -U cerebrum \
-  -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
+  -c 'TRUNCATE users, startup_backfills CASCADE' \
+  -c 'INSERT INTO instance_settings (id) VALUES (1)'
 docker compose up -d
 ```
 

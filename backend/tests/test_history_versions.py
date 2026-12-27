@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -14,11 +13,13 @@ from fastapi.testclient import TestClient
 
 from cerebrum.api.trash import purge_note
 from cerebrum.history import recorder, versions, worker
+from cerebrum.history.errors import HistoryError
 from cerebrum.history.recorder import change
-from cerebrum.history.versions import Change, HistoryError, VaultHistory
+from cerebrum.history.versions import Change, VaultHistory
 from cerebrum.notes.service import move_note, write_note
 from cerebrum.notes.trash import discard_note
 from tests.mcp_test_support import issue_test_access_token, mcp_test_client
+from tests.postgres_support import attach_history, connect_pool
 
 DAY = 86_400
 
@@ -300,7 +301,7 @@ def test_who_may_read_a_history(
         raise HistoryError("damaged")
 
     with monkeypatch.context() as patched:
-        patched.setattr(versions, "_text", failing)
+        patched.setattr(VaultHistory, "_text", failing)
         answer = request("GET", f"notes/a.md/history/{first['id']}")
         assert answer.status_code == 503
 
@@ -423,7 +424,7 @@ def test_a_cursor_outlives_a_restart_and_dropped_versions(
     _save(vault, "1", "a.md", "two")
     assert history.forget_before(now - DAY)
     recorder.detach(vault)
-    recorder.attach(vault, history.folder)
+    attach_history(vault)
     again = recorder.history_of(vault)
     assert again is not None
 
@@ -433,22 +434,31 @@ def test_a_cursor_outlives_a_restart_and_dropped_versions(
 
 
 def test_a_cursor_from_before_a_backup_was_put_back_is_refused(
-    vault: Path, tmp_path: Path, history: VaultHistory
+    vault: Path,
 ) -> None:
+    attach_history(vault)
     _save(vault, "1", "a.md", "one")
     recorder.detach(vault)
-    copy = tmp_path / "copy"
-    shutil.copytree(history.folder, copy)
-    cursors = []
-    for folder in (history.folder, copy):
+    tables = ("histories", "note_versions", "history_starts")
+    pool, cursors = connect_pool(), []
+    with pool.connection() as conn, conn.transaction():
+        for table in tables:
+            conn.execute(f"CREATE TABLE backup_{table} AS TABLE {table}".encode())
+    for text in (b"first", b"after the backup"):
         # Each has a start of its own, with as many versions after it.
-        recorder.attach(vault, folder)
+        with pool.connection() as conn, conn.transaction():
+            conn.execute("DELETE FROM histories")
+            for table in tables:
+                conn.execute(
+                    f"INSERT INTO {table} SELECT * FROM backup_{table}".encode()
+                )
+        attach_history(vault)
         found = recorder.history_of(vault)
         assert found is not None
         cursors.append(found.now())
-        found.record(Change("edit", "web", "1"), [("a.md", folder.name.encode())])
+        found.record(Change("edit", "web", "1"), [("a.md", text)])
         cursors.append(found.now())
-        if folder == copy:
+        if len(cursors) == 4:
             assert [found.after(c, 9) is None for c in cursors] == [
                 True,
                 True,

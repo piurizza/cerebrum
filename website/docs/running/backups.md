@@ -7,13 +7,11 @@ in `~/cerebrum-server`.
 | What | Where | Why |
 |---|---|---|
 | Your notes and images | `vault/` | They are the notes. |
-| The accounts database | PostgreSQL, in the Docker volume `cerebrum_database` | Accounts, password hashes, sessions, API tokens and invites. It can't be rebuilt. |
+| The database | PostgreSQL, in the Docker volume `cerebrum_database` | Accounts, password hashes, sessions, API tokens, invites and the [note history](note-history.md). It can't be rebuilt. |
 | Settings and secrets | `.env` | Holds `AUTH_JWT_SECRET`, `AUTH_SETUP_TOKEN` and, if you use one, `OIDC_CLIENT_SECRET`. |
 | The search index | `data/index.sqlite3`, or `vault/.cerebrum/index.sqlite3` | Optional: Cerebrum rebuilds it from the notes on every start. |
 
-With [note history](note-history.md) on, the folder `index.sqlite3-history` next to the
-search index holds the older versions. It can't be rebuilt either. It is no backup by itself, as it
-is on the same disk as the notes.
+The note history is no backup by itself, as it is on the same disk as the notes.
 
 Which place it is depends on `CEREBRUM_INDEX_PATH` in `.env`. The install script sets
 it to `data/` since 0.9.0. Older installs and those made by hand have everything in
@@ -34,14 +32,14 @@ docker compose exec -T backend python -m cerebrum.backup > ~/cerebrum-backup-$(d
 ```
 
 It holds the notes and files of every vault, also those made in the app and those
-removed there but not deleted, the accounts
-database as of one moment, and the note history. The search index is left out. `.env` is
+removed there but not deleted, and the database with the accounts and the note history as
+of one moment. The search index is left out. `.env` is
 copied beside it, as Cerebrum can't see that file; copy `compose.override.yaml` (in a
 hand install `docker-compose.override.yml`) too if you have one. The `umask 077` keeps
 both readable only by you.
 
-A note history over 16 MB is first copied to the container's `/tmp`, so that needs as much
-free space.
+A table over 16 MB, such as that of a long note history, is first copied to the
+container's `/tmp`, so that needs as much free space.
 
 When something can't be read, the command says what, and ends with an error after it
 has written the rest. So check that it succeeded before you delete an older backup.
@@ -51,13 +49,12 @@ and the new one. A link to a place outside the vault is copied as a link, withou
 it points to.
 
 In the archive the main vault is `vault/`, any other `vaults/<name>/`, and what is kept
-outside the vaults is `data/`: the folders the install script makes. The accounts
-database is in `data/database/`, a file for each table. A history kept
-neither in its vault nor beside the accounts database is in `other/<name>/`.
+outside the vaults is `data/`: the folders the install script makes. The
+database is in `data/database/`, a file for each table. A history that 0.10 kept and that
+isn't in the database yet is where it was, or in `other/<name>/`.
 
-The notes are plain files, so any other backup tool works on them too. Only the accounts
-database and the history need the command, or a stopped backend
-(`docker compose stop backend`) for the moment of the copy.
+The notes are plain files, so any other backup tool works on them too. Only the
+database needs the command.
 
 Copying while Cerebrum runs is usually fine for the notes, but the accounts
 database may be caught mid-write.

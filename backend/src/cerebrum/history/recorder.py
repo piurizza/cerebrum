@@ -15,6 +15,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
+import psycopg
+
+from cerebrum.database.pool import Pool
 from cerebrum.history.versions import Change, VaultHistory
 from cerebrum.notes.wikilinks import is_hidden_path
 
@@ -39,19 +42,23 @@ def has_failed(root: Path) -> bool:
     return root.resolve() in _failed
 
 
-def attach(root: Path, folder: Path) -> None:
-    """Record the changes to the vault at `root` from now on. Never raises:
-    with a damaged file, the vault is served without a history."""
+def attach(root: Path, vault: str, pool: Pool, old_file: Path | None = None) -> None:
+    """Record the changes to the vault at `root`, which goes by `vault`, from now on.
+    `old_file` is the history it had in 0.10. Never raises: when that is damaged,
+    the vault is served without a history."""
     global _histories  # pylint: disable=global-statement
     with _registry_lock:
         again = _failed.get(root.resolve(), 0)
         if root.resolve() in _histories or time.monotonic() < again:
             return
         try:
-            history = VaultHistory(root, folder)
+            history = VaultHistory(root, vault, pool, old_file)
         except Exception as exc:  # noqa: BLE001 -- the notes matter more
-            # A full disk or another program's lock passes. A damaged file doesn't.
-            passes = isinstance(exc, (OSError, sqlite3.OperationalError))
+            # A database that is gone or a locked file passes. A damaged one doesn't.
+            passes = isinstance(
+                exc.__cause__ or exc,
+                (OSError, psycopg.OperationalError, sqlite3.OperationalError),
+            )
             _failed[root.resolve()] = (
                 time.monotonic() + RETRY_SECONDS if passes else math.inf
             )

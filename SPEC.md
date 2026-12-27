@@ -71,12 +71,15 @@ uses none of it behaves as before, with nothing new to configure.
   Two things are not moments. A calendar day (a daily note, the day a task was
   ticked) is the day where the person is: the browser's, or the time zone in
   Settings for MCP. A date somebody typed into a note stays as written.
-- <a id="history"></a>**History is a SQLite file beside the index**, off
+- <a id="history"></a>**History is in the database**, off
   unless `CEREBRUM_HISTORY` or a vault's `history` key turns it on, and never
-  for a read-only vault: `<index file>-history/history.sqlite3`. One row is what
+  for a read-only vault: `histories` and `note_versions`. One row is what
   one change did to one note: who (the account's id, never a name or an address),
-  through what, when, and the text. Not the index's own file: that one can be
-  made again, this one can't.
+  through what, when, and the text. It goes by the vault's key, as the access
+  rules do, so a name that comes to mean another folder doesn't show what was in the
+  old one. It refers to no account, so it outlives them. The file that 0.9 and 0.10 kept beside the index
+  (`<index file>-history/history.sqlite3`) is copied once, when a vault's history
+  first starts, with its numbers and cursors.
   - **A save writes its version itself**, under the lock of the note's file, so
     order and authors are right when two callers save one note, and a killed
     server loses no version of a save it confirmed. A failure is logged, never
@@ -90,9 +93,9 @@ uses none of it behaves as before, with nothing new to configure.
     is about to replace such a version records it first.
   - **Retention** (`CEREBRUM_HISTORY_RETENTION_DAYS`, 365; 0 keeps all) drops,
     daily, the versions that were replaced or deleted before that. A later one
-    built on a dropped one gets its whole text first, and the file is cleared of
-    what was dropped. A purge from the trash leaves the versions until then, so a
-    mistaken one can be undone.
+    built on a dropped one gets its whole text first. What was dropped can
+    stay in PostgreSQL's files until it uses the space again. A purge from the
+    trash leaves the versions until then, so a mistaken one can be undone.
   - **A note's history follows it through moves**, and stops where another
     note had left the path. So the versions of a deleted note are out of reach
     once another note was moved to its path.
@@ -108,7 +111,8 @@ uses none of it behaves as before, with nothing new to configure.
     also lists the deleted notes that only the history has. The service worker
     keeps no version for offline use, or removed text would stay in browsers.
   - **The change feed** (`GET /changes`) gives the rows in their order, so a
-    poller misses nothing. Only a change that was still being made can come twice:
+    poller misses nothing: whoever adds a version locks its history until it is
+    saved, so no number shows up after a higher one. Only a change that was still being made can come twice:
     its last version replaces the one told. A cursor names a row and is
     signed with a secret made at each start of the server: a reader can't make
     one up to see the names of notes deleted before, and one from before an older

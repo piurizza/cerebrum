@@ -128,6 +128,7 @@ def _reconcile_one(
         _retire(conn, row["id"], now)
         row = None
     if row is None:
+        set_history_aside(conn, key, root)
         conn.execute(
             "INSERT INTO vaults (key, source, created_at, last_root, last_seen_at)"
             " VALUES (%s, %s, %s, %s, %s)",
@@ -138,6 +139,19 @@ def _reconcile_one(
         "UPDATE vaults SET last_root = %s, last_seen_at = %s, absent_since = NULL"
         " WHERE id = %s",
         (root, now, row["id"]),
+    )
+
+
+def set_history_aside(conn: Connection, key: str, root: str) -> None:
+    """Called before the vault `key` in the folder `root` gets a row of its own.
+    When the last vault of that name was another folder, its history gets a name
+    that no vault can have: nobody may read there what was in the other."""
+    conn.execute(
+        "UPDATE histories SET vault = format('%%s (vault %%s)', vault, old.id)"
+        " FROM (SELECT id, last_root FROM vaults WHERE key = %(key)s"
+        "  ORDER BY id DESC LIMIT 1) AS old"
+        " WHERE vault = %(key)s AND old.last_root IS DISTINCT FROM %(root)s",
+        {"key": key, "root": root},
     )
 
 

@@ -12,8 +12,11 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from cerebrum.accounts.vault_access import rule_key
 from cerebrum.background import run_to_end
+from cerebrum.database.pool import Pool
 from cerebrum.history import recorder
+from cerebrum.history.copy_file import FILE_NAME
 from cerebrum.history.versions import Change, VaultHistory
 from cerebrum.notes.file_lock import file_lock
 from cerebrum.notes.service import iter_note_paths
@@ -22,7 +25,6 @@ from cerebrum.settings import VaultConfig, get_settings
 logger = logging.getLogger(__name__)
 
 ROUND_SECONDS = 1
-TIDY_INTERVAL_SECONDS = 60 * 60
 FORGET_INTERVAL_SECONDS = 24 * 60 * 60
 # After a failure, so that a lasting problem doesn't fill the log.
 RETRY_SECONDS = 60
@@ -30,15 +32,16 @@ RETRY_SECONDS = 60
 _SETTLED_NANOSECONDS = 2_000_000_000
 
 
-def start_history(config: VaultConfig) -> None:
+def start_history(config: VaultConfig, pool: Pool) -> None:
     """Record the changes to this vault, if its settings say so."""
     if config.history and not config.read_only and config.root.is_dir():
-        recorder.attach(config.root, history_folder(config))
+        recorder.attach(config.root, rule_key(config), pool, old_history_file(config))
 
 
-def history_folder(config: VaultConfig) -> Path:
-    """Beside the vault's index, which no two vaults share."""
-    return config.index_path.with_name(f"{config.index_path.name}-history")
+def old_history_file(config: VaultConfig) -> Path:
+    """Where 0.9 and 0.10 kept the vault's history: beside its index."""
+    folder = config.index_path.with_name(f"{config.index_path.name}-history")
+    return folder / FILE_NAME
 
 
 class Scan:
@@ -75,7 +78,8 @@ class Scan:
                 if not _is_file(file, now, history.root):
                     return False
                 content = file.read_bytes()
-                history.record(change, [(path, content)])
+                if not history.is_newest(path, content):
+                    history.record(change, [(path, content)])
         except (FileNotFoundError, NotADirectoryError):
             return False
         except OSError as exc:
@@ -130,14 +134,12 @@ class Rounds:
         # pylint: disable=attribute-defined-outside-init
         self.history = history
         self.scan = Scan()
-        self.next_scan = self.next_tidy = self.next_forget = self.paused = 0.0
+        self.next_scan = self.next_forget = self.paused = 0.0
 
     def is_due(self, now: float, history: VaultHistory) -> bool:
         if history is not self.history:
             self._start_over(history)
-        return now >= self.paused and (
-            now >= min(self.next_scan, self.next_tidy, self.next_forget)
-        )
+        return now >= max(self.paused, min(self.next_scan, self.next_forget))
 
     def run(self, now: float, history: VaultHistory) -> None:
         settings = get_settings()
@@ -145,9 +147,6 @@ class Rounds:
             if now >= self.next_scan and history.root.is_dir():
                 self.next_scan = now + settings.watcher_backstop_interval_seconds
                 self.scan.run(history)
-            if now >= self.next_tidy:
-                self.next_tidy = now + TIDY_INTERVAL_SECONDS
-                history.tidy()
             if now >= self.next_forget:
                 days = settings.cerebrum_history_retention_days
                 if days and history.forget_before(int(time.time()) - days * 86_400):
@@ -169,7 +168,7 @@ async def run_history(app: FastAPI) -> None:
             history = recorder.history_of(runtime.config.root)
             if history is None:
                 # Its folder may have been missing until now.
-                start_history(runtime.config)
+                start_history(runtime.config, app.state.database)
                 continue
             mine = rounds.setdefault(name, Rounds())
             now = time.monotonic()

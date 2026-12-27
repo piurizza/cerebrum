@@ -22,6 +22,7 @@ from typing import Literal, TypedDict
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
@@ -59,7 +60,7 @@ from cerebrum.auth import (
     NotASessionError,
     verify_session_credential,
 )
-from cerebrum.auth_db import AccountsStore, token_audience
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -159,7 +160,7 @@ def _flow_cookie_attributes(request: Request) -> _FlowCookieAttributes:
     }
 
 
-async def _link_intent(
+def _link_intent(
     body: OidcStartRequest, request: Request, auth_db: AccountsStore
 ) -> LinkIntent:
     """Check that a signed-in browser session is linking its own account
@@ -175,7 +176,7 @@ async def _link_intent(
     authenticated, and a 401 would send the frontend through a pointless
     token refresh and retry first."""
     try:
-        identity = await verify_session_credential(bearer_credential(request), auth_db)
+        identity = verify_session_credential(bearer_credential(request), auth_db)
     except NotASessionError as exc:
         raise HTTPException(
             status_code=403, detail="Linking needs a signed-in browser session"
@@ -188,9 +189,7 @@ async def _link_intent(
         try:
             # A missing password is checked as an empty one, so it fails --
             # and counts -- like any wrong guess.
-            await confirm_current_password(
-                user_id, body.current_password or "", auth_db
-            )
+            confirm_current_password(user_id, body.current_password or "", auth_db)
         except InvalidCredentialError as exc:
             raise Refusal(
                 403, "Current password is incorrect", "wrong_password"
@@ -198,20 +197,14 @@ async def _link_intent(
     return LinkIntent(user_id=user_id)
 
 
-async def _intent(
+def _intent(
     body: OidcStartRequest, request: Request, auth_db: AccountsStore
 ) -> FlowIntent:
     if body.intent == "register":
         return _register_intent(body, auth_db)
     if body.intent == "link":
-        return await _link_intent(body, request, auth_db)
+        return _link_intent(body, request, auth_db)
     return LoginIntent()
-
-
-def _instance(auth_db: AccountsStore) -> str:
-    """This instance's audience, which the flow cookie is bound to."""
-    with auth_db.reading() as conn:
-        return token_audience(conn)
 
 
 @oidc_router.post("/start", response_model=OidcStartResponse)
@@ -221,10 +214,10 @@ async def start(
     response: Response,
     auth_db: AccountsStore = Depends(get_auth_db),
 ) -> OidcStartResponse:
-    intent = await _intent(body, request, auth_db)
+    intent = await run_in_threadpool(_intent, body, request, auth_db)
     try:
         started = await start_flow(
-            _redirect_uri(request), intent, instance=_instance(auth_db)
+            _redirect_uri(request), intent, instance=auth_db.audience()
         )
     except OidcError as exc:
         # Discovery failed; `accounts/oidc.py` has logged why.
@@ -286,7 +279,7 @@ async def callback(
     try:
         # First, so a failure for any later reason knows which page to go
         # back to.
-        instance = _instance(auth_db)
+        instance = auth_db.audience()
         intent = decode_flow_cookie(flow_cookie, instance=instance).intent
         if error is not None:
             # The provider's own text goes to the log, never into the URL.
@@ -298,7 +291,7 @@ async def callback(
         result = await finish_flow(
             flow_cookie, state=state, code=code, instance=instance
         )
-        response = _complete(request, result, auth_db)
+        response = await run_in_threadpool(_complete, request, result, auth_db)
     except OidcError as exc:
         response = RedirectResponse(_failure_location(intent, exc.code), 303)
 

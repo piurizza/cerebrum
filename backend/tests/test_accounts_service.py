@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import threading
 from datetime import UTC, datetime, timedelta
@@ -38,9 +37,7 @@ def _user_count(auth_db: AccountsStore) -> int:
 
 
 def _bootstrap_admin(auth_db: AccountsStore, username: str = "admin") -> User:
-    return asyncio.run(
-        register_account(username, VALID_PASSWORD, _setup_token(), auth_db)
-    )
+    return register_account(username, VALID_PASSWORD, _setup_token(), auth_db)
 
 
 def _insert_invite(
@@ -79,7 +76,7 @@ def _run_register_in_thread(
 ) -> None:
     username, password, token = credentials
     try:
-        user = asyncio.run(register_account(username, password, token, auth_db))
+        user = register_account(username, password, token, auth_db)
         outcomes[index] = ("ok", user)
     except Exception as exc:  # noqa: BLE001 -- captured for the test to inspect
         outcomes[index] = ("error", exc)
@@ -99,7 +96,7 @@ def test_first_registration_with_incorrect_setup_token_fails(
     auth_db: AccountsStore,
 ) -> None:
     with pytest.raises(InvalidTokenError):
-        asyncio.run(register_account("alice", VALID_PASSWORD, "wrong-token", auth_db))
+        register_account("alice", VALID_PASSWORD, "wrong-token", auth_db)
 
     assert _user_count(auth_db) == 0
 
@@ -139,7 +136,7 @@ def test_setup_token_after_account_exists_fails(auth_db: AccountsStore) -> None:
     _bootstrap_admin(auth_db)
 
     with pytest.raises(InvalidTokenError):
-        asyncio.run(register_account("bob", VALID_PASSWORD, _setup_token(), auth_db))
+        register_account("bob", VALID_PASSWORD, _setup_token(), auth_db)
 
     assert _user_count(auth_db) == 1
 
@@ -148,7 +145,7 @@ def test_registration_with_no_invite_token_fails(auth_db: AccountsStore) -> None
     _bootstrap_admin(auth_db)
 
     with pytest.raises(InvalidTokenError):
-        asyncio.run(register_account("bob", VALID_PASSWORD, "", auth_db))
+        register_account("bob", VALID_PASSWORD, "", auth_db)
 
     assert _user_count(auth_db) == 1
 
@@ -159,7 +156,7 @@ def test_registration_with_unknown_invite_token_fails(
     _bootstrap_admin(auth_db)
 
     with pytest.raises(InvalidTokenError):
-        asyncio.run(register_account("bob", VALID_PASSWORD, "no-such-token", auth_db))
+        register_account("bob", VALID_PASSWORD, "no-such-token", auth_db)
 
     assert _user_count(auth_db) == 1
 
@@ -174,7 +171,7 @@ def test_registration_with_expired_invite_fails(auth_db: AccountsStore) -> None:
     )
 
     with pytest.raises(InvalidTokenError):
-        asyncio.run(register_account("bob", VALID_PASSWORD, "expired-token", auth_db))
+        register_account("bob", VALID_PASSWORD, "expired-token", auth_db)
 
     assert _user_count(auth_db) == 1
 
@@ -186,7 +183,7 @@ def test_registration_with_already_consumed_invite_fails(
     _insert_invite(auth_db, "used-token", admin.id, consumed=True)
 
     with pytest.raises(InvalidTokenError):
-        asyncio.run(register_account("bob", VALID_PASSWORD, "used-token", auth_db))
+        register_account("bob", VALID_PASSWORD, "used-token", auth_db)
 
     assert _user_count(auth_db) == 1
 
@@ -228,7 +225,7 @@ def test_invalid_token_with_taken_username_reports_invalid_token(
     _bootstrap_admin(auth_db, "alice")
 
     with pytest.raises(InvalidTokenError):
-        asyncio.run(register_account("alice", VALID_PASSWORD, "no-such-token", auth_db))
+        register_account("alice", VALID_PASSWORD, "no-such-token", auth_db)
 
 
 def test_valid_token_with_taken_username_fails_with_username_taken(
@@ -238,12 +235,12 @@ def test_valid_token_with_taken_username_fails_with_username_taken(
     _insert_invite(auth_db, "invite-token", admin.id)
 
     with pytest.raises(UsernameTakenError):
-        asyncio.run(register_account("alice", VALID_PASSWORD, "invite-token", auth_db))
+        register_account("alice", VALID_PASSWORD, "invite-token", auth_db)
 
 
 def test_registration_with_short_password_fails(auth_db: AccountsStore) -> None:
     with pytest.raises(WeakPasswordError):
-        asyncio.run(register_account("alice", "short1pw", _setup_token(), auth_db))
+        register_account("alice", "short1pw", _setup_token(), auth_db)
 
     assert _user_count(auth_db) == 0
 
@@ -253,7 +250,7 @@ def test_authenticate_with_correct_credentials_returns_user(
 ) -> None:
     admin = _bootstrap_admin(auth_db, "alice")
 
-    user = asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
+    user = authenticate("alice", VALID_PASSWORD, auth_db)
 
     assert user.id == admin.id
     assert user.username == "alice"
@@ -263,14 +260,14 @@ def test_authenticate_with_wrong_password_fails(auth_db: AccountsStore) -> None:
     _bootstrap_admin(auth_db, "alice")
 
     with pytest.raises(InvalidCredentialError):
-        asyncio.run(authenticate("alice", "totally wrong password", auth_db))
+        authenticate("alice", "totally wrong password", auth_db)
 
 
 def test_authenticate_with_nonexistent_username_fails(
     auth_db: AccountsStore,
 ) -> None:
     with pytest.raises(InvalidCredentialError):
-        asyncio.run(authenticate("no-such-user", VALID_PASSWORD, auth_db))
+        authenticate("no-such-user", VALID_PASSWORD, auth_db)
 
 
 def test_authenticate_with_deactivated_account_fails(
@@ -281,7 +278,7 @@ def test_authenticate_with_deactivated_account_fails(
         conn.execute("UPDATE users SET is_active = false WHERE username = 'alice'")
 
     with pytest.raises(InvalidCredentialError):
-        asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
+        authenticate("alice", VALID_PASSWORD, auth_db)
 
 
 def test_five_wrong_passwords_make_their_address_wait_and_no_other(
@@ -290,18 +287,12 @@ def test_five_wrong_passwords_make_their_address_wait_and_no_other(
     _bootstrap_admin(auth_db, "alice")
     for _ in range(5):
         with pytest.raises(InvalidCredentialError):
-            asyncio.run(
-                authenticate("alice", "wrong", auth_db, origin=Origin("192.0.2.1"))
-            )
+            authenticate("alice", "wrong", auth_db, origin=Origin("192.0.2.1"))
 
     # Even the right password waits there. Its owner signs in from elsewhere.
     with pytest.raises(TooManyAttemptsError):
-        asyncio.run(
-            authenticate("alice", VALID_PASSWORD, auth_db, origin=Origin("192.0.2.1"))
-        )
-    user = asyncio.run(
-        authenticate("alice", VALID_PASSWORD, auth_db, origin=Origin("192.0.2.2"))
-    )
+        authenticate("alice", VALID_PASSWORD, auth_db, origin=Origin("192.0.2.1"))
+    user = authenticate("alice", VALID_PASSWORD, auth_db, origin=Origin("192.0.2.2"))
     assert user.username == "alice"
 
 
@@ -310,9 +301,9 @@ def test_an_unknown_username_waits_like_a_known_one(
 ) -> None:
     for _ in range(5):
         with pytest.raises(InvalidCredentialError):
-            asyncio.run(authenticate("nobody", "wrong", auth_db))
+            authenticate("nobody", "wrong", auth_db)
     with pytest.raises(TooManyAttemptsError):
-        asyncio.run(authenticate("nobody", "wrong", auth_db))
+        authenticate("nobody", "wrong", auth_db)
 
 
 def test_many_attempts_at_once_get_no_more_tries(
@@ -325,7 +316,7 @@ def test_many_attempts_at_once_get_no_more_tries(
 
     def attempt() -> None:
         try:
-            asyncio.run(authenticate("alice", "wrong password", auth_db))
+            authenticate("alice", "wrong password", auth_db)
         except (InvalidCredentialError, TooManyAttemptsError) as exc:
             outcomes.append(exc)
 
@@ -346,8 +337,8 @@ def test_signing_in_forgets_the_wrong_passwords_before_it(
     for _ in range(3):
         for _ in range(4):
             with pytest.raises(InvalidCredentialError):
-                asyncio.run(authenticate("alice", "wrong password", auth_db))
-        assert asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
+                authenticate("alice", "wrong password", auth_db)
+        assert authenticate("alice", VALID_PASSWORD, auth_db)
 
 
 def test_waiting_for_one_account_does_not_hold_up_another(
@@ -355,13 +346,13 @@ def test_waiting_for_one_account_does_not_hold_up_another(
 ) -> None:
     admin = _bootstrap_admin(auth_db, "alice")
     _insert_invite(auth_db, "invite-token", admin.id)
-    asyncio.run(register_account("bob", VALID_PASSWORD, "invite-token", auth_db))
+    register_account("bob", VALID_PASSWORD, "invite-token", auth_db)
 
     for _ in range(5):
         with pytest.raises(InvalidCredentialError):
-            asyncio.run(authenticate("alice", "wrong password", auth_db))
+            authenticate("alice", "wrong password", auth_db)
 
-    user = asyncio.run(authenticate("bob", VALID_PASSWORD, auth_db))
+    user = authenticate("bob", VALID_PASSWORD, auth_db)
     assert user.username == "bob"
 
 
@@ -397,7 +388,7 @@ def test_authenticate_password_less_account_fails(
     _make_password_less(auth_db, "alice")
 
     with pytest.raises(InvalidCredentialError):
-        asyncio.run(authenticate("alice", password, auth_db))
+        authenticate("alice", password, auth_db)
 
 
 def test_authenticate_password_less_account_still_pays_the_argon2_cost(
@@ -420,7 +411,7 @@ def test_authenticate_password_less_account_still_pays_the_argon2_cost(
     monkeypatch.setattr(service, "_password_hasher", RecordingHasher())
 
     with pytest.raises(InvalidCredentialError):
-        asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
+        authenticate("alice", VALID_PASSWORD, auth_db)
 
     assert verified_hashes == [
         service._DUMMY_PASSWORD_HASH  # pylint: disable=protected-access

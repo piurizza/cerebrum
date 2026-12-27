@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import resource
 import secrets
 import socket
 import threading
@@ -23,6 +25,7 @@ from tests.postgres_support import TestDatabases, new_database
 
 ONE = Migration(1, "one", "CREATE TABLE one (n int); INSERT INTO one VALUES (1);")
 TWO = Migration(2, "two", "ALTER TABLE one ADD COLUMN text text DEFAULT '100%';")
+_WAITS = ("lock_timeout", "idle_in_transaction_session_timeout")
 BROKEN = Migration(3, "broken", "CREATE TABLE three (n int); SELECT nothing_here;")
 
 
@@ -98,6 +101,32 @@ def test_a_request_after_the_database_cut_the_connections_works(
     assert cut[0] >= 1
     with pool.connection() as conn:
         assert conn.execute("SELECT 1 AS n").fetchone() == {"n": 1}
+
+
+def test_a_database_that_is_back_is_used_soon(pool: Pool) -> None:
+    # The pool tries again ever more slowly, until it gives up.
+    assert pool.reconnect_timeout <= 5
+
+
+def test_a_connection_works_with_a_thousand_open_files(database_url: str) -> None:
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 4096), hard))
+    opened: list[int] = []
+    try:
+        while not opened or opened[-1] < 1100:
+            opened.append(os.open(os.devnull, os.O_RDONLY))
+        with open_pool(database_url, wait_seconds=5) as pool, pool.connection() as conn:
+            assert conn.fileno() > 1023
+    finally:
+        for file in opened:
+            os.close(file)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def test_nobody_waits_for_ever_for_a_lock(pool: Pool) -> None:
+    with pool.connection() as conn:
+        waits = [conn.execute(f"SHOW {name}").fetchone() for name in _WAITS]
+    assert waits == [{name: "30s"} for name in _WAITS]
 
 
 @pytest.mark.parametrize(

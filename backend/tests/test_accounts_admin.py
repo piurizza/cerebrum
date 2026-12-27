@@ -28,7 +28,7 @@ VALID_PASSWORD = "correct horse battery staple"
 
 def _bootstrap_admin(auth_db: AccountsStore, username: str = "admin") -> User:
     setup_token = get_settings().auth_setup_token.get_secret_value()
-    return asyncio.run(register_account(username, VALID_PASSWORD, setup_token, auth_db))
+    return register_account(username, VALID_PASSWORD, setup_token, auth_db)
 
 
 def _register_via_invite(auth_db: AccountsStore, admin: User, username: str) -> User:
@@ -38,7 +38,7 @@ def _register_via_invite(auth_db: AccountsStore, admin: User, username: str) -> 
     directly (as older test files do, since invite generation didn't
     exist for them yet)."""
     token = create_invite(admin.id, auth_db)
-    return asyncio.run(register_account(username, VALID_PASSWORD, token, auth_db))
+    return register_account(username, VALID_PASSWORD, token, auth_db)
 
 
 class _FailAfterNCalls:
@@ -91,12 +91,12 @@ def test_admin_generated_invite_is_usable_exactly_once_for_registration(
     admin = _bootstrap_admin(auth_db)
     token = create_invite(admin.id, auth_db)
 
-    user = asyncio.run(register_account("carol", VALID_PASSWORD, token, auth_db))
+    user = register_account("carol", VALID_PASSWORD, token, auth_db)
     assert user.username == "carol"
     assert user.is_admin is False
 
     with pytest.raises(InvalidTokenError):
-        asyncio.run(register_account("dave", VALID_PASSWORD, token, auth_db))
+        register_account("dave", VALID_PASSWORD, token, auth_db)
 
 
 def test_deactivate_account_revokes_session_and_api_tokens_on_next_use(

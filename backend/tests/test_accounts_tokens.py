@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
 from cerebrum.accounts.service import NotFoundError, User, register_account
@@ -21,7 +19,7 @@ def _register(auth_db: AccountsStore, username: str) -> User:
     isn't wired up until a later unit -- so `_insert_second_user()` below
     inserts directly instead."""
     setup_token = get_settings().auth_setup_token.get_secret_value()
-    return asyncio.run(register_account(username, VALID_PASSWORD, setup_token, auth_db))
+    return register_account(username, VALID_PASSWORD, setup_token, auth_db)
 
 
 def _insert_second_user(auth_db: AccountsStore, username: str) -> int:

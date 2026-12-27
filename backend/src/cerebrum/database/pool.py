@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-import select
+import selectors
 from typing import Any
 
 import psycopg
@@ -27,6 +27,17 @@ _CONNECT_SECONDS = 10
 # How long a request waits for a connection, when all are in use or the database
 # is gone.
 _REQUEST_SECONDS = 5.0
+# How long a change waits for the one before it. Without an end, one that hangs
+# would hold up all others.
+_LOCK_SECONDS = 30
+# A connection whose other end is gone without a word, such as after a power cut,
+# is given up after about as long.
+_KEEPALIVES = {
+    "keepalives_idle": 15,
+    "keepalives_interval": 5,
+    "keepalives_count": 3,
+    "tcp_user_timeout": 30_000,
+}
 
 
 class DatabaseError(RuntimeError):
@@ -58,6 +69,9 @@ def open_pool(url: str, *, wait_seconds: float = _STARTUP_SECONDS) -> Pool:
                 f"No connection to PostgreSQL at {where} in {wait_seconds:g} seconds."
                 " The warnings above say why. Check CEREBRUM_DATABASE_URL."
             ) from exc
+        # From here on: the pool waits longer after each failure, and would still be
+        # waiting long after the database is back.
+        pool.reconnect_timeout = _REQUEST_SECONDS
         with pool.connection() as conn:
             _require_usable(conn, where)
     except BaseException:
@@ -69,6 +83,7 @@ def open_pool(url: str, *, wait_seconds: float = _STARTUP_SECONDS) -> Pool:
 
 def _connection_options(parts: dict[str, Any]) -> dict[str, Any]:
     options: dict[str, Any] = {"row_factory": dict_row, "application_name": "cerebrum"}
+    options |= {name: _KEEPALIVES[name] for name in _KEEPALIVES.keys() - parts.keys()}
     if "connect_timeout" not in parts:
         # Less than the wait at startup, so that the reason gets logged.
         options["connect_timeout"] = _CONNECT_SECONDS
@@ -79,10 +94,11 @@ def _check(conn: Connection) -> None:
     """Raises for a connection that a restart of the database cut, which the pool
     then replaces instead of failing the request that gets it. The database sends
     nothing on an idle one until it ends it, so only then is it asked."""
-    # Not `select`: it refuses to look at the 1025th file that is open.
-    waiting = select.poll()
-    waiting.register(conn, select.POLLIN)
-    if waiting.poll(0):
+    # Not `select.select`: it can't look at the 1025th file that is open.
+    with selectors.DefaultSelector() as waiting:
+        waiting.register(conn, selectors.EVENT_READ)
+        has_news = bool(waiting.select(0))
+    if has_news:
         ConnectionPool.check_connection(conn)
 
 
@@ -93,6 +109,10 @@ def _prepare(conn: Connection) -> None:
     # Times are kept and read in UTC; the apps show them in local time.
     conn.execute("SET TIME ZONE 'UTC'")
     conn.execute("SET default_transaction_read_only = on")
+    conn.execute(
+        f"SET lock_timeout = '{_LOCK_SECONDS}s';"
+        f" SET idle_in_transaction_session_timeout = '{_LOCK_SECONDS}s'"
+    )
     # Those of `conn.transaction()`, whatever the database's own defaults are.
     conn.read_only = False
     conn.isolation_level = psycopg.IsolationLevel.READ_COMMITTED

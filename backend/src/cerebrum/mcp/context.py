@@ -8,6 +8,7 @@ from typing import Annotated, cast
 
 import mcp.types as mt
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
@@ -439,13 +440,16 @@ class ProposalTools(Middleware):
     ) -> Sequence[Tool]:
         tools = await call_next(context)
         caller = current_caller()
-        if caller is not None and any(
+        if caller is not None and await run_in_threadpool(self._proposes, caller):
+            return tools
+        return [tool for tool in tools if tool.name not in self._names]
+
+    def _proposes(self, caller: Caller) -> bool:
+        return any(
             not runtime.removed
             and caller_role(get_auth_db(self._app), caller, runtime) == "propose"
             for runtime in self._app.state.vaults.values()
-        ):
-            return tools
-        return [tool for tool in tools if tool.name not in self._names]
+        )
 
 
 def link_guidance_in(tool: Tool) -> str:

@@ -5,7 +5,6 @@ import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-import anyio
 from argon2 import PasswordHasher
 from argon2.exceptions import (
     InvalidHashError,
@@ -255,7 +254,7 @@ def _register_with_invite(
         return user_id
 
 
-async def register_account(
+def register_account(
     username: str, password: str, token: str, auth_db: AccountsStore
 ) -> User:
     """Create a new account, gated by a registration token.
@@ -295,10 +294,7 @@ async def register_account(
 
     check_password_length(password)
 
-    # Argon2 is deliberately CPU-heavy; running it inline on the event loop
-    # would block every other in-flight request for the duration of each
-    # registration, so it's offloaded to a worker thread.
-    password_hash = await anyio.to_thread.run_sync(hash_password, password)
+    password_hash = hash_password(password)
     created_at = datetime.now(UTC)
 
     try:
@@ -325,8 +321,7 @@ async def register_account(
 
 
 def _verify_password_or_dummy(password_hash: str, password: str) -> bool:
-    """Run one Argon2 verify, off the event loop via the caller's
-    `anyio.to_thread.run_sync`. Used for both the real hash (an existing
+    """Run one Argon2 verify. Used for both the real hash (an existing
     user) and `_DUMMY_PASSWORD_HASH` (no such user) so both paths pay the
     identical CPU cost -- see `_DUMMY_PASSWORD_HASH`'s docstring.
 
@@ -349,7 +344,7 @@ def _verify_password_or_dummy(password_hash: str, password: str) -> bool:
     return False
 
 
-async def authenticate(
+def authenticate(
     username: str,
     password: str,
     auth_db: AccountsStore,
@@ -376,10 +371,6 @@ async def authenticate(
     doesn't know the password: it counts as a wrong password too.
     """
     begin_sign_in(origin, username)
-    # Locked for the same reason as `is_first_account`/
-    # `find_valid_invite_token_hash` above -- a read against the shared
-    # `auth_db` connection is not safe to run unlocked while another thread
-    # may be mid-write against it.
     with auth_db.reading() as conn:
         row = conn.execute(
             """
@@ -393,14 +384,10 @@ async def authenticate(
         # Timing parity: pay the same Argon2 cost a real lookup would, so
         # this branch isn't distinguishable from a wrong-password response
         # by latency alone.
-        await anyio.to_thread.run_sync(
-            _verify_password_or_dummy, _DUMMY_PASSWORD_HASH, password
-        )
+        _verify_password_or_dummy(_DUMMY_PASSWORD_HASH, password)
         raise InvalidCredentialError("invalid username or password")
 
-    password_ok = await anyio.to_thread.run_sync(
-        _verify_password_or_dummy, row["password_hash"], password
-    )
+    password_ok = _verify_password_or_dummy(row["password_hash"], password)
 
     if not password_ok or not row["is_active"]:
         raise InvalidCredentialError("invalid username or password")
@@ -427,7 +414,7 @@ async def authenticate(
     return user
 
 
-async def change_password(
+def change_password(
     user_id: int,
     current_password: str,
     new_password: str,
@@ -453,9 +440,9 @@ async def change_password(
     """
     check_password_length(new_password)
 
-    user = await confirm_current_password(user_id, current_password, auth_db)
+    user = confirm_current_password(user_id, current_password, auth_db)
 
-    new_hash = await anyio.to_thread.run_sync(hash_password, new_password)
+    new_hash = hash_password(new_password)
     with auth_db.writing() as conn:
         conn.execute(
             """
@@ -470,7 +457,7 @@ async def change_password(
     return user
 
 
-async def confirm_current_password(
+def confirm_current_password(
     user_id: int, password: str, auth_db: AccountsStore
 ) -> User:
     """Re-check a signed-in account's password before a sensitive change
@@ -498,9 +485,7 @@ async def confirm_current_password(
         raise InvalidCredentialError("account not found or inactive")
 
     begin_confirming(user_id)
-    password_ok = await anyio.to_thread.run_sync(
-        _verify_password_or_dummy, row["password_hash"], password
-    )
+    password_ok = _verify_password_or_dummy(row["password_hash"], password)
     if not password_ok:
         raise InvalidCredentialError("current password is incorrect")
     end_confirming(user_id)

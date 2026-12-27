@@ -79,9 +79,7 @@ class NotASessionError(Exception):
     access token."""
 
 
-async def verify_session_credential(
-    credential: str | None, auth_db: AccountsStore
-) -> str:
+def verify_session_credential(credential: str | None, auth_db: AccountsStore) -> str:
     """`verify_credential()`, accepting only a browser session's access
     token, for the few actions a personal API token must never take --
     linking a sign-in provider, which would turn a leaked API token into a
@@ -93,10 +91,10 @@ async def verify_session_credential(
     if not credential:
         raise AuthenticationError("no credential presented")
     try:
-        return await run_in_threadpool(_verify_access_token, credential, auth_db)
+        return _verify_access_token(credential, auth_db)
     except jwt.PyJWTError:
         pass
-    await run_in_threadpool(_verify_api_token, credential, auth_db)
+    _verify_api_token(credential, auth_db)
     raise NotASessionError("a personal API token, not a session")
 
 

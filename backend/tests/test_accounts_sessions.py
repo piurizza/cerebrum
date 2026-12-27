@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import threading
 from datetime import UTC, datetime, timedelta
@@ -24,13 +23,11 @@ VALID_PASSWORD = "correct horse battery staple"
 
 
 def _bootstrap_admin(auth_db: AccountsStore, username: str = "admin") -> User:
-    return asyncio.run(
-        register_account(
-            username,
-            VALID_PASSWORD,
-            get_settings().auth_setup_token.get_secret_value(),
-            auth_db,
-        )
+    return register_account(
+        username,
+        VALID_PASSWORD,
+        get_settings().auth_setup_token.get_secret_value(),
+        auth_db,
     )
 
 

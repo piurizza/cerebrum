@@ -386,7 +386,7 @@ main() {
 	fi
 
 	step "Starting Cerebrum"
-	if [ "$fresh" = true ]; then
+	if [ "$installed" = false ]; then
 		give_database_the_password
 	fi
 	start_stack

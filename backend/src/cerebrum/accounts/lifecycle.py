@@ -6,7 +6,6 @@ from __future__ import annotations
 import secrets
 from datetime import UTC, datetime, timedelta
 
-import anyio
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
@@ -74,7 +73,7 @@ def create_password_reset(
     return PasswordReset(token=token, expires_at=expires_at)
 
 
-async def reset_password(
+def reset_password(
     token: str, new_password: str, auth_db: AccountsStore
 ) -> tuple[int, str]:
     """Set the password of the account `token` was made for, and end its
@@ -84,7 +83,7 @@ async def reset_password(
     with auth_db.reading() as conn:
         _reset_account(conn, token_hash)
     check_password_length(new_password)
-    password_hash = await anyio.to_thread.run_sync(hash_password, new_password)
+    password_hash = hash_password(new_password)
     with auth_db.writing() as conn:
         # Again, as the lock was let go of: it works once.
         account = _reset_account(conn, token_hash)

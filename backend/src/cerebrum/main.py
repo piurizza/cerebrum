@@ -139,7 +139,8 @@ def _refuse_to_leave_accounts_behind(
     raise RuntimeError(
         f"The accounts of Cerebrum 0.10 are in {old}, and the database has none"
         " yet. This version can't copy them. Go back to 0.10, which works as"
-        " before: nothing was changed."
+        " before: nothing was changed. If they are another server's, set"
+        " CEREBRUM_AUTH_DB_PATH to an empty file."
     )
 
 

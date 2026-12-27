@@ -10,7 +10,6 @@ read-only token."""
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -64,6 +63,7 @@ from cerebrum.api.deps import (
 from cerebrum.api.errors import Refusal
 from cerebrum.api.setting_fields import locked_message
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.read_log import forget_reads, set_logs_reads
 from cerebrum.settings import (
     AccessRole,
@@ -83,7 +83,7 @@ ACCOUNT_NOT_FOUND = "Account not found"
 
 
 def _role_in(
-    auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime
+    auth_db: AccountsStore, caller: Caller, runtime: VaultRuntime
 ) -> AccessRole | None:
     """The caller's level in the vault, as a person who manages it. A vault
     served read-only limits what is done to its notes, not who may manage
@@ -93,7 +93,7 @@ def _role_in(
 
 def managed_vault(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     request: Request,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     vault: str,
     need: Literal["maintainer", "owner"],
@@ -121,7 +121,7 @@ def owned_vault(
     vault: str,
     request: Request,
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> VaultRuntime:
     """The vault in the path, for an owner of it (or an admin)."""
     return managed_vault(request, auth_db, caller, vault, "owner")
@@ -131,7 +131,7 @@ def maintained_vault(
     vault: str,
     request: Request,
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> VaultRuntime:
     """The vault in the path, for a maintainer or owner of it (or an admin)."""
     return managed_vault(request, auth_db, caller, vault, "maintainer")
@@ -140,7 +140,7 @@ def maintained_vault(
 @router.get("/vaults/{vault}/rules", response_model=list[VaultRule])
 def list_rules_route(
     runtime: VaultRuntime = Depends(owned_vault),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[VaultRule]:
     return list_vault_rules_on(auth_db, rule_key(runtime.config), runtime.config.name)
 
@@ -150,7 +150,7 @@ class SetRuleRequest(BaseModel):
 
 
 def store_rule(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     vault: tuple[str, str],
     user_id: int,
@@ -177,7 +177,7 @@ def store_rule(
 
 
 def drop_rule(
-    auth_db: sqlite3.Connection, caller: Caller, vault: tuple[str, str], user_id: int
+    auth_db: AccountsStore, caller: Caller, vault: tuple[str, str], user_id: int
 ) -> Response:
     """Remove `user_id`'s rule on `vault` (its name and storage key) as
     `caller`, and log it; `store_rule`'s counterpart. A rule that is not
@@ -199,7 +199,7 @@ def set_rule_route(
     body: SetRuleRequest,
     runtime: VaultRuntime = Depends(owned_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> VaultRule:
     """Give an account a rule on this vault: up to `owner` for a person,
     `write` for an agent (R28, enforced where the rule is stored)."""
@@ -212,7 +212,7 @@ def delete_rule_route(
     user_id: int,
     runtime: VaultRuntime = Depends(owned_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     """Remove an account's rule, so the vault's default applies to it
     again."""
@@ -228,7 +228,7 @@ class SetGroupRuleRequest(BaseModel):
 @router.get("/vaults/{vault}/group-rules", response_model=list[GroupRule])
 def list_group_rules_route(
     runtime: VaultRuntime = Depends(owned_vault),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[GroupRule]:
     """What the identity provider's groups give on this vault. `members` is how
     many accounts are known to be in the group."""
@@ -240,7 +240,7 @@ def set_group_rule_route(
     body: SetGroupRuleRequest,
     runtime: VaultRuntime = Depends(owned_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[GroupRule]:
     """Give everyone in a group of the identity provider a level on this vault,
     and answer with the vault's group rules. The group's name is in the body,
@@ -262,7 +262,7 @@ def delete_group_rule_route(
     group: str,
     runtime: VaultRuntime = Depends(owned_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     """Remove the rule of `group`. One that is not there is no error."""
     if delete_group_rule(auth_db, rule_key(runtime.config), group):
@@ -287,7 +287,7 @@ class EmergencyAccessRequest(BaseModel):
 def list_emergency_access_route(
     runtime: VaultRuntime = Depends(owned_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[EmergencyAccess]:
     """The admins who read this vault without a rule, now or in the last 30 days,
     and why."""
@@ -300,7 +300,7 @@ def take_emergency_access_route(
     runtime: VaultRuntime = Depends(owned_vault),
     caller: Caller = Depends(get_caller),
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[EmergencyAccess]:
     """Read this vault for some hours without a rule, as an admin. Its owners see
     who does and why, and it is always in the activity log. 409 where admins use
@@ -317,7 +317,7 @@ def end_emergency_access_route(
     user_id: int,
     runtime: VaultRuntime = Depends(owned_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     """End it before its time, as that admin or an owner of the vault."""
     name, key = runtime.config.name, rule_key(runtime.config)
@@ -335,7 +335,7 @@ def set_read_log_route(
     runtime: VaultRuntime = Depends(owned_vault),
     caller: Caller = Depends(get_caller),
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     """Log who reads which note of this vault, or stop. Only an admin may, as
     whoever runs the server answers for watching the people who use it. The
@@ -375,7 +375,7 @@ def _locking_variable(runtime: VaultRuntime) -> str | None:
 
 
 def effective_policy(
-    auth_db: sqlite3.Connection, runtime: VaultRuntime
+    auth_db: AccountsStore, runtime: VaultRuntime
 ) -> EffectiveVaultPolicy:
     """The vault's stored policy with the main-vault lock laid over it."""
     stored = get_vault_policy(auth_db, rule_key(runtime.config))
@@ -396,7 +396,7 @@ def effective_policy(
 @router.get("/vaults/{vault}/policy", response_model=EffectiveVaultPolicy)
 def get_policy_route(
     runtime: VaultRuntime = Depends(maintained_vault),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> EffectiveVaultPolicy:
     """The vault's own settings; a field left `null` follows the instance
     default."""
@@ -414,7 +414,7 @@ def set_default_access_route(
     body: SetDefaultAccessRequest,
     runtime: VaultRuntime = Depends(owned_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> EffectiveVaultPolicy:
     """Set the default access. An admin counts as an owner, so this is the
     one route both Access panels use. A variable that sets the main vault's
@@ -446,7 +446,7 @@ def set_review_period_route(
     body: SetReviewPeriodRequest,
     runtime: VaultRuntime = Depends(maintained_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> EffectiveVaultPolicy:
     set_review_period(auth_db, rule_key(runtime.config), body.review_period_days)
     record_admin_activity(
@@ -463,7 +463,7 @@ def set_review_period_route(
 def account_directory_route(
     request: Request,
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[AccountDirectoryEntry]:
     """The usernames a vault owner picks from when giving access (KTD17):
     for an owner of any vault, and for admins -- nobody else."""

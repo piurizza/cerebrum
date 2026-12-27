@@ -4,16 +4,15 @@ database to look at afterwards."""
 
 from __future__ import annotations
 
-import sqlite3
-
 from fastapi.testclient import TestClient
 
+from cerebrum.auth_db import AccountsStore
 from tests.test_vault_routes import sign_up_member
 
 
-def accounts_db(client: TestClient) -> sqlite3.Connection:
+def accounts_db(client: TestClient) -> AccountsStore:
     """The accounts database the app under test runs on."""
-    db: sqlite3.Connection = client.app.state.auth_db  # type: ignore[attr-defined]
+    db: AccountsStore = client.app.state.auth_db  # type: ignore[attr-defined]
     return db
 
 
@@ -29,8 +28,8 @@ def agent_headers(
     assert response.status_code == 201, response.text
     if admin_flag:
         db = accounts_db(admin)
-        with db:
-            db.execute(
+        with db.writing() as conn:
+            conn.execute(
                 "UPDATE users SET is_admin = 1 WHERE id = ?",
                 (response.json()["account"]["id"],),
             )

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime
 
 import pytest
@@ -10,7 +9,8 @@ from fastapi.testclient import TestClient
 from cerebrum.accounts.service import NO_PASSWORD_HASH, User
 from cerebrum.accounts.sessions import issue_session
 from cerebrum.accounts.tokens import api_token_hash
-from cerebrum.auth_db import hash_token
+from cerebrum.auth_db import AccountsStore, hash_token
+from tests.accounts_sql import run
 from tests.mcp_test_support import issue_test_access_token
 
 _PASSWORD = "correct horse battery staple"
@@ -38,9 +38,9 @@ def _issue_token_for_a_second_user(client: TestClient, username: str) -> str:
     registration. Insert the second account directly (mirroring
     `test_auth_api.py`'s `_insert_user()`), then log in for real to get a
     live access token."""
-    auth_db: sqlite3.Connection = client.app.state.auth_db
-    with auth_db:
-        auth_db.execute(
+    auth_db: AccountsStore = client.app.state.auth_db
+    with auth_db.writing() as conn:
+        conn.execute(
             """
             INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
             VALUES (?, ?, 0, 1, ?)
@@ -173,9 +173,9 @@ def test_last_used_at_updated_after_a_successful_authenticated_request(
         "/api/notes", headers={"Authorization": f"Bearer {plaintext}"}
     )
 
-    auth_db: sqlite3.Connection = authenticated_client.app.state.auth_db
-    row = auth_db.execute(
-        "SELECT last_used_at FROM api_tokens WHERE id = ?", (token_id,)
+    auth_db: AccountsStore = authenticated_client.app.state.auth_db
+    row = run(
+        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = ?", (token_id,)
     ).fetchone()
     assert row["last_used_at"] is not None
 
@@ -240,9 +240,9 @@ def test_listing_shows_which_tokens_are_read_only(
 
 
 def _stored_hash(client: TestClient, token_id: object) -> str:
-    auth_db: sqlite3.Connection = client.app.state.auth_db
-    row = auth_db.execute(
-        "SELECT token_hash FROM api_tokens WHERE id = ?", (token_id,)
+    auth_db: AccountsStore = client.app.state.auth_db
+    row = run(
+        auth_db, "SELECT token_hash FROM api_tokens WHERE id = ?", (token_id,)
     ).fetchone()
     return str(row["token_hash"])
 
@@ -278,10 +278,10 @@ def _agent_session(client: TestClient, *, linked: bool = False) -> str:
     """A session access token for an account with no password -- an agent
     account, or with `linked` a provider account. Neither can reach a
     session through a password, so the session is minted directly."""
-    auth_db: sqlite3.Connection = client.app.state.auth_db
+    auth_db: AccountsStore = client.app.state.auth_db
     created_at = datetime.now(UTC).isoformat()
-    with auth_db:
-        cursor = auth_db.execute(
+    with auth_db.writing() as conn:
+        cursor = conn.execute(
             """
             INSERT INTO users
                 (username, password_hash, is_admin, is_active, created_at, kind)
@@ -291,7 +291,7 @@ def _agent_session(client: TestClient, *, linked: bool = False) -> str:
         )
         user_id = int(cursor.lastrowid or 0)
         if linked:
-            auth_db.execute(
+            conn.execute(
                 """
                 INSERT INTO oidc_identities (issuer, subject, user_id, created_at)
                 VALUES ('https://id.example', 'agent-subject', ?, ?)
@@ -321,8 +321,9 @@ def test_an_agent_account_cannot_mint_itself_a_token(
 
     assert response.status_code == 403
     assert "admin" in response.json()["detail"]
-    count = agent.app.state.auth_db.execute(  # type: ignore[attr-defined]
-        "SELECT COUNT(*) FROM api_tokens"
+    count = run(
+        agent.app.state.auth_db,  # type: ignore[attr-defined]
+        "SELECT COUNT(*) FROM api_tokens",
     ).fetchone()[0]
     assert count == 0
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import posixpath
-import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -25,6 +24,7 @@ from cerebrum.attachments.service import (
     served_as,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.notes.service import InvalidNotePathError, resolve_written_note_path
 from cerebrum.read_log import record_read
 from cerebrum.settings import get_settings
@@ -59,7 +59,7 @@ async def upload_attachment(
     request: Request,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> AttachmentUploadResponse:
     """Accept a raw image or document body (no multipart/`UploadFile`) for an existing
     note and persist it via `attachments/service.py`'s `save_attachment`.
@@ -154,7 +154,7 @@ def get_attachment(
     path: str,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> FileResponse:
     try:
         resolved = resolve_attachment_path(vault.config.root, path)

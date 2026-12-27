@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime
 from typing import cast
 
@@ -22,7 +21,7 @@ from cerebrum.api.setting_fields import (
     string_setting,
 )
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import DefaultAccessRole, get_settings
 from cerebrum.settings_store import (
     MAX_RETENTION_DAYS,
@@ -117,7 +116,7 @@ def _fields(prefs: InstancePreferences) -> InstanceFields:
 
 
 def _main_vault_access(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> tuple[DefaultAccessRole, DefaultAccessRole]:
     """The main vault's default access in force (KTD6), and what it falls
     back to with the one saved in the app cleared."""
@@ -130,7 +129,7 @@ def _main_vault_access(
 
 
 def _response(
-    request: Request, snapshot: EffectiveSettings, auth_db: sqlite3.Connection
+    request: Request, snapshot: EffectiveSettings, auth_db: AccountsStore
 ) -> InstanceSettings:
     settings = get_settings()
     access, access_fallback = _main_vault_access(auth_db)
@@ -154,7 +153,7 @@ def _response(
 def get_instance_settings(
     request: Request,
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> InstanceSettings:
     return _response(request, current_settings(), auth_db)
 
@@ -192,7 +191,7 @@ def put_instance_settings(
     request: Request,
     caller: Caller = Depends(get_caller),
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> InstanceSettings:
     """Change instance settings. The row, one activity entry per changed
     field (always, whatever the log's switch says) are committed in one
@@ -201,26 +200,24 @@ def put_instance_settings(
     snapshot and the snapshot is never ahead of the database."""
     requested = _requested(body)
     _check(current_settings(), requested)
-    with auth_write_lock:
-        with auth_db:
-            changes = stored_changes(read_stored_settings(auth_db).instance, requested)
-            if changes:
-                # Column names come from the request model, never from input.
-                assignments = "".join(f", {name} = ?" for name in changes)
-                sql = (
-                    "UPDATE instance_settings SET updated_at = ?, updated_by = ?"
-                    f"{assignments} WHERE id = 1"
-                )
-                auth_db.execute(
-                    sql,
-                    (
-                        datetime.now(UTC).isoformat(),
-                        int(caller.user_id),
-                        *(_stored_value(new) for _, new in changes.values()),
-                    ),
-                )
-                record_changes(auth_db, caller, None, "settings.changed", changes)
-            snapshot = resolve_effective_settings(request.app, auth_db)
-        # Committed: now the live snapshot may follow, before the lock goes.
-        apply_effective_settings(request.app, snapshot)
+    with auth_db.writing() as conn:
+        changes = stored_changes(read_stored_settings(conn).instance, requested)
+        if changes:
+            # Column names come from the request model, never from input.
+            assignments = "".join(f", {name} = ?" for name in changes)
+            sql = (
+                "UPDATE instance_settings SET updated_at = ?, updated_by = ?"
+                f"{assignments} WHERE id = 1"
+            )
+            conn.execute(
+                sql,
+                (
+                    datetime.now(UTC).isoformat(),
+                    int(caller.user_id),
+                    *(_stored_value(new) for _, new in changes.values()),
+                ),
+            )
+            record_changes(conn, caller, None, "settings.changed", changes)
+        snapshot = resolve_effective_settings(request.app, conn)
+        auth_db.after_commit(lambda: apply_effective_settings(request.app, snapshot))
     return _response(request, snapshot, auth_db)

@@ -21,7 +21,7 @@ from cerebrum.accounts.service import (
     hash_password,
     revoke_sessions,
 )
-from cerebrum.auth_db import auth_write_lock, hash_token
+from cerebrum.auth_db import AccountsStore, Connection, hash_token
 
 PASSWORD_RESET_TTL = timedelta(hours=24)
 
@@ -34,9 +34,9 @@ class PasswordReset(BaseModel):
     expires_at: datetime
 
 
-def _account(auth_db: sqlite3.Connection, user_id: int) -> sqlite3.Row:
-    """The account, or `NotFoundError`. The caller holds `auth_write_lock`."""
-    row = auth_db.execute(
+def _account(conn: Connection, user_id: int) -> sqlite3.Row:
+    """The account, or `NotFoundError`."""
+    row = conn.execute(
         "SELECT id, username, password_hash, is_active, EXISTS (SELECT 1"
         " FROM erased_accounts WHERE user_id = users.id) AS is_erased"
         " FROM users WHERE id = ?",
@@ -48,7 +48,7 @@ def _account(auth_db: sqlite3.Connection, user_id: int) -> sqlite3.Row:
 
 
 def create_password_reset(
-    admin_user_id: int, user_id: int, auth_db: sqlite3.Connection
+    admin_user_id: int, user_id: int, auth_db: AccountsStore
 ) -> PasswordReset:
     """A link's token that sets a new password for the account, once, within a
     day. It replaces an earlier one. Raises `NotFoundError`, or `ForbiddenError`
@@ -59,14 +59,14 @@ def create_password_reset(
         raise ForbiddenError("Change your own password under Account instead")
     token = secrets.token_urlsafe(32)
     expires_at = datetime.now(UTC).replace(microsecond=0) + PASSWORD_RESET_TTL
-    with auth_write_lock:
-        _account(auth_db, user_id)
+    with auth_db.reading() as conn:
+        _account(conn, user_id)
     if not identity_status(auth_db, user_id).password_usable:
         raise ForbiddenError("This account doesn't sign in with a password")
-    with auth_write_lock, auth_db:
-        if not _account(auth_db, user_id)["is_active"]:
+    with auth_db.writing() as conn:
+        if not _account(conn, user_id)["is_active"]:
             raise ForbiddenError("This account is deactivated")
-        auth_db.execute(
+        conn.execute(
             "INSERT OR REPLACE INTO password_resets (user_id, token_hash, expires_at)"
             " VALUES (?, ?, ?)",
             (user_id, hash_token(token), expires_at.isoformat()),
@@ -75,29 +75,29 @@ def create_password_reset(
 
 
 async def reset_password(
-    token: str, new_password: str, auth_db: sqlite3.Connection
+    token: str, new_password: str, auth_db: AccountsStore
 ) -> tuple[int, str]:
     """Set the password of the account `token` was made for, and end its
     sessions; its API tokens stay, as with a change of password. Returns its id
     and username. Raises `InvalidTokenError` or `WeakPasswordError`."""
     token_hash = hash_token(token)
-    with auth_write_lock:
-        _reset_account(auth_db, token_hash)
+    with auth_db.reading() as conn:
+        _reset_account(conn, token_hash)
     check_password_length(new_password)
     password_hash = await anyio.to_thread.run_sync(hash_password, new_password)
-    with auth_write_lock, auth_db:
+    with auth_db.writing() as conn:
         # Again, as the lock was let go of: it works once.
-        account = _reset_account(auth_db, token_hash)
-        auth_db.execute(
+        account = _reset_account(conn, token_hash)
+        conn.execute(
             "UPDATE users SET password_hash = ? WHERE id = ?",
             (password_hash, account["id"]),
         )
-        revoke_sessions(auth_db, account["id"])
+        revoke_sessions(conn, account["id"])
     return account["id"], account["username"]
 
 
-def _reset_account(auth_db: sqlite3.Connection, token_hash: str) -> sqlite3.Row:
-    row = auth_db.execute(
+def _reset_account(conn: Connection, token_hash: str) -> sqlite3.Row:
+    row = conn.execute(
         "SELECT users.id, users.username FROM password_resets"
         " JOIN users ON users.id = password_resets.user_id"
         " WHERE token_hash = ? AND expires_at > ? AND users.is_active",
@@ -108,35 +108,35 @@ def _reset_account(auth_db: sqlite3.Connection, token_hash: str) -> sqlite3.Row:
     return cast(sqlite3.Row, row)
 
 
-def reactivate_account(user_id: int, auth_db: sqlite3.Connection) -> None:
+def reactivate_account(user_id: int, auth_db: AccountsStore) -> None:
     """Let a deactivated account in again, with its rules on vaults. Its old
     sessions and API tokens stay revoked. An active one stays as it is."""
-    with auth_write_lock, auth_db:
-        account = _account(auth_db, user_id)
+    with auth_db.writing() as conn:
+        account = _account(conn, user_id)
         if account["is_erased"]:
             raise ForbiddenError("This account was erased")
         if not account["is_active"]:
             # One can have been made while the account was being deactivated.
-            revoke_sessions(auth_db, user_id)
-        auth_db.execute("UPDATE users SET is_active = 1 WHERE id = ?", (user_id,))
+            revoke_sessions(conn, user_id)
+        conn.execute("UPDATE users SET is_active = 1 WHERE id = ?", (user_id,))
 
 
-def erase_account(user_id: int, auth_db: sqlite3.Connection) -> None:
+def erase_account(user_id: int, auth_db: AccountsStore) -> None:
     """Forget who a deactivated account was, for good: its username, password,
     link to a provider, groups, rules on vaults and the names of its tokens. The
     row stays under another name, as entries of the activity log, versions of
     notes and proposals name it by number. Raises `ForbiddenError` for an active
     account."""
-    with auth_write_lock, auth_db:
-        account = _account(auth_db, user_id)
+    with auth_db.writing() as conn:
+        account = _account(conn, user_id)
         if account["is_erased"]:
             return
         if account["is_active"]:
             raise ForbiddenError("Deactivate the account before erasing it")
-        auth_db.execute(
+        conn.execute(
             "UPDATE users SET username = ?, password_hash = ?, is_admin = 0"
             " WHERE id = ?",
-            (_free_name(auth_db, user_id), NO_PASSWORD_HASH, user_id),
+            (_free_name(conn, user_id), NO_PASSWORD_HASH, user_id),
         )
         for table in (
             "oidc_identities",
@@ -146,12 +146,12 @@ def erase_account(user_id: int, auth_db: sqlite3.Connection) -> None:
             "password_resets",
             "refresh_tokens",
         ):
-            auth_db.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
-        auth_db.execute(
+            conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+        conn.execute(
             "UPDATE api_tokens SET name = 'erased' WHERE user_id = ?", (user_id,)
         )
         now = datetime.now(UTC).isoformat()
-        auth_db.execute(
+        conn.execute(
             "UPDATE proposals SET state = 'withdrawn', text = NULL, base_text = NULL,"
             " decided_by = user_id, decided_at = ?"
             " WHERE user_id = ? AND state = 'open'",
@@ -162,20 +162,20 @@ def erase_account(user_id: int, auth_db: sqlite3.Connection) -> None:
             ("'$.username', '$.token_name'", "account_id", user_id),
             ("'$.proposed_by'", "proposed_by", account["username"]),
         ):
-            auth_db.execute(
+            conn.execute(
                 f"UPDATE activity SET detail = json_remove(detail, {names})"
                 " WHERE CASE WHEN json_valid(detail)"
                 f" THEN json_extract(detail, '$.{key}') END = ?",
                 (value,),
             )
-        auth_db.execute(
+        conn.execute(
             "INSERT INTO erased_accounts (user_id, erased_at) VALUES (?, ?)",
             (user_id, now),
         )
 
 
-def _free_name(auth_db: sqlite3.Connection, user_id: int) -> str:
+def _free_name(conn: Connection, user_id: int) -> str:
     name = f"erased-{user_id}"
-    while auth_db.execute("SELECT 1 FROM users WHERE username = ?", (name,)).fetchone():
+    while conn.execute("SELECT 1 FROM users WHERE username = ?", (name,)).fetchone():
         name += "-"
     return name

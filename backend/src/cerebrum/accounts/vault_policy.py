@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
 from typing import get_args
 
 from pydantic import BaseModel
@@ -13,7 +12,7 @@ from cerebrum.accounts.vault_access import (
     rule_key,
 )
 from cerebrum.accounts.vault_identity import require_vault_id, vault_id_for_key
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore, Connection
 from cerebrum.settings import AccessRole, DefaultAccessRole, VaultConfig
 
 logger = logging.getLogger(__name__)
@@ -36,10 +35,10 @@ class VaultPolicy(BaseModel):
 _DEFAULT_ACCESS_CHOICES: tuple[str, ...] = get_args(DefaultAccessRole)
 
 
-def _read_locked(auth_db: sqlite3.Connection, key: str) -> VaultPolicy:
-    """The stored settings; the caller holds `auth_write_lock`."""
-    vault_id = vault_id_for_key(auth_db, key)
-    row = auth_db.execute(
+def _read_locked(conn: Connection, key: str) -> VaultPolicy:
+    """The stored settings."""
+    vault_id = vault_id_for_key(conn, key)
+    row = conn.execute(
         "SELECT access_without_rule, review_period_days FROM vault_policy"
         " WHERE vault_id = ?",
         (vault_id,),
@@ -52,12 +51,11 @@ def _read_locked(auth_db: sqlite3.Connection, key: str) -> VaultPolicy:
     )
 
 
-def _store_locked(auth_db: sqlite3.Connection, key: str, policy: VaultPolicy) -> None:
-    """Replace the stored settings; the caller holds `auth_write_lock` and
-    the transaction."""
+def _store_locked(conn: Connection, key: str, policy: VaultPolicy) -> None:
+    """Replace the stored settings."""
     _check_default_access(policy.access_without_rule)
     _check_review_period(policy.review_period_days)
-    auth_db.execute(
+    conn.execute(
         "INSERT INTO vault_policy"
         " (vault_id, access_without_rule, review_period_days)"
         " VALUES (?, ?, ?)"
@@ -65,7 +63,7 @@ def _store_locked(auth_db: sqlite3.Connection, key: str, policy: VaultPolicy) ->
         " access_without_rule = excluded.access_without_rule,"
         " review_period_days = excluded.review_period_days",
         (
-            require_vault_id(auth_db, key),
+            require_vault_id(conn, key),
             policy.access_without_rule,
             policy.review_period_days,
         ),
@@ -85,58 +83,52 @@ def _check_review_period(days: int | None) -> None:
         raise ValueError("the review period is at least one day")
 
 
-def get_vault_policy(auth_db: sqlite3.Connection, key: str) -> VaultPolicy:
+def get_vault_policy(auth_db: AccountsStore, key: str) -> VaultPolicy:
     """The settings stored for the vault `key` names; all unset when there
     is no row, or no such vault."""
-    # Locked even though it's a single read -- see `auth_db.py`'s
-    # `auth_write_lock` docstring.
-    with auth_write_lock:
-        return _read_locked(auth_db, key)
+    with auth_db.reading() as conn:
+        return _read_locked(conn, key)
 
 
-def set_vault_policy(
-    auth_db: sqlite3.Connection, key: str, policy: VaultPolicy
-) -> None:
+def set_vault_policy(auth_db: AccountsStore, key: str, policy: VaultPolicy) -> None:
     """Store `policy` as the settings for the vault under `key`, replacing
     what was there. Raises `ValueError` for a default access above `write`
     or a review period under a day -- the database refuses them too, but
     this names the problem before it gets that far -- and `NotFoundError`
     for a key no vault has."""
-    with auth_write_lock, auth_db:
-        _store_locked(auth_db, key, policy)
+    with auth_db.writing() as conn:
+        _store_locked(conn, key, policy)
 
 
 def set_access_without_rule(
-    auth_db: sqlite3.Connection, key: str, level: AccessRole | None
+    auth_db: AccountsStore, key: str, level: AccessRole | None
 ) -> VaultPolicy:
     """Change only the vault's default access (`None` goes back to the
     instance default), keeping its review period. Same refusals as
     `set_vault_policy`. Returns the settings now stored: vault
     owners set this one, maintainers the other."""
-    with auth_write_lock, auth_db:
-        policy = _read_locked(auth_db, key).model_copy(
+    with auth_db.writing() as conn:
+        policy = _read_locked(conn, key).model_copy(
             update={"access_without_rule": level}
         )
-        _store_locked(auth_db, key, policy)
+        _store_locked(conn, key, policy)
     return policy
 
 
 def set_review_period(
-    auth_db: sqlite3.Connection, key: str, days: int | None
+    auth_db: AccountsStore, key: str, days: int | None
 ) -> VaultPolicy:
     """Change only the vault's review period (`None` goes back to the
     instance default), keeping its default access. Returns the settings now
     stored."""
-    with auth_write_lock, auth_db:
-        policy = _read_locked(auth_db, key).model_copy(
-            update={"review_period_days": days}
-        )
-        _store_locked(auth_db, key, policy)
+    with auth_db.writing() as conn:
+        policy = _read_locked(conn, key).model_copy(update={"review_period_days": days})
+        _store_locked(conn, key, policy)
     return policy
 
 
 def warn_if_variable_shadows_main_default(
-    auth_db: sqlite3.Connection, main: VaultConfig
+    auth_db: AccountsStore, main: VaultConfig
 ) -> None:
     """Log one warning when `CEREBRUM_MAIN_VAULT_ACCESS` gives the main vault
     a wider default than the one an owner saved in the app. Before the

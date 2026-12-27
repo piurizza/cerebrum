@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import posixpath
-import sqlite3
 import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -28,7 +27,7 @@ from cerebrum.api.trash import (
     save_conflicts_as_http_errors,
 )
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.history.recorder import history_of
 from cerebrum.history.versions import (
     HistoryError,
@@ -191,7 +190,7 @@ def list_changes(
     limit: int = Query(200, ge=1, le=1000),
     access: VaultAccess = Depends(get_vault_access),
     history: VaultHistory = Depends(get_change_history),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> NoteChanges:
     """What changed in the vault since the last call, note by note, with
     nothing missed. A change that was still being made can come twice. Take a
@@ -232,7 +231,7 @@ def list_changes(
 def list_deleted_notes(
     limit: int = Query(100, ge=1, le=500),
     history: VaultHistory = Depends(get_history),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> DeletedNotes:
     """The deleted notes that are in the history and not in the trash any
     more, the last deleted first. Needs write access."""
@@ -274,7 +273,7 @@ def list_note_versions(
     limit: int = Query(50, ge=1, le=200),
     cursor: str | None = Query(None, pattern=_CURSOR),
     history: VaultHistory = Depends(get_history),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> NoteHistory:
     """The versions of a note, the newest first, also under the paths it had
     before. A deleted note still has its history. Needs write access."""
@@ -306,7 +305,7 @@ def get_note_version(  # pylint: disable=too-many-arguments,too-many-positional-
     history: VaultHistory = Depends(get_history),
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> NoteVersionText:
     """The text of one version. `path` is the version's own, as the list gives
     it. Needs write access."""
@@ -330,7 +329,7 @@ def restore_note_version(  # pylint: disable=too-many-arguments,too-many-positio
     access: VaultAccess = Depends(get_vault_access),
     history: VaultHistory = Depends(get_history),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Note:
     """Saves the text of an older version as the note at `path`: a new
     version, so nothing is lost. 412 when the note isn't as `base_version`
@@ -390,12 +389,12 @@ def _listed(version: Version, names: dict[str | None, str]) -> NoteVersion:
 
 
 def _usernames(
-    auth_db: sqlite3.Connection, ids: Iterable[str | None]
+    auth_db: AccountsStore, ids: Iterable[str | None]
 ) -> dict[str | None, str]:
     accounts = {account for account in ids if account is not None}
     marks = ", ".join("?" * len(accounts))
-    with auth_write_lock:
-        rows = auth_db.execute(
+    with auth_db.reading() as conn:
+        rows = conn.execute(
             f"SELECT id, username FROM users WHERE id IN ({marks})",  # noqa: S608
             [int(account) for account in accounts],
         ).fetchall()

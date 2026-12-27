@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -21,6 +20,7 @@ from cerebrum.api.paging import (
     set_next_cursor,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import InvalidNotePathError, NoteNotFoundError
@@ -96,7 +96,7 @@ def add_task_endpoint(
     body: AddTaskRequest,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> TaskWriteResponse:
     with (
         _refusals_as_http_errors(),
@@ -132,7 +132,7 @@ def set_task_done_endpoint(
     body: SetTaskDoneRequest,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> TaskWriteResponse:
     action = "task-done" if body.done else "task-undone"
     with _refusals_as_http_errors(), rest_change(vault.config.root, caller, action):

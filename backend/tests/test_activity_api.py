@@ -6,14 +6,14 @@ from __future__ import annotations
 import csv
 import io
 import json
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.api.activity import CSV_PAGE_SIZE, ActivityFilters, _csv_chunks
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
+from tests.accounts_sql import in_use
 from tests.mcp_test_support import _PASSWORD, issue_test_access_token
 from tests.test_vault_routes import sign_up_member
 
@@ -29,7 +29,7 @@ def admin(client: TestClient) -> TestClient:
     return client
 
 
-def _auth_db(client: TestClient) -> sqlite3.Connection:
+def _auth_db(client: TestClient) -> AccountsStore:
     return client.app.state.auth_db  # type: ignore[attr-defined, no-any-return]
 
 
@@ -47,8 +47,8 @@ def _seed(  # pylint: disable=too-many-arguments
 ) -> None:
     """`count` rows one minute apart from `start`, oldest first."""
     auth_db = _auth_db(client)
-    with auth_write_lock, auth_db:
-        auth_db.executemany(
+    with auth_db.writing() as conn:
+        conn.executemany(
             "INSERT INTO activity"
             " (at, user_id, token_id, channel, vault, action, path, detail)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -392,7 +392,7 @@ def test_the_csv_lets_go_of_the_accounts_lock_between_pages(
 
     # The download is part-way through, yet the lock is free and a sign-in
     # goes straight through.
-    assert not auth_write_lock.locked()
+    assert not in_use(_auth_db(admin))
     login = admin.post(
         "/api/auth/login", json={"username": "mcp-test-user", "password": _PASSWORD}
     )

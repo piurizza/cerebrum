@@ -15,7 +15,7 @@ from cerebrum.accounts.vault_access import rule_key
 from cerebrum.accounts.vault_identity import VAULT_ID_OF_KEY, require_vault_id
 from cerebrum.activity import Channel, record_activity
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.vaults import VaultRuntime
 
 logger = logging.getLogger(__name__)
@@ -29,33 +29,31 @@ _lately: OrderedDict[tuple[object, ...], float] = OrderedDict()
 _lock = threading.Lock()
 
 
-def logs_reads(auth_db: sqlite3.Connection, key: str) -> bool:
-    with auth_write_lock:
-        row = auth_db.execute(
+def logs_reads(auth_db: AccountsStore, key: str) -> bool:
+    with auth_db.reading() as conn:
+        row = conn.execute(
             f"SELECT 1 FROM read_logs WHERE vault_id = {VAULT_ID_OF_KEY}",
             (key,),
         ).fetchone()
     return row is not None
 
 
-def set_logs_reads(auth_db: sqlite3.Connection, key: str, logs: bool) -> bool:
+def set_logs_reads(auth_db: AccountsStore, key: str, logs: bool) -> bool:
     """Whether that changed anything."""
-    with auth_write_lock, auth_db:
-        vault_id = require_vault_id(auth_db, key)
+    with auth_db.writing() as conn:
+        vault_id = require_vault_id(conn, key)
         if logs:
-            done = auth_db.execute(
+            done = conn.execute(
                 "INSERT OR IGNORE INTO read_logs (vault_id, since) VALUES (?, ?)",
                 (vault_id, datetime.now(UTC).isoformat()),
             )
         else:
-            done = auth_db.execute(
-                "DELETE FROM read_logs WHERE vault_id = ?", (vault_id,)
-            )
+            done = conn.execute("DELETE FROM read_logs WHERE vault_id = ?", (vault_id,))
         return done.rowcount > 0
 
 
 def record_read(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     channel: Channel,
     runtime: VaultRuntime,

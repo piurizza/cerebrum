@@ -24,6 +24,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import BinaryIO
 
+from cerebrum.auth_db import AccountsStore
 from cerebrum.history.versions import FILE_NAME as HISTORY_FILE
 from cerebrum.history.worker import history_folder
 from cerebrum.runtime_vaults import list_removed, live_runtime_names, runtime_config
@@ -179,8 +180,9 @@ def _vaults(settings: Settings, problems: list[str]) -> list[VaultConfig]:
         return configs
     uri = f"{settings.auth_db_path.resolve().as_uri()}?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
-        names = live_runtime_names(db)
-        removed = [vault.name for vault in list_removed(db)]
+        accounts = AccountsStore(db)
+        names = live_runtime_names(accounts)
+        removed = [vault.name for vault in list_removed(accounts)]
     base = settings.cerebrum_vaults_dir
     if base is None:
         problems += [

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from typing import cast
 
 import pytest
@@ -12,6 +11,8 @@ from fastapi.testclient import TestClient
 from cerebrum.accounts import service
 from cerebrum.accounts.admin import list_accounts
 from cerebrum.accounts.service import NO_PASSWORD_HASH
+from cerebrum.auth_db import AccountsStore
+from tests.accounts_sql import dump, run
 from tests.test_vault_owner_access import (
     Person,
     _activity,
@@ -30,8 +31,8 @@ __all__ = ["admin", "extra_vaults"]
 _NEW = "another-long-password"
 
 
-def _db(admin: TestClient) -> sqlite3.Connection:
-    return cast(sqlite3.Connection, admin.app.state.auth_db)  # type: ignore[attr-defined]
+def _db(admin: TestClient) -> AccountsStore:
+    return cast(AccountsStore, admin.app.state.auth_db)  # type: ignore[attr-defined]
 
 
 def _link(admin: TestClient, person: Person) -> str:
@@ -57,7 +58,8 @@ def _signs_in(admin: TestClient, password: str) -> bool:
 
 
 def _live_sessions(admin: TestClient, person: Person) -> int:
-    row = _db(admin).execute(
+    row = run(
+        _db(admin),
         "SELECT count(*) FROM refresh_tokens WHERE user_id = ? AND revoked_at IS NULL",
         (person.id,),
     )
@@ -85,7 +87,7 @@ def test_a_newer_link_or_a_day_ends_a_link(admin: TestClient) -> None:
     bob = _person(admin, "bob")
     first, second = _link(admin, bob), _link(admin, bob)
     assert _use(admin, first) == 400
-    with _db(admin) as db:
+    with _db(admin).writing() as db:
         db.execute("UPDATE password_resets SET expires_at = '2020-01-01T00:00:00'")
     assert _use(admin, second) == 400
 
@@ -117,7 +119,7 @@ def test_a_sign_in_does_not_outlive_a_reset(
 
     def reset_meanwhile(password_hash: str, password: str) -> bool:
         is_right = checked(password_hash, password)
-        with _db(admin) as db:
+        with _db(admin).writing() as db:
             db.execute(
                 "UPDATE users SET password_hash = 'another' WHERE id = ?", (bob.id,)
             )
@@ -169,8 +171,8 @@ def test_erasing_leaves_a_number(admin: TestClient) -> None:
     _promote(admin, bob.id)
     _api_token(admin, bob)
     db = _db(admin)
-    with db:
-        db.execute("UPDATE users SET is_admin = 0 WHERE id = ?", (bob.id,))
+    with db.writing() as conn:
+        conn.execute("UPDATE users SET is_admin = 0 WHERE id = ?", (bob.id,))
     _rule(admin, bob.id, "hr", "propose")
     for name in ("a", "b", "c"):
         made = admin.put(f"/api/v/hr/notes/{name}.md", content="x", headers=bob.session)
@@ -184,9 +186,9 @@ def test_erasing_leaves_a_number(admin: TestClient) -> None:
             body = {"revision": body["revision"], "reason": "no"}
             decided = admin.post(f"/api/v/hr/proposals/{number}/reject", json=body)
             assert decided.is_success, decided.text
-    with db:
+    with db.writing() as conn:
         # As a damaged entry would be.
-        db.execute(
+        conn.execute(
             "INSERT INTO activity (at, user_id, channel, action, detail)"
             " VALUES ('2026-01-01', 1, 'web', 'edit', '{broken')"
         )
@@ -201,12 +203,12 @@ def test_erasing_leaves_a_number(admin: TestClient) -> None:
     (account,) = [a for a in list_accounts(db) if a.id == bob.id]
     assert (account.username, account.is_erased) == (f"erased-{bob.id}", True)
     # Nothing in the accounts database names them any more.
-    dump = "\n".join(db.iterdump())
-    assert "'bob'" not in dump
-    assert '"bob"' not in dump
-    row = db.execute("SELECT * FROM users WHERE id = ?", (bob.id,)).fetchone()
+    everything = dump(db)
+    assert "'bob'" not in everything
+    assert '"bob"' not in everything
+    row = run(db, "SELECT * FROM users WHERE id = ?", (bob.id,)).fetchone()
     assert row["password_hash"] == NO_PASSWORD_HASH
-    assert db.execute("SELECT count(*) FROM vault_rules").fetchone()[0] == 0
+    assert run(db, "SELECT count(*) FROM vault_rules").fetchone()[0] == 0
     # What it did is still there.
     assert _activity(admin, "account-erased")
     assert admin.get("/api/activity").status_code == 200
@@ -222,7 +224,7 @@ def test_an_erased_agent_keeps_its_entries_without_names(
     _person(admin, taken)
     agent_id, _ = _agent(admin, "bot-of-carol", "hr")
     if taken != "somebody":
-        with _db(admin) as db:
+        with _db(admin).writing() as db:
             db.execute(
                 "UPDATE users SET username = ? WHERE username = ?",
                 (f"erased-{agent_id}", taken),
@@ -232,4 +234,4 @@ def test_an_erased_agent_keeps_its_entries_without_names(
     (entry,) = _activity(admin, "agent-created")
     detail = json.loads(entry["detail"])
     assert detail["account_id"] == agent_id
-    assert "bot-of-carol" not in "\n".join(_db(admin).iterdump())
+    assert "bot-of-carol" not in dump(_db(admin))

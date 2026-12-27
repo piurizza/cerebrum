@@ -5,7 +5,6 @@ that sets one locks it, and every change is recorded."""
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -15,8 +14,9 @@ from fastapi.testclient import TestClient
 from cerebrum import activity
 from cerebrum.activity import prune_to_current_retention
 from cerebrum.api import instance_settings
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings_store import current_settings, rebuild_effective_settings
+from tests.accounts_sql import in_transaction
 from tests.settings_api_support import agent_headers
 from tests.test_activity_log import _wait_until
 from tests.test_vault_routes import sign_up_member
@@ -24,22 +24,18 @@ from tests.test_vault_routes import sign_up_member
 URL = "/api/instance-settings"
 
 
-def _db(client: TestClient) -> sqlite3.Connection:
-    db: sqlite3.Connection = client.app.state.auth_db  # type: ignore[attr-defined]
+def _db(client: TestClient) -> AccountsStore:
+    db: AccountsStore = client.app.state.auth_db  # type: ignore[attr-defined]
     return db
 
 
 def _changes(client: TestClient) -> list[dict[str, object]]:
     """The `settings.changed` entries, oldest first, their details decoded."""
-    with auth_write_lock:
-        rows = (
-            _db(client)
-            .execute(
-                "SELECT user_id, token_id, channel, vault, detail FROM activity"
-                " WHERE action = 'settings.changed' ORDER BY id"
-            )
-            .fetchall()
-        )
+    with _db(client).reading() as conn:
+        rows = conn.execute(
+            "SELECT user_id, token_id, channel, vault, detail FROM activity"
+            " WHERE action = 'settings.changed' ORDER BY id"
+        ).fetchall()
     return [{**dict(row), "detail": json.loads(row["detail"])} for row in rows]
 
 
@@ -59,15 +55,15 @@ def _bearer(token: str) -> dict[str, str]:
 
 
 def _count(client: TestClient, where: str = "1") -> int:
-    with auth_write_lock:
-        row = _db(client).execute(f"SELECT COUNT(*) FROM activity WHERE {where}")  # noqa: S608
+    with _db(client).reading() as conn:
+        row = conn.execute(f"SELECT COUNT(*) FROM activity WHERE {where}")  # noqa: S608
         return int(row.fetchone()[0])
 
 
 def _insert_old_rows(client: TestClient, ages_days: list[int]) -> None:
     now = datetime.now(UTC)
-    with auth_write_lock, _db(client):
-        _db(client).executemany(
+    with _db(client).writing() as conn:
+        conn.executemany(
             "INSERT INTO activity (at, user_id, channel, action)"
             " VALUES (?, 1, 'web', 'edit')",
             [((now - timedelta(days=age)).isoformat(),) for age in ages_days],
@@ -283,7 +279,7 @@ def test_the_snapshot_is_published_only_after_the_commit(
     real = instance_settings.apply_effective_settings
 
     def checking(*args: object, **kwargs: object) -> None:
-        seen.append(db.in_transaction)
+        seen.append(in_transaction(db))
         real(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(instance_settings, "apply_effective_settings", checking)
@@ -390,11 +386,11 @@ def locked_retention(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _store_under_the_lock(client: TestClient, days: int) -> None:
     """A retention saved in the app earlier, as an older run would have."""
-    with auth_write_lock, _db(client):
-        _db(client).execute(
+    with _db(client).writing() as conn:
+        conn.execute(
             "UPDATE instance_settings SET activity_retention_days = ?", (days,)
         )
-        rebuild_effective_settings(client.app, _db(client))  # type: ignore[arg-type]
+        rebuild_effective_settings(client.app, conn)  # type: ignore[arg-type]
 
 
 @pytest.mark.usefixtures("locked_retention")

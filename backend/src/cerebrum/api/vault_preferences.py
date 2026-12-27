@@ -11,7 +11,6 @@ not who manages the vault."""
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -32,7 +31,7 @@ from cerebrum.api.setting_fields import (
 )
 from cerebrum.api.vault_access_owner import managed_vault
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore, Connection
 from cerebrum.preference_rules import (
     clean_daily_heading,
     clean_home_note,
@@ -99,9 +98,7 @@ def _view(prefs: VaultPreferences) -> VaultPreferencesView:
     )
 
 
-def _may_look(
-    auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime
-) -> bool:
+def _may_look(auth_db: AccountsStore, caller: Caller, runtime: VaultRuntime) -> bool:
     """Whoever may use the vault, and an admin who only manages it."""
     if caller_role(auth_db, caller, runtime) is not None:
         return True
@@ -115,7 +112,7 @@ def readable_vault(
     vault: str,
     request: Request,
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> VaultRuntime:
     """The served vault in the path, for anyone who may use it. One that is
     not served, or that the caller may not use, is a 404: an account learns
@@ -189,7 +186,7 @@ def _refuse_too_long(name: str, path: str) -> None:
 
 
 def _store(
-    auth_db: sqlite3.Connection,
+    conn: Connection,
     caller: Caller,
     runtime: VaultRuntime,
     changes: dict[str, tuple[object, object]],
@@ -201,20 +198,20 @@ def _store(
     columns = "".join(f", {name}" for name in names)
     marks = ", ?" * len(names)
     updates = "".join(f", {name} = excluded.{name}" for name in names)
-    auth_db.execute(
+    conn.execute(
         f"INSERT INTO vault_preferences (vault_id, updated_at, updated_by{columns})"  # noqa: S608
         f" VALUES (?, ?, ?{marks})"
         " ON CONFLICT (vault_id) DO UPDATE SET"
         f" updated_at = excluded.updated_at, updated_by = excluded.updated_by{updates}",
         (
-            require_vault_id(auth_db, rule_key(runtime.config)),
+            require_vault_id(conn, rule_key(runtime.config)),
             datetime.now(UTC).isoformat(),
             int(caller.user_id),
             *(new for _, new in changes.values()),
         ),
     )
     record_changes(
-        auth_db, caller, runtime.config.name, "vault.preferences_changed", changes
+        conn, caller, runtime.config.name, "vault.preferences_changed", changes
     )
 
 
@@ -230,7 +227,7 @@ def put_vault_preferences(
     body: VaultPreferencesUpdate,
     request: Request,
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> VaultPreferencesView:
     """Change a vault's preferences. Everything is checked before anything
     is written. The row, one activity entry per changed field (always,
@@ -243,14 +240,12 @@ def put_vault_preferences(
     )
     requested = _requested(body)
     refuse_locked(current_settings().for_name(runtime.config.name), requested)
-    with auth_write_lock:
-        with auth_db:
-            vault_id = require_vault_id(auth_db, rule_key(runtime.config))
-            stored = read_stored_settings(auth_db).vaults.get(vault_id, StoredVault())
-            changes = stored_changes(stored, requested)
-            if changes:
-                _store(auth_db, caller, runtime, changes)
-            snapshot = resolve_effective_settings(request.app, auth_db)
-        # Committed: now the live snapshot may follow, before the lock goes.
-        apply_effective_settings(request.app, snapshot)
+    with auth_db.writing() as conn:
+        vault_id = require_vault_id(conn, rule_key(runtime.config))
+        stored = read_stored_settings(conn).vaults.get(vault_id, StoredVault())
+        changes = stored_changes(stored, requested)
+        if changes:
+            _store(conn, caller, runtime, changes)
+        snapshot = resolve_effective_settings(request.app, conn)
+        auth_db.after_commit(lambda: apply_effective_settings(request.app, snapshot))
     return _response(snapshot, runtime)

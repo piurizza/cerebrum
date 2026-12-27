@@ -8,7 +8,6 @@ accepts a text other than the one they read."""
 
 from __future__ import annotations
 
-import sqlite3
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,7 +21,7 @@ from cerebrum.accounts.vault_access import rule_key
 from cerebrum.accounts.vault_identity import VAULT_ID_OF_KEY, require_vault_id
 from cerebrum.activity import Channel
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore, Connection
 from cerebrum.history import recorder as history
 from cerebrum.notes.models import Note
 from cerebrum.notes.parser import parse_note
@@ -129,11 +128,11 @@ _FROM = (
 class VaultProposals:
     """The proposals of one vault."""
 
-    def __init__(self, auth_db: sqlite3.Connection, config: VaultConfig) -> None:
+    def __init__(self, auth_db: AccountsStore, config: VaultConfig) -> None:
         self._db = auth_db
         self._config = config
-        with auth_write_lock:
-            self._vault_id = require_vault_id(auth_db, rule_key(config))
+        with auth_db.reading() as conn:
+            self._vault_id = require_vault_id(conn, rule_key(config))
 
     def save(  # pylint: disable=too-many-arguments
         self,
@@ -215,9 +214,9 @@ class VaultProposals:
             _check_text(path, text)
         now = datetime.now(UTC).isoformat()
         user_id = int(caller.user_id)
-        with _deciding, auth_write_lock, self._db:
-            self._forget_decided()
-            mine = self._db.execute(
+        with _deciding, self._db.writing() as conn:
+            self._forget_decided(conn)
+            mine = conn.execute(
                 "SELECT COUNT(*) AS every, SUM(path = ?) AS same FROM proposals"
                 " WHERE vault_id = ? AND user_id = ? AND state = 'open'",
                 (path, self._vault_id, user_id),
@@ -227,7 +226,7 @@ class VaultProposals:
                     f"You have {MOST_OPEN} open proposals here, the most there can "
                     "be: withdraw some, or wait until they are decided"
                 )
-            row = self._db.execute(
+            row = conn.execute(
                 "INSERT INTO proposals (vault_id, path, kind, user_id, channel, text,"
                 " base_version, base_text, created_at, updated_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -251,9 +250,9 @@ class VaultProposals:
             ).fetchone()
         return self.get(row["id"])
 
-    def _forget_decided(self) -> None:
+    def _forget_decided(self, conn: Connection) -> None:
         since = datetime.now(UTC) - timedelta(days=DECIDED_KEPT_DAYS)
-        self._db.execute(
+        conn.execute(
             "DELETE FROM proposals WHERE state != 'open' AND decided_at < ?",
             (since.isoformat(),),
         )
@@ -268,10 +267,10 @@ class VaultProposals:
             " AND (? IS NULL OR p.user_id = ?) AND (? IS NULL OR p.path = ?)"
         )
         values = (self._vault_id, is_open, author, author, path, path)
-        with auth_write_lock:
-            total = self._db.execute(f"SELECT COUNT(*){_FROM}{where}", values)
+        with self._db.reading() as conn:
+            total = conn.execute(f"SELECT COUNT(*){_FROM}{where}", values)
             count = int(total.fetchone()[0])
-            rows = self._db.execute(
+            rows = conn.execute(
                 f"SELECT {_COLUMNS}{_FROM}{where}"
                 " ORDER BY COALESCE(p.decided_at, p.updated_at) DESC, p.id DESC"
                 " LIMIT ?",
@@ -280,8 +279,8 @@ class VaultProposals:
         return [Proposal(**row) for row in rows], count
 
     def get(self, proposal_id: int) -> ProposalText:
-        with auth_write_lock:
-            row = self._db.execute(
+        with self._db.reading() as conn:
+            row = conn.execute(
                 f"SELECT {_COLUMNS}, p.text, p.base_version, p.base_text{_FROM}"
                 " WHERE p.vault_id = ? AND p.id = ?",
                 (self._vault_id, proposal_id),
@@ -292,8 +291,8 @@ class VaultProposals:
 
     def open_for(self, user_id: int, path: str) -> ProposalText | None:
         """What `user_id` has open for the note at `path`."""
-        with auth_write_lock:
-            row = self._db.execute(
+        with self._db.reading() as conn:
+            row = conn.execute(
                 "SELECT id FROM proposals WHERE vault_id = ? AND user_id = ?"
                 " AND path = ? AND state = 'open'",
                 (self._vault_id, user_id, path),
@@ -330,8 +329,8 @@ class VaultProposals:
         return self.get(proposal_id)
 
     def _replace(self, found: Proposal, text: str, base: _Base) -> None:
-        with auth_write_lock, self._db:
-            self._db.execute(
+        with self._db.writing() as conn:
+            conn.execute(
                 "UPDATE proposals SET text = ?, kind = ?, base_version = ?,"
                 " base_text = ?, revision = revision + 1, updated_at = ?"
                 " WHERE id = ?",
@@ -410,8 +409,8 @@ class VaultProposals:
         self, proposal_id: int, state: str, by: int | None, reason: str | None
     ) -> None:
         kept = state == "rejected"
-        with auth_write_lock, self._db:
-            self._db.execute(
+        with self._db.writing() as conn:
+            conn.execute(
                 "UPDATE proposals SET state = ?, decided_by = ?, decided_at = ?,"
                 " reason = ?, text = CASE WHEN ? THEN text END,"
                 " base_text = CASE WHEN ? THEN base_text END WHERE id = ?",
@@ -428,23 +427,23 @@ class VaultProposals:
 
 
 def follow_move(
-    auth_db: sqlite3.Connection, config: VaultConfig, old: str, new: str
+    auth_db: AccountsStore, config: VaultConfig, old: str, new: str
 ) -> None:
     """The note at `old` is now at `new`, and so are the proposals for it. One
     whose author has another for `new` stays."""
-    with _deciding, auth_write_lock, auth_db:
-        auth_db.execute(
+    with _deciding, auth_db.writing() as conn:
+        conn.execute(
             "UPDATE OR IGNORE proposals SET path = ?, revision = revision + 1"
             f" WHERE vault_id = {VAULT_ID_OF_KEY} AND path = ? AND state = 'open'",
             (new, rule_key(config), old),
         )
 
 
-def count_open(auth_db: sqlite3.Connection, user_id: int) -> dict[str, tuple[int, int]]:
+def count_open(auth_db: AccountsStore, user_id: int) -> dict[str, tuple[int, int]]:
     """Of each vault's key: how many proposals are open, and how many of them
     are `user_id`'s."""
-    with auth_write_lock:
-        rows = auth_db.execute(
+    with auth_db.reading() as conn:
+        rows = conn.execute(
             "SELECT v.key, COUNT(*) AS every, SUM(p.user_id = ?) AS own"
             " FROM proposals p JOIN vaults v ON v.id = p.vault_id"
             " WHERE p.state = 'open' AND v.removed_at IS NULL GROUP BY v.id",

@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
 
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import upsert_note
 from cerebrum.mcp import task_tools
 from cerebrum.settings import get_settings
@@ -465,7 +466,7 @@ def test_task_writing_tools_say_to_take_the_locator_from_list_tasks(
 def test_task_tools_use_the_daily_and_templates_folders_of_the_vault_named(
     vault: Path,
     db: sqlite3.Connection,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[[str | None], None],
 ) -> None:

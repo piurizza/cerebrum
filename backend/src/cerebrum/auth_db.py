@@ -4,7 +4,8 @@ import hashlib
 import secrets
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,33 +22,75 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-# A new, separate lock from index/db.py's write_lock -- that one is scoped
-# to serializing writers on *that* module's own connection object, and
-# reusing it here would serialize unrelated index and auth writes against
-# each other for no benefit. Same rationale as write_lock otherwise: this
-# connection is shared across request handlers (some in Starlette's
-# threadpool, one on the event loop), and WAL + busy_timeout alone don't
-# make SQLite's per-connection "in a transaction" state safe across
-# threads -- every multi-statement auth write sequence must take this lock
-# for the duration of its `with auth_write_lock, conn:` block (see
-# index/indexer.py for the idiom later units mirror here).
-#
-# This guards single-statement READS too, not just multi-statement
-# writes -- confirmed by direct reproduction (30x concurrent-registration
-# runs, ~15% failure rate) that an unlocked read against this connection
-# can race a concurrent thread's locked write and surface as a raw
-# `sqlite3.InterfaceError('bad parameter or other API misuse')`, not a
-# clean application-level exception. Python's sqlite3 driver does not
-# support true concurrent statement execution from multiple threads
-# against one Connection object, even when the SQL itself is read-only and
-# logically safe to interleave -- every `auth_db.execute()` call from
-# application code, read or write, must be wrapped `with auth_write_lock:`
-# (or `with auth_write_lock, conn:` when it also needs the transaction
-# commit/rollback that context manager provides).
-auth_write_lock = threading.Lock()
+type Connection = sqlite3.Connection
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
+class AccountsStore:
+    """The accounts database, only reached in one of two blocks:
+
+        with auth_db.reading() as conn:
+        with auth_db.writing() as conn:
+
+    Neither can be entered inside the other. A function that is given a
+    `Connection` is one part of its caller's block, and one that is given the
+    store opens its own."""
+
+    def __init__(self, conn: Connection) -> None:
+        self._conn = conn
+        # One connection for every thread, which can't run two statements at
+        # once: even two reads fail with `sqlite3.InterfaceError`.
+        self._lock = threading.Lock()
+        self._holder: int | None = None
+        self._after_commit: list[Callable[[], None]] = []
+
+    @contextmanager
+    def reading(self) -> Iterator[Connection]:
+        """What the block reads belongs together. It writes nothing."""
+        with self._held():
+            try:
+                yield self._conn
+            finally:
+                wrote = self._conn.in_transaction
+                if wrote:
+                    self._conn.rollback()
+            if wrote:
+                raise RuntimeError("a write in `reading()`: use `writing()`")
+
+    @contextmanager
+    def writing(self) -> Iterator[Connection]:
+        """One transaction, undone if the block raises. No other writes in the
+        meantime, so what the block has read stays true until it ends."""
+        with self._held():
+            self._after_commit = []
+            with self._conn:
+                yield self._conn
+            for then in self._after_commit:
+                then()
+
+    def after_commit(self, then: Callable[[], None]) -> None:
+        """Called in a `writing()` block: do `then` once it has committed, and
+        before the next block begins. For what the server keeps in memory, which
+        must follow the database and never be ahead of it."""
+        self._after_commit.append(then)
+
+    def close(self) -> None:
+        self._conn.close()
+
+    @contextmanager
+    def _held(self) -> Iterator[None]:
+        me = threading.get_ident()
+        if self._holder == me:
+            # It would wait for itself for ever.
+            raise RuntimeError("already in a block of the accounts database")
+        with self._lock:
+            self._holder = me
+            try:
+                yield
+            finally:
+                self._holder = None
+
+
+def connect(db_path: Path) -> AccountsStore:
     # pylint: disable=duplicate-code
     # The opening lines mirror index/db.py's connect() (WAL mode,
     # busy_timeout, row_factory) by design -- a genuinely separate
@@ -82,7 +125,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
         )
         conn.execute("INSERT OR IGNORE INTO instance_settings (id) VALUES (1)")
     _migrate(conn)
-    return conn
+    return AccountsStore(conn)
 
 
 def _token_columns(conn: sqlite3.Connection) -> set[str]:
@@ -317,19 +360,18 @@ def _migrate(conn: sqlite3.Connection) -> None:
     on the next start. The version is read again once BEGIN IMMEDIATE holds
     SQLite's write lock, in case another process opening the same file
     applied the step first."""
-    with auth_write_lock:
-        _refuse_development_database(conn)
-        while _user_version(conn) < len(_MIGRATIONS):
-            conn.execute("BEGIN IMMEDIATE")
-            with conn:
-                version = _user_version(conn)
-                if version < len(_MIGRATIONS):
-                    _MIGRATIONS[version](conn)
-                    conn.execute(f"PRAGMA user_version = {version + 1}")
+    _refuse_development_database(conn)
+    while _user_version(conn) < len(_MIGRATIONS):
+        conn.execute("BEGIN IMMEDIATE")
+        with conn:
+            version = _user_version(conn)
+            if version < len(_MIGRATIONS):
+                _MIGRATIONS[version](conn)
+                conn.execute(f"PRAGMA user_version = {version + 1}")
 
 
-def token_audience(auth_db: sqlite3.Connection) -> str:
+def token_audience(conn: Connection) -> str:
     """This instance's access-token audience (see `instance` in
-    auth_schema.sql). The caller holds `auth_write_lock`."""
-    row = auth_db.execute("SELECT audience FROM instance WHERE id = 1").fetchone()
+    auth_schema.sql)."""
+    row = conn.execute("SELECT audience FROM instance WHERE id = 1").fetchone()
     return str(row["audience"])

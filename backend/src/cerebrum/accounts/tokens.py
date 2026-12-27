@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import secrets
-import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
@@ -11,7 +10,7 @@ from pydantic import BaseModel
 
 from cerebrum.accounts.service import NotFoundError, can_sign_in
 from cerebrum.accounts.vault_access import name_of_key
-from cerebrum.auth_db import auth_write_lock, hash_token
+from cerebrum.auth_db import AccountsStore, Connection, hash_token
 
 # Cosmetic only, for log/identification purposes (e.g. spotting a leaked
 # token shape in a log line) -- NOT a security boundary. The token's
@@ -99,7 +98,7 @@ class AgentTokenRefusedError(Exception):
 def create_api_token(
     user_id: int,
     name: str,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     limits: TokenLimits = NO_LIMITS,
 ) -> tuple[str, ApiTokenMeta]:
     """Generate a new personal API token for `user_id`, persist only its
@@ -123,14 +122,14 @@ def create_api_token(
     second round-trip back to the DB just to re-read what was just written
     would be redundant.
     """
-    with auth_write_lock, auth_db:
-        if not can_sign_in(auth_db, user_id):
+    with auth_db.writing() as conn:
+        if not can_sign_in(conn, user_id):
             raise AgentTokenRefusedError
-        return insert_api_token(auth_db, user_id, name, limits)
+        return insert_api_token(conn, user_id, name, limits)
 
 
 def insert_api_token(
-    auth_db: sqlite3.Connection,
+    conn: Connection,
     user_id: int,
     name: str,
     limits: TokenLimits,
@@ -138,8 +137,8 @@ def insert_api_token(
     created_by: int | None = None,
 ) -> tuple[str, ApiTokenMeta]:
     """Mint a token for `user_id` and return `(plaintext_token, metadata)`,
-    inside the caller's transaction: the caller holds `auth_write_lock`, so
-    an admin route can check the account and mint in one locked block.
+    inside the caller's transaction, so an admin route can check the account
+    and mint in one block.
     `created_by` is the admin minting it for another account (KTD7).
 
     A token with limits, and one for an account that cannot sign in, get a
@@ -152,13 +151,13 @@ def insert_api_token(
         token = f"{_LIMITED_PREFIX}{secret}"
     elif limits.read_only:
         token = f"{_READ_ONLY_PREFIX}{secret}"
-    elif not can_sign_in(auth_db, user_id):
+    elif not can_sign_in(conn, user_id):
         token = f"{_AGENT_PREFIX}{secret}"
     else:
         token = secret
     expires_at = limits.expires_at.isoformat() if limits.expires_at else None
     vaults = None if limits.vaults is None else json.dumps(limits.vaults)
-    cursor = auth_db.execute(
+    cursor = conn.execute(
         """
         INSERT INTO api_tokens
             (user_id, name, token_hash, created_at, read_only, created_by,
@@ -186,17 +185,16 @@ def insert_api_token(
         created_by=created_by,
         expires_at=expires_at,
         expired=False,
-        vaults=_vault_names(auth_db, vaults),
+        vaults=_vault_names(conn, vaults),
     )
     return token, meta
 
 
-def _vault_names(auth_db: sqlite3.Connection, vaults: str | None) -> list[str] | None:
-    """The names of a token's vaults (its `vaults` column). The caller holds
-    `auth_write_lock`."""
+def _vault_names(conn: Connection, vaults: str | None) -> list[str] | None:
+    """The names of a token's vaults (its `vaults` column)."""
     if vaults is None:
         return None
-    rows = auth_db.execute(
+    rows = conn.execute(
         "SELECT key FROM vaults WHERE removed_at IS NULL"
         " AND id IN (SELECT value FROM json_each(?)) ORDER BY key",
         (vaults,),
@@ -204,14 +202,11 @@ def _vault_names(auth_db: sqlite3.Connection, vaults: str | None) -> list[str] |
     return [name_of_key(row["key"]) for row in rows]
 
 
-def list_api_tokens(user_id: int, auth_db: sqlite3.Connection) -> list[ApiTokenMeta]:
+def list_api_tokens(user_id: int, auth_db: AccountsStore) -> list[ApiTokenMeta]:
     """Metadata only, for every token belonging to `user_id`, newest first."""
-    # Locked even though it's a single read -- see `auth_db.py`'s
-    # `auth_write_lock` docstring: an unlocked read can race a concurrent
-    # thread's locked write against this same shared connection.
     now = datetime.now(UTC)
-    with auth_write_lock:
-        rows = auth_db.execute(
+    with auth_db.reading() as conn:
+        rows = conn.execute(
             """
             SELECT id, name, created_at, last_used_at, revoked_at, read_only,
                 created_by, expires_at, vaults
@@ -232,13 +227,13 @@ def list_api_tokens(user_id: int, auth_db: sqlite3.Connection) -> list[ApiTokenM
                 created_by=row["created_by"],
                 expires_at=row["expires_at"],
                 expired=has_expired(row["expires_at"], now),
-                vaults=_vault_names(auth_db, row["vaults"]),
+                vaults=_vault_names(conn, row["vaults"]),
             )
             for row in rows
         ]
 
 
-def revoke_api_token(user_id: int, token_id: int, auth_db: sqlite3.Connection) -> None:
+def revoke_api_token(user_id: int, token_id: int, auth_db: AccountsStore) -> None:
     """Revoke `token_id`, scoped to tokens owned by `user_id`.
 
     `WHERE id = ? AND user_id = ?` means a caller can never affect a token
@@ -247,8 +242,8 @@ def revoke_api_token(user_id: int, token_id: int, auth_db: sqlite3.Connection) -
     but belongs to someone else": both raise `NotFoundError`, so the
     caller can't use this endpoint to probe which token ids exist.
     """
-    with auth_write_lock, auth_db:
-        cursor = auth_db.execute(
+    with auth_db.writing() as conn:
+        cursor = conn.execute(
             """
             UPDATE api_tokens SET revoked_at = ?
             WHERE id = ? AND user_id = ? AND revoked_at IS NULL

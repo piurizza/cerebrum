@@ -1,18 +1,19 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 
 import pytest
 
 from cerebrum.accounts.service import NotFoundError, User, register_account
 from cerebrum.accounts.tokens import create_api_token, list_api_tokens, revoke_api_token
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
+from tests.accounts_sql import run
 
 VALID_PASSWORD = "correct horse battery staple"
 
 
-def _register(auth_db: sqlite3.Connection, username: str) -> User:
+def _register(auth_db: AccountsStore, username: str) -> User:
     """Bootstraps a fresh vault's very first (admin) account via the setup
     token. A *second* distinct account, which this file also needs for its
     cross-account isolation tests, can't go through this same path --
@@ -23,9 +24,9 @@ def _register(auth_db: sqlite3.Connection, username: str) -> User:
     return asyncio.run(register_account(username, VALID_PASSWORD, setup_token, auth_db))
 
 
-def _insert_second_user(auth_db: sqlite3.Connection, username: str) -> int:
-    with auth_db:
-        cursor = auth_db.execute(
+def _insert_second_user(auth_db: AccountsStore, username: str) -> int:
+    with auth_db.writing() as conn:
+        cursor = conn.execute(
             """
             INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
             VALUES (?, 'unused-hash', 0, 1, datetime('now'))
@@ -37,14 +38,16 @@ def _insert_second_user(auth_db: sqlite3.Connection, username: str) -> int:
 
 
 def test_create_api_token_returns_plaintext_once_and_stores_only_a_hash(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _register(auth_db, "alice")
 
     token, meta = create_api_token(user.id, "laptop", auth_db)
 
-    row = auth_db.execute(
-        "SELECT token_hash, name, user_id FROM api_tokens WHERE id = ?", (meta.id,)
+    row = run(
+        auth_db,
+        "SELECT token_hash, name, user_id FROM api_tokens WHERE id = ?",
+        (meta.id,),
     ).fetchone()
     assert row is not None
     assert row["token_hash"] != token
@@ -55,7 +58,7 @@ def test_create_api_token_returns_plaintext_once_and_stores_only_a_hash(
 
 
 def test_create_api_token_metadata_has_no_hash_or_plaintext_field(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _register(auth_db, "alice")
 
@@ -69,7 +72,7 @@ def test_create_api_token_metadata_has_no_hash_or_plaintext_field(
 
 
 def test_list_api_tokens_returns_only_the_calling_users_own_tokens(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     alice = _register(auth_db, "alice")
     bob_id = _insert_second_user(auth_db, "bob")
@@ -88,7 +91,7 @@ def test_list_api_tokens_returns_only_the_calling_users_own_tokens(
 
 
 def test_revoke_api_token_marks_it_revoked_in_the_listing(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     alice = _register(auth_db, "alice")
     _, meta = create_api_token(alice.id, "laptop", auth_db)
@@ -100,7 +103,7 @@ def test_revoke_api_token_marks_it_revoked_in_the_listing(
 
 
 def test_revoke_api_token_raises_not_found_for_unknown_id(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     alice = _register(auth_db, "alice")
 
@@ -109,7 +112,7 @@ def test_revoke_api_token_raises_not_found_for_unknown_id(
 
 
 def test_revoke_api_token_raises_not_found_for_someone_elses_token(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     alice = _register(auth_db, "alice")
     bob_id = _insert_second_user(auth_db, "bob")

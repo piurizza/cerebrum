@@ -24,17 +24,15 @@ from cerebrum.accounts.throttle import (
     end_confirming,
     end_sign_in,
 )
-from cerebrum.auth_db import auth_write_lock, hash_token
+from cerebrum.auth_db import AccountsStore, Connection, hash_token
 from cerebrum.settings import get_settings
 
 # Below this, a compromised/guessed password is cheap to brute-force even
 # behind Argon2 hashing; this is a floor, not a full strength policy.
 _MIN_PASSWORD_LENGTH = 12
 
-# Module-level singleton (like `write_lock`/`auth_write_lock` in the db
-# modules): argon2-cffi's PasswordHasher is stateless configuration, safe
-# to share across threads/requests, and constructing it fresh per call
-# would just repeat the same default-parameter work every time.
+# argon2-cffi's PasswordHasher is stateless configuration, safe to share across
+# threads and requests.
 _password_hasher = PasswordHasher()
 
 # A real Argon2 hash of a fixed, never-used password, computed once at
@@ -61,24 +59,23 @@ def has_password(password_hash: str) -> bool:
     return password_hash != NO_PASSWORD_HASH
 
 
-def can_sign_in(auth_db: sqlite3.Connection, user_id: int) -> bool:
+def can_sign_in(conn: Connection, user_id: int) -> bool:
     """Whether the account has a way to sign in: a password, or an identity
     linked at a sign-in provider (KTD6). That is what `users.kind` says: a
     `person` does, an `agent` is reached through its tokens only. The hash
-    alone does not tell: a provider person has `NO_PASSWORD_HASH` too. The
-    caller holds `auth_write_lock`."""
-    row = auth_db.execute(
+    alone does not tell: a provider person has `NO_PASSWORD_HASH` too."""
+    row = conn.execute(
         "SELECT 1 FROM users WHERE id = ? AND kind = 'person'", (user_id,)
     ).fetchone()
     return row is not None
 
 
-def other_admin_has_password(auth_db: sqlite3.Connection, user_id: int) -> bool:
+def other_admin_has_password(conn: Connection, user_id: int) -> bool:
     """Whether an active admin other than `user_id` has a password. Admins
     can always sign in with theirs (break-glass for a provider outage), so
     the last such admin is never demoted by the provider's admin group nor
-    deactivated. The caller holds `auth_write_lock`."""
-    row = auth_db.execute(
+    deactivated."""
+    row = conn.execute(
         """
         SELECT 1 FROM users
         WHERE is_admin = 1 AND is_active = 1 AND id != ? AND password_hash != ?
@@ -156,52 +153,39 @@ def hash_password(password: str) -> str:
     return _password_hasher.hash(password)
 
 
-def revoke_sessions(auth_db: sqlite3.Connection, user_id: int) -> None:
-    """End every session of the account, and a reset link not used yet. The
-    caller holds `auth_write_lock` and the transaction."""
-    auth_db.execute(
+def revoke_sessions(conn: Connection, user_id: int) -> None:
+    """End every session of the account, and a reset link not used yet."""
+    conn.execute(
         "UPDATE refresh_tokens SET revoked_at = ?"
         " WHERE user_id = ? AND revoked_at IS NULL",
         (datetime.now(UTC).isoformat(), user_id),
     )
-    auth_db.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
 
 
-def is_first_account(auth_db: sqlite3.Connection) -> bool:
-    # Locked even though it's a single read: sqlite3's Connection object is
-    # not safe for concurrent statement execution from multiple threads --
-    # an unlocked read here can race a concurrent thread's locked write
-    # block on this same shared connection and surface as a raw
-    # `sqlite3.InterfaceError`, not a clean application-level exception
-    # (reproduced directly: two threads racing register_account() with one
-    # side reading here while the other held the lock mid-write). Every
-    # statement against `auth_db`, not just multi-statement writes, must
-    # take this lock -- see `auth_db.py`'s `auth_write_lock` docstring.
-    with auth_write_lock:
-        return auth_db.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None
+def is_first_account(auth_db: AccountsStore) -> bool:
+    with auth_db.reading() as conn:
+        return conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None
 
 
-def find_valid_invite_token_hash(auth_db: sqlite3.Connection, token: str) -> str | None:
+def find_valid_invite_token_hash(auth_db: AccountsStore, token: str) -> str | None:
     """The hash of `token` when it names an invite that is unexpired and
     not yet consumed, else None. Also used by the OpenID Connect sign-up
     (`api/oidc.py`), which checks the invite before sending the browser to
     the provider and consumes it, by hash, in the callback."""
     token_hash = hash_token(token)
     now = datetime.now(UTC).isoformat()
-    # Locked for the same reason as `is_first_account` above.
-    with auth_write_lock:
-        valid = invite_hash_is_valid(auth_db, token_hash, now)
+    with auth_db.reading() as conn:
+        valid = invite_hash_is_valid(conn, token_hash, now)
     return token_hash if valid else None
 
 
-def invite_hash_is_valid(
-    auth_db: sqlite3.Connection, token_hash: str, now: str
-) -> bool:
+def invite_hash_is_valid(conn: Connection, token_hash: str, now: str) -> bool:
     """Whether `token_hash` names an invite that is unexpired at `now` and
-    not yet consumed. Lock-free: the caller holds `auth_write_lock` -- the
+    not yet consumed. The
     OpenID Connect sign-up re-checks the invite inside the transaction that
     consumes it (`accounts/oidc_accounts.py`)."""
-    row = auth_db.execute(
+    row = conn.execute(
         """
         SELECT 1 FROM invites
         WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ?
@@ -212,14 +196,14 @@ def invite_hash_is_valid(
 
 
 def _bootstrap_first_admin(
-    auth_db: sqlite3.Connection, username: str, password_hash: str, created_at: str
+    auth_db: AccountsStore, username: str, password_hash: str, created_at: str
 ) -> int:
     # WHERE NOT EXISTS makes this INSERT atomic against a second, concurrent
     # bootstrap attempt: at most one of two racing callers can observe zero
     # rows and land its insert -- the loser gets rowcount 0, not a
     # half-applied row or a duplicate admin.
-    with auth_write_lock, auth_db:
-        cursor = auth_db.execute(
+    with auth_db.writing() as conn:
+        cursor = conn.execute(
             """
             INSERT INTO users
                 (username, password_hash, is_admin, is_active, created_at, kind)
@@ -234,7 +218,7 @@ def _bootstrap_first_admin(
 
 
 def _register_with_invite(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     username: str,
     password_hash: str,
     created_at: str,
@@ -248,8 +232,8 @@ def _register_with_invite(
     # consumption UPDATE below loses the race (rowcount 0) and raises,
     # sqlite3 rolls back the whole block, including this INSERT -- no
     # orphaned user is left behind.
-    with auth_write_lock, auth_db:
-        insert_cursor = auth_db.execute(
+    with auth_db.writing() as conn:
+        insert_cursor = conn.execute(
             """
             INSERT INTO users
                 (username, password_hash, is_admin, is_active, created_at, kind)
@@ -259,7 +243,7 @@ def _register_with_invite(
         )
         user_id = cast(int, insert_cursor.lastrowid)
 
-        update_cursor = auth_db.execute(
+        update_cursor = conn.execute(
             """
             UPDATE invites SET consumed_at = ?, consumed_by = ?
             WHERE token_hash = ? AND consumed_at IS NULL
@@ -272,7 +256,7 @@ def _register_with_invite(
 
 
 async def register_account(
-    username: str, password: str, token: str, auth_db: sqlite3.Connection
+    username: str, password: str, token: str, auth_db: AccountsStore
 ) -> User:
     """Create a new account, gated by a registration token.
 
@@ -368,7 +352,7 @@ def _verify_password_or_dummy(password_hash: str, password: str) -> bool:
 async def authenticate(
     username: str,
     password: str,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     *,
     origin: Origin = UNKNOWN_ORIGIN,
     password_login_open: Callable[[User], bool] | None = None,
@@ -396,8 +380,8 @@ async def authenticate(
     # `find_valid_invite_token_hash` above -- a read against the shared
     # `auth_db` connection is not safe to run unlocked while another thread
     # may be mid-write against it.
-    with auth_write_lock:
-        row = auth_db.execute(
+    with auth_db.reading() as conn:
+        row = conn.execute(
             """
             SELECT id, username, password_hash, is_admin, is_active, created_at
             FROM users WHERE username = ?
@@ -422,8 +406,8 @@ async def authenticate(
         raise InvalidCredentialError("invalid username or password")
     # Checking takes a while, in which the password can be reset or the account
     # deactivated: that ends every session, so none may start after it.
-    with auth_write_lock:
-        is_current = auth_db.execute(
+    with auth_db.reading() as conn:
+        is_current = conn.execute(
             "SELECT 1 FROM users WHERE id = ? AND password_hash = ? AND is_active",
             (row["id"], row["password_hash"]),
         ).fetchone()
@@ -447,7 +431,7 @@ async def change_password(
     user_id: int,
     current_password: str,
     new_password: str,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> User:
     """Replace an authenticated account's password, after re-checking the
     current one.
@@ -472,8 +456,8 @@ async def change_password(
     user = await confirm_current_password(user_id, current_password, auth_db)
 
     new_hash = await anyio.to_thread.run_sync(hash_password, new_password)
-    with auth_write_lock, auth_db:
-        auth_db.execute(
+    with auth_db.writing() as conn:
+        conn.execute(
             """
             UPDATE users
             SET password_hash = ?
@@ -481,13 +465,13 @@ async def change_password(
             """,
             (new_hash, user_id),
         )
-        revoke_sessions(auth_db, user_id)
+        revoke_sessions(conn, user_id)
 
     return user
 
 
 async def confirm_current_password(
-    user_id: int, password: str, auth_db: sqlite3.Connection
+    user_id: int, password: str, auth_db: AccountsStore
 ) -> User:
     """Re-check a signed-in account's password before a sensitive change
     (changing it, linking a sign-in provider), returning the account.
@@ -501,8 +485,8 @@ async def confirm_current_password(
     Raises `InvalidCredentialError` for a wrong password, or an account that
     no longer exists or is inactive.
     """
-    with auth_write_lock:
-        row = auth_db.execute(
+    with auth_db.reading() as conn:
+        row = conn.execute(
             """
             SELECT id, username, password_hash, is_admin, is_active, created_at
             FROM users WHERE id = ?

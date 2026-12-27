@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import sqlite3
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,7 +19,7 @@ from fastapi import FastAPI
 
 from cerebrum.accounts.tokens import ApiTokenMeta
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore, Connection
 from cerebrum.background import run_to_end
 from cerebrum.history import recorder as history
 from cerebrum.settings import get_settings
@@ -49,7 +48,7 @@ def rest_change(
 
 
 def add_activity_entry(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    auth_db: sqlite3.Connection,
+    conn: Connection,
     caller: Caller,
     channel: Channel,
     vault: str | None,
@@ -57,12 +56,10 @@ def add_activity_entry(  # pylint: disable=too-many-arguments,too-many-positiona
     path: str | None = None,
     detail: dict[str, object] | None = None,
 ) -> None:
-    """Insert one entry, whatever the log's on/off switch says. The caller
-    holds `auth_write_lock` and is inside a transaction, so the entry lands
+    """Insert one entry, whatever the log's on/off switch says. It lands
     with the change it describes (a settings change, which is always
-    recorded). Never call `record_activity` from inside that block: it takes
-    the lock itself and would wait on it forever."""
-    auth_db.execute(
+    recorded)."""
+    conn.execute(
         "INSERT INTO activity"
         " (at, user_id, token_id, channel, vault, action, path, detail)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -80,7 +77,7 @@ def add_activity_entry(  # pylint: disable=too-many-arguments,too-many-positiona
 
 
 def record_activity(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     channel: Channel,
     vault: str | None,
@@ -98,8 +95,8 @@ def record_activity(  # pylint: disable=too-many-arguments,too-many-positional-a
     if not (always or current_settings().instance.activity_log.value):
         return True
     try:
-        with auth_write_lock, auth_db:
-            add_activity_entry(auth_db, caller, channel, vault, action, path, detail)
+        with auth_db.writing() as conn:
+            add_activity_entry(conn, caller, channel, vault, action, path, detail)
     except Exception:  # noqa: BLE001 -- the change is made; logging must not fail it
         logger.warning("could not record %s in the activity log", action, exc_info=True)
         return False
@@ -107,7 +104,7 @@ def record_activity(  # pylint: disable=too-many-arguments,too-many-positional-a
 
 
 def record_rest_activity(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     vault: str,
     action: str,
@@ -126,7 +123,7 @@ def token_limits(meta: ApiTokenMeta) -> dict[str, object]:
 
 
 def record_token_created(
-    auth_db: sqlite3.Connection, caller: Caller, account_id: int, meta: ApiTokenMeta
+    auth_db: AccountsStore, caller: Caller, account_id: int, meta: ApiTokenMeta
 ) -> None:
     """A token was minted for `account_id`: its id and name, never the
     token itself."""
@@ -145,7 +142,7 @@ def record_token_created(
 
 
 def record_token_revoked(
-    auth_db: sqlite3.Connection, caller: Caller, account_id: int, token_id: int
+    auth_db: AccountsStore, caller: Caller, account_id: int, token_id: int
 ) -> None:
     record_admin_activity(
         auth_db,
@@ -156,7 +153,7 @@ def record_token_revoked(
 
 
 def record_admin_activity(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     action: str,
     vault: str | None = None,
@@ -177,13 +174,13 @@ def record_admin_activity(
     )
 
 
-def _delete_batch(auth_db: sqlite3.Connection, cutoff: str, action: str | None) -> int:
+def _delete_batch(auth_db: AccountsStore, cutoff: str, action: str | None) -> int:
     """Delete up to `PRUNE_BATCH_SIZE` entries older than `cutoff`, all or those
     of one `action`, holding
     the accounts lock for that batch only so sign-ins never wait behind a
     long delete. Returns how many were deleted."""
-    with auth_write_lock, auth_db:
-        cursor = auth_db.execute(
+    with auth_db.writing() as conn:
+        cursor = conn.execute(
             "DELETE FROM activity WHERE id IN"
             " (SELECT id FROM activity WHERE at < ? AND action = coalesce(?, action)"
             " LIMIT ?)",
@@ -193,7 +190,7 @@ def _delete_batch(auth_db: sqlite3.Connection, cutoff: str, action: str | None) 
 
 
 def prune_activity(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     retention_days: int | None,
     now: datetime | None = None,
     action: str | None = None,
@@ -218,7 +215,7 @@ def prune_activity(
             return total
 
 
-def prune_to_current_retention(auth_db: sqlite3.Connection) -> int:
+def prune_to_current_retention(auth_db: AccountsStore) -> int:
     """One prune pass, with the retention in force now. Keep-forever skips
     the pass. It does not matter whether the log is on: entries already
     there are still pruned while it is off. Who read what is never kept longer

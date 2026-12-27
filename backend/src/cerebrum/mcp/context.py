@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import logging
-import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Annotated, cast
@@ -17,7 +16,7 @@ from pydantic import Field
 
 from cerebrum.activity import record_activity
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.history import recorder as history
 from cerebrum.index.paging import InvalidCursorError
 from cerebrum.notes.parser import InvalidNoteContentError
@@ -103,12 +102,12 @@ _LINK_GUIDANCE: dict[LinkFormat, str] = {
 }
 
 
-def get_auth_db(app: FastAPI) -> sqlite3.Connection:
+def get_auth_db(app: FastAPI) -> AccountsStore:
     """The accounts database (`app.state.auth_db`), reached through
     closure capture (KTD8): FastMCP tool functions and its token verifier
     are plain callables, not FastAPI endpoints, so they have no access to
     `Depends()`-injected values the way REST routes do via `api/deps.py`."""
-    return cast(sqlite3.Connection, app.state.auth_db)
+    return cast(AccountsStore, app.state.auth_db)
 
 
 def current_caller() -> Caller | None:
@@ -355,9 +354,9 @@ class RefusedCalls(Middleware):
         )
 
 
-def _named(auth_db: sqlite3.Connection, caller: Caller) -> str:
-    with auth_write_lock:
-        row = auth_db.execute(
+def _named(auth_db: AccountsStore, caller: Caller) -> str:
+    with auth_db.reading() as conn:
+        row = conn.execute(
             "SELECT username FROM users WHERE id = ?", (caller.user_id,)
         ).fetchone()
     token = "" if caller.token_id is None else f" with token {caller.token_id}"

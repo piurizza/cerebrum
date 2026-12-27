@@ -4,7 +4,6 @@ what a group gives, how long it lasts, and what comes before it."""
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -13,6 +12,7 @@ from fastapi.testclient import TestClient
 from cerebrum.accounts.groups import MAX_GROUP_NAME
 from cerebrum.accounts.oidc import VerifiedIdentity
 from cerebrum.accounts.oidc_accounts import link_identity
+from cerebrum.auth_db import AccountsStore
 from tests.oidc_fake import ISSUER, FakeProvider, configure_oidc_env
 from tests.test_oidc_routes import _link, _provider_sign_in, _run_flow
 from tests.test_vault_owner_access import (
@@ -41,8 +41,8 @@ def _provider(monkeypatch: pytest.MonkeyPatch, admin: TestClient) -> None:
     configure_oidc_env(monkeypatch)
 
 
-def _db(admin: TestClient) -> sqlite3.Connection:
-    db: sqlite3.Connection = admin.app.state.auth_db  # type: ignore[attr-defined]
+def _db(admin: TestClient) -> AccountsStore:
+    db: AccountsStore = admin.app.state.auth_db  # type: ignore[attr-defined]
     return db
 
 
@@ -70,7 +70,7 @@ def _hr(admin: TestClient, person: Person) -> str | None:
 
 
 def _run_out(admin: TestClient) -> None:
-    with _db(admin) as db:
+    with _db(admin).writing() as db:
         db.execute(
             "UPDATE group_members SET signed_in_at = '2020-01-01T00:00:00+00:00'"
         )
@@ -184,7 +184,7 @@ def test_a_shorter_time_counts_for_who_signed_in_before(
     _give(admin, "hr", "read")
     _sign_in(admin, fake_provider, "bob", "hr")
     two_days_ago = datetime.now(UTC) - timedelta(days=2)
-    with _db(admin) as db:
+    with _db(admin).writing() as db:
         db.execute(
             "UPDATE group_members SET signed_in_at = ?",
             (two_days_ago.isoformat(timespec="seconds"),),
@@ -202,7 +202,7 @@ def test_a_list_left_behind_by_an_older_version_counts_for_nothing(
     _give(admin, "hr", "read")
     _sign_in(admin, fake_provider, "bob", "hr")
     # 0.8.0 unlinks without knowing of the list.
-    with _db(admin) as db:
+    with _db(admin).writing() as db:
         db.execute("DELETE FROM oidc_identities WHERE user_id = ?", (bob.id,))
     assert _hr(admin, bob) is None
     assert admin.get(_RULES).json()[0]["members"] == 0
@@ -214,17 +214,17 @@ def test_linking_the_same_identity_again_brings_the_groups_up_to_date(
     bob = _linked(admin, "bob")
     _give(admin, "hr", "read")
     _sign_in(admin, fake_provider, "bob", "hr")
-    with _db(admin) as db:
+    with _db(admin).writing() as db:
         subject = db.execute(
             "SELECT subject FROM oidc_identities WHERE user_id = ?", (bob.id,)
         ).fetchone()["subject"]
-        link_identity(
-            db,
-            VerifiedIdentity(
-                issuer=ISSUER, subject=subject, display_name=None, groups=frozenset()
-            ),
-            bob.id,
-        )
+    link_identity(
+        _db(admin),
+        VerifiedIdentity(
+            issuer=ISSUER, subject=subject, display_name=None, groups=frozenset()
+        ),
+        bob.id,
+    )
     assert _hr(admin, bob) is None
 
 
@@ -254,7 +254,7 @@ def test_an_invited_account_has_its_groups_from_the_start(
 def test_an_agent_gets_nothing_from_a_group(admin: TestClient) -> None:
     agent_id, token = _agent(admin, "bot", "sales")
     _give(admin, "hr", "write")
-    with _db(admin) as db:
+    with _db(admin).writing() as db:
         db.execute(
             "INSERT INTO oidc_identities VALUES (?, 'bot', ?, NULL, '2026-01-01')",
             (ISSUER, agent_id),

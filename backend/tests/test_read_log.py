@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from cerebrum import activity, read_log
 from cerebrum.activity import prune_to_current_retention
+from tests.accounts_sql import run
 from tests.mcp_test_support import call_tool_over_http
 from tests.test_vault_owner_access import (
     _agent,
@@ -179,15 +180,15 @@ def test_a_failed_entry_hides_no_later_read(
 def test_reads_are_kept_90_days_at_most(admin: TestClient) -> None:
     db = _db(admin)
     old = (datetime.now(UTC) - timedelta(days=91)).isoformat()
-    with db:
+    with db.writing() as conn:
         for action in ("read", "edit"):
-            db.execute(
+            conn.execute(
                 "INSERT INTO activity (at, user_id, channel, action)"
                 " VALUES (?, 1, 'web', ?)",
                 (old, action),
             )
     assert prune_to_current_retention(db) == 1
-    left = db.execute("SELECT action FROM activity WHERE at = ?", (old,)).fetchall()
+    left = run(db, "SELECT action FROM activity WHERE at = ?", (old,)).fetchall()
     assert [row["action"] for row in left] == ["edit"]
 
 

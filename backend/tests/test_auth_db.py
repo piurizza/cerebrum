@@ -8,9 +8,13 @@ from pathlib import Path
 import pytest
 
 from cerebrum import auth_db
-from cerebrum.auth_db import connect
+from tests.accounts_sql import raw
 from tests.mcp_test_support import issue_test_access_token, mcp_test_client
 from tests.vault_rows import vault_id
+
+
+def connect(db_path: Path) -> sqlite3.Connection:
+    return raw(auth_db.connect(db_path))
 
 
 def _auth_db_path(vault: Path) -> Path:
@@ -350,7 +354,7 @@ def _insert_rule(
 ) -> None:
     conn.execute(
         "INSERT INTO vault_rules (vault_id, user_id, role) VALUES (?, ?, ?)",
-        (vault_id(conn, vault_name), user_id, role),
+        (vault_id(auth_db.AccountsStore(conn), vault_name), user_id, role),
     )
 
 

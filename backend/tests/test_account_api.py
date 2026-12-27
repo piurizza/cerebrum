@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime
 
 import httpx2
@@ -8,7 +7,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.accounts.service import NO_PASSWORD_HASH
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
+from tests.accounts_sql import run
 from tests.oidc_fake import ISSUER
 
 # Matches conftest.py's `client` fixture, which sets AUTH_SETUP_TOKEN to
@@ -169,16 +170,16 @@ def _passwordless_user(client: TestClient, admin_token: str) -> str:
     """A non-admin account with no password (as signing up through the
     provider leaves it); returns its access token."""
     token = _invited_user(client, admin_token, "carol")
-    with _auth_db(client) as auth_db:
-        auth_db.execute(
+    with _auth_db(client).writing() as conn:
+        conn.execute(
             "UPDATE users SET password_hash = ? WHERE username = 'carol'",
             (NO_PASSWORD_HASH,),
         )
     return token
 
 
-def _auth_db(client: TestClient) -> sqlite3.Connection:
-    auth_db: sqlite3.Connection = client.app.state.auth_db
+def _auth_db(client: TestClient) -> AccountsStore:
+    auth_db: AccountsStore = client.app.state.auth_db
     return auth_db
 
 
@@ -189,8 +190,8 @@ def _link(
     issuer: str = ISSUER,
     display_name: str | None = "alice",
 ) -> None:
-    with _auth_db(client) as auth_db:
-        auth_db.execute(
+    with _auth_db(client).writing() as conn:
+        conn.execute(
             """
             INSERT INTO oidc_identities
                 (issuer, subject, user_id, display_name, created_at)
@@ -201,17 +202,14 @@ def _link(
 
 
 def _links(client: TestClient) -> list[tuple[str, str]]:
-    rows = (
-        _auth_db(client)
-        .execute(
-            """
+    rows = run(
+        _auth_db(client),
+        """
             SELECT users.username, oidc_identities.issuer FROM oidc_identities
             JOIN users ON users.id = oidc_identities.user_id
             ORDER BY users.username, oidc_identities.issuer
-            """
-        )
-        .fetchall()
-    )
+            """,
+    ).fetchall()
     return [(row["username"], row["issuer"]) for row in rows]
 
 

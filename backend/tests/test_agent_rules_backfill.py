@@ -5,7 +5,6 @@ more (decision 3; no agent loses what it had)."""
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,8 +19,10 @@ from cerebrum.accounts.vault_rules import (
     backfill_agent_rules,
     list_vault_rules,
 )
+from cerebrum.auth_db import AccountsStore
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.settings import VaultConfig
+from tests.accounts_sql import run
 from tests.test_vault_routes import vault_config
 from tests.vault_rows import add_rule, vault_id
 
@@ -36,15 +37,15 @@ _WORK = vault_config("work")
 
 
 @pytest.fixture
-def accounts(auth_db: sqlite3.Connection) -> sqlite3.Connection:
+def accounts(auth_db: AccountsStore) -> AccountsStore:
     for user_id, username, password_hash, is_admin in [
         (_ADMIN, "admin", "x", 1),
         (_PERSON, "member", "x", 0),
         (_AGENT, "bot", NO_PASSWORD_HASH, 0),
         (_OTHER_AGENT, "bot-2", NO_PASSWORD_HASH, 0),
     ]:
-        with auth_db:
-            auth_db.execute(
+        with auth_db.writing() as conn:
+            conn.execute(
                 "INSERT INTO users (id, username, password_hash, is_admin, created_at,"
                 " kind) VALUES (?, ?, ?, ?, ?, ?)",
                 (
@@ -61,19 +62,21 @@ def accounts(auth_db: sqlite3.Connection) -> sqlite3.Connection:
     return auth_db
 
 
-def _rules(auth_db: sqlite3.Connection) -> list[tuple[int, str, str]]:
-    rows = auth_db.execute(
+def _rules(auth_db: AccountsStore) -> list[tuple[int, str, str]]:
+    rows = run(
+        auth_db,
         "SELECT vault_rules.user_id, vaults.key, vault_rules.role FROM vault_rules"
         " JOIN vaults ON vaults.id = vault_rules.vault_id"
-        " ORDER BY vault_rules.user_id, vaults.key"
+        " ORDER BY vault_rules.user_id, vaults.key",
     )
     return [(row["user_id"], row["key"], row["role"]) for row in rows]
 
 
-def _before(auth_db: sqlite3.Connection, vault: VaultConfig) -> str | None:
+def _before(auth_db: AccountsStore, vault: VaultConfig) -> str | None:
     """What an agent without a rule reached before the change: the vault's
     default, stored or configured, capped at write."""
-    stored = auth_db.execute(
+    stored = run(
+        auth_db,
         "SELECT access_without_rule FROM vault_policy"
         " JOIN vaults ON vaults.id = vault_policy.vault_id WHERE vaults.key = ?",
         (rule_key(vault),),
@@ -83,7 +86,7 @@ def _before(auth_db: sqlite3.Connection, vault: VaultConfig) -> str | None:
 
 
 def test_an_agent_without_a_rule_keeps_the_access_its_vault_default_gave_it(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     before = _before(accounts, _MAIN)
     assert before == "write"
@@ -100,12 +103,12 @@ def test_an_agent_without_a_rule_keeps_the_access_its_vault_default_gave_it(
 
 
 def test_the_rule_equals_the_default_the_agent_had(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     read_main = vault_config(is_default=True, access_without_rule="read")
     work = vault_id(accounts, "work")
-    with accounts:
-        accounts.execute(
+    with accounts.writing() as conn:
+        conn.execute(
             "INSERT INTO vault_policy (vault_id, access_without_rule)"
             " VALUES (?, 'propose')",
             (work,),
@@ -124,7 +127,7 @@ def test_the_rule_equals_the_default_the_agent_had(
 
 
 def test_an_agent_that_already_has_a_rule_keeps_it(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     add_rule(accounts, _AGENT, MAIN_VAULT_KEY, "none")
     add_rule(accounts, _OTHER_AGENT, MAIN_VAULT_KEY, "read")
@@ -137,17 +140,15 @@ def test_an_agent_that_already_has_a_rule_keeps_it(
     ]
 
 
-def test_people_and_admins_get_no_rule(accounts: sqlite3.Connection) -> None:
-    with accounts:
-        accounts.execute(
+def test_people_and_admins_get_no_rule(accounts: AccountsStore) -> None:
+    with accounts.writing() as conn:
+        conn.execute(
             "INSERT INTO oidc_identities (issuer, subject, user_id, created_at)"
             " VALUES ('https://idp.example', 's', ?, ?)",
             (_OTHER_AGENT, "2026-01-01T00:00:00"),
         )
-        accounts.execute(
-            "UPDATE users SET kind = 'person' WHERE id = ?", (_OTHER_AGENT,)
-        )
-        accounts.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (_AGENT,))
+        conn.execute("UPDATE users SET kind = 'person' WHERE id = ?", (_OTHER_AGENT,))
+        conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (_AGENT,))
 
     backfill_agent_rules(accounts, [_MAIN])
 
@@ -156,25 +157,25 @@ def test_people_and_admins_get_no_rule(accounts: sqlite3.Connection) -> None:
     assert vault_role(accounts, str(_PERSON), _MAIN) == "write"
 
 
-def test_it_runs_once(accounts: sqlite3.Connection) -> None:
+def test_it_runs_once(accounts: AccountsStore) -> None:
     assert backfill_agent_rules(accounts, [_MAIN]) == 2
-    with accounts:
-        accounts.execute("DELETE FROM vault_rules WHERE user_id = ?", (_AGENT,))
+    with accounts.writing() as conn:
+        conn.execute("DELETE FROM vault_rules WHERE user_id = ?", (_AGENT,))
 
     # An admin removing an agent's rule later means what it says.
     assert backfill_agent_rules(accounts, [_MAIN]) == 0
     assert _rules(accounts) == [(_OTHER_AGENT, MAIN_VAULT_KEY, "write")]
     assert vault_role(accounts, str(_AGENT), _MAIN) is None
-    marker = accounts.execute("SELECT name FROM startup_backfills").fetchall()
+    marker = run(accounts, "SELECT name FROM startup_backfills").fetchall()
     assert [row["name"] for row in marker] == [AGENT_RULES_BACKFILL]
 
 
 def test_a_database_without_agents_is_marked_done_too(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     assert backfill_agent_rules(auth_db, [_MAIN]) == 0
 
-    assert auth_db.execute("SELECT name FROM startup_backfills").fetchall()
+    assert run(auth_db, "SELECT name FROM startup_backfills").fetchall()
     assert list_vault_rules(auth_db, "default") == []
 
 
@@ -184,12 +185,12 @@ def agent_before_the_upgrade(vault: Path) -> None:
     admin removing its main-vault rule leaves it. Request it before
     `client`, so it exists when the server starts."""
     conn = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
-    with conn:
-        conn.execute(
-            "INSERT INTO users (id, username, password_hash, created_at, kind)"
-            " VALUES (?, 'old-bot', ?, ?, 'agent')",
-            (_AGENT, NO_PASSWORD_HASH, datetime.now(UTC).isoformat()),
-        )
+    run(
+        conn,
+        "INSERT INTO users (id, username, password_hash, created_at, kind)"
+        " VALUES (?, 'old-bot', ?, ?, 'agent')",
+        (_AGENT, NO_PASSWORD_HASH, datetime.now(UTC).isoformat()),
+    )
     conn.close()
 
 
@@ -197,8 +198,8 @@ def test_server_startup_gives_an_existing_agent_its_rule_once(
     agent_before_the_upgrade: None, client: TestClient
 ) -> None:
     del agent_before_the_upgrade
-    auth_db: sqlite3.Connection = client.app.state.auth_db
+    auth_db: AccountsStore = client.app.state.auth_db
 
     assert _rules(auth_db) == [(_AGENT, MAIN_VAULT_KEY, "write")]
-    marker = auth_db.execute("SELECT name FROM startup_backfills").fetchall()
+    marker = run(auth_db, "SELECT name FROM startup_backfills").fetchall()
     assert [row["name"] for row in marker] == [AGENT_RULES_BACKFILL]

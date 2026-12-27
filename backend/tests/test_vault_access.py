@@ -17,6 +17,7 @@ from fastmcp import FastMCP
 from pydantic import ValidationError
 
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY, rule_key, vault_role
+from cerebrum.auth_db import AccountsStore
 from cerebrum.main import create_app
 from cerebrum.settings import AccessLevel, VaultConfig, get_settings
 from tests.mcp_test_support import (
@@ -38,11 +39,11 @@ _READ_ONLY = {"detail": "This vault is read-only", "code": "vault_read_only"}
 
 
 @pytest.fixture
-def accounts(auth_db: sqlite3.Connection) -> sqlite3.Connection:
+def accounts(auth_db: AccountsStore) -> AccountsStore:
     """`auth_db` holding the admin `1` and the plain member `2`."""
     created = datetime.now(UTC).isoformat()
-    with auth_db:
-        auth_db.executemany(
+    with auth_db.writing() as conn:
+        conn.executemany(
             "INSERT INTO users (id, username, password_hash, is_admin, created_at)"
             " VALUES (?, ?, 'x', ?, ?)",
             [(1, "admin", 1, created), (2, "member", 0, created)],
@@ -50,9 +51,7 @@ def accounts(auth_db: sqlite3.Connection) -> sqlite3.Connection:
     return auth_db
 
 
-def _rule(
-    auth_db: sqlite3.Connection, user_id: str, vault: VaultConfig, role: str
-) -> None:
+def _rule(auth_db: AccountsStore, user_id: str, vault: VaultConfig, role: str) -> None:
     add_rule(auth_db, int(user_id), rule_key(vault), role)
 
 
@@ -104,7 +103,7 @@ def test_unknown_main_vault_access_fails_startup_naming_it(
     ],
 )
 def test_without_rules_a_member_gets_main_only_and_an_admin_everything(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
     user_id: str,
     is_default: bool,
     read_only: bool,
@@ -117,9 +116,7 @@ def test_without_rules_a_member_gets_main_only_and_an_admin_everything(
 
 
 @pytest.mark.parametrize(("rule", "role"), [("read", "read"), ("write", "write")])
-def test_a_rule_gives_its_role(
-    accounts: sqlite3.Connection, rule: str, role: str
-) -> None:
+def test_a_rule_gives_its_role(accounts: AccountsStore, rule: str, role: str) -> None:
     work = vault_config()
     _rule(accounts, _MEMBER, work, rule)
 
@@ -127,7 +124,7 @@ def test_a_rule_gives_its_role(
 
 
 def test_a_read_only_vault_caps_a_write_rule_and_an_admin_at_read(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     archive = vault_config("archive", read_only=True)
     _rule(accounts, _MEMBER, archive, "write")
@@ -137,14 +134,14 @@ def test_a_read_only_vault_caps_a_write_rule_and_an_admin_at_read(
 
 
 def test_a_none_rule_on_main_overrides_the_default(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     _rule(accounts, _MEMBER, _MAIN, "none")
 
     assert vault_role(accounts, _MEMBER, _MAIN) is None
 
 
-def test_rules_on_an_admin_are_ignored(accounts: sqlite3.Connection) -> None:
+def test_rules_on_an_admin_are_ignored(accounts: AccountsStore) -> None:
     work = vault_config()
     _rule(accounts, _ADMIN, _MAIN, "none")
     _rule(accounts, _ADMIN, work, "read")
@@ -157,7 +154,7 @@ def test_rules_on_an_admin_are_ignored(accounts: sqlite3.Connection) -> None:
     ("setting", "role"), [("write", "write"), ("read", "read"), ("none", None)]
 )
 def test_the_main_vault_default_applies_only_without_a_rule(
-    accounts: sqlite3.Connection, setting: AccessLevel, role: str | None
+    accounts: AccountsStore, setting: AccessLevel, role: str | None
 ) -> None:
     main = vault_config(is_default=True, access_without_rule=setting)
     _rule(accounts, _MEMBER, vault_config("other"), "write")
@@ -168,7 +165,7 @@ def test_the_main_vault_default_applies_only_without_a_rule(
 
 
 def test_main_vault_rules_are_kept_under_the_reserved_key_whatever_its_name(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     _rule(accounts, _MEMBER, _MAIN, "none")
     renamed = vault_config("personal", is_default=True)
@@ -178,7 +175,7 @@ def test_main_vault_rules_are_kept_under_the_reserved_key_whatever_its_name(
 
 
 def test_a_rule_under_the_main_vaults_name_does_not_reach_it(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     """Only `@main` keys the main vault; a rule under its current name
     belongs to an extra vault of that name, which no server has now."""
@@ -187,7 +184,7 @@ def test_a_rule_under_the_main_vaults_name_does_not_reach_it(
     assert vault_role(accounts, _MEMBER, _MAIN) == "write"
 
 
-def test_another_accounts_rule_does_not_apply(accounts: sqlite3.Connection) -> None:
+def test_another_accounts_rule_does_not_apply(accounts: AccountsStore) -> None:
     work = vault_config()
     _rule(accounts, _ADMIN, work, "none")
     _rule(accounts, _MEMBER, work, "write")
@@ -197,7 +194,7 @@ def test_another_accounts_rule_does_not_apply(accounts: sqlite3.Connection) -> N
     assert vault_role(accounts, _ADMIN, _MAIN) == "owner"
 
 
-def test_a_missing_account_gets_nothing(accounts: sqlite3.Connection) -> None:
+def test_a_missing_account_gets_nothing(accounts: AccountsStore) -> None:
     assert vault_role(accounts, "99", _MAIN) is None
     assert vault_role(accounts, "99", vault_config()) is None
 
@@ -313,7 +310,7 @@ def test_with_no_main_access_a_read_rule_on_main_gives_read(
 def agent_mcp(
     vault: Path,
     db: sqlite3.Connection,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[..., None],
 ) -> Iterator[FastMCP]:

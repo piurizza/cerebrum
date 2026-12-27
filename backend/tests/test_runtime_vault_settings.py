@@ -12,7 +12,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.main import create_app
 from cerebrum.settings import get_settings
@@ -35,15 +34,15 @@ def _store(client: TestClient, sql: str, *params: object) -> None:
     """A write to the accounts database followed by a rebuild, in one
     locked block, the way the settings routes do it."""
     app = _app(client)
-    with auth_write_lock, app.state.auth_db:
-        app.state.auth_db.execute(sql, params)
-        rebuild_effective_settings(app, app.state.auth_db)
+    with app.state.auth_db.writing() as conn:
+        conn.execute(sql, params)
+        rebuild_effective_settings(app, conn)
 
 
 def _vault_id(client: TestClient, key: str) -> int:
     auth_db = _app(client).state.auth_db
-    with auth_write_lock:
-        row = auth_db.execute(
+    with auth_db.reading() as conn:
+        row = conn.execute(
             "SELECT id FROM vaults WHERE key = ? ORDER BY id DESC", (key,)
         ).fetchone()
     return int(row[0])
@@ -76,8 +75,8 @@ def test_startup_applies_what_was_stored_for_the_main_vault(
 ) -> None:
     seed = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
     main_id = vault_id(seed, "@main")
-    with seed:
-        seed.execute(
+    with seed.writing() as conn:
+        conn.execute(
             "INSERT INTO vault_preferences"
             " (vault_id, templates_folder, link_format, home_note)"
             " VALUES (?, 'tpl', 'wikilink', 'start.md')",
@@ -197,13 +196,13 @@ def test_a_recreated_name_gets_the_new_identitys_preferences_not_the_old(
     # An env vault taken out of `CEREBRUM_VAULTS` keeps its row, and what was
     # set for it, until a runtime vault takes the name.
     app = _app(admin)
-    with auth_write_lock, app.state.auth_db:
-        cursor = app.state.auth_db.execute(
+    with app.state.auth_db.writing() as conn:
+        cursor = conn.execute(
             "INSERT INTO vaults (key, source, created_at) VALUES ('team', 'env', ?)",
             (datetime.now(UTC).isoformat(),),
         )
         old_id = cursor.lastrowid
-        app.state.auth_db.execute(
+        conn.execute(
             "INSERT INTO vault_preferences (vault_id, templates_folder)"
             " VALUES (?, 'old-tpl')",
             (old_id,),
@@ -220,6 +219,6 @@ def test_rebuilding_inside_the_callers_lock_does_not_deadlock(
     client: TestClient,
 ) -> None:
     app = _app(client)
-    with auth_write_lock, app.state.auth_db:
-        rebuilt = rebuild_effective_settings(app, app.state.auth_db)
+    with app.state.auth_db.writing() as conn:
+        rebuilt = rebuild_effective_settings(app, conn)
     assert rebuilt is app.state.effective_settings

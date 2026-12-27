@@ -42,8 +42,10 @@ from cerebrum.index.word_counts import (
     Note,
     Word,
     damping_of,
+    distance,
     splitter,
     stems_of,
+    totals,
 )
 
 _T = TypeVar("_T")
@@ -67,6 +69,8 @@ _MOST_PROPOSED = 5_000
 # at about half of one for each: a search that ends up there costs it half more at most.
 _LEAST_SPENT = 8_000
 _SPENT_A_NOTE = 0.25
+# The part of it for notes with a phrase: all of those are scored, also the long ones.
+_FOR_PHRASES = 0.25
 # Of the first of them, as many more than asked for.
 _SPARE = 25
 _MOST_WANTED = 200
@@ -221,14 +225,16 @@ def _phrase(conn: sqlite3.Connection, term: QueryTerm) -> _Phrase | None:
     """None when many notes have it."""
     rows = read_rows(
         conn,
-        f"SELECT rowid AS id, -bm25(notes_fts, {TITLE_WEIGHT}.0, 1.0) AS score"
+        # As text: SQLite before 3.46 may round a number in JSON.
+        "SELECT rowid AS id, format('%!.17g',"
+        f" -bm25(notes_fts, {TITLE_WEIGHT}.0, 1.0)) AS score"
         " FROM notes_fts WHERE notes_fts MATCH ?"
         f" LIMIT {_MOST_WITH_PHRASE + 1}",
         (str(term),),
     )
     if len(rows) > _MOST_WITH_PHRASE:
         return None
-    return _Phrase({row["id"]: row["score"] for row in rows})
+    return _Phrase({row["id"]: float(row["score"]) for row in rows})
 
 
 class WordIndex:
@@ -426,7 +432,7 @@ class WordIndex:
             return False
         with index.reading() as conn:
             state = _state(conn)
-            _, average = _totals(conn)
+            _, average = totals(conn)
             [notes] = conn.execute("SELECT count(*) FROM notes").fetchone()
             [waits] = conn.execute(
                 "SELECT EXISTS (SELECT 1 FROM word_changes)"
@@ -499,7 +505,7 @@ class WordIndex:
                 f" (SELECT * FROM word_changes LIMIT {_BATCH}) c"
                 " LEFT JOIN notes_fts f ON f.rowid = c.note_id",
             )
-            _, average = _totals(conn)
+            _, average = totals(conn)
         texts = [
             (row["note_id"], row["title"], row["body"])
             for row in rows
@@ -676,7 +682,9 @@ class _Folder:
                 words.update(
                     word
                     for word in note.words
-                    if _is_kept(word) and abs(len(word) - len(stem)) <= most
+                    if _is_kept(word)
+                    and abs(len(word) - len(stem)) <= most
+                    and distance(stem, word, most) <= most
                 )
         return words
 
@@ -736,7 +744,7 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         self.is_behind = False
         self._groups = groups
         self._every = every
-        self._notes, self._average = _totals(folder.conn)
+        self._notes, self._average = totals(folder.conn)
         # Of the notes read so far.
         self._scores: dict[int, float] = {}
         # How many notes have each word, together.
@@ -767,10 +775,15 @@ class _Search:  # pylint: disable=too-many-instance-attributes
             for number, note in self._folder.changed.items()
             if note is not None and self._matches(note)
         }
-        apart |= self._folder.notes(self._with_phrase())
-        in_scope = functools.partial(self._in_scope, scope=scope, keeps=keeps)
         spent = max(_LEAST_SPENT, self._having * _SPENT_A_NOTE)
-        most_scored = len(apart) + int(spent / (len(self._idf) + 4))
+        most_scored = int(spent / (len(self._idf) + 4))
+        with_phrase = self._with_phrase()
+        if len(with_phrase) > most_scored * _FOR_PHRASES:
+            return None
+        apart |= self._folder.notes(with_phrase)
+        in_scope = functools.partial(self._in_scope, scope=scope, keeps=keeps)
+        # Those that changed are read already.
+        most_scored += len(self._folder.changed)
         most = min(limit + _SPARE + len(apart), _MOST_PROPOSED)
         while True:
             pool = _Pool(limit, most_scored, in_scope(list(apart)))
@@ -964,18 +977,3 @@ def _in_order(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows.sort(key=lambda row: row["updated"] or "", reverse=True)
     rows.sort(key=lambda row: (row["replaced"], row["rank_score"]))
     return rows
-
-
-def _totals(conn: sqlite3.Connection) -> tuple[int, float]:
-    """The number of notes in `notes_fts` and their average length in words, as FTS5
-    keeps them for `bm25`: a row of numbers, in 7 bits a byte."""
-    [block] = conn.execute("SELECT block FROM notes_fts_data WHERE id = 1").fetchone()
-    numbers, value = [], 0
-    for byte in block:
-        value = value << 7 | byte & 0x7F
-        if byte < 0x80:
-            numbers.append(value)
-            value = 0
-    # No numbers at all before the first note.
-    notes, *words = numbers or [0]
-    return notes, max(sum(words), 1) / max(notes, 1)

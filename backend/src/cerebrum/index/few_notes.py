@@ -12,10 +12,13 @@ from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 
 from cerebrum.index.index_file import IndexFile, read_rows
+from cerebrum.index.word_counts import totals
 
-# With more notes or longer ones, copying them takes longer than it saves.
+# In a smaller vault, and with more notes or longer ones, a copy takes longer than it
+# saves.
+FEWEST_NOTES = 10_000
 _MOST_NOTES = 60
-_MOST_CHARS = 500_000
+_MOST_CHARS = 100_000
 
 _THESE = (
     "FROM notes n CROSS JOIN notes_fts f ON f.rowid = n.id"
@@ -41,7 +44,7 @@ def reading_few(index: IndexFile, paths: Sequence[str]) -> Iterator[sqlite3.Conn
 
 
 def _is_large(conn: sqlite3.Connection) -> bool:
-    return conn.execute("SELECT 1 FROM word_index").fetchone() is not None
+    return totals(conn)[0] >= FEWEST_NOTES
 
 
 def _copy(conn: sqlite3.Connection, paths: Sequence[str]) -> sqlite3.Connection | None:

@@ -541,7 +541,8 @@ places: 3 and 4 ms for the same.
   then to SQLite, so a process that stops in between leaves notes that are only taken
   over once more.
 - **A phrase or an id** (`"red door"`, `ABC-123`) needs the order of the words, which
-  only FTS5 has. It scores the up to 300 notes that have it, and those are ranked with
+  only FTS5 has. It scores the notes that have it, if they are few (up to 300, fewer for a
+  long query), and those are ranked with
   the ones Tantivy proposes. So are words of more than 32 letters. With `match_all`
   FTS5 does the whole search, and so it does when more notes have the phrase.
 - **Anything else is left to FTS5**: a search for more than 200 notes, one whose filters
@@ -554,8 +555,9 @@ places: 3 and 4 ms for the same.
   in the folder's `known/`, gives those that are near. A word stays there when no note
   has it any more; the number of notes that have it, now 0, then leaves it out.
 - **Snippets, marked words and "has every word"** are about a few notes that are already
-  found, but FTS5 goes through all that have the words. In a vault with a word index
-  they are asked of a copy in memory of just those notes (`index/few_notes.py`).
+  found, but FTS5 goes through all that have the words. From 10,000 notes on
+  they are asked of a copy in memory of just those notes (`index/few_notes.py`),
+  unless those are very long.
 
 In 100,000 notes, recall for a prompt of 12 words takes 7 ms instead of 240, and for one
 of 100 words 10 ms instead of 670. A misspelt word takes 4 ms instead of 350.

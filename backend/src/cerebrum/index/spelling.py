@@ -10,6 +10,7 @@ from cerebrum.index.db import parse_for
 from cerebrum.index.index_file import IndexFile
 from cerebrum.index.scope import NoteScope
 from cerebrum.index.search_query import has_phrase
+from cerebrum.index.word_counts import distance
 
 # A shorter word has too many neighbours.
 _SHORTEST = 4
@@ -86,7 +87,7 @@ def _nearest(
     for term, notes in known:
         if abs(len(term) - len(stem)) > most or not term.isalpha():
             continue
-        if (wrong := _distance(stem, term, most)) <= most:
+        if (wrong := distance(stem, term, most)) <= most:
             near.append((wrong, -notes, term))
     for _, _, term in sorted(near)[:5]:
         forms = [
@@ -120,23 +121,3 @@ def _stems(words: list[str]) -> list[str]:
         stems = dict(own.execute("SELECT doc, term FROM v"))
     own.close()
     return [stems.get(number, word) for number, word in enumerate(words)]
-
-
-def _distance(one: str, other: str, most: int) -> int:
-    """How many letters to add, drop, change or swap with the next one to get
-    from `one` to `other`; anything above `most` when it is more than that."""
-    # Every letter that only one of them has costs at least half a change.
-    if len(set(one) ^ set(other)) > 2 * most:
-        return most + 1
-    before: list[int] = []
-    row = list(range(len(other) + 1))
-    for i, letter in enumerate(one, start=1):
-        older, before, row = before, row, [i]
-        for j, wanted in enumerate(other, start=1):
-            cost = min(before[j] + 1, row[-1] + 1, before[j - 1] + (letter != wanted))
-            if i > 1 and j > 1 and letter == other[j - 2] and one[i - 2] == wanted:
-                cost = min(cost, older[j - 2] + 1)
-            row.append(cost)
-        if min(row) > most:
-            return most + 1
-    return row[-1]

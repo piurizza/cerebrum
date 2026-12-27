@@ -136,6 +136,7 @@ def _body(chance: random.Random, words: int) -> str:
 @pytest.fixture(autouse=True)
 def every_vault_is_large(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(word_index, "FEWEST_NOTES", 1)
+    monkeypatch.setattr(few_notes, "FEWEST_NOTES", 1)
 
 
 @pytest.fixture
@@ -521,6 +522,7 @@ def test_a_misspelt_word_is_corrected_as_with_sqlite(
         near = _words(index).near(conn, "zanzibr", 1)
         assert near is not None
         assert ("zanzibar", 1) in near
+        assert "wintergarten" not in dict(near)
         gone = _words(index).near(conn, "zebrastrpe", 2)
         assert gone is not None
         assert not [word for word, _ in gone if word.startswith("zebra")]
@@ -574,6 +576,31 @@ def test_each_word_is_kept_once(index: IndexFile, vault: Path) -> None:
     upsert_note(index, vault, _write(vault, 6, "zanzibar cat 123"))
     _update(index)
     assert kept() == before + 1
+
+
+def test_many_notes_with_an_id_are_not_read_for_a_long_query(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(100):
+        upsert_note(index, vault, _write(vault, 1000 + number, f"ABC-123 {number}"))
+    _update(index)
+    read: list[int] = []
+    folders = word_index._Folder  # pylint: disable=protected-access
+    notes = folders.notes
+
+    def counted(self: Any, numbers: list[int]) -> Any:
+        read.append(len(numbers))
+        return notes(self, numbers)
+
+    monkeypatch.setattr(folders, "notes", counted)
+    search(index, "ABC-123 cat", 10)
+    assert max(read) >= 100
+    read.clear()
+    query = "ABC-123 " + " ".join(_RARE[:150])
+    found = [(hit.path, hit.score) for hit in search(index, query, 10)]
+    assert not any(read)
+    monkeypatch.setattr(index, "words", None)
+    assert found == [(hit.path, hit.score) for hit in search(index, query, 10)]
 
 
 @pytest.mark.parametrize("limit", ["_MOST_NOTES", "_MOST_CHARS"])

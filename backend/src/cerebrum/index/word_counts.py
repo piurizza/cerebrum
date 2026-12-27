@@ -109,3 +109,38 @@ splitter = Splitter()
 @functools.lru_cache(maxsize=10_000)
 def stems_of(text: str) -> tuple[str, ...]:
     return tuple(splitter.words(text))
+
+
+def totals(conn: sqlite3.Connection) -> tuple[int, float]:
+    """The number of notes in `notes_fts` and their average length in words, as FTS5
+    keeps them for `bm25`: a row of numbers, in 7 bits a byte."""
+    [block] = conn.execute("SELECT block FROM notes_fts_data WHERE id = 1").fetchone()
+    numbers, value = [], 0
+    for byte in block:
+        value = value << 7 | byte & 0x7F
+        if byte < 0x80:
+            numbers.append(value)
+            value = 0
+    # No numbers at all before the first note.
+    notes, *words = numbers or [0]
+    return notes, max(sum(words), 1) / max(notes, 1)
+
+
+def distance(one: str, other: str, most: int) -> int:
+    """How many letters to add, drop, change or swap with the next one to get
+    from `one` to `other`; anything above `most` when it is more than that."""
+    # Every letter that only one of them has costs at least half a change.
+    if len(set(one) ^ set(other)) > 2 * most:
+        return most + 1
+    before: list[int] = []
+    row = list(range(len(other) + 1))
+    for i, letter in enumerate(one, start=1):
+        older, before, row = before, row, [i]
+        for j, wanted in enumerate(other, start=1):
+            cost = min(before[j] + 1, row[-1] + 1, before[j - 1] + (letter != wanted))
+            if i > 1 and j > 1 and letter == other[j - 2] and one[i - 2] == wanted:
+                cost = min(cost, older[j - 2] + 1)
+            row.append(cost)
+        if min(row) > most:
+            return most + 1
+    return row[-1]

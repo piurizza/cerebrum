@@ -28,20 +28,32 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import tantivy
 
 from cerebrum.index.index_file import IndexFile, read_rows
 from cerebrum.index.scope import NoteScope
 from cerebrum.index.search_query import QueryTerm
+from cerebrum.index.word_counts import (
+    K1,
+    LEAST_IDF,
+    TITLE_WEIGHT,
+    Note,
+    Word,
+    damping_of,
+    splitter,
+    stems_of,
+)
+
+_T = TypeVar("_T")
 
 logger = logging.getLogger(__name__)
 
 # A smaller vault is searched as fast without.
 FEWEST_NOTES = 2_000
 # Goes up when what is stored for a note changes: every folder is then made again.
-_VERSION = 1
+_VERSION = 2
 # Changed notes a search reads itself. With more it is left to SQLite.
 _MOST_CHANGED = 50
 _BATCH = 500
@@ -58,6 +70,12 @@ _SPENT_A_NOTE = 0.25
 # Of the first of them, as many more than asked for.
 _SPARE = 25
 _MOST_WANTED = 200
+# How many notes may have a phrase or an id, for the rest to be ranked here.
+_MOST_WITH_PHRASE = 300
+# Words spelled nearly like another. For more, SQLite's own list is as fast.
+_MOST_NEAR = 3_000
+# Longer ones are not kept to be found by a word spelled wrong.
+_LONGEST_KEPT = 64
 # After an error.
 _REST_SECONDS = 60
 
@@ -66,11 +84,6 @@ _REPLACED = (
     " WHERE source_path = path AND key = 'superseded_by')"
 )
 
-# `bm25` of SQLite, whose title weight `db.py` gives.
-TITLE_WEIGHT = 5
-_K1 = 1.2
-_B = 0.75
-_LEAST_IDF = 1e-6
 # Once no proposed note can still come before those found, a search has ended. So
 # Tantivy's score of a note times `_Search._highest` must never be under the real one:
 # - It keeps the length of a note rounded down, which only makes scores higher.
@@ -89,46 +102,12 @@ _ROUNDING = 1.001
 # Its average length may be this much too short before the folder is made again.
 _MOST_BEHIND = 1.3
 
-_COUNTS = f"""
-    SELECT doc, sum(times) AS length,
-           char(10) || group_concat(term || ' ' || weight, char(10)) || char(10)
-               AS counts
-    FROM (SELECT doc, term, count(*) AS times,
-                 sum(CASE col WHEN 'title' THEN {TITLE_WEIGHT} ELSE 1 END) AS weight
-          FROM own_words GROUP BY doc, term ORDER BY doc, term)
-    GROUP BY doc
-"""  # noqa: S608 -- a number of this file
-
 
 @dataclass(frozen=True)
-class _Note:
-    """A note as it is scored: its number of words, and each word with how often
-    it is there, title ones counting more, sorted, one on each line."""
+class _Phrase:
+    """Words that stand together: what SQLite gives each note for them."""
 
-    length: int
-    counts: str
-
-
-@dataclass(frozen=True)
-class _Word:
-    """One word of a query as the index has it."""
-
-    stem: str
-    starts: bool
-
-    @property
-    def entry(self) -> str:
-        return self.stem if self.starts else f"={self.stem}"
-
-    def times_in(self, counts: str) -> int:
-        wanted = f"\n{self.stem}" if self.starts else f"\n{self.stem} "
-        times, at = 0, counts.find(wanted)
-        while at >= 0:
-            end = counts.index("\n", at + 1)
-            times += int(counts[counts.rindex(" ", at, end) + 1 : end])
-            # Sorted, so the others with this beginning follow.
-            at = end if self.starts and counts.startswith(wanted, end) else -1
-        return times
+    scores: Mapping[int, float]
 
 
 @dataclass(frozen=True)
@@ -136,6 +115,8 @@ class _Opened:
     name: str
     generation: int
     searcher: tantivy.Searcher
+    # Of the folder's list of words.
+    known: tantivy.Searcher
     # How many notes have an entry, once asked for.
     having: dict[str, int] = field(default_factory=dict)
     # The average length it scores with, in words, once asked for.
@@ -146,7 +127,7 @@ def _schema() -> tantivy.Schema:
     builder = tantivy.SchemaBuilder()
     builder.add_integer_field("id", indexed=True, fast=True)
     builder.add_text_field("words", tokenizer_name="whitespace", index_option="freq")
-    # What `_Note` holds: the length, then the counts, from the next line on.
+    # What `Note` holds: the length, then the counts, from the next line on.
     builder.add_bytes_field("note", stored=True, indexed=False)
     return builder.build()
 
@@ -154,53 +135,21 @@ def _schema() -> tantivy.Schema:
 _SCHEMA = _schema()
 
 
-class _Splitter(threading.local):
-    """Splits text into words as `notes_fts` does. One for each thread."""
-
-    def __init__(self) -> None:
-        self._own = sqlite3.connect(":memory:", isolation_level=None)
-        self._own.row_factory = sqlite3.Row
-        self._own.execute(
-            "CREATE VIRTUAL TABLE own USING"
-            " fts5(title, body, tokenize='porter', content='')"
-        )
-        self._own.execute(
-            "CREATE VIRTUAL TABLE own_words USING fts5vocab(own, instance)"
-        )
-
-    def notes(self, texts: Sequence[tuple[int, str, str]]) -> dict[int, _Note]:
-        self._own.execute("BEGIN")
-        self._own.executemany(
-            "INSERT INTO own (rowid, title, body) VALUES (?, ?, ?)", texts
-        )
-        self._own.execute("COMMIT")
-        notes = {
-            row["doc"]: _Note(row["length"], row["counts"])
-            for row in self._own.execute(_COUNTS)
-        }
-        self._own.execute("INSERT INTO own (own) VALUES ('delete-all')")
-        return {number: notes.get(number, _Note(0, "\n")) for number, _, _ in texts}
-
-    def words(self, text: str) -> list[str]:
-        self._own.execute(
-            "INSERT INTO own (rowid, title, body) VALUES (1, '', ?)", (text,)
-        )
-        found = self._own.execute(
-            "SELECT term FROM own_words ORDER BY offset"
-        ).fetchall()
-        self._own.execute("INSERT INTO own (own) VALUES ('delete-all')")
-        return [row["term"] for row in found]
+def _known_schema() -> tantivy.Schema:
+    builder = tantivy.SchemaBuilder()
+    builder.add_text_field(
+        "word", tokenizer_name="raw", index_option="basic", stored=True
+    )
+    return builder.build()
 
 
-_splitter = _Splitter()
+# Each word that a note has, or had, once: Tantivy finds those near to another, but
+# doesn't say which they are when it is asked for notes. In a folder of its own.
+_KNOWN_SCHEMA = _known_schema()
+_KNOWN = "known"
 
 
-@functools.lru_cache(maxsize=10_000)
-def _stems(text: str) -> tuple[str, ...]:
-    return tuple(_splitter.words(text))
-
-
-def _entries(note: _Note) -> list[str]:
+def _entries(note: Note) -> list[str]:
     """What Tantivy indexes for a note: `=word` for each word, and each beginning."""
     entries: list[str] = []
     for line in note.counts.split("\n")[1:-1]:
@@ -211,17 +160,12 @@ def _entries(note: _Note) -> list[str]:
     return entries
 
 
-def _damping(length: float, average: float) -> float:
-    """What `bm25` adds below the line for the length of a note."""
-    return _K1 * (1 - _B + _B * length / average)
-
-
-def _slack(note: _Note, entries: int, average: float) -> float:
+def _slack(note: Note, entries: int, average: float) -> float:
     """By how much Tantivy's score of a note can be too low at most: when a word is
     there once. With half the average, as that can go down later: `_lost_slack`."""
     counted = max(entries / _ENTRIES_A_WORD, note.length)
     average /= 2
-    return (1 + _damping(counted, average)) / (1 + _damping(note.length, average))
+    return (1 + damping_of(counted, average)) / (1 + damping_of(note.length, average))
 
 
 def _lost_slack(state: sqlite3.Row, average: float) -> bool:
@@ -240,20 +184,51 @@ def _average_in(explanation: Any) -> float | None:
     return None
 
 
-def _words_of(groups: Sequence[Sequence[QueryTerm]]) -> list[list[_Word]] | None:
-    """None when one is a phrase, too long, or a group without a word (`_`)."""
-    found = []
+def _words_of(term: QueryTerm) -> list[Word] | None:
+    """None for a phrase or a very long word, which only SQLite can look up."""
+    stems = stems_of(term.text)
+    if len(stems) > 1 or (stems and len(stems[0]) > _LONGEST_START):
+        return None
+    return [Word(stem, term.starts) for stem in stems]
+
+
+def _wanted(
+    conn: sqlite3.Connection, groups: Sequence[Sequence[QueryTerm]], every: bool
+) -> list[list[Word | _Phrase]] | None:
+    """None when a group has no word (`_`), or a phrase would be too much work."""
+    phrases: dict[QueryTerm, _Phrase | None] = {}
+    wanted = []
     for group in groups:
-        words = []
+        words: list[Word | _Phrase] = []
         for term in group:
-            stems = _stems(term.text)
-            if len(stems) > 1 or (stems and len(stems[0]) > _LONGEST_START):
+            found = _words_of(term)
+            if found is not None:
+                words += found
+                continue
+            if term not in phrases:
+                phrases[term] = None if every else _phrase(conn, term)
+            phrase = phrases[term]
+            if phrase is None:
                 return None
-            words += [_Word(stem, term.starts) for stem in stems]
+            words.append(phrase)
         if not words:
             return None
-        found.append(words)
-    return found or None
+        wanted.append(words)
+    return wanted or None
+
+
+def _phrase(conn: sqlite3.Connection, term: QueryTerm) -> _Phrase | None:
+    """None when many notes have it."""
+    rows = read_rows(
+        conn,
+        f"SELECT rowid AS id, -bm25(notes_fts, {TITLE_WEIGHT}.0, 1.0) AS score"
+        " FROM notes_fts WHERE notes_fts MATCH ?"
+        f" LIMIT {_MOST_WITH_PHRASE + 1}",
+        (str(term),),
+    )
+    if len(rows) > _MOST_WITH_PHRASE:
+        return None
+    return _Phrase({row["id"]: row["score"] for row in rows})
 
 
 class WordIndex:
@@ -266,7 +241,7 @@ class WordIndex:
         self._rest_until = 0.0
         # The folder a search failed in, or was slowed down by, to be made again.
         self._damaged: str | None = None
-        self._changed: dict[tuple[str, int, int, int], _Note] = {}
+        self._changed: dict[tuple[str, int, int, int], Note] = {}
 
     # Searching.
 
@@ -286,24 +261,67 @@ class WordIndex:
 
         The folder may be newer than what `conn` reads, when an update ends just
         then. That one search can then score a note as it is a moment later."""
-        if not 0 < limit <= _MOST_WANTED or time.monotonic() < self._rest_until:
+        if not 0 < limit <= _MOST_WANTED:
+            return None
+
+        def ask(folder: _Folder) -> list[dict[str, Any]] | None:
+            words = _wanted(conn, groups, every)
+            if words is None:
+                return None
+            search = _Search(folder, words, every)
+            rows = search.rows(limit, scope, keeps)
+            if search.is_behind:
+                self._damaged = folder.state["name"]
+            return rows
+
+        return self._asked(conn, ask)
+
+    def having(
+        self, conn: sqlite3.Connection, terms: Sequence[QueryTerm]
+    ) -> list[int | None] | None:
+        """How many notes have each of `terms`, None for one that SQLite has to be
+        asked for. None at all when that is so for each."""
+
+        def ask(folder: _Folder) -> list[int | None]:
+            found = [_words_of(term) for term in terms]
+            return [
+                folder.having(words[0]) if words is not None and words else None
+                for words in found
+            ]
+
+        return self._asked(conn, ask)
+
+    def near(
+        self, conn: sqlite3.Connection, stem: str, most: int
+    ) -> list[tuple[str, int]] | None:
+        """The words, as the index has them, that are at most `most` letters away
+        from `stem`, with how many notes have each. Maybe others too. None when
+        SQLite has to be asked."""
+
+        def ask(folder: _Folder) -> list[tuple[str, int]] | None:
+            words = folder.near(stem, most)
+            if words is None:
+                return None
+            counted = [(word, folder.having(Word(word, False))) for word in words]
+            return [(word, notes) for word, notes in counted if notes]
+
+        return self._asked(conn, ask)
+
+    def _asked(
+        self, conn: sqlite3.Connection, ask: Callable[[_Folder], _T | None]
+    ) -> _T | None:
+        """What `ask` finds in the folder, None when that can't be used now."""
+        if time.monotonic() < self._rest_until:
             return None
         state = _usable(conn)
         if state is None:
-            return None
-        words = _words_of(groups)
-        if words is None:
             return None
         try:
             changed = self._changed_notes(conn, state)
             if changed is None:
                 return None
             opened = self._open(state["name"], state["generation"])
-            search = _Search(conn, opened, words, every, changed, state)
-            rows = search.rows(limit, scope, keeps)
-            if search.is_behind:
-                self._damaged = state["name"]
-            return rows
+            return ask(_Folder(conn, opened, changed, state))
         except sqlite3.Error:
             raise
         except BaseException as exc:
@@ -311,41 +329,9 @@ class WordIndex:
             self._damaged = state["name"]
             return None
 
-    def with_every_word(
-        self,
-        conn: sqlite3.Connection,
-        groups: Sequence[Sequence[QueryTerm]],
-        paths: Sequence[str],
-    ) -> set[str] | None:
-        """Those of `paths` whose note has a term of each group; None when SQLite
-        has to be asked."""
-        if _usable(conn) is None or len(paths) > _MOST_CHANGED:
-            return None
-        words = _words_of(groups)
-        if words is None:
-            return None
-        rows = read_rows(
-            conn,
-            "SELECT n.path, n.id, f.title, f.body FROM notes n"
-            " CROSS JOIN notes_fts f ON f.rowid = n.id"
-            " WHERE n.path IN (SELECT value FROM json_each(?))",
-            (json.dumps(list(paths)),),
-        )
-        notes = _splitter.notes(
-            [(row["id"], row["title"], row["body"]) for row in rows]
-        )
-        return {
-            row["path"]
-            for row in rows
-            if all(
-                any(word.times_in(notes[row["id"]].counts) for word in group)
-                for group in words  # pylint: disable=not-an-iterable
-            )
-        }
-
     def _changed_notes(
         self, conn: sqlite3.Connection, state: sqlite3.Row
-    ) -> dict[int, _Note | None] | None:
+    ) -> dict[int, Note | None] | None:
         """Those the folder doesn't have as they are now, None for a deleted one.
         No answer at all when there are too many."""
         waiting = read_rows(
@@ -372,9 +358,9 @@ class WordIndex:
             for row in waiting
             if row["title"] is not None and keys[row["note_id"]] not in known
         ]
-        read = _splitter.notes(new) if new else {}
-        notes: dict[int, _Note | None] = {}
-        kept: dict[tuple[str, int, int, int], _Note] = {}
+        read = splitter.notes(new) if new else {}
+        notes: dict[int, Note | None] = {}
+        kept: dict[tuple[str, int, int, int], Note] = {}
         for row in waiting:
             key = keys[row["note_id"]]
             note = None
@@ -395,8 +381,12 @@ class WordIndex:
                     opened.name != name or opened.generation < generation
                 ):
                     # Never makes one: it would be empty, and look fine.
-                    index = tantivy.Index.open(str(self.folder / name))
-                    opened = _Opened(name, generation, index.searcher())
+                    folder = self.folder / name
+                    index = tantivy.Index.open(str(folder))
+                    known = tantivy.Index.open(str(folder / _KNOWN))
+                    opened = _Opened(
+                        name, generation, index.searcher(), known.searcher()
+                    )
                     self._opened = opened
         return opened
 
@@ -517,8 +507,11 @@ class WordIndex:
         ]
         for row in rows:
             writer.delete_documents_by_term("id", row["note_id"])
+        notes = splitter.notes(texts)
+        # Before the notes: a word too many does no harm.
+        self._add_known(state, {word for note in notes.values() for word in note.words})
         slack = 1.0
-        for number, note in _splitter.notes(texts).items():
+        for number, note in notes.items():
             entries = _entries(note)
             own = _slack(note, len(entries) + 1, average)
             slack = max(slack, own)
@@ -545,6 +538,32 @@ class WordIndex:
             )
         writer.wait_merging_threads()
         return True
+
+    def _add_known(self, state: sqlite3.Row, words: set[str]) -> None:
+        """Adds those of `words` that the list of words doesn't have."""
+        folder = self.folder / state["name"] / _KNOWN
+        if state["generation"] == 0:
+            folder.mkdir(exist_ok=True)
+            known = tantivy.Index(_KNOWN_SCHEMA, path=str(folder))
+        else:
+            known = tantivy.Index.open(str(folder))
+        searcher = known.searcher()
+        new = [
+            word
+            for word in sorted(words)
+            if _is_kept(word) and not searcher.doc_freq("word", word)
+        ]
+        if not new:
+            return
+        writer = known.writer(_WRITER_BYTES, 1)
+        for word in new:
+            writer.add_document(tantivy.Document(word=word))
+        writer.commit()
+        writer.wait_merging_threads()
+
+
+def _is_kept(word: str) -> bool:
+    return word.isalpha() and len(word) <= _LONGEST_KEPT
 
 
 def words_folder(index_path: Path) -> Path:
@@ -604,71 +623,136 @@ class _Pool:
         return len(self._best) == self._limit and self._best[0] > score
 
 
-class _Search:  # pylint: disable=too-many-instance-attributes
-    """One search of the folder."""
+class _Folder:
+    """The folder as one search reads it, with the notes that changed since."""
 
-    # What it searches with, and for.
-    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def __init__(
         self,
         conn: sqlite3.Connection,
         opened: _Opened,
-        groups: list[list[_Word]],
-        every: bool,
-        changed: Mapping[int, _Note | None],
+        changed: Mapping[int, Note | None],
         state: sqlite3.Row,
     ) -> None:
-        self._conn = conn
-        self._opened = opened
-        self._searcher = opened.searcher
-        self._state = state
-        # Whether Tantivy counts so many short notes that are gone that it is slow.
-        self.is_behind = False
-        self._groups = groups
-        self._every = every
-        self._changed = changed
-        self._notes, self._average = _totals(conn)
-        # Of the notes read so far.
-        self._scores: dict[int, float] = {}
-        # How many notes have each word, together.
-        self._having = 0
-        self._idf = {word: self._idf_of(word) for group in groups for word in group}
+        self.conn = conn
+        self.opened = opened
+        self.searcher = opened.searcher
+        self.changed = changed
+        self.state = state
 
-    def _idf_of(self, word: _Word) -> float:
-        having = self._opened.having.get(word.entry)
+    def having(self, word: Word) -> int:
+        """How many notes have `word`."""
+        having = self.opened.having.get(word.entry)
         if having is None:
             # `doc_freq` also counts notes that were deleted.
-            having = self._count(self._term(word))
-            self._opened.having[word.entry] = having
-        if self._changed:
+            having = self._count(self.term(word))
+            self.opened.having[word.entry] = having
+        if self.changed:
             as_it_was = tantivy.Query.boolean_query(
                 [
-                    (tantivy.Occur.Must, self._term(word)),
-                    (
-                        tantivy.Occur.Must,
-                        tantivy.Query.term_set_query(
-                            _SCHEMA, "id", list(self._changed)
-                        ),
-                    ),
+                    (tantivy.Occur.Must, self.term(word)),
+                    (tantivy.Occur.Must, self._with_numbers(list(self.changed))),
                 ]
             )
             having -= self._count(as_it_was)
-        having += sum(
+        return having + sum(
             1
-            for note in self._changed.values()
+            for note in self.changed.values()
             if note is not None and word.times_in(note.counts)
         )
-        self._having += having
-        idf = math.log((self._notes - having + 0.5) / (having + 0.5))
-        return idf if idf > 0 else _LEAST_IDF
+
+    def near(self, stem: str, most: int) -> set[str] | None:
+        """Every word at most `most` letters away from `stem`, and maybe others.
+        None when there are too many."""
+        query = tantivy.Query.fuzzy_term_query(
+            _KNOWN_SCHEMA, "word", stem, distance=most, transposition_cost_one=True
+        )
+        known = self.opened.known
+        hits = known.search(query, _MOST_NEAR, count=False).hits
+        if len(hits) == _MOST_NEAR:
+            return None
+        words = {str(known.doc(address)["word"][0]) for _, address in hits}
+        for note in self.changed.values():
+            if note is not None:
+                words.update(
+                    word
+                    for word in note.words
+                    if _is_kept(word) and abs(len(word) - len(stem)) <= most
+                )
+        return words
 
     def _count(self, query: tantivy.Query) -> int:
-        found: Any = self._searcher.search(query, 1, count=True)
+        found: Any = self.searcher.search(query, 1, count=True)
         count: int = found.count
         return count
 
     @staticmethod
-    def _term(word: _Word) -> tantivy.Query:
+    def _with_numbers(numbers: list[int]) -> tantivy.Query:
+        return tantivy.Query.term_set_query(_SCHEMA, "id", numbers)
+
+    @staticmethod
+    def term(word: Word) -> tantivy.Query:
         return tantivy.Query.term_query(_SCHEMA, "words", word.entry, "freq")
+
+    def notes(self, numbers: list[int]) -> dict[int, Note]:
+        """Those of `numbers` that are there, as they are now."""
+        found = {number: self.changed.get(number) for number in numbers}
+        notes = {number: note for number, note in found.items() if note is not None}
+        same = [number for number in numbers if number not in self.changed]
+        if same:
+            query = self._with_numbers(same)
+            hits = self.searcher.search(query, len(same), count=False).hits
+            for number, (_, address) in self.numbers_of(hits).items():
+                notes[number] = self.note_at(address)
+        return notes
+
+    def numbers_of(
+        self, hits: list[tuple[Any, tantivy.DocAddress]]
+    ) -> dict[int, tuple[float, tantivy.DocAddress]]:
+        """The notes of `hits`, in their order, by number, each with its score there.
+        Without those that changed since."""
+        addresses = [address for _, address in hits]
+        numbers: list[Any] = self.searcher.fast_field_values("id", addresses)
+        return {
+            number: hit
+            for number, hit in zip(numbers, hits, strict=True)
+            if number not in self.changed
+        }
+
+    def note_at(self, address: tantivy.DocAddress) -> Note:
+        [kept] = self.searcher.doc(address)["note"]
+        text = bytes(kept).decode()
+        start = text.index("\n")
+        return Note(int(text[:start]), text[start:])
+
+
+class _Search:  # pylint: disable=too-many-instance-attributes
+    """One search of the folder."""
+
+    def __init__(
+        self, folder: _Folder, groups: list[list[Word | _Phrase]], every: bool
+    ) -> None:
+        self._folder = folder
+        # Whether Tantivy counts so many short notes that are gone that it is slow.
+        self.is_behind = False
+        self._groups = groups
+        self._every = every
+        self._notes, self._average = _totals(folder.conn)
+        # Of the notes read so far.
+        self._scores: dict[int, float] = {}
+        # How many notes have each word, together.
+        self._having = 0
+        self._idf = {
+            word: self._idf_of(word)
+            for group in groups
+            for word in group
+            if isinstance(word, Word)
+        }
+
+    def _idf_of(self, word: Word) -> float:
+        having = self._folder.having(word)
+        self._having += having
+        idf = math.log((self._notes - having + 0.5) / (having + 0.5))
+        return idf if idf > 0 else LEAST_IDF
 
     def rows(
         self,
@@ -676,19 +760,22 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         scope: NoteScope,
         keeps: Callable[[list[str]], bool] | None,
     ) -> list[dict[str, Any]] | None:
-        fresh = {
+        # Not left to Tantivy: it doesn't have these as they are now, or doesn't know
+        # that they have a phrase.
+        apart = {
             number: note
-            for number, note in self._changed.items()
+            for number, note in self._folder.changed.items()
             if note is not None and self._matches(note)
         }
+        apart |= self._folder.notes(self._with_phrase())
         in_scope = functools.partial(self._in_scope, scope=scope, keeps=keeps)
         spent = max(_LEAST_SPENT, self._having * _SPENT_A_NOTE)
-        most_scored = int(spent / (len(self._idf) + 4))
-        most = limit + _SPARE + len(self._changed)
+        most_scored = len(apart) + int(spent / (len(self._idf) + 4))
+        most = min(limit + _SPARE + len(apart), _MOST_PROPOSED)
         while True:
-            pool = _Pool(limit, most_scored, in_scope(list(fresh)))
-            for number, note in fresh.items():
-                pool.add(number, self._score(note))
+            pool = _Pool(limit, most_scored, in_scope(list(apart)))
+            for number, note in apart.items():
+                pool.add(number, self._score(number, note))
             done = self._add_best(pool, most, in_scope)
             if done is None or pool.is_full:
                 return None
@@ -707,18 +794,21 @@ class _Search:  # pylint: disable=too-many-instance-attributes
     ) -> bool | None:
         """Adds what the folder has to `pool`, from the first `most` notes it
         proposes. Whether the best are all there; None when it can't say."""
-        hits = self._searcher.search(self._query(), most, count=False).hits
+        if not self._idf:
+            # Only phrases.
+            return True
+        hits = self._folder.searcher.search(self._query(), most, count=False).hits
         if not hits:
             return True
         highest = self._highest(hits[0][1])
         if highest is None:
             return None
-        slack: float = self._state["slack"]
+        slack: float = self._folder.state["slack"]
         settled = self._score_all(hits, pool, in_scope, highest * min(slack, _FIRM))
         if settled and slack > _FIRM:
             # That holds for all but the loose ones.
             query = self._query(_LOOSE)
-            hits = self._searcher.search(query, most, count=False).hits
+            hits = self._folder.searcher.search(query, most, count=False).hits
             settled = self._score_all(hits, pool, in_scope, highest * slack)
         # Without more to propose, it went through them all.
         return settled or len(hits) < most
@@ -726,15 +816,17 @@ class _Search:  # pylint: disable=too-many-instance-attributes
     def _highest(self, address: tantivy.DocAddress) -> float | None:
         """How many times Tantivy's score the real one of a note with the right
         length can be. `address` is of a note that was found."""
-        if not self._opened.averages:
-            explanation = self._query().explain(self._searcher, address).to_json()
+        if not self._folder.opened.averages:
+            explanation = (
+                self._query().explain(self._folder.searcher, address).to_json()
+            )
             average = _average_in(json.loads(explanation))
             if average is None:
                 return None
-            self._opened.averages.append(average)
-        average = self._opened.averages[0]
-        self.is_behind = self._state["average"] > average * _MOST_BEHIND
-        if _lost_slack(self._state, average):
+            self._folder.opened.averages.append(average)
+        average = self._folder.opened.averages[0]
+        self.is_behind = self._folder.state["average"] > average * _MOST_BEHIND
+        if _lost_slack(self._folder.state, average):
             return None
         return max(1.0, self._average / average) * _ROUNDING
 
@@ -747,7 +839,7 @@ class _Search:  # pylint: disable=too-many-instance-attributes
     ) -> bool:
         """Adds those of `hits` to `pool`, until none can be among its best any more.
         Whether it came to that."""
-        found = self._numbers_of(hits)
+        found = self._folder.numbers_of(hits)
         pool.replaced |= in_scope(list(found))
         for number, (score, address) in found.items():
             if pool.is_above(score * highest):
@@ -756,28 +848,11 @@ class _Search:  # pylint: disable=too-many-instance-attributes
                 return False
             if pool.wants(number):
                 if number not in self._scores:
-                    self._scores[number] = self._score(self._note_at(address))
+                    self._scores[number] = self._score(
+                        number, self._folder.note_at(address)
+                    )
                 pool.add(number, self._scores[number])
         return False
-
-    def _numbers_of(
-        self, hits: list[tuple[Any, tantivy.DocAddress]]
-    ) -> dict[int, tuple[float, tantivy.DocAddress]]:
-        """The notes of `hits`, in their order, by number, each with its score there.
-        Without those that changed since."""
-        addresses = [address for _, address in hits]
-        numbers: list[Any] = self._searcher.fast_field_values("id", addresses)
-        return {
-            number: hit
-            for number, hit in zip(numbers, hits, strict=True)
-            if number not in self._changed
-        }
-
-    def _note_at(self, address: tantivy.DocAddress) -> _Note:
-        [kept] = self._searcher.doc(address)["note"]
-        text = bytes(kept).decode()
-        start = text.index("\n")
-        return _Note(int(text[:start]), text[start:])
 
     def _query(self, only: str | None = None) -> tantivy.Query:
         """The groups, each word weighted so that Tantivy's score is SQLite's. With
@@ -785,7 +860,11 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         every = tantivy.Occur.Must if self._every else tantivy.Occur.Should
         parts = []
         for group in self._groups:
-            words = [(tantivy.Occur.Should, self._weighted(word)) for word in group]
+            words = [
+                (tantivy.Occur.Should, self._weighted(word))
+                for word in group
+                if isinstance(word, Word)
+            ]
             if self._every:
                 parts.append((every, tantivy.Query.boolean_query(words)))
             else:
@@ -801,26 +880,44 @@ class _Search:  # pylint: disable=too-many-instance-attributes
             ]
         )
 
-    def _weighted(self, word: _Word) -> tantivy.Query:
-        having = self._searcher.doc_freq("words", word.entry)
-        others = max(self._searcher.num_docs - having, 0)
+    def _weighted(self, word: Word) -> tantivy.Query:
+        having = self._folder.searcher.doc_freq("words", word.entry)
+        others = max(self._folder.searcher.num_docs - having, 0)
         theirs = math.log(1 + (others + 0.5) / (having + 0.5))
-        return tantivy.Query.boost_query(self._term(word), self._idf[word] / theirs)
+        return tantivy.Query.boost_query(
+            self._folder.term(word), self._idf[word] / theirs
+        )
 
-    def _matches(self, note: _Note) -> bool:
+    def _with_phrase(self) -> list[int]:
+        """The notes that have a phrase that is looked for."""
+        numbers = {
+            number: None
+            for group in self._groups
+            for phrase in group
+            if isinstance(phrase, _Phrase)
+            for number in phrase.scores
+        }
+        return list(numbers)
+
+    def _matches(self, note: Note) -> bool:
+        """Whether it is found by single words."""
         having = (
-            any(word.times_in(note.counts) for word in group) for group in self._groups
+            any(isinstance(word, Word) and word.times_in(note.counts) for word in group)
+            for group in self._groups
         )
         return all(having) if self._every else any(having)
 
-    def _score(self, note: _Note) -> float:
-        damping = _damping(note.length, self._average)
+    def _score(self, number: int, note: Note) -> float:
+        damping = damping_of(note.length, self._average)
         score = 0.0
+        # In SQLite's order, or two that score the same there might not here.
         for group in self._groups:
             for word in group:
+                if isinstance(word, _Phrase):
+                    score += word.scores.get(number, 0.0)
+                    continue
                 times = word.times_in(note.counts)
-                # In SQLite's order, or two that score the same there might not here.
-                score += self._idf[word] * ((times * (_K1 + 1)) / (times + damping))
+                score += self._idf[word] * ((times * (K1 + 1)) / (times + damping))
         return score
 
     def _in_scope(
@@ -833,7 +930,7 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         replaced them."""
         where, params = scope.where(few=True)
         rows = read_rows(
-            self._conn,
+            self._folder.conn,
             f"SELECT id, tags, {_REPLACED} AS replaced"
             # CROSS JOIN: from these notes on, never from those a filter keeps.
             " FROM (SELECT value AS number FROM json_each(:numbers))"
@@ -849,7 +946,7 @@ class _Search:  # pylint: disable=too-many-instance-attributes
 
     def _rows_of(self, scores: Mapping[int, float]) -> list[dict[str, Any]]:
         rows = read_rows(
-            self._conn,
+            self._folder.conn,
             "SELECT id, path, title, tags, created, updated, description, mtime,"
             f" {_REPLACED} AS replaced"
             " FROM notes WHERE id IN (SELECT value FROM json_each(?))",

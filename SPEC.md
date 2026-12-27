@@ -540,10 +540,25 @@ places: 3 and 4 ms for the same.
   index, Tantivy's lock on the folder lets one at it. It commits to the folder first and
   then to SQLite, so a process that stops in between leaves notes that are only taken
   over once more.
-- **Anything else is left to FTS5**: phrases and ids (`"red door"`, `ABC-123`), words of
-  more than 32 letters, a search for more than 200 notes, one whose filters keep few of
-  the first 5,000, one where so many notes come close that FTS5 is as fast. So is every search for a minute after an error in the folder, which
-  is then made again, whether a search or an update ran into it.
+- **A phrase or an id** (`"red door"`, `ABC-123`) needs the order of the words, which
+  only FTS5 has. It scores the up to 300 notes that have it, and those are ranked with
+  the ones Tantivy proposes. So are words of more than 32 letters. With `match_all`
+  FTS5 does the whole search, and so it does when more notes have the phrase.
+- **Anything else is left to FTS5**: a search for more than 200 notes, one whose filters
+  keep few of the first 5,000, one where so many notes come close that FTS5 is as fast.
+  So is every search for a minute after an error in the folder, which is then made
+  again, whether a search or an update ran into it.
+- **Recall and the check for similar notes** rank the same way. How many notes have each
+  word of a prompt comes from Tantivy too.
+- **A misspelt word**: a list of all different words, in a second small Tantivy index
+  in the folder's `known/`, gives those that are near. A word stays there when no note
+  has it any more; the number of notes that have it, now 0, then leaves it out.
+- **Snippets, marked words and "has every word"** are about a few notes that are already
+  found, but FTS5 goes through all that have the words. In a vault with a word index
+  they are asked of a copy in memory of just those notes (`index/few_notes.py`).
+
+In 100,000 notes, recall for a prompt of 12 words takes 7 ms instead of 240, and for one
+of 100 words 10 ms instead of 670. A misspelt word takes 4 ms instead of 350.
 
 ### PostgreSQL (1.0, in progress on the `v1` branch)
 

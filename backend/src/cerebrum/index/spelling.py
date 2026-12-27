@@ -38,10 +38,15 @@ def corrected_query(index: IndexFile, query: str, scope: NoteScope) -> str | Non
     if not wrong:
         return None
     stems = _stems(wrong)
-    known = _known_words(index, stems)
+    wanted = [
+        (stem, 2 if len(word) >= _LONG else 1)
+        for word, stem in zip(wrong, stems, strict=True)
+    ]
     changed = query
-    for word, stem in zip(wrong, stems, strict=True):
-        near = _nearest(index, word, stem, known)
+    for word, (stem, most), known in zip(
+        wrong, wanted, _known_words(index, wanted), strict=True
+    ):
+        near = _nearest(index, stem, most, known)
         # Not in a tag, a property or an address.
         alone = rf"(?<![\w#:<>=./-]){re.escape(word)}(?![\w:<>=/-])"
         if near is not None:
@@ -49,25 +54,34 @@ def corrected_query(index: IndexFile, query: str, scope: NoteScope) -> str | Non
     return changed if changed != query else None
 
 
-def _known_words(index: IndexFile, stems: list[str]) -> list[tuple[str, int]]:
-    """The words of the index about as long as one of `stems`, with the number of
-    notes that have each. As one text: tens of thousands of rows would each wait
-    for Python's lock while other searches run."""
-    lengths = [len(stem) for stem in stems]
+def _known_words(
+    index: IndexFile, wanted: list[tuple[str, int]]
+) -> list[list[tuple[str, int]]]:
+    """For each stem and number of letters, the words of the index that may be at
+    most that far from it, with the number of notes that have each."""
     with index.reading() as conn:
+        if index.words is not None:
+            found = [index.words.near(conn, stem, most) for stem, most in wanted]
+            near = [words for words in found if words is not None]
+            if len(near) == len(wanted):
+                return near
+        # As one text: tens of thousands of rows would each wait for Python's lock
+        # while other searches run.
         [text] = conn.execute(
             "SELECT group_concat(doc || ' ' || term, char(10)) FROM temp.note_words"
             " WHERE length(term) BETWEEN ? AND ?",
-            (min(lengths) - 2, max(lengths) + 2),
+            (
+                min(len(stem) - most for stem, most in wanted),
+                max(len(stem) + most for stem, most in wanted),
+            ),
         ).fetchone()
     pairs = (line.split(" ", 1) for line in (text or "").split("\n") if line)
-    return [(term, int(notes)) for notes, term in pairs]
+    return [[(term, int(notes)) for notes, term in pairs]] * len(wanted)
 
 
 def _nearest(
-    index: IndexFile, word: str, stem: str, known: list[tuple[str, int]]
+    index: IndexFile, stem: str, most: int, known: list[tuple[str, int]]
 ) -> str | None:
-    most = 2 if len(word) >= _LONG else 1
     near = []
     for term, notes in known:
         if abs(len(term) - len(stem)) > most or not term.isalpha():

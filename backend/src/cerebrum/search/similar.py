@@ -7,6 +7,7 @@ from collections import Counter
 
 from cerebrum.index.db import ranked_notes
 from cerebrum.index.index_file import IndexFile, read_rows
+from cerebrum.index.search_query import QueryTerm
 
 # The part of all their words that two notes share when they say nearly the
 # same. Two filled in from one template mostly stay under it.
@@ -35,8 +36,8 @@ def similar_note(index: IndexFile, path: str, templates_folder: str = "") -> str
     if words is None or words.total() < FEWEST_WORDS:
         return None
     longest = sorted(words, key=lambda word: (-len(word), word))[:_SEARCHED]
-    match = " OR ".join(f'"{word}"' for word in longest)
-    found = [hit.path for hit in ranked_notes(index, match, _CANDIDATES)]
+    terms = [[QueryTerm(word)] for word in longest]
+    found = [hit.path for hit in ranked_notes(index, terms, _CANDIDATES)]
     others = _words_of(
         index,
         [other for other in found if other != path and not is_meant_to_repeat(other)][

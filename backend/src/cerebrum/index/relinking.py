@@ -10,7 +10,7 @@ import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
-from cerebrum.index.db import write_lock
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.version import index_is_current
 from cerebrum.notes.service import NotesToRead
 from cerebrum.notes.wikilinks import name_key
@@ -21,9 +21,9 @@ logger = logging.getLogger(__name__)
 _COARSEST_CLOCK_SECONDS = 2
 
 
-def notes_to_relink(conn: sqlite3.Connection) -> NotesToRead:
+def notes_to_relink(index: IndexFile) -> NotesToRead:
     """The `notes_to_read` of `move_note` and `retarget_note_links` for the
-    vault that `conn` indexes."""
+    vault that `index` indexes."""
 
     def narrow(
         vault_root: Path,
@@ -32,7 +32,7 @@ def notes_to_relink(conn: sqlite3.Connection) -> NotesToRead:
         pending_moves: Mapping[str, str],
     ) -> Sequence[str]:
         try:
-            return _narrow(conn, vault_root, move, note_paths, pending_moves)
+            return _narrow(index, vault_root, move, note_paths, pending_moves)
         except sqlite3.Error:
             # The file has moved already, and an index is a cache: its links
             # are repaired without it.
@@ -43,7 +43,7 @@ def notes_to_relink(conn: sqlite3.Connection) -> NotesToRead:
 
 
 def _narrow(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     move: tuple[str, str],
     note_paths: Sequence[str],
@@ -60,9 +60,9 @@ def _narrow(
     All of them while the index is first built or brought up to a new version,
     since rows are missing."""
     old_path, new_path = move
-    if not index_is_current(conn):
+    if not index_is_current(index):
         return note_paths
-    with write_lock:
+    with index.reading() as conn:
         linking = {
             row["source_path"]
             for row in conn.execute(

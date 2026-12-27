@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import base64
 import json
-import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,10 +13,11 @@ import pytest
 from fastmcp import FastMCP
 from fastmcp.client.client import CallToolResult
 
-from cerebrum.index.db import write_lock
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import remove_note, upsert_note
 from cerebrum.mcp.context import MAX_ANSWER_CHARS
 from cerebrum.settings import get_settings
+from tests.index_support import index_sql_many
 from tests.test_mcp_tools import _call, _mcp_server, _write_note
 
 pytestmark = pytest.mark.usefixtures("mcp_caller")
@@ -25,7 +25,7 @@ pytestmark = pytest.mark.usefixtures("mcp_caller")
 
 @pytest.fixture
 def mcp(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[FastMCP]:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -33,22 +33,21 @@ def mcp(
     get_settings.cache_clear()
 
 
-def _insert_notes(conn: sqlite3.Connection, paths: list[str], mtime: float = 0) -> None:
+def _insert_notes(conn: IndexFile, paths: list[str], mtime: float = 0) -> None:
     """Index rows alone, without files: enough for the tools that read the
     index, and quick for thousands."""
-    with write_lock, conn:
-        conn.executemany(
-            "INSERT INTO notes (path, title, tags, content_hash, mtime)"
-            " VALUES (?, ?, '[\"garden\"]', '', ?)",
-            [(path, f"The note at {path}", mtime) for path in paths],
-        )
+    index_sql_many(
+        conn,
+        "INSERT INTO notes (path, title, tags, content_hash, mtime)"
+        " VALUES (?, ?, '[\"garden\"]', '', ?)",
+        [(path, f"The note at {path}", mtime) for path in paths],
+    )
 
 
-def _insert_links(conn: sqlite3.Connection, links: list[tuple[str, str]]) -> None:
-    with write_lock, conn:
-        conn.executemany(
-            "INSERT INTO links (source_path, target_path) VALUES (?, ?)", links
-        )
+def _insert_links(conn: IndexFile, links: list[tuple[str, str]]) -> None:
+    index_sql_many(
+        conn, "INSERT INTO links (source_path, target_path) VALUES (?, ?)", links
+    )
 
 
 def _paths(result: CallToolResult) -> list[str]:
@@ -67,7 +66,7 @@ def _error(result: CallToolResult) -> str:
 
 
 def test_ten_thousand_notes_stay_under_the_limit_in_every_read_tool(
-    db: sqlite3.Connection, mcp: FastMCP
+    db: IndexFile, mcp: FastMCP
 ) -> None:
     paths = [f"projects/area-{i % 20:02}/note-{i:05}.md" for i in range(10_000)]
     _insert_notes(db, paths)
@@ -89,7 +88,7 @@ def test_ten_thousand_notes_stay_under_the_limit_in_every_read_tool(
 
 
 def test_paging_gives_every_note_once_while_notes_come_and_go(
-    db: sqlite3.Connection, mcp: FastMCP
+    db: IndexFile, mcp: FastMCP
 ) -> None:
     paths = [f"n{i:02}.md" for i in range(25)]
     _insert_notes(db, paths)
@@ -109,9 +108,7 @@ def test_paging_gives_every_note_once_while_notes_come_and_go(
     assert seen == sorted([*paths, "n155.md"])
 
 
-def test_backlinks_page_by_the_same_cursor(
-    db: sqlite3.Connection, mcp: FastMCP
-) -> None:
+def test_backlinks_page_by_the_same_cursor(db: IndexFile, mcp: FastMCP) -> None:
     _insert_notes(db, ["hub.md", "a.md", "b.md", "c.md"])
     _insert_links(db, [("c.md", "hub.md"), ("a.md", "hub.md"), ("b.md", "hub.md")])
 
@@ -159,7 +156,7 @@ def test_a_limit_out_of_range_is_refused_not_clamped(
 
 
 def test_folder_takes_its_subfolders_and_nothing_beside_it(
-    db: sqlite3.Connection, mcp: FastMCP
+    db: IndexFile, mcp: FastMCP
 ) -> None:
     _insert_notes(db, ["a/x.md", "a/b/y.md", "a.md", "a-b/z.md", "ab/z.md", "a0.md"])
 
@@ -170,7 +167,7 @@ def test_folder_takes_its_subfolders_and_nothing_beside_it(
 
 
 def test_changed_since_counts_the_moment_itself_and_notes_that_failed(
-    db: sqlite3.Connection, mcp: FastMCP
+    db: IndexFile, mcp: FastMCP
 ) -> None:
     noon = datetime(2026, 12, 1, 12, tzinfo=UTC).timestamp()
     _insert_notes(db, ["before.md"], noon - 1)
@@ -191,7 +188,7 @@ def _nodes(result: CallToolResult) -> list[str]:
 
 
 def test_get_graph_shows_the_surroundings_of_a_note(
-    db: sqlite3.Connection, mcp: FastMCP
+    db: IndexFile, mcp: FastMCP
 ) -> None:
     _insert_notes(db, ["a.md", "b.md", "c.md", "d.md", "e.md"])
     # In both directions: b links to a, b to c, c to d and to a missing note.
@@ -219,7 +216,7 @@ def test_get_graph_shows_the_surroundings_of_a_note(
 
 
 def test_a_large_graph_is_cut_and_says_how_to_narrow(
-    db: sqlite3.Connection, mcp: FastMCP
+    db: IndexFile, mcp: FastMCP
 ) -> None:
     leaves = [f"leaf-{i:03}.md" for i in range(250)]
     _insert_notes(db, ["alone.md", "zz-hub.md", *leaves])
@@ -242,7 +239,7 @@ def test_a_large_graph_is_cut_and_says_how_to_narrow(
 
 
 def test_notes_that_all_link_to_each_other_are_cut_not_refused(
-    db: sqlite3.Connection, mcp: FastMCP
+    db: IndexFile, mcp: FastMCP
 ) -> None:
     paths = [f"projects/area/note-{i:03}.md" for i in range(60)]
     _insert_notes(db, paths)
@@ -291,7 +288,7 @@ def test_a_long_note_is_cut_says_so_and_has_no_version(
 
 
 def test_an_answer_that_is_still_too_long_is_refused_with_a_way_to_narrow(
-    vault: Path, db: sqlite3.Connection, mcp: FastMCP
+    vault: Path, db: IndexFile, mcp: FastMCP
 ) -> None:
     _write_note(vault, "a.md", f"- [ ] {'long ' * 1_000}\n" * 60)
     upsert_note(db, vault, "a.md")

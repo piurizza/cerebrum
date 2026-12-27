@@ -22,7 +22,8 @@ them, except accounts:
 
 - **The index** (`index.sqlite3`) holds note metadata, links, wikilinks,
   tasks and a full-text search table. It's rebuilt from the vault on every
-  start and can be deleted at any time.
+  start and can be deleted at any time. Many searches read it at once, also
+  while a note is being saved.
 - **The accounts database** (PostgreSQL) holds accounts, sessions, API
   tokens, invites and identity-provider links. It's the one thing that can't be
   rebuilt.

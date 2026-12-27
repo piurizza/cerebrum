@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from cerebrum.main import create_app
 from cerebrum.settings import get_settings
+from tests.index_support import index_sql
 from tests.mcp_test_support import (
     INITIALIZE_PAYLOAD,
     MCP_HEADERS,
@@ -59,7 +60,7 @@ def test_lifespan_teardown_on_startup_failure(
     cleanly -- exercises the shared
     `AsyncExitStack`'s unwind through an already-entered MCP context, not
     just the happy path (KTD3). Asserted concretely: a closed
-    `sqlite3.Connection` raises on any further use, so a successful raise
+    `IndexFile` raises on any further use, so a successful raise
     here proves `db.close()` actually ran, not just that the exception
     propagated."""
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
@@ -88,7 +89,7 @@ def test_lifespan_teardown_on_startup_failure(
             assert "boom" in str(raised)
         main = app.state.vaults[app.state.default_vault]
         with pytest.raises(sqlite3.ProgrammingError):
-            main.conn.execute("SELECT 1")
+            index_sql(main.index, "SELECT 1")
     finally:
         get_settings.cache_clear()
 

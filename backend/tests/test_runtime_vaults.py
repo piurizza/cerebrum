@@ -23,13 +23,14 @@ from cerebrum.accounts.vault_policy import VaultPolicy, get_vault_policy
 from cerebrum.api.vaults import vaults_for
 from cerebrum.auth import Caller
 from cerebrum.index import indexer
-from cerebrum.index.db import list_notes
+from cerebrum.index.db import connect_in_memory, list_notes
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.main import _refuse_vaults_nested_on_the_host, create_app
 from cerebrum.runtime_vaults import create_vault, remove_vault
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultNotFoundError, VaultRuntime, access_vault
 from tests.accounts_sql import run
+from tests.index_support import index_sql
 from tests.mcp_test_support import (
     add_accounts,
     extra_vaults_env,
@@ -633,7 +634,7 @@ def test_a_request_holding_a_vault_removed_under_it_finishes_without_error(
         held = access_vault(app.state, auth_db, caller, "support", "read")
         await remove_vault(app, auth_db, "support")
         await asyncio.sleep(0)
-        notes = [note.path for note in list_notes(held.runtime.conn)]
+        notes = [note.path for note in list_notes(held.runtime.index)]
         stale = State()
         stale.default_vault = "default"
         stale.vaults = old_registry
@@ -780,7 +781,7 @@ def test_a_runtime_vault_nested_on_the_host_is_marked_unavailable_not_refused(
         root.mkdir()
         return VaultRuntime(
             config=replace(vault_config(name, is_default=name == "main"), root=root),
-            conn=sqlite3.connect(":memory:"),
+            index=connect_in_memory(),
             pending_renames=PendingRenameCache(window_seconds=30),
             source=source,  # type: ignore[arg-type]
         )
@@ -968,7 +969,7 @@ def test_shutdown_stops_the_tasks_and_closes_every_connection(
         for task in (runtime.watcher_task, runtime.backstop_task, runtime.index_task):
             assert task is None or task.done(), runtime.config.name
         with pytest.raises(sqlite3.ProgrammingError):
-            runtime.conn.execute("SELECT 1")
+            index_sql(runtime.index, "SELECT 1")
 
 
 def test_shutdown_during_indexing_stops_the_build_and_closes_the_connection(
@@ -988,4 +989,4 @@ def test_shutdown_during_indexing_stops_the_build_and_closes_the_connection(
     assert runtime.index_task is not None and runtime.index_task.done()
     assert (runtime.watcher_task, runtime.backstop_task) == (None, None)
     with pytest.raises(sqlite3.ProgrammingError):
-        runtime.conn.execute("SELECT 1")
+        index_sql(runtime.index, "SELECT 1")

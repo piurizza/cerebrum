@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import random
-import sqlite3
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -14,6 +13,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import upsert_note
 from cerebrum.notes.sections import (
     LONG_SECTION_CHARS,
@@ -198,7 +198,7 @@ def served(vault: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     get_settings.cache_clear()
 
 
-def _call(db: sqlite3.Connection, tool: str, **arguments: object) -> list[str]:
+def _call(db: IndexFile, tool: str, **arguments: object) -> list[str]:
     async def run() -> list[str]:
         async with Client(_mcp_server(db)) as client:
             answer = await client.call_tool(tool, arguments)
@@ -208,7 +208,7 @@ def _call(db: sqlite3.Connection, tool: str, **arguments: object) -> list[str]:
 
 
 def test_search_names_the_section_that_get_note_reads(
-    served: Path, db: sqlite3.Connection
+    served: Path, db: IndexFile
 ) -> None:
     filler = "Nothing about it here. " * 200
     long = (
@@ -236,7 +236,7 @@ def test_search_names_the_section_that_get_note_reads(
 
 
 def test_a_wrong_section_is_answered_with_the_right_ones(
-    served: Path, db: sqlite3.Connection
+    served: Path, db: IndexFile
 ) -> None:
     _write_note(served, "a.md", "# A\n\n## Shed\n\nx\n")
     _write_note(served, "many.md", "".join(f"# Heading {i}\n\n" for i in range(900)))

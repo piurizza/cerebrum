@@ -19,11 +19,13 @@ from fastapi.testclient import TestClient
 
 from cerebrum import runtime_vaults
 from cerebrum.index.db import connect
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import rebuild_index
 from cerebrum.main import create_app
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime
 from tests import test_runtime_vaults
+from tests.index_support import index_sql
 from tests.mcp_test_support import (
     call_tool_over_http,
     issue_test_access_token,
@@ -133,7 +135,7 @@ def test_env_vaults_nested_on_the_host_stop_startup_before_any_scan(
     )
     scanned: list[Path] = []
 
-    def recording(_conn: sqlite3.Connection, root: Path, *_a: Any, **_k: Any) -> None:
+    def recording(_conn: IndexFile, root: Path, *_a: Any, **_k: Any) -> None:
         scanned.append(root)
 
     monkeypatch.setattr(runtime_vaults, "rebuild_index", recording)
@@ -199,7 +201,7 @@ def test_shutdown_during_a_startup_scan_stops_it_and_closes_the_connection(
     assert runtime.index_task is not None and runtime.index_task.done()
     assert (runtime.watcher_task, runtime.backstop_task) == (None, None)
     with pytest.raises(sqlite3.ProgrammingError):
-        runtime.conn.execute("SELECT 1")
+        index_sql(runtime.index, "SELECT 1")
 
 
 def test_mcp_search_on_a_vault_still_indexing_asks_for_a_retry(

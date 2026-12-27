@@ -27,7 +27,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from cerebrum.index.db import connect, search_notes, write_lock
+from cerebrum.index.db import connect, search_notes
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import (
     PendingRenameCache,
     rebuild_index,
@@ -42,6 +43,7 @@ from cerebrum.search.worker import (
 )
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime
+from tests.index_support import index_sql
 from tests.mcp_test_support import (
     issue_test_access_token,
     set_test_app_env,
@@ -102,13 +104,11 @@ def runtime(vault: Path) -> Iterator[VaultRuntime]:
     conn.close()
 
 
-def _runtime(
-    conn: sqlite3.Connection, root: Path, name: str = "default"
-) -> VaultRuntime:
+def _runtime(conn: IndexFile, root: Path, name: str = "default") -> VaultRuntime:
     config = vault_config(name, is_default=name == "default")
     return VaultRuntime(
         config=config.__class__(**{**config.__dict__, "root": root}),
-        conn=conn,
+        index=conn,
         pending_renames=PendingRenameCache(30),
     )
 
@@ -134,7 +134,7 @@ def _save(runtime: VaultRuntime, path: str, title: str, body: str, **kw: str) ->
     """Write a note and index it the way a save does; returns its text."""
     text = _note(title, body, kw.get("description"))
     (runtime.config.root / path).write_text(text, encoding="utf-8")
-    upsert_note(runtime.conn, runtime.config.root, path)
+    upsert_note(runtime.index, runtime.config.root, path)
     return text
 
 
@@ -145,17 +145,15 @@ def _passage(endpoint: TextEndpoint, title: str, body: str) -> array[float]:
     return array("f", (v / norm for v in raw))
 
 
-def _rows(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
-    with write_lock:
-        rows = conn.execute("SELECT * FROM note_vectors").fetchall()
+def _rows(conn: IndexFile) -> dict[str, sqlite3.Row]:
+    rows = index_sql(conn, "SELECT * FROM note_vectors").fetchall()
     return {row["path"]: row for row in rows}
 
 
-def _hash_of(conn: sqlite3.Connection, path: str) -> str:
-    with write_lock:
-        row = conn.execute(
-            "SELECT content_hash FROM notes WHERE path = ?", (path,)
-        ).fetchone()
+def _hash_of(conn: IndexFile, path: str) -> str:
+    row = index_sql(
+        conn, "SELECT content_hash FROM notes WHERE path = ?", (path,)
+    ).fetchone()
     return str(row["content_hash"])
 
 
@@ -175,18 +173,18 @@ def test_a_saved_note_is_keyword_searchable_at_once_and_embedded_after(
     _save(runtime, "deploy.md", "Deploy", "Rolling out the release")
     worker.register(runtime)
 
-    assert [h.path for h in search_notes(runtime.conn, "rolling")] == ["deploy.md"]
+    assert [h.path for h in search_notes(runtime.index, "rolling")] == ["deploy.md"]
     assert not endpoint.requests
-    assert not _rows(runtime.conn)
+    assert not _rows(runtime.index)
 
     _drain(worker)
 
-    row = _rows(runtime.conn)["deploy.md"]
-    assert row["content_hash"] == _hash_of(runtime.conn, "deploy.md")
+    row = _rows(runtime.index)["deploy.md"]
+    assert row["content_hash"] == _hash_of(runtime.index, "deploy.md")
     assert row["model"] == embeddings.model_id() == f"{MODEL}/{DIMENSION}"
     assert row["vector"] is not None
     nearest = vectors.nearest_paths(
-        runtime.conn,
+        runtime.index,
         _passage(endpoint, "Deploy", "Rolling out the release"),
         embeddings.model_id(),
         5,
@@ -214,14 +212,14 @@ def test_a_pass_embeds_one_batch_and_reports_more_work_newest_first(
     for i in range(20):
         _save(runtime, f"n{i:02}.md", f"N{i}", f"corpo numero {i}")
         os.utime(runtime.config.root / f"n{i:02}.md", (1_000 + i, 1_000 + i))
-    rebuild_index(runtime.conn, runtime.config.root)
+    rebuild_index(runtime.index, runtime.config.root)
     worker.register(runtime)
 
     assert worker.run_once() is True
     assert len(endpoint.requests) == 1
-    assert set(_rows(runtime.conn)) == {f"n{i:02}.md" for i in range(12, 20)}
+    assert set(_rows(runtime.index)) == {f"n{i:02}.md" for i in range(12, 20)}
     _drain(worker)
-    assert len(_rows(runtime.conn)) == 20
+    assert len(_rows(runtime.index)) == 20
 
 
 @pytest.mark.usefixtures("endpoint")
@@ -265,7 +263,9 @@ def test_editing_a_note_embeds_it_again_once(
 
     assert len(endpoint.texts) == 2
     assert "second draft" in endpoint.texts[1]
-    assert _rows(runtime.conn)["a.md"]["content_hash"] == _hash_of(runtime.conn, "a.md")
+    assert _rows(runtime.index)["a.md"]["content_hash"] == _hash_of(
+        runtime.index, "a.md"
+    )
 
 
 def test_a_backstop_rescan_and_a_restart_do_not_embed_unchanged_notes(
@@ -278,7 +278,7 @@ def test_a_backstop_rescan_and_a_restart_do_not_embed_unchanged_notes(
 
     # The backstop rewrites every note whose mtime moved (here: all of them).
     os.utime(runtime.config.root / "a.md", (5_000, 5_000))
-    rebuild_index(runtime.conn, runtime.config.root)
+    rebuild_index(runtime.index, runtime.config.root)
     _drain(worker)
     assert len(endpoint.requests) == 1
 
@@ -308,7 +308,7 @@ def test_a_model_change_embeds_every_note_again(
     _drain(worker)
 
     assert len(endpoint.texts) == 6
-    assert {row["model"] for row in _rows(runtime.conn).values()} == {
+    assert {row["model"] for row in _rows(runtime.index).values()} == {
         f"nomic-embed-text/{DIMENSION}"
     }
     assert endpoint.bodies[-1]["model"] == "nomic-embed-text"
@@ -332,7 +332,7 @@ def test_a_model_that_changes_width_embeds_every_note_again(
     # ...and an edit brings the new width in, with the new id stored.
     _save(runtime, "a.md", "A", "text two")
     _drain(worker)
-    assert _rows(runtime.conn)["a.md"]["model"] == f"{MODEL}/6"
+    assert _rows(runtime.index)["a.md"]["model"] == f"{MODEL}/6"
 
 
 # --- a note edited while it is being embedded -------------------------------
@@ -361,11 +361,13 @@ def test_a_note_edited_in_flight_drops_the_stale_result_and_embeds_the_new_text(
 
     endpoint.handler = edit_then_answer
     assert worker.run_once() is True  # the dropped result asks for another pass
-    assert "a.md" not in _rows(runtime.conn)
+    assert "a.md" not in _rows(runtime.index)
 
     _drain(worker)
     assert endpoint.texts[-1].endswith("after the edit")
-    assert _rows(runtime.conn)["a.md"]["content_hash"] == _hash_of(runtime.conn, "a.md")
+    assert _rows(runtime.index)["a.md"]["content_hash"] == _hash_of(
+        runtime.index, "a.md"
+    )
 
 
 # --- deleting, unregistering ------------------------------------------------
@@ -380,12 +382,12 @@ def test_deleting_a_note_removes_its_vector(
     _save(runtime, "b.md", "B", "beta")
     worker.register(runtime)
     _drain(worker)
-    assert set(_rows(runtime.conn)) == {"a.md", "b.md"}
+    assert set(_rows(runtime.index)) == {"a.md", "b.md"}
 
     (runtime.config.root / "a.md").unlink()
-    remove_note(runtime.conn, "a.md")
+    remove_note(runtime.index, "a.md")
 
-    assert set(_rows(runtime.conn)) == {"b.md"}
+    assert set(_rows(runtime.index)) == {"b.md"}
 
 
 def test_an_unregistered_vault_is_not_served_again(
@@ -399,7 +401,7 @@ def test_an_unregistered_vault_is_not_served_again(
 
     assert worker.run_once() is False
     assert not endpoint.requests
-    assert not _rows(runtime.conn)
+    assert not _rows(runtime.index)
 
 
 def test_a_vault_removed_while_its_batch_is_in_flight_gets_no_vector(
@@ -419,7 +421,7 @@ def test_a_vault_removed_while_its_batch_is_in_flight_gets_no_vector(
 
     endpoint.handler = remove_then_answer
     worker.run_once()
-    assert not _rows(runtime.conn)
+    assert not _rows(runtime.index)
 
 
 def test_a_removed_runtime_is_skipped(
@@ -473,10 +475,10 @@ def test_the_thread_embeds_a_note_when_the_index_is_written(
         worker.register(runtime)
         _save(runtime, "a.md", "A", "alpha")
         assert worker.wait_idle()
-        assert set(_rows(runtime.conn)) == {"a.md"}
+        assert set(_rows(runtime.index)) == {"a.md"}
         _save(runtime, "b.md", "B", "beta")
         assert worker.wait_idle()
-        assert set(_rows(runtime.conn)) == {"a.md", "b.md"}
+        assert set(_rows(runtime.index)) == {"a.md", "b.md"}
     finally:
         worker.stop()
 
@@ -509,7 +511,7 @@ def test_stop_waits_for_the_current_batch_then_ends_the_thread(
     assert stopped.wait(10)
     stopper.join()
     # The batch that was in flight is kept, and the thread is gone.
-    assert set(_rows(runtime.conn)) == {"a.md"}
+    assert set(_rows(runtime.index)) == {"a.md"}
     assert not worker.is_running
 
 
@@ -607,8 +609,8 @@ def _app_worker(client: TestClient) -> EmbeddingWorker:
     return cast(EmbeddingWorker, worker)
 
 
-def _conn(client: TestClient, name: str = "default") -> sqlite3.Connection:
-    return cast(FastAPI, client.app).state.vaults[name].conn
+def _conn(client: TestClient, name: str = "default") -> IndexFile:
+    return cast(FastAPI, client.app).state.vaults[name].index
 
 
 def test_ae4_a_note_saved_through_the_api_is_found_by_keyword_then_by_meaning(

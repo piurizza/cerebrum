@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import BaseModel
 
-from cerebrum.index.db import search_notes, write_lock
+from cerebrum.index.db import search_notes
+from cerebrum.index.index_file import IndexFile, read_rows
 from cerebrum.index.indexer import hash_content
 from cerebrum.index.scope import NoteScope
 from cerebrum.index.search_query import (
@@ -69,7 +69,7 @@ class BoardColumn(BaseModel):
 
 
 def read_board(  # pylint: disable=too-many-arguments
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     query: str,
     group_by: str,
@@ -83,9 +83,9 @@ def read_board(  # pylint: disable=too-many-arguments
     then `columns`, then the other values in use. In a column the earliest
     `due` is first. Notes in `skipped_folder` are left out. Also how many other
     values got no column, as there were too many."""
-    titles = _matching(conn, query, skipped_folder)
+    titles = _matching(index, query, skipped_folder)
     group_key = property_key(group_by)
-    notes = _read(conn, list(titles), {group_key, *_SHOWN})
+    notes = _read(index, list(titles), {group_key, *_SHOWN})
 
     def order(path: str) -> tuple[str, str, str]:
         return notes[path].first("due") or "~", titles[path].lower(), path
@@ -119,15 +119,13 @@ def _grouped(
     return members, names
 
 
-def _matching(
-    conn: sqlite3.Connection, query: str, skipped_folder: str
-) -> dict[str, str]:
+def _matching(index: IndexFile, query: str, skipped_folder: str) -> dict[str, str]:
     """The title of each note on the board, by path."""
     scope = NoteScope(keys=frozenset(item.key for item in board_query(query).filters))
     skipped = f"{skipped_folder.strip('/')}/"
     return {
         hit.path: hit.title
-        for hit in search_notes(conn, query, match_all=True, scope=scope)
+        for hit in search_notes(index, query, match_all=True, scope=scope)
         if skipped == "/" or not hit.path.startswith(skipped)
     }
 
@@ -149,25 +147,25 @@ def board_query(query: str) -> ParsedQuery:
     return parse_query(query, lambda key: True)
 
 
-def _read(
-    conn: sqlite3.Connection, paths: list[str], keys: set[str]
-) -> dict[str, _Read]:
+def _read(index: IndexFile, paths: list[str], keys: set[str]) -> dict[str, _Read]:
     """`keys` of each of `paths` that is still there. Under one lock with the
     hashes: a save in between would give a card the old values with the new
     version, and two people could both take one task."""
     wanted = json.dumps(paths)
-    with write_lock:
-        hashes = conn.execute(
+    with index.reading() as conn:
+        hashes = read_rows(
+            conn,
             "SELECT path, content_hash FROM notes"
             " WHERE path IN (SELECT value FROM json_each(?))",
             (wanted,),
-        ).fetchall()
-        rows = conn.execute(
+        )
+        rows = read_rows(
+            conn,
             "SELECT source_path, key, written FROM properties"
             " WHERE source_path IN (SELECT value FROM json_each(?))"
             " AND key IN (SELECT value FROM json_each(?)) ORDER BY rowid",
             (wanted, json.dumps(sorted(keys))),
-        ).fetchall()
+        )
     found = {row["path"]: _Read(row["content_hash"]) for row in hashes}
     for row in rows:
         if row["source_path"] in found:

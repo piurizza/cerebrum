@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from pathlib import Path
 
 import pytest
 from fastmcp import Client
 
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import upsert_note
 from cerebrum.mcp.notes_tools import _named_hit
 from cerebrum.notes.models import SearchHit
@@ -18,7 +18,7 @@ pytestmark = pytest.mark.usefixtures("mcp_caller")
 
 
 def test_search_hits_leave_out_what_is_empty_and_the_created_date(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     _write_note(vault, "plain.md", "---\ntitle: Plain\n---\nkeyword")
     _write_note(
@@ -57,7 +57,7 @@ def test_search_hits_leave_out_what_is_empty_and_the_created_date(
 _TOOL_LIST_BUDGET_CHARS = 15_000
 
 
-def test_the_tool_list_stays_small(db: sqlite3.Connection) -> None:
+def test_the_tool_list_stays_small(db: IndexFile) -> None:
     """Every session pays for the tool list in tokens, so growth is a
     decision: raise the budget on purpose, with a reason."""
     mcp = _mcp_server(db)
@@ -72,7 +72,7 @@ def test_the_tool_list_stays_small(db: sqlite3.Connection) -> None:
 
 
 def test_a_tag_only_search_is_capped_and_a_long_description_is_cut(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     for i in range(12):
         _write_note(
@@ -93,9 +93,7 @@ def test_a_tag_only_search_is_capped_and_a_long_description_is_cut(
     asyncio.run(run())
 
 
-def test_after_the_fifth_hit_only_the_name_is_left(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_after_the_fifth_hit_only_the_name_is_left(vault: Path, db: IndexFile) -> None:
     for i in range(7):
         words = "keyword " * (20 - i)
         _write_note(
@@ -148,7 +146,7 @@ def test_a_title_is_left_out_only_when_the_name_says_it(
 
 
 def test_a_listed_note_has_nothing_empty_and_no_title_twice(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     _write_note(vault, "team-note.md", "# Team Note\n\n[x](full.md)")
     _write_note(

@@ -47,9 +47,9 @@ def graph_endpoint(
     if path is None:
         if depth is not None:
             raise HTTPException(status_code=422, detail="`depth` needs a `path`")
-        return get_graph(vault.conn)
+        return get_graph(vault.index)
     try:
-        graph, total = get_graph_around(vault.conn, path, depth or 1, MAX_GRAPH_NODES)
+        graph, total = get_graph_around(vault.index, path, depth or 1, MAX_GRAPH_NODES)
     except KeyError as exc:
         raise Refusal(404, "Note not found", "note_not_found") from exc
     if len(graph.nodes) < total:
@@ -76,6 +76,6 @@ def backlinks_endpoint(
     cursor: CursorParam = None,
     vault: VaultRuntime = Depends(get_vault),
 ) -> list[NoteMeta]:
-    page = get_backlinks_page(vault.conn, path, limit=limit, cursor=cursor)
+    page = get_backlinks_page(vault.index, path, limit=limit, cursor=cursor)
     set_next_cursor(response, page.next_cursor)
     return page.notes

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -12,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from cerebrum.index import indexer
 from cerebrum.index.db import list_notes
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import (
     PendingRenameCache,
     apply_watch_batch,
@@ -126,7 +126,7 @@ def test_a_note_that_cant_be_read_stays(
 
 
 def test_the_watcher_leaves_the_links_of_a_move_made_here(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_note(vault, "a.md", "[b](b.md)")
     write_note(vault, "b.md", "text")

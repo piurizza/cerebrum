@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +11,7 @@ from fastmcp.server.dependencies import get_access_token
 from starlette.routing import BaseRoute, Mount, Route
 
 from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 from cerebrum.mcp import server as server_module
 from cerebrum.mcp.auth import _rewrite_invalid_token_response
 from cerebrum.settings import get_settings
@@ -268,7 +268,7 @@ def test_a_read_only_token_reads_but_cannot_write_over_http(
 
 
 def test_a_tool_call_with_no_token_is_refused(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Over HTTP a call without a token never reaches a tool (the 401s
     above). A tool still refuses to pick a vault for a call that carries

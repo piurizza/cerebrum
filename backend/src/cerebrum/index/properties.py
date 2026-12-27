@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from pydantic import BaseModel
 
-from cerebrum.index.db import write_lock
+from cerebrum.index.index_file import IndexFile, read_rows
 from cerebrum.index.search_query import (
     as_day,
     as_number,
@@ -105,8 +105,8 @@ def _written(value: str | int | float) -> str:
 def write_properties(
     conn: sqlite3.Connection, path: str, metadata: dict[str, object]
 ) -> None:
-    """The rows of one note, in place of those it had. The caller holds
-    `write_lock` and the transaction."""
+    """The rows of one note, in place of those it had. The caller is in
+    a `writing` block."""
     conn.execute("DELETE FROM properties WHERE source_path = ?", (path,))
     conn.executemany(
         "INSERT INTO properties (source_path, key, text, number, day, written)"
@@ -115,12 +115,13 @@ def write_properties(
     )
 
 
-def list_property_keys(conn: sqlite3.Connection, limit: int) -> list[PropertyKey]:
+def list_property_keys(index: IndexFile, limit: int) -> list[PropertyKey]:
     """The keys the notes use, the most used first."""
-    with write_lock:
-        rows = conn.execute(
+    with index.reading() as conn:
+        rows = read_rows(
+            conn,
             "SELECT key, COUNT(DISTINCT source_path) AS notes FROM properties"
             " GROUP BY key ORDER BY notes DESC, key LIMIT ?",
             (limit,),
-        ).fetchall()
+        )
     return [PropertyKey(key=row["key"], notes=row["notes"]) for row in rows]

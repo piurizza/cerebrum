@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +13,7 @@ from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
 from fastmcp.exceptions import ToolError
 
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import upsert_note
 from cerebrum.mcp.server import create_mcp_server
 from cerebrum.notes.service import note_version
@@ -30,7 +30,7 @@ def _write_note(vault: Path, path: str, content: str) -> None:
     file_path.write_text(content, encoding="utf-8")
 
 
-def _mcp_server(db: sqlite3.Connection) -> FastMCP:
+def _mcp_server(db: IndexFile) -> FastMCP:
     """The MCP server over a one-vault registry: the main vault as the
     settings describe it, indexed in `db`."""
     main = vault_runtime(0, db)
@@ -41,7 +41,7 @@ def _mcp_server(db: sqlite3.Connection) -> FastMCP:
     return create_mcp_server(app)
 
 
-def test_list_notes_returns_current_notes(vault: Path, db: sqlite3.Connection) -> None:
+def test_list_notes_returns_current_notes(vault: Path, db: IndexFile) -> None:
     _write_note(vault, "a.md", "---\ntitle: A\n---\nbody")
     upsert_note(db, vault, "a.md")
     mcp = _mcp_server(db)
@@ -54,7 +54,7 @@ def test_list_notes_returns_current_notes(vault: Path, db: sqlite3.Connection) -
     asyncio.run(run())
 
 
-def test_list_notes_on_empty_vault_returns_empty_list(db: sqlite3.Connection) -> None:
+def test_list_notes_on_empty_vault_returns_empty_list(db: IndexFile) -> None:
     mcp = _mcp_server(db)
 
     async def run() -> None:
@@ -67,7 +67,7 @@ def test_list_notes_on_empty_vault_returns_empty_list(db: sqlite3.Connection) ->
 
 
 def test_get_note_on_existing_path_returns_content(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # get_note() reads via get_settings().cerebrum_vault_path (not the index),
     # so the settings cache must point at this test's tmp vault.
@@ -88,7 +88,7 @@ def test_get_note_on_existing_path_returns_content(
 
 
 def test_get_note_on_missing_path_returns_clear_tool_error(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -109,7 +109,7 @@ def test_get_note_on_missing_path_returns_clear_tool_error(
 
 
 def test_search_notes_with_matching_query_returns_hits(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     _write_note(vault, "a.md", "---\ntitle: A\n---\nunique-search-term here")
     upsert_note(db, vault, "a.md")
@@ -125,7 +125,7 @@ def test_search_notes_with_matching_query_returns_hits(
     asyncio.run(run())
 
 
-def test_search_notes_filters_by_tag(vault: Path, db: sqlite3.Connection) -> None:
+def test_search_notes_filters_by_tag(vault: Path, db: IndexFile) -> None:
     _write_note(vault, "a.md", "---\ntags: [work/clientA]\n---\nbody")
     _write_note(vault, "b.md", "---\ntags: [home]\n---\nbody")
     upsert_note(db, vault, "a.md")
@@ -141,7 +141,7 @@ def test_search_notes_filters_by_tag(vault: Path, db: sqlite3.Connection) -> Non
 
 
 def test_search_notes_returns_at_most_ten_hits_the_first_five_described(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     for i in range(12):
         _write_note(
@@ -164,7 +164,7 @@ def test_search_notes_returns_at_most_ten_hits_the_first_five_described(
 
 
 def test_search_notes_with_no_matches_returns_empty_list(
-    db: sqlite3.Connection,
+    db: IndexFile,
 ) -> None:
     mcp = _mcp_server(db)
 
@@ -177,7 +177,7 @@ def test_search_notes_with_no_matches_returns_empty_list(
 
 
 def test_get_graph_and_get_backlinks_roundtrip_a_linked_fixture_vault(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     _write_note(vault, "a.md", "---\ntitle: A\n---\nlinks to [B](b.md)")
     _write_note(vault, "b.md", "---\ntitle: B\n---\nno outgoing links")
@@ -206,7 +206,7 @@ def test_get_graph_and_get_backlinks_roundtrip_a_linked_fixture_vault(
 
 
 def test_create_note_on_fresh_path_is_immediately_visible(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -233,7 +233,7 @@ def test_create_note_on_fresh_path_is_immediately_visible(
 
 
 def test_create_note_on_existing_path_fails_without_modifying_it(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -258,7 +258,7 @@ def test_create_note_on_existing_path_fails_without_modifying_it(
 
 
 def test_create_note_on_existing_malformed_note_fails_without_overwriting(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -284,7 +284,7 @@ def test_create_note_on_existing_malformed_note_fails_without_overwriting(
 
 
 def test_update_note_on_existing_path_replaces_content_and_is_visible(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -316,7 +316,7 @@ def test_update_note_on_existing_path_replaces_content_and_is_visible(
 
 
 def test_update_note_on_missing_path_fails_without_creating_a_file(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -340,7 +340,7 @@ def test_update_note_on_missing_path_fails_without_creating_a_file(
 
 
 def test_update_note_on_malformed_existing_note_succeeds(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -367,7 +367,7 @@ def test_update_note_on_malformed_existing_note_succeeds(
 
 
 def test_update_note_full_document_replace_round_trips_frontmatter(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -394,7 +394,7 @@ def test_update_note_full_document_replace_round_trips_frontmatter(
 
 
 def test_get_note_on_invalid_path_returns_clear_tool_error(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -415,7 +415,7 @@ def test_get_note_on_invalid_path_returns_clear_tool_error(
 
 
 def test_create_note_on_invalid_path_returns_clear_tool_error(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -439,7 +439,7 @@ def test_create_note_on_invalid_path_returns_clear_tool_error(
 
 
 def test_update_note_on_invalid_path_returns_clear_tool_error(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -462,7 +462,7 @@ def test_update_note_on_invalid_path_returns_clear_tool_error(
 
 
 def test_create_note_succeeds_even_when_index_sync_fails(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The file (source of truth) is already saved by the time the index
     sync runs; a failure there must not turn a successful write into a
@@ -528,7 +528,7 @@ def _race_create_note(state: _RaceState, thread_id: int, note_path: str) -> None
 
 
 def test_create_note_concurrent_calls_for_same_new_path_only_one_succeeds(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two concurrent create-note calls racing for the SAME brand-new path
     must never both succeed: exactly one wins, the other gets the
@@ -599,7 +599,7 @@ def test_create_note_concurrent_calls_for_same_new_path_only_one_succeeds(
 
 @pytest.fixture
 def mcp_with_vault(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[FastMCP]:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
@@ -795,7 +795,7 @@ def test_edit_and_append_results_are_searchable(
 
 
 def test_delete_note_removes_file_attachments_and_index_entry(
-    vault: Path, db: sqlite3.Connection, mcp_with_vault: FastMCP
+    vault: Path, db: IndexFile, mcp_with_vault: FastMCP
 ) -> None:
     _write_note(vault, "dir/a.md", "---\ntitle: A\n---\nbody\n")
     attachments = vault / "dir" / "a.attachments"
@@ -887,7 +887,7 @@ def test_concurrent_appends_to_the_same_note_are_never_lost(
 
 
 def test_a_one_vault_server_names_its_link_format_as_it_is_now(
-    db: sqlite3.Connection,
+    db: IndexFile,
 ) -> None:
     """There is no list-vaults to ask, and the format can change in the app
     while the server runs, so each listing of the tools names the current one."""
@@ -919,7 +919,7 @@ def test_a_one_vault_server_names_its_link_format_as_it_is_now(
 
 def test_read_only_vault_offers_only_the_read_tools(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     read_only_env: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -956,7 +956,7 @@ def test_read_only_vault_offers_only_the_read_tools(
     assert not (vault / "daily").exists()
 
 
-def test_the_server_tells_the_agent_how_to_search(db: sqlite3.Connection) -> None:
+def test_the_server_tells_the_agent_how_to_search(db: IndexFile) -> None:
     mcp = _mcp_server(db)
 
     async def run() -> None:

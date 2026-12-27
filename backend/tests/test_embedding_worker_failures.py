@@ -76,20 +76,20 @@ def test_a_rejected_note_is_marked_and_logged_once_and_not_retried(
         _drain(worker)
         _drain(worker)
 
-    rows = _rows(runtime.conn)
+    rows = _rows(runtime.index)
     assert rows["good.md"]["vector"] is not None
     assert rows["also-good.md"]["vector"] is not None
     assert rows["bad.md"]["vector"] is None
-    assert rows["bad.md"]["content_hash"] == _hash_of(runtime.conn, "bad.md")
+    assert rows["bad.md"]["content_hash"] == _hash_of(runtime.index, "bad.md")
     # Still found by keyword.
-    assert [h.path for h in search_notes(runtime.conn, "poison")] == ["bad.md"]
+    assert [h.path for h in search_notes(runtime.index, "poison")] == ["bad.md"]
     # Retried never: no request after the first drain.
     assert len(endpoint.requests) == calls
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warnings) == 1 and "bad.md" in warnings[0].getMessage()
     # The rejected note is not a candidate in a search by meaning.
     nearest = vectors.nearest_paths(
-        runtime.conn, array("f", [1.0] * DIMENSION), embeddings.model_id(), 10
+        runtime.index, array("f", [1.0] * DIMENSION), embeddings.model_id(), 10
     )
     assert "bad.md" not in {path for path, _ in nearest}
 
@@ -104,22 +104,22 @@ def test_a_rejected_note_is_tried_again_when_it_changes_or_the_model_does(
     _save(runtime, "bad.md", "Bad", "POISON")
     worker.register(runtime)
     _drain(worker)
-    assert _rows(runtime.conn)["bad.md"]["vector"] is None
+    assert _rows(runtime.index)["bad.md"]["vector"] is None
 
     _save(runtime, "bad.md", "Bad", "cleaned up")
     _drain(worker)
-    assert _rows(runtime.conn)["bad.md"]["vector"] is not None
+    assert _rows(runtime.index)["bad.md"]["vector"] is not None
 
     _save(runtime, "bad.md", "Bad", "POISON again")
     _drain(worker)
-    assert _rows(runtime.conn)["bad.md"]["vector"] is None
+    assert _rows(runtime.index)["bad.md"]["vector"] is None
     asked = len(endpoint.requests)
     _enable(monkeypatch, model="other-model")
     embeddings.reset_state()
     endpoint.handler = None
     _drain(worker)
     assert len(endpoint.requests) > asked
-    assert _rows(runtime.conn)["bad.md"]["vector"] is not None
+    assert _rows(runtime.index)["bad.md"]["vector"] is not None
 
 
 def test_a_whole_batch_refused_is_an_outage_not_a_mark_on_every_note(
@@ -139,7 +139,7 @@ def test_a_whole_batch_refused_is_an_outage_not_a_mark_on_every_note(
 
     with caplog.at_level(logging.WARNING, logger="cerebrum.search.worker"):
         assert worker.run_once() is False
-    assert not _rows(runtime.conn)
+    assert not _rows(runtime.index)
     first = worker.backoff_seconds
     assert first > 0
     warnings = [r.getMessage() for r in caplog.records]
@@ -153,7 +153,7 @@ def test_a_whole_batch_refused_is_an_outage_not_a_mark_on_every_note(
     clock.now += worker.backoff_seconds
     endpoint.handler = None
     _drain(worker)
-    rows = _rows(runtime.conn)
+    rows = _rows(runtime.index)
     assert set(rows) == {"a.md", "b.md", "c.md"}
     assert all(row["vector"] is not None for row in rows.values())
 
@@ -179,7 +179,7 @@ def test_a_note_the_endpoint_fails_on_does_not_hold_back_the_queue(
     worker.register(runtime)
     _drain(worker)
 
-    rows = _rows(runtime.conn)
+    rows = _rows(runtime.index)
     assert rows["good.md"]["vector"] is not None
     assert rows["also-good.md"]["vector"] is not None
     assert rows["bad.md"]["vector"] is None
@@ -195,7 +195,7 @@ def test_an_endpoint_failing_on_every_note_is_an_outage(
     worker.register(runtime)
 
     assert worker.run_once() is False
-    assert not _rows(runtime.conn)
+    assert not _rows(runtime.index)
     assert worker.backoff_seconds > 0
 
 
@@ -208,7 +208,7 @@ def test_a_single_note_failing_is_an_outage(
     worker.register(runtime)
 
     assert worker.run_once() is False
-    assert not _rows(runtime.conn)
+    assert not _rows(runtime.index)
     assert worker.backoff_seconds > 0
 
 
@@ -246,7 +246,7 @@ def test_an_outage_marks_nothing_and_backs_off(
 
     assert worker.run_once() is False
     assert len(endpoint.requests) == 1
-    assert not _rows(runtime.conn)
+    assert not _rows(runtime.index)
     assert worker.backoff_seconds > 0
 
     # Inside the backoff nothing is sent, however often the worker wakes.
@@ -259,7 +259,7 @@ def test_an_outage_marks_nothing_and_backs_off(
     clock.now += 1
     endpoint.handler = None
     _drain(worker)
-    assert set(_rows(runtime.conn)) == {"a.md", "b.md"}
+    assert set(_rows(runtime.index)) == {"a.md", "b.md"}
     assert worker.backoff_seconds == 0
 
 

@@ -19,7 +19,7 @@ def client(authenticated_client: TestClient) -> TestClient:
 
 def _index(client: TestClient) -> Any:
     state = client.app.state  # type: ignore[attr-defined]
-    return state.vaults[state.default_vault].conn
+    return state.vaults[state.default_vault].index
 
 
 def _walk(client: TestClient, url: str, params: dict[str, Any]) -> list[list[Any]]:

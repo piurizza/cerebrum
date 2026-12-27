@@ -7,11 +7,10 @@ that already holds the old dict iterates it undisturbed. Create, remove
 and restore each hold `app.state.vaults_lock` from copying the registry to
 assigning it, so two admin actions at once cannot drop a vault.
 
-A removed vault's index connection is never closed early. The index
-`write_lock` is one lock for every vault and cannot order a close against
-a request that resolved the vault before it was removed, so the connection
-is handed to `app.state.retired_conns` and closed at shutdown with the
-rest (`close_vault_connections`).
+A removed vault's index is never closed early: a request that resolved the
+vault before it was removed may still read it, so it is handed to
+`app.state.retired_indexes` and closed at shutdown with the rest
+(`close_vault_indexes`).
 """
 
 from __future__ import annotations
@@ -193,7 +192,7 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
     try:
         await run_to_end(
             rebuild_index,
-            runtime.conn,
+            runtime.index,
             runtime.config.root,
             None,
             stop=runtime.rebuild_stop,
@@ -215,8 +214,9 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
             runtime.config.index_path,
             exc,
         )
-        app.state.retired_conns.append(runtime.conn)
-        runtime.conn = connect_in_memory()
+        runtime.index.retire()
+        app.state.retired_indexes.append(runtime.index)
+        runtime.index = connect_in_memory()
         runtime.available = False
         runtime.indexing = False
         return
@@ -246,7 +246,7 @@ def _open_runtime(config: VaultConfig, settings: Settings) -> VaultRuntime:
         settings.watcher_rename_pairing_window_seconds, retarget=True
     )
     try:
-        conn = connect(config.index_path)
+        index = connect(config.index_path)
     except Exception as exc:  # noqa: BLE001 -- one vault must not fail the request
         logger.error(
             "vault %r: could not open its index at %s (%s)",
@@ -256,14 +256,14 @@ def _open_runtime(config: VaultConfig, settings: Settings) -> VaultRuntime:
         )
         return VaultRuntime(
             config=config,
-            conn=connect_in_memory(),
+            index=connect_in_memory(),
             pending_renames=pending,
             available=False,
             source="runtime",
         )
     return VaultRuntime(
         config=config,
-        conn=conn,
+        index=index,
         pending_renames=pending,
         source="runtime",
         indexing=True,
@@ -368,7 +368,7 @@ async def create_vault(
         try:
             _commit_creation(app, auth_db, caller, runtime)
         except Exception:
-            runtime.conn.close()
+            runtime.index.close()
             raise
     return runtime, adopted
 
@@ -424,7 +424,7 @@ async def restore_vault(
                 # As in `_commit_creation`.
                 auth_db.after_commit(lambda: _join(app, runtime, snapshot))
         except Exception:
-            runtime.conn.close()
+            runtime.index.close()
             raise
     return runtime, adopted
 
@@ -474,7 +474,8 @@ async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:
     if runtime.reason is None:
         _delete_index_files(runtime.config.index_path)
     detach_history(runtime.config.root)
-    app.state.retired_conns.append(runtime.conn)
+    runtime.index.retire()
+    app.state.retired_indexes.append(runtime.index)
 
 
 async def _cancel_tasks(tasks: Iterable[asyncio.Task[None] | None]) -> None:
@@ -518,10 +519,10 @@ async def stop_embedding_worker(app: FastAPI) -> None:
         await asyncio.to_thread(worker.stop)
 
 
-def close_vault_connections(app: FastAPI) -> None:
-    """Close the index connection of every vault, the removed ones and ones
+def close_vault_indexes(app: FastAPI) -> None:
+    """Close the index of every vault, the removed ones and ones
     that replaced a failed index included. Runs after every task stopped."""
     for runtime in app.state.vaults.values():
-        runtime.conn.close()
-    for conn in app.state.retired_conns:
-        conn.close()
+        runtime.index.close()
+    for index in app.state.retired_indexes:
+        index.close()

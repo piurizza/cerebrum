@@ -5,7 +5,6 @@ vault -- directly, over REST and over MCP (AE1, AE2)."""
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +17,7 @@ from pydantic import ValidationError
 
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY, rule_key, vault_role
 from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 from cerebrum.main import create_app
 from cerebrum.settings import AccessLevel, VaultConfig, get_settings
 from tests.accounts_sql import run
@@ -307,7 +307,7 @@ def test_with_no_main_access_a_read_rule_on_main_gives_read(
 @pytest.fixture
 def agent_mcp(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[..., None],

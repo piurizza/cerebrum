@@ -142,7 +142,9 @@ uses none of it behaves as before, with nothing new to configure.
 - A derived, disposable **index** lives at `<vault>/.cerebrum/index.sqlite3`
   (configurable via `CEREBRUM_INDEX_PATH`). It exists purely for fast
   queries (listing, backlinks, graph, search) and can be deleted and
-  rebuilt from the vault at any time with no data loss.
+  rebuilt from the vault at any time with no data loss. It must be on a disk
+  of the machine the server runs on, not in a network folder: its connections
+  share memory (see [Reading and writing](#reading-and-writing)).
 - **Accounts, sessions and API tokens** live in a PostgreSQL database (16 or
   newer, `CEREBRUM_DATABASE_URL`), the accounts database. Unlike the index it is
   not derived: back it up. Compose runs one beside the backend, unless that
@@ -490,13 +492,37 @@ matter answers its text with the error in `problem`, so it can be repaired; a
 write whose result can't be parsed is still refused, and so is reading a file
 that isn't UTF-8.
 
+### Reading and writing
+
+Every use of an index goes through two blocks (`index/index_file.py`):
+
+- **`index.reading()`** gives a connection of its own, so reads run beside each
+  other and beside a write, in one server process or several. What is read in the
+  block is from one moment. For each index a process runs as many at once as the
+  machine has cores (at least 4); the others wait in the order they came.
+- **`index.writing()`** is one transaction. One runs at a time, over all
+  processes; it waits up to 5 seconds for one of another process.
+
+SQLite reads without holding Python's lock, which is what makes this worth it: on 4
+cores one process answers about twice as many searches a second as with one
+connection behind a lock. It is lost again when rows are fetched one by one, as each
+fetch gives Python's lock away and queues for it. So a list comes as one piece of JSON
+(`read_rows`).
+
+The embedding worker is told of a note after its block has ended: told
+earlier, it would look before the note is there to see, and go back to sleep.
+
 ### PostgreSQL (1.0, in progress on the `v1` branch)
 
-1.0 keeps everything but the notes and attachments in PostgreSQL: accounts,
-settings, history and the index. It lets several server processes share the
-work, which one SQLite connection behind a lock can't. It replaces SQLite;
-there is no choice between the two, as each query would have to be written
-and tested twice. Until each part has moved, it stays as described above.
+1.0 keeps accounts, settings and history in PostgreSQL, so that several server
+processes can share them. It replaces SQLite for these; there is no choice between
+the two, as each query would have to be written and tested twice.
+
+The **index stays an SQLite file**, which the processes share. Measured with the same
+notes and saves going on, it answered 3 to 4 times as many searches a second as our own
+ranking in PostgreSQL. Of the extensions, `pg_search` was no faster on real text;
+`pg_textsearch` was, but it can't find a word by its beginning, needs
+PostgreSQL 17, and would have to be installed on a company's own server.
 
 - **Connections** (`database/pool.py`): psycopg 3 with its pool, at most 10 for
   each process, checked before use, so a restart of the database fails no

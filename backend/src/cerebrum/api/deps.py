@@ -339,7 +339,7 @@ def get_vault_access(
 
 def get_vault(access: VaultAccess = Depends(get_vault_access)) -> VaultRuntime:
     """The addressed vault's runtime: its folder and settings (`config`)
-    and its index connection (`conn`)."""
+    and its index (`index`)."""
     return access.runtime
 
 

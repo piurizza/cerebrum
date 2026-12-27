@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 from typing import Any, cast
 
@@ -12,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from cerebrum import __version__
 from cerebrum.history import recorder
+from cerebrum.index.db import connect_in_memory
 from cerebrum.search import embeddings
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime
@@ -83,15 +83,15 @@ def test_it_says_how_far_search_by_meaning_is(
     monkeypatch.setenv("CEREBRUM_EMBEDDINGS_URL", "http://embedder.test")
     monkeypatch.setenv("CEREBRUM_EMBEDDINGS_MODEL", "small")
     get_settings.cache_clear()
-    conn = _runtime(admin).conn
-    with conn:
+    index = _runtime(admin).index
+    with index.writing() as conn:
         conn.execute(
             "INSERT INTO note_vectors SELECT path, content_hash, 'small/2',"
             " CASE path WHEN 'a.md' THEN x'00' END FROM notes"
         )
     told = _status(admin)
     assert told["vaults"][0]["meaning"] == {"embedded": 1, "failed": 1}
-    with conn:
+    with index.writing() as conn:
         conn.execute("UPDATE note_vectors SET model = 'smaller/2'")
     assert _status(admin)["vaults"][0]["meaning"] == {"embedded": 0, "failed": 0}
 
@@ -103,9 +103,9 @@ def test_it_says_how_far_search_by_meaning_is(
 def test_an_index_that_cannot_be_read_shows(
     admin: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    closed = sqlite3.connect(":memory:", check_same_thread=False)
+    closed = connect_in_memory()
     closed.close()
-    monkeypatch.setattr(_runtime(admin), "conn", closed)
+    monkeypatch.setattr(_runtime(admin), "index", closed)
     told = _status(admin)
     assert told["status"] == "degraded"
     assert told["vaults"][0]["status"] == "unavailable"

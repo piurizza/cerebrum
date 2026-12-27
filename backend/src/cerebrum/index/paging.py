@@ -8,16 +8,17 @@ import base64
 import binascii
 import json
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from cerebrum.index.db import (
     parse_for,
     replaced_notes,
     row_to_hit,
     row_to_note_meta,
-    write_lock,
 )
+from cerebrum.index.index_file import IndexFile, read_rows
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.notes.models import NoteMeta, SearchHit
 
@@ -87,7 +88,7 @@ def _after(cursor: str | None) -> str:
     return str(path)
 
 
-def _page(rows: Sequence[sqlite3.Row], limit: int | None, total: int) -> NotePage:
+def _page(rows: Sequence[Mapping[str, Any]], limit: int | None, total: int) -> NotePage:
     """A page from up to `limit + 1` rows: the extra one says there is more."""
     notes = [row_to_note_meta(row) for row in rows[:limit]]
     more = limit is not None and len(rows) > limit
@@ -96,7 +97,7 @@ def _page(rows: Sequence[sqlite3.Row], limit: int | None, total: int) -> NotePag
 
 
 def list_notes_page(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     *,
     limit: int | None,
     cursor: str | None = None,
@@ -106,39 +107,41 @@ def list_notes_page(
     `cursor`."""
     where, scoped = scope.where()
     params = {**scoped, "after": _after(cursor), "limit": _one_more(limit)}
-    with write_lock:
+    with index.reading() as conn:
         [total] = conn.execute(
             f"SELECT COUNT(*) FROM notes WHERE {where}",  # noqa: S608 -- fixed clauses
             params,
         ).fetchone()
-        rows = conn.execute(
+        rows = read_rows(
+            conn,
             "SELECT path, title, tags, created, updated FROM notes"
             f" WHERE {where} AND path > :after"  # noqa: S608 -- fixed clauses
             " ORDER BY path LIMIT :limit",
             params,
-        ).fetchall()
+        )
     return _page(rows, limit, total)
 
 
 def page_of_paths(
     conn: sqlite3.Connection, paths: set[str], *, limit: int | None, cursor: str | None
 ) -> NotePage:
-    """A page of the notes at `paths`, by path. The caller holds
-    `write_lock`, so the notes are the ones it found."""
+    """A page of the notes at `paths`, by path. Read in the
+    caller's block, so the notes are the ones it found."""
     after = _after(cursor)
     wanted = sorted(path for path in paths if path > after)
     if limit is not None:
         wanted = wanted[: limit + 1]
-    rows = conn.execute(
+    rows = read_rows(
+        conn,
         "SELECT path, title, tags, created, updated FROM notes"
         f" WHERE path IN ({','.join('?' * len(wanted))}) ORDER BY path",
         wanted,
-    ).fetchall()
+    )
     return _page(rows, limit, len(paths))
 
 
-def filtered_notes_page(
-    conn: sqlite3.Connection,
+def filtered_notes_page(  # pylint: disable=too-many-locals
+    index: IndexFile,
     query: str,
     *,
     limit: int | None,
@@ -147,18 +150,19 @@ def filtered_notes_page(
 ) -> tuple[list[SearchHit], str | None]:
     """The notes a query of only filters lists, by path, with the cursor for
     the next page. Without any it lists none, as `search_notes` does."""
-    parsed = parse_for(conn, query, scope)
+    parsed = parse_for(index, query, scope)
     after = _after(cursor)
     if not parsed.is_listing:
         return [], None
     where, scoped = scope.narrowed(parsed.filters).where()
-    with write_lock:
-        rows = conn.execute(
+    with index.reading() as conn:
+        rows = read_rows(
+            conn,
             "SELECT path, title, tags, created, updated, description"
             f" FROM notes WHERE {where} AND path > :after"  # noqa: S608 -- fixed clauses
             " ORDER BY path",
             {**scoped, "after": after},
-        ).fetchall()
+        )
     hits: list[SearchHit] = []
     next_cursor = None
     for row in rows:
@@ -168,7 +172,7 @@ def filtered_notes_page(
             next_cursor = encode_cursor(_NOTE_CURSOR, hits[-1].path)
             break
         hits.append(row_to_hit(row))
-    replaced = replaced_notes(conn, [hit.path for hit in hits])
+    replaced = replaced_notes(index, [hit.path for hit in hits])
     for hit in hits:
         hit.superseded_by = replaced.get(hit.path)
     return hits, next_cursor

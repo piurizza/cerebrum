@@ -7,7 +7,6 @@ read-only token at read, a read-only vault at read."""
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +25,7 @@ from cerebrum.accounts.vault_access import (
 )
 from cerebrum.accounts.vault_policy import VaultPolicy, set_vault_policy
 from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 from cerebrum.settings import ROLE_LADDER, VaultConfig, get_settings
 from tests.accounts_sql import run
 from tests.mcp_test_support import (
@@ -559,7 +559,7 @@ _MCP_EXPECTED: dict[str, tuple[str, ...]] = {
 @pytest.fixture
 def ladder_mcp(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[..., None],

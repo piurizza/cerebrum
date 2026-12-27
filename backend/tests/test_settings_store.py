@@ -452,19 +452,17 @@ def test_reading_the_settings_runs_no_query(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     state = cast(FastAPI, client.app).state
-    vaults = [runtime.conn for runtime in state.vaults.values()]
     statements: list[str] = []
     monkeypatch.setattr(state.database, "connection", lambda: statements.append("one"))
-    for conn in vaults:
-        conn.set_trace_callback(statements.append)
-    try:
-        snapshot = current_settings()
-        assert snapshot.instance.activity_log.value is False
-        assert snapshot.activity_retention_days is None
-        snapshot.vault_date(datetime.now(UTC))
-        assert snapshot.for_name("default").link_format.value == "markdown"
-        assert snapshot.for_vault(123, "unknown").home_note.value == ""
-    finally:
-        for conn in vaults:
-            conn.set_trace_callback(None)
+    for runtime in state.vaults.values():
+        for block in ("reading", "writing"):
+            monkeypatch.setattr(
+                runtime.index, block, lambda: statements.append("index")
+            )
+    snapshot = current_settings()
+    assert snapshot.instance.activity_log.value is False
+    assert snapshot.activity_retention_days is None
+    snapshot.vault_date(datetime.now(UTC))
+    assert snapshot.for_name("default").link_format.value == "markdown"
+    assert snapshot.for_vault(123, "unknown").home_note.value == ""
     assert not statements

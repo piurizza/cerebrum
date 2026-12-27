@@ -6,7 +6,6 @@ from __future__ import annotations
 import os
 import random
 import shutil
-import sqlite3
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -16,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from cerebrum.index import relinking
 from cerebrum.index.db import connect_in_memory
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import (
     PendingRenameCache,
     apply_watch_batch,
@@ -25,6 +25,7 @@ from cerebrum.index.indexer import (
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.notes import service
 from cerebrum.notes.service import iter_note_paths, move_note
+from tests.index_support import index_sql
 
 FOLDERS = ["", "a/", "b/", "a/deep/"]
 # Few names, so that many notes share one; case and accents included.
@@ -65,7 +66,7 @@ def _some_links(rng: random.Random, source: str, paths: Sequence[str]) -> str:
     return "\n\n".join(lines) + "\n"
 
 
-def _indexed(vault: Path) -> sqlite3.Connection:
+def _indexed(vault: Path) -> IndexFile:
     # Dated in the past: a note saved moments ago is always read.
     for path in iter_note_paths(vault):
         os.utime(vault / path, (1_000_000, 1_000_000))
@@ -165,9 +166,7 @@ def test_a_renamed_folder_keeps_the_links_between_its_notes(
     assert after == {path.replace("a/", "renamed/", 1): before[path] for path in moved}
 
 
-def _read_for_move(
-    vault: Path, conn: sqlite3.Connection, old: str, new: str
-) -> list[str]:
+def _read_for_move(vault: Path, conn: IndexFile, old: str, new: str) -> list[str]:
     picked: list[str] = []
 
     def spy(*args: object) -> Sequence[str]:
@@ -225,7 +224,7 @@ def test_a_second_save_with_the_date_of_the_first_is_relinked(vault: Path) -> No
 def test_a_move_relinks_when_the_index_fails(vault: Path) -> None:
     _small_vault(vault)
     conn = _indexed(vault)
-    conn.execute("DROP TABLE wikilinks")
+    index_sql(conn, "DROP TABLE wikilinks")
 
     move_note(vault, "hub.md", "centre.md", notes_to_read=notes_to_relink(conn))
 
@@ -236,7 +235,7 @@ def test_a_move_relinks_when_the_index_fails(vault: Path) -> None:
 def test_every_note_is_read_until_the_index_is_built(vault: Path) -> None:
     _small_vault(vault)
     conn = _indexed(vault)
-    conn.execute("PRAGMA user_version = 1")
+    index_sql(conn, "PRAGMA user_version = 1")
 
     read = _read_for_move(vault, conn, "hub.md", "centre.md")
 

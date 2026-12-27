@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
 from pathlib import Path
 from typing import Any
@@ -12,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.index.db import connect_in_memory
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import rebuild_index
 from cerebrum.search.recall import MOST_WORDS, recall
 from tests.mcp_test_support import issue_test_access_token
@@ -21,17 +21,17 @@ _REPLAY = Path(__file__).parent / "fixtures" / "search_replay"
 
 
 @pytest.fixture(scope="module", name="conn")
-def _conn() -> sqlite3.Connection:
+def _conn() -> IndexFile:
     conn = connect_in_memory()
     rebuild_index(conn, _REPLAY / "vault")
     return conn
 
 
-def _paths(conn: sqlite3.Connection, prompt: str, k: int = 5) -> list[str]:
+def _paths(conn: IndexFile, prompt: str, k: int = 5) -> list[str]:
     return [hit.path for hit in recall(conn, prompt, k)]
 
 
-def _indexed(folder: Path, notes: dict[str, str]) -> sqlite3.Connection:
+def _indexed(folder: Path, notes: dict[str, str]) -> IndexFile:
     for name, text in notes.items():
         (folder / name).write_text(text, encoding="utf-8")
     conn = connect_in_memory()
@@ -40,7 +40,7 @@ def _indexed(folder: Path, notes: dict[str, str]) -> sqlite3.Connection:
 
 
 def test_whole_prompts_find_their_note_and_others_little(
-    conn: sqlite3.Connection,
+    conn: IndexFile,
 ) -> None:
     lines = (_REPLAY / "prompts.jsonl").read_text(encoding="utf-8").splitlines()
     prompts = [json.loads(line) for line in lines]
@@ -65,7 +65,7 @@ def test_a_prompt_of_common_words_only_gets_nothing(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("prompt", ["", "  ?! ", "\0", "\ud800", '"', "zebra AND ("])
 def test_a_prompt_without_a_known_word_gets_nothing(
-    conn: sqlite3.Connection, prompt: str
+    conn: IndexFile, prompt: str
 ) -> None:
     assert not _paths(conn, prompt)
 
@@ -82,7 +82,7 @@ def test_an_id_finds_its_note_whatever_else_is_said(tmp_path: Path) -> None:
     assert set(_paths(conn, chat + "#245")) == {"mr.md", "x.md"}
 
 
-def test_an_id_that_no_note_has_leaves_its_words(conn: sqlite3.Connection) -> None:
+def test_an_id_that_no_note_has_leaves_its_words(conn: IndexFile) -> None:
     for prompt in ("my ficus is sick, see ficus-2.jpg", "run ops/phishing-v2.sh"):
         assert _paths(conn, prompt)
 
@@ -134,7 +134,7 @@ def test_a_crafted_prompt_does_not_hold_the_index(tmp_path: Path) -> None:
 
 
 def test_what_looks_like_a_tag_or_a_quote_is_plain_text(
-    conn: sqlite3.Connection,
+    conn: IndexFile,
 ) -> None:
     prompt = '#cooking "sourdough starter overnight" -#home how long for the bread?'
 
@@ -142,7 +142,7 @@ def test_what_looks_like_a_tag_or_a_quote_is_plain_text(
 
 
 def test_one_rare_word_in_a_long_prompt_gives_one_note(
-    conn: sqlite3.Connection,
+    conn: IndexFile,
 ) -> None:
     chat = "which neighbourhood suits grandparents walking slowly beside toddlers in "
 
@@ -150,7 +150,7 @@ def test_one_rare_word_in_a_long_prompt_gives_one_note(
 
 
 def test_the_question_counts_before_and_after_a_long_paste(
-    conn: sqlite3.Connection,
+    conn: IndexFile,
 ) -> None:
     paste = " ".join(f"0x{n:06x}" for n in range(MOST_WORDS * 5))
     question = "my ficus has yellow leaves, too much water?"
@@ -159,7 +159,7 @@ def test_the_question_counts_before_and_after_a_long_paste(
         assert _paths(conn, prompt)[0] == "personal/houseplants.md"
 
 
-def test_a_note_says_how_it_matched(conn: sqlite3.Connection) -> None:
+def test_a_note_says_how_it_matched(conn: IndexFile) -> None:
     whole = recall(conn, "ficus monstera", 5)[0]
     part = recall(conn, "ficus monstera zebra", 5)[0]
 

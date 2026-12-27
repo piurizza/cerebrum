@@ -131,7 +131,7 @@ def vaults_for(
                 manages=managed if managed in ("maintainer", "owner") else None,
                 link_format=runtime.config.link_format,
                 note_problems=(
-                    count_note_problems(runtime.conn) if runtime.available else 0
+                    count_note_problems(runtime.index) if runtime.available else 0
                 ),
                 open_proposals=everyones if at_least(role, "write") else own,
                 history=history_of(runtime.config.root) is not None,

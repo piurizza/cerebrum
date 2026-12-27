@@ -72,12 +72,12 @@ def register_graph_tools(mcp: FastMCP, app: FastAPI) -> None:
         depth: Annotated[int, Field(ge=1, le=3)] = 1,
         vault: VaultArg = None,
     ) -> PartOfGraph:
-        conn = resolve_vault(app, vault, "read", indexed=True).conn
+        index = resolve_vault(app, vault, "read", indexed=True).index
         if path is None:
-            graph, total = get_graph_overview(conn, MAX_GRAPH_NODES)
+            graph, total = get_graph_overview(index, MAX_GRAPH_NODES)
         else:
             try:
-                graph, total = get_graph_around(conn, path, depth, MAX_GRAPH_NODES)
+                graph, total = get_graph_around(index, path, depth, MAX_GRAPH_NODES)
             except KeyError as exc:
                 raise ToolError(f"No note exists at '{path}'") from exc
         return PartOfGraph(
@@ -101,6 +101,8 @@ def register_graph_tools(mcp: FastMCP, app: FastAPI) -> None:
         cursor: CursorArg = None,
         vault: VaultArg = None,
     ) -> dict[str, Any]:
-        conn = resolve_vault(app, vault, "read", indexed=True).conn
+        index = resolve_vault(app, vault, "read", indexed=True).index
         with refused_cursors():
-            return note_list(get_backlinks_page(conn, path, limit=limit, cursor=cursor))
+            return note_list(
+                get_backlinks_page(index, path, limit=limit, cursor=cursor)
+            )

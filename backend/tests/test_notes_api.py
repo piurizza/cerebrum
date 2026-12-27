@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+import threading
+import time
 from pathlib import Path
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+
+from cerebrum.api import notes as notes_api
 
 
 def test_put_then_get_note(authenticated_client: TestClient) -> None:
@@ -424,3 +428,31 @@ def test_every_refusal_of_a_hidden_path_says_why(
     assert (read.status_code, ticked.status_code) == (400, 400)
     assert "server's own files" in read.json()["detail"]
     assert "hidden folder" in ticked.json()["detail"]
+
+
+def test_a_save_that_waits_for_the_index_holds_nobody_else_up(
+    authenticated_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiting, end = threading.Event(), threading.Event()
+
+    def wait_for_its_turn(*_: object) -> None:
+        waiting.set()
+        end.wait(10)
+
+    monkeypatch.setattr(notes_api, "upsert_note_in_index", wait_for_its_turn)
+    saved: list[int] = []
+    save = threading.Thread(
+        target=lambda: saved.append(
+            authenticated_client.put("/api/notes/a.md", content="text").status_code
+        )
+    )
+    save.start()
+    try:
+        assert waiting.wait(10)
+        started = time.monotonic()
+        assert authenticated_client.get("/api/notes").status_code == 200
+        assert time.monotonic() - started < 5
+    finally:
+        end.set()
+        save.join(20)
+    assert saved == [200]

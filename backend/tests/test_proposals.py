@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -20,6 +19,7 @@ from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
 from cerebrum.history import recorder
+from cerebrum.index.index_file import IndexFile
 from cerebrum.proposals import VaultProposals
 from cerebrum.settings import get_settings
 from tests.accounts_sql import run
@@ -325,7 +325,7 @@ def test_the_vault_list_counts_what_waits(admin: TestClient, member: Headers) ->
 @pytest.fixture(name="agent")
 def _agent(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[..., None],

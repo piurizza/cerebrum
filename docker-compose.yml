@@ -24,7 +24,7 @@ services:
       AUTH_SETUP_TOKEN: ${AUTH_SETUP_TOKEN:?}
       # The PostgreSQL database with the accounts and settings: the `database`
       # service below, or a server of your own (then that one isn't started).
-      CEREBRUM_DATABASE_URL: ${CEREBRUM_DATABASE_URL:-postgresql://cerebrum:${CEREBRUM_DATABASE_PASSWORD:?set it in .env to the output of openssl rand -hex 32}@database:5432/cerebrum}
+      CEREBRUM_DATABASE_URL: ${CEREBRUM_DATABASE_URL:-postgresql://cerebrum:${CEREBRUM_DATABASE_PASSWORD:-}@database:5432/cerebrum}
       # Opt-in for bind-mount/network filesystems where inotify events are
       # unreliable (Docker Desktop on macOS/Windows, NFS) -- left empty by
       # default so the operator decides, not an auto-detect guess.
@@ -182,7 +182,9 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: cerebrum
-      # Read once, when the database is made.
+      # Read once, when the database is made. Without one it doesn't start and
+      # its log says why. Not `:?` here or above: Compose before 5 then asks for
+      # it also when CEREBRUM_DATABASE_URL is set.
       POSTGRES_PASSWORD: ${CEREBRUM_DATABASE_PASSWORD:-}
     volumes:
       - cerebrum_database:/var/lib/postgresql

@@ -134,8 +134,8 @@ async def verify_credential(credential: str | None, auth_db: AccountsStore) -> C
     Design note on the `auth_db` parameter (added in U3): this function
     previously took only `credential`, when it was a fixed-sentinel stub
     with no state to check. Real verification needs a live connection, so
-    an explicit `auth_db: sqlite3.Connection` parameter was added -- the
-    same explicit-connection-argument convention every other DB-touching
+    an explicit `auth_db: AccountsStore` parameter was added -- the
+    same explicit-argument convention every other DB-touching
     function in this codebase already follows (`register_account()`,
     `authenticate()`, `issue_session()`), rather than reaching for a
     module-level global or a request-scoped contextvar this codebase has

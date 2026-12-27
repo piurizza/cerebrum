@@ -58,7 +58,8 @@ def add_activity_entry(  # pylint: disable=too-many-arguments,too-many-positiona
 ) -> None:
     """Insert one entry, whatever the log's on/off switch says. It lands
     with the change it describes (a settings change, which is always
-    recorded)."""
+    recorded). In a `writing()` block use this, not `record_activity`: that
+    opens a block of its own, and only logs that it can't."""
     conn.execute(
         "INSERT INTO activity"
         " (at, user_id, token_id, channel, vault, action, path, detail)"

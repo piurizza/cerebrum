@@ -554,10 +554,43 @@ def test_notes_with_long_titles_do_not_slow_the_others_down(
     assert _is_as_sqlite(index, monkeypatch) > 150
 
 
+def test_many_long_titles_are_ranked_as_sqlite_does(
+    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when more are asked for than one search for them all brings."""
+    chance = random.Random(5)
+    for number in range(900):
+        title = _body(chance, chance.randint(1, 40)) if number % 3 == 0 else "x"
+        body = _body(chance, chance.choice([0, 3, 30, 200]))
+        text = f"---\ntitle: {title}\ntags: [t{number % 4}]\n---\n{body}\n"
+        (vault / f"n{number}.md").write_text(text, encoding="utf-8")
+    queries = [
+        prefix + " ".join(chance.choices(_RARE[:300], _HOW_OFTEN[:300], k=k))
+        for prefix in ("", "#t1 ", "-#t1 ")
+        for k in (1, 2, 5)
+        for _ in range(25)
+    ]
+    with closing(connect(tmp_path / "index.sqlite3")) as index:
+        rebuild_index(index, vault)
+        _update(index)
+        assert index_sql(index, "SELECT slack FROM word_index").fetchone()[0] > 1.1
+
+        def answers() -> Any:
+            return [
+                [(hit.path, hit.score) for hit in search(index, query, limit)]
+                for query in queries
+                for limit in (10, 50, 200)
+            ]
+
+        fast = answers()
+        monkeypatch.setattr(index, "words", None)
+        assert fast == answers()
+
+
 def test_a_search_that_would_score_too_many_is_left_to_sqlite(
     index: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(word_index, "_MOST_SPENT", 200)
+    monkeypatch.setattr(word_index, "_LEAST_SPENT", 200)
     assert 20 < _is_as_sqlite(index, monkeypatch) < 300
 
 

@@ -51,8 +51,10 @@ _LONGEST_START = 32
 # How many proposed notes to go through at most, when a filter drops many.
 _MOST_PROPOSED = 5_000
 # And how much to spend on scoring them before SQLite is as fast: for each note one for
-# each word of the query, and four to read it.
-_MOST_SPENT = 8_000
+# each word of the query, and four to read it. SQLite scores every note that has a word,
+# at about half of one for each: a search that ends up there costs it half more at most.
+_LEAST_SPENT = 8_000
+_SPENT_A_NOTE = 0.25
 # Of the first of them, as many more than asked for.
 _SPARE = 25
 _MOST_WANTED = 200
@@ -570,10 +572,10 @@ def _mark_ready(index: IndexFile, name: str) -> None:
 class _Pool:
     """The notes scored so far, of those a search is about."""
 
-    def __init__(self, limit: int, words: int, replaced: dict[int, int]) -> None:
+    def __init__(self, limit: int, most: int, replaced: dict[int, int]) -> None:
         self.scores: dict[int, float] = {}
         self._limit = limit
-        self._words = words
+        self._most = most
         # Those the search is about, with whether another note replaced them. Such
         # come after all others.
         self.replaced = replaced
@@ -583,7 +585,7 @@ class _Pool:
     @property
     def is_full(self) -> bool:
         """Whether some may have been left out: SQLite has to be asked."""
-        return len(self.scores) * (self._words + 4) >= _MOST_SPENT
+        return len(self.scores) >= self._most
 
     def wants(self, number: int) -> bool:
         return number in self.replaced and number not in self.scores
@@ -625,6 +627,10 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         self._every = every
         self._changed = changed
         self._notes, self._average = _totals(conn)
+        # Of the notes read so far.
+        self._scores: dict[int, float] = {}
+        # How many notes have each word, together.
+        self._having = 0
         self._idf = {word: self._idf_of(word) for group in groups for word in group}
 
     def _idf_of(self, word: _Word) -> float:
@@ -651,6 +657,7 @@ class _Search:  # pylint: disable=too-many-instance-attributes
             for note in self._changed.values()
             if note is not None and word.times_in(note.counts)
         )
+        self._having += having
         idf = math.log((self._notes - having + 0.5) / (having + 0.5))
         return idf if idf > 0 else _LEAST_IDF
 
@@ -675,13 +682,17 @@ class _Search:  # pylint: disable=too-many-instance-attributes
             if note is not None and self._matches(note)
         }
         in_scope = functools.partial(self._in_scope, scope=scope, keeps=keeps)
+        spent = max(_LEAST_SPENT, self._having * _SPENT_A_NOTE)
+        most_scored = int(spent / (len(self._idf) + 4))
         most = limit + _SPARE + len(self._changed)
-        while most <= _MOST_PROPOSED:
-            pool = _Pool(limit, len(self._idf), in_scope(list(fresh)))
+        while True:
+            pool = _Pool(limit, most_scored, in_scope(list(fresh)))
             for number, note in fresh.items():
                 pool.add(number, self._score(note))
             done = self._add_best(pool, most, in_scope)
             if done is None or pool.is_full:
+                return None
+            if not done and most == _MOST_PROPOSED:
                 return None
             if done:
                 return self._rows_of(pool.scores)[:limit]
@@ -689,7 +700,7 @@ class _Search:  # pylint: disable=too-many-instance-attributes
             # calls for.
             kept = sum(not replaced for replaced in pool.replaced.values())
             most = max(most * limit * 2 // max(kept, 1), most * 3)
-        return None
+            most = min(most, _MOST_PROPOSED)
 
     def _add_best(
         self, pool: _Pool, most: int, in_scope: Callable[[list[int]], dict[int, int]]
@@ -703,18 +714,14 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         if highest is None:
             return None
         slack: float = self._state["slack"]
-        for only, too_low in ((None, min(slack, _FIRM)), (_LOOSE, slack)):
-            if only is not None:
-                if len(hits) < most or slack <= _FIRM:
-                    return True
-                query = self._query(only)
-                hits = self._searcher.search(query, most, count=False).hits
-            found = self._numbers_of(hits)
-            pool.replaced |= in_scope(list(found))
-            settled = self._score_all(found, pool, highest * too_low)
-            if not settled and len(hits) == most:
-                return False
-        return True
+        settled = self._score_all(hits, pool, in_scope, highest * min(slack, _FIRM))
+        if settled and slack > _FIRM:
+            # That holds for all but the loose ones.
+            query = self._query(_LOOSE)
+            hits = self._searcher.search(query, most, count=False).hits
+            settled = self._score_all(hits, pool, in_scope, highest * slack)
+        # Without more to propose, it went through them all.
+        return settled or len(hits) < most
 
     def _highest(self, address: tantivy.DocAddress) -> float | None:
         """How many times Tantivy's score the real one of a note with the right
@@ -733,19 +740,24 @@ class _Search:  # pylint: disable=too-many-instance-attributes
 
     def _score_all(
         self,
-        found: Mapping[int, tuple[float, tantivy.DocAddress]],
+        hits: list[tuple[Any, tantivy.DocAddress]],
         pool: _Pool,
+        in_scope: Callable[[list[int]], dict[int, int]],
         highest: float,
     ) -> bool:
-        """Adds those `found` to `pool`, until none can be among its best any more.
+        """Adds those of `hits` to `pool`, until none can be among its best any more.
         Whether it came to that."""
+        found = self._numbers_of(hits)
+        pool.replaced |= in_scope(list(found))
         for number, (score, address) in found.items():
             if pool.is_above(score * highest):
                 return True
             if pool.is_full:
                 return False
             if pool.wants(number):
-                pool.add(number, self._score(self._note_at(address)))
+                if number not in self._scores:
+                    self._scores[number] = self._score(self._note_at(address))
+                pool.add(number, self._scores[number])
         return False
 
     def _numbers_of(

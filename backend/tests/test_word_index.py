@@ -137,6 +137,7 @@ def _body(chance: random.Random, words: int) -> str:
 def every_vault_is_large(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(word_index, "FEWEST_NOTES", 1)
     monkeypatch.setattr(few_notes, "FEWEST_NOTES", 1)
+    monkeypatch.setattr(few_notes, "_CHARS_A_NOTE", 1_000)
 
 
 @pytest.fixture
@@ -516,13 +517,13 @@ def test_a_misspelt_word_is_corrected_as_with_sqlite(
     upsert_note(index, vault, _write(vault, 900, "zebrastripes"))
     _update(index)
     # Words of a note that has just been saved, and of one that is gone.
-    upsert_note(index, vault, _write(vault, 901, "Zanzibar Wintergarten"))
+    upsert_note(index, vault, _write(vault, 901, "Zanzibar Wintergarten mountain"))
     remove_note(index, "home/n900.md")
     with index.reading() as conn:
         near = _words(index).near(conn, "zanzibr", 1)
         assert near is not None
         assert ("zanzibar", 1) in near
-        assert "wintergarten" not in dict(near)
+        assert "mountain" not in dict(near)
         gone = _words(index).near(conn, "zebrastrpe", 2)
         assert gone is not None
         assert not [word for word, _ in gone if word.startswith("zebra")]
@@ -603,15 +604,18 @@ def test_many_notes_with_an_id_are_not_read_for_a_long_query(
     assert found == [(hit.path, hit.score) for hit in search(index, query, 10)]
 
 
-@pytest.mark.parametrize("limit", ["_MOST_NOTES", "_MOST_CHARS"])
+@pytest.mark.parametrize(
+    ("name", "limit"),
+    [("_MOST_NOTES", 1), ("_CHARS_A_NOTE", 0), ("FEWEST_NOTES", 401)],
+)
 def test_only_a_few_short_notes_are_copied(
-    index: IndexFile, monkeypatch: pytest.MonkeyPatch, limit: str
+    index: IndexFile, monkeypatch: pytest.MonkeyPatch, name: str, limit: int
 ) -> None:
     paths = [hit.path for hit in search(index, "cat run", 10)]
     with reading_few(index, paths) as conn:
         assert conn.execute("SELECT count(*) FROM notes").fetchone()[0] == len(paths)
     found = snippets(index, "cat run", paths)
-    monkeypatch.setattr(few_notes, limit, 1)
+    monkeypatch.setattr(few_notes, name, limit)
     with reading_few(index, paths) as conn:
         assert conn.execute("SELECT count(*) FROM notes").fetchone()[0] == 400
     assert snippets(index, "cat run", paths) == found

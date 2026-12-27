@@ -18,7 +18,8 @@ from cerebrum.index.word_counts import totals
 # saves.
 FEWEST_NOTES = 10_000
 _MOST_NOTES = 60
-_MOST_CHARS = 100_000
+# In all of them, for each note of the vault: FTS5 takes longer the more there are.
+_CHARS_A_NOTE = 5
 
 _THESE = (
     "FROM notes n CROSS JOIN notes_fts f ON f.rowid = n.id"
@@ -35,7 +36,7 @@ def reading_few(index: IndexFile, paths: Sequence[str]) -> Iterator[sqlite3.Conn
     """`index.reading()` for a question about the notes at `paths`: in a large vault
     a connection with only those, in `notes` (`id` and `path`) and `notes_fts`."""
     with index.reading() as conn:
-        copy = _copy(conn, paths) if _is_large(conn) else None
+        copy = _copy(conn, paths)
         if copy is None:
             yield conn
             return
@@ -43,16 +44,13 @@ def reading_few(index: IndexFile, paths: Sequence[str]) -> Iterator[sqlite3.Conn
         yield copy
 
 
-def _is_large(conn: sqlite3.Connection) -> bool:
-    return totals(conn)[0] >= FEWEST_NOTES
-
-
 def _copy(conn: sqlite3.Connection, paths: Sequence[str]) -> sqlite3.Connection | None:
-    if len(paths) > _MOST_NOTES:
+    notes, _ = totals(conn)
+    if notes < FEWEST_NOTES or len(paths) > _MOST_NOTES:
         return None
     wanted = (json.dumps(list(paths)),)
     [chars] = conn.execute(f"SELECT total(length(f.body)) {_THESE}", wanted).fetchone()
-    if chars > _MOST_CHARS:
+    if chars > notes * _CHARS_A_NOTE:
         return None
     rows = read_rows(conn, f"SELECT n.id, n.path, f.title, f.body {_THESE}", wanted)
     copy = sqlite3.connect(":memory:", isolation_level=None)

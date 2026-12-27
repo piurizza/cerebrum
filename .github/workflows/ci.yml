@@ -60,9 +60,8 @@ jobs:
       - name: Test
         env:
           CEREBRUM_REQUIRE_SQLITE_VEC: "1"
-          CEREBRUM_REQUIRE_POSTGRES: "1"
           CEREBRUM_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
-        run: uv run pytest
+        run: uv run pytest -n 4 --dist loadfile
 
   # The oldest Python the backend supports (`requires-python`). The job above
   # runs the one in `backend/.python-version`, which is the image's; its name is
@@ -105,9 +104,8 @@ jobs:
       - name: Test
         env:
           CEREBRUM_REQUIRE_SQLITE_VEC: "1"
-          CEREBRUM_REQUIRE_POSTGRES: "1"
           CEREBRUM_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
-        run: uv run pytest
+        run: uv run pytest -n 4 --dist loadfile
 
   embedder:
     # 3.11 is the interpreter inside the image (distroless Debian 12), so the
@@ -428,13 +426,14 @@ jobs:
           test "$(stat -c %U "$CEREBRUM_INSTALL_DIR/vault")" = "$(id -un)"
           # The accounts are out of the notes folder, and this user's.
           test "$(stat -c '%U %a' "$CEREBRUM_INSTALL_DIR/data")" = "$(id -un) 700"
-          test -s "$CEREBRUM_INSTALL_DIR/data/auth.sqlite3"
+          test -s "$CEREBRUM_INSTALL_DIR/data/index.sqlite3"
           test ! -e "$CEREBRUM_INSTALL_DIR/vault/.cerebrum"
           grep -q "paste this as the Invite token" fresh.log
           token=$(sed -n 's/^AUTH_SETUP_TOKEN=//p' "$CEREBRUM_INSTALL_DIR/.env")
           curl -fsS -o /dev/null -X POST http://127.0.0.1:7811/api/auth/register \
             -H 'Content-Type: application/json' \
             -d "{\"username\":\"ci\",\"password\":\"ci installer password 123\",\"token\":\"$token\"}"
+          sh deploy/check_database.sh "$CEREBRUM_INSTALL_DIR"
 
       - name: Rerun keeps secrets and prints no token
         run: |
@@ -445,6 +444,29 @@ jobs:
             echo "the rerun printed the invite token"; exit 1
           fi
           curl -fsS http://127.0.0.1:7811/api/health
+
+      # The accounts are still there with a new password for the database.
+      - name: An install that lost its .env gets another
+        run: |
+          docker compose --project-directory "$CEREBRUM_INSTALL_DIR" down
+          rm "$CEREBRUM_INSTALL_DIR/.env"
+          sh deploy/install.sh
+          sh deploy/check_database.sh "$CEREBRUM_INSTALL_DIR"
+
+      - name: Install with a PostgreSQL server of one's own
+        env:
+          CEREBRUM_INSTALL_DIR: ${{ github.workspace }}/../cerebrum-own-database
+          CEREBRUM_PORT: "7831"
+          CEREBRUM_HTTPS_PORT: "7832"
+          CEREBRUM_DATABASE_URL: postgresql://postgres:pa%24%24word@172.17.0.1:5439/postgres
+        run: |
+          docker run -d --name own-database -p 172.17.0.1:5439:5432 \
+            -e 'POSTGRES_PASSWORD=pa$$word' postgres:16-alpine
+          sh deploy/install.sh
+          test -z "$(docker compose --project-directory "$CEREBRUM_INSTALL_DIR" ps -q database)"
+          docker exec own-database psql -U postgres -Atc 'SELECT count(*) FROM users' | grep -qx 0
+          docker compose --project-directory "$CEREBRUM_INSTALL_DIR" down
+          docker rm -f own-database
 
       # The documented way to turn search by meaning on in an existing install:
       # two lines in .env and `up -d`, which recreates the backend. No other

@@ -110,11 +110,11 @@ class RegisterRequest(BaseModel):
 
 
 @unauthenticated_router.post("/register", response_model=User, status_code=201)
-async def register(
+def register(
     body: RegisterRequest, auth_db: AccountsStore = Depends(get_auth_db)
 ) -> User:
     try:
-        return await register_account(body.username, body.password, body.token, auth_db)
+        return register_account(body.username, body.password, body.token, auth_db)
     except InvalidTokenError as exc:
         raise HTTPException(
             status_code=400, detail="Invalid registration token"
@@ -143,7 +143,7 @@ class ResetPasswordResponse(BaseModel):
 
 
 @unauthenticated_router.post("/reset-password", response_model=ResetPasswordResponse)
-async def reset_password_route(
+def reset_password_route(
     body: ResetPasswordRequest,
     request: Request,
     auth_db: AccountsStore = Depends(get_auth_db),
@@ -151,7 +151,7 @@ async def reset_password_route(
     """Set a new password with a link from an admin. It works once, and ends
     every session of the account."""
     try:
-        user_id, username = await reset_password(body.token, body.password, auth_db)
+        user_id, username = reset_password(body.token, body.password, auth_db)
     except InvalidTokenError as exc:
         raise HTTPException(
             status_code=400,
@@ -175,7 +175,7 @@ class LoginResponse(BaseModel):
 
 
 @unauthenticated_router.post("/login", response_model=LoginResponse)
-async def login(
+def login(
     body: LoginRequest,
     request: Request,
     response: Response,
@@ -184,7 +184,7 @@ async def login(
     try:
         # With `AUTH_PASSWORD_LOGIN` off, a linked non-admin's right
         # password is refused exactly like a wrong one (KTD11).
-        user = await authenticate(
+        user = authenticate(
             body.username,
             body.password,
             auth_db,
@@ -200,7 +200,7 @@ async def login(
 
 
 @unauthenticated_router.post("/refresh", response_model=LoginResponse)
-async def refresh(
+def refresh(
     request: Request,
     response: Response,
     auth_db: AccountsStore = Depends(get_auth_db),
@@ -264,7 +264,7 @@ class AuthMethodsResponse(BaseModel):
 
 
 @unauthenticated_router.get("/methods", response_model=AuthMethodsResponse)
-async def auth_methods(
+def auth_methods(
     auth_db: AccountsStore = Depends(get_auth_db),
 ) -> AuthMethodsResponse:
     """Which ways to sign in the login and register pages should offer.

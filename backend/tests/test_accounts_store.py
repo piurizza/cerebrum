@@ -1,16 +1,16 @@
-from pathlib import Path
-
+import psycopg
 import pytest
+from psycopg.pq import TransactionStatus
 
-from cerebrum.auth_db import AccountsStore, connect
+from cerebrum.auth_db import AccountsStore
 from tests.accounts_sql import run
 
-_ADD = "INSERT INTO startup_backfills (name, done_at) VALUES (?, '2026-01-01')"
+_ADD = "INSERT INTO startup_backfills (name, done_at) VALUES (%s, '2026-01-01')"
 
 
-@pytest.fixture
-def store(tmp_path: Path) -> AccountsStore:
-    return connect(tmp_path / "auth.sqlite3")
+@pytest.fixture(name="store")
+def store_fixture(auth_db: AccountsStore) -> AccountsStore:
+    return auth_db
 
 
 def _names(store: AccountsStore) -> list[str]:
@@ -36,19 +36,18 @@ def test_after_commit_runs_once_the_block_is_saved(store: AccountsStore) -> None
     saved: list[bool] = []
     with store.writing() as conn:
         conn.execute(_ADD, ("a",))
-        store.after_commit(lambda: saved.append(not conn.in_transaction))
+        store.after_commit(
+            lambda: saved.append(conn.info.transaction_status == TransactionStatus.IDLE)
+        )
         assert not saved
 
     assert saved == [True]
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_reading_refuses_and_undoes_a_write(store: AccountsStore, fails: bool) -> None:
-    error = ValueError if fails else RuntimeError
-    with pytest.raises(error), store.reading() as conn:
+def test_reading_refuses_a_write(store: AccountsStore) -> None:
+    refused = psycopg.errors.ReadOnlySqlTransaction
+    with pytest.raises(refused), store.reading() as conn:
         conn.execute(_ADD, ("a",))
-        if fails:
-            raise ValueError
 
     assert not _names(store)
 

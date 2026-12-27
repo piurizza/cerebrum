@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from cerebrum.accounts.service import NO_PASSWORD_HASH, User
 from cerebrum.accounts.sessions import issue_session
 from cerebrum.accounts.tokens import api_token_hash
-from cerebrum.auth_db import AccountsStore, hash_token
+from cerebrum.auth_db import AccountsStore, hash_token, one
 from tests.accounts_sql import run
 from tests.mcp_test_support import issue_test_access_token
 
@@ -43,7 +43,7 @@ def _issue_token_for_a_second_user(client: TestClient, username: str) -> str:
         conn.execute(
             """
             INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
-            VALUES (?, ?, 0, 1, ?)
+            VALUES (%s, %s, false, true, %s)
             """,
             (username, _password_hasher.hash(_PASSWORD), datetime.now(UTC).isoformat()),
         )
@@ -175,7 +175,7 @@ def test_last_used_at_updated_after_a_successful_authenticated_request(
 
     auth_db: AccountsStore = authenticated_client.app.state.auth_db
     row = run(
-        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = ?", (token_id,)
+        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = %s", (token_id,)
     ).fetchone()
     assert row["last_used_at"] is not None
 
@@ -242,7 +242,7 @@ def test_listing_shows_which_tokens_are_read_only(
 def _stored_hash(client: TestClient, token_id: object) -> str:
     auth_db: AccountsStore = client.app.state.auth_db
     row = run(
-        auth_db, "SELECT token_hash FROM api_tokens WHERE id = ?", (token_id,)
+        auth_db, "SELECT token_hash FROM api_tokens WHERE id = %s", (token_id,)
     ).fetchone()
     return str(row["token_hash"])
 
@@ -285,16 +285,16 @@ def _agent_session(client: TestClient, *, linked: bool = False) -> str:
             """
             INSERT INTO users
                 (username, password_hash, is_admin, is_active, created_at, kind)
-            VALUES ('agent', ?, 0, 1, ?, ?)
+            VALUES ('agent', %s, false, true, %s, %s) RETURNING id
             """,
             (NO_PASSWORD_HASH, created_at, "person" if linked else "agent"),
         )
-        user_id = int(cursor.lastrowid or 0)
+        user_id = int(one(cursor)["id"])
         if linked:
             conn.execute(
                 """
                 INSERT INTO oidc_identities (issuer, subject, user_id, created_at)
-                VALUES ('https://id.example', 'agent-subject', ?, ?)
+                VALUES ('https://id.example', 'agent-subject', %s, %s)
                 """,
                 (user_id, created_at),
             )

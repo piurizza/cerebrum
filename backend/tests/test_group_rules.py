@@ -3,7 +3,6 @@ what a group gives, how long it lasts, and what comes before it."""
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -186,7 +185,7 @@ def test_a_shorter_time_counts_for_who_signed_in_before(
     two_days_ago = datetime.now(UTC) - timedelta(days=2)
     with _db(admin).writing() as db:
         db.execute(
-            "UPDATE group_members SET signed_in_at = ?",
+            "UPDATE group_members SET signed_in_at = %s",
             (two_days_ago.isoformat(timespec="seconds"),),
         )
     assert _hr(admin, bob) == "read"
@@ -203,7 +202,7 @@ def test_a_list_left_behind_by_an_older_version_counts_for_nothing(
     _sign_in(admin, fake_provider, "bob", "hr")
     # 0.8.0 unlinks without knowing of the list.
     with _db(admin).writing() as db:
-        db.execute("DELETE FROM oidc_identities WHERE user_id = ?", (bob.id,))
+        db.execute("DELETE FROM oidc_identities WHERE user_id = %s", (bob.id,))
     assert _hr(admin, bob) is None
     assert admin.get(_RULES).json()[0]["members"] == 0
 
@@ -216,7 +215,7 @@ def test_linking_the_same_identity_again_brings_the_groups_up_to_date(
     _sign_in(admin, fake_provider, "bob", "hr")
     with _db(admin).writing() as db:
         subject = db.execute(
-            "SELECT subject FROM oidc_identities WHERE user_id = ?", (bob.id,)
+            "SELECT subject FROM oidc_identities WHERE user_id = %s", (bob.id,)
         ).fetchone()["subject"]
     link_identity(
         _db(admin),
@@ -256,11 +255,11 @@ def test_an_agent_gets_nothing_from_a_group(admin: TestClient) -> None:
     _give(admin, "hr", "write")
     with _db(admin).writing() as db:
         db.execute(
-            "INSERT INTO oidc_identities VALUES (?, 'bot', ?, NULL, '2026-01-01')",
+            "INSERT INTO oidc_identities VALUES (%s, 'bot', %s, NULL, '2026-01-01')",
             (ISSUER, agent_id),
         )
         db.execute(
-            "INSERT INTO group_members VALUES (?, 'hr', ?, '2999-01-01')",
+            "INSERT INTO group_members VALUES (%s, 'hr', %s, '2999-01-01')",
             (agent_id, ISSUER),
         )
     assert admin.get("/api/v/hr/notes", headers=token).status_code == 404
@@ -279,9 +278,9 @@ def test_only_an_owner_sets_group_rules_and_each_is_logged(admin: TestClient) ->
     assert admin.put(_RULES, json=body, headers=read_only).status_code == 403
     admin.delete(_RULES, params={"group": "hr"}, headers=ana.session)
 
-    assert [
-        json.loads(row["detail"]) for row in _activity(admin, "group-rule-set")
-    ] == [{"group": "hr", "role": "read"}]
+    assert [row["detail"] for row in _activity(admin, "group-rule-set")] == [
+        {"group": "hr", "role": "read"}
+    ]
     assert len(_activity(admin, "group-rule-removed")) == 1
 
 

@@ -22,7 +22,7 @@ def list_account_directory(auth_db: AccountsStore) -> list[AccountDirectoryEntry
     with auth_db.reading() as conn:
         rows = conn.execute(
             "SELECT id, username FROM users"
-            " WHERE is_active AND NOT (is_admin AND ?) ORDER BY id",
+            " WHERE is_active AND NOT (is_admin AND %s) ORDER BY id",
             (admins_use_every_vault(),),
         ).fetchall()
     return [

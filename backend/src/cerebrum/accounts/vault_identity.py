@@ -1,7 +1,7 @@
 """A vault's identity in the accounts database (`vaults`, see
-auth_schema.sql): the stable id that rules and policy hang off, so a name
-that comes to mean a different folder never inherits what was set for the
-old one.
+database/migrations/0001_accounts.sql): the stable id that rules and policy
+hang off, so a name that comes to mean a different folder never inherits what
+was set for the old one.
 
 Everything else addresses a vault by its key (`vault_access.rule_key`: the
 name, or `@main` for the main vault) and resolves it here to the id it
@@ -14,13 +14,12 @@ created, removed, restored or reconciled.
 from __future__ import annotations
 
 import logging
-import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from cerebrum.accounts.service import NotFoundError
 from cerebrum.accounts.vault_access import rule_key
-from cerebrum.auth_db import AccountsStore, Connection
+from cerebrum.auth_db import AccountsStore, Connection, Row, one
 from cerebrum.settings import VaultConfig
 
 logger = logging.getLogger(__name__)
@@ -31,7 +30,7 @@ logger = logging.getLogger(__name__)
 # or env vault is a name that began to mean another vault, so it names
 # nothing. Every use of this takes the key as its one parameter.
 VAULT_ID_OF_KEY = (
-    "(SELECT id FROM vaults WHERE key = ?"
+    "(SELECT id FROM vaults WHERE key = %s"
     " AND (removed_at IS NULL OR source = 'runtime')"
     " ORDER BY removed_at IS NULL DESC, id DESC LIMIT 1)"
 )
@@ -39,8 +38,9 @@ VAULT_ID_OF_KEY = (
 
 def vault_id_for_key(conn: Connection, key: str) -> int | None:
     """The id of the vault `key` names now, or `None` when it names none."""
-    row = conn.execute(f"SELECT {VAULT_ID_OF_KEY}", (key,)).fetchone()
-    return None if row[0] is None else int(row[0])
+    row = conn.execute(f"SELECT {VAULT_ID_OF_KEY} AS id", (key,))
+    vault_id: int | None = one(row)["id"]
+    return vault_id
 
 
 def require_vault_id(conn: Connection, key: str) -> int:
@@ -84,7 +84,7 @@ def reconcile_vaults(auth_db: AccountsStore, configs: Sequence[VaultConfig]) -> 
     name), which is retired: a name belongs to one vault. Removed runtime
     vaults and runtime vaults in general are not touched here
     (`runtime_vaults.py`)."""
-    now = datetime.now(UTC).isoformat()
+    now = datetime.now(UTC)
     with auth_db.writing() as conn:
         rows = {
             row["key"]: row
@@ -104,15 +104,16 @@ def reconcile_vaults(auth_db: AccountsStore, configs: Sequence[VaultConfig]) -> 
                 _retire(conn, row["id"], now)
             elif row["absent_since"] is None:
                 conn.execute(
-                    "UPDATE vaults SET absent_since = ? WHERE id = ?", (now, row["id"])
+                    "UPDATE vaults SET absent_since = %s WHERE id = %s",
+                    (now, row["id"]),
                 )
 
 
 def _reconcile_one(
     conn: Connection,
     config: VaultConfig,
-    row: sqlite3.Row | None,
-    now: str,
+    row: Row | None,
+    now: datetime,
 ) -> None:
     key = rule_key(config)
     root = str(config.root)
@@ -129,18 +130,18 @@ def _reconcile_one(
     if row is None:
         conn.execute(
             "INSERT INTO vaults (key, source, created_at, last_root, last_seen_at)"
-            " VALUES (?, ?, ?, ?, ?)",
+            " VALUES (%s, %s, %s, %s, %s)",
             (key, "main" if config.is_default else "env", now, root, now),
         )
         return
     conn.execute(
-        "UPDATE vaults SET last_root = ?, last_seen_at = ?, absent_since = NULL"
-        " WHERE id = ?",
+        "UPDATE vaults SET last_root = %s, last_seen_at = %s, absent_since = NULL"
+        " WHERE id = %s",
         (root, now, row["id"]),
     )
 
 
-def _took_the_name_over(row: sqlite3.Row, root: str) -> bool:
+def _took_the_name_over(row: Row, root: str) -> bool:
     return (
         row["absent_since"] is not None
         and row["last_root"] is not None
@@ -148,5 +149,5 @@ def _took_the_name_over(row: sqlite3.Row, root: str) -> bool:
     )
 
 
-def _retire(conn: Connection, vault_id: int, now: str) -> None:
-    conn.execute("UPDATE vaults SET removed_at = ? WHERE id = ?", (now, vault_id))
+def _retire(conn: Connection, vault_id: int, now: datetime) -> None:
+    conn.execute("UPDATE vaults SET removed_at = %s WHERE id = %s", (now, vault_id))

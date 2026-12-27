@@ -139,20 +139,18 @@ uses none of it behaves as before, with nothing new to configure.
   (configurable via `CEREBRUM_INDEX_PATH`). It exists purely for fast
   queries (listing, backlinks, graph, search) and can be deleted and
   rebuilt from the vault at any time with no data loss.
-- **Accounts, sessions and API tokens** live in a separate SQLite database,
-  by default `<vault>/.cerebrum/auth.sqlite3` (configurable via
-  `CEREBRUM_AUTH_DB_PATH`). Unlike the index it is not derived: back it up.
-  Setting both paths outside the vault keeps all of Cerebrum's own state out
-  of the notes folder, for a vault another tool owns. It also holds invites
+- **Accounts, sessions and API tokens** live in a PostgreSQL database (16 or
+  newer, `CEREBRUM_DATABASE_URL`), the accounts database. Unlike the index it is
+  not derived: back it up. Compose runs one beside the backend, unless that
+  variable names another server. It also holds invites
   and the links between accounts and identities at an OpenID Connect
   provider (`oidc_identities`: issuer plus subject). An account created
   through the provider has no password; its `password_hash` holds a fixed
   marker that no password matches. Per-account vault access lives there too
-  (`vault_rules`, see [Access](#access)). New tables use
-  `CREATE TABLE IF NOT EXISTS`; other schema changes are numbered steps in
-  `auth_db.py`'s `_MIGRATIONS`, applied by `PRAGMA user_version` at
-  `connect()`, one transaction per step. Step 1 added `api_tokens.read_only`
-  and `api_tokens.created_by`.
+  (`vault_rules`, see [Access](#access)). Changes to its
+  tables are the numbered files in `database/migrations/`, which the server runs
+  once each at startup, in one transaction. A server that finds the accounts file
+  of 0.10 (`auth.sqlite3`) and no accounts in the database refuses to start.
 - **Read-only mode** (`CEREBRUM_VAULT_READ_ONLY=true`) serves a vault some
   other tool owns -- a git checkout a cron keeps pulled, a synced folder, an
   Obsidian vault edited elsewhere -- without ever writing to it. Startup
@@ -467,8 +465,8 @@ directly (vim, sync tools, etc. -- see the `WATCHER_*` settings in the
 best-effort and self-heals via the next rescan if it ever drifts.
 
 **Backup:** `python -m cerebrum.backup` writes a `tar.gz` to standard output while the
-server runs: every vault, and the accounts database and each history as consistent
-copies, each made in a temporary file first. A file is read whole before it goes
+server runs: every vault, each table of the database (all as of one moment, as `COPY`
+writes it) and each history as a consistent copy, made in a temporary file first. A file is read whole before it goes
 into the archive, and again when it changed meanwhile; the folders are read again until
 nothing in them is new, so that a note moved during the copy is there. Without the search
 index and `.env`. It ends with 1 and says
@@ -1443,10 +1441,10 @@ how consistently each was cited as high-value across that research.
   without an invite, single logout at the provider, and an admin view of
   which accounts are linked.
 - **A separate set of accounts needs a second instance** with
-  `CEREBRUM_VAULT_READ_ONLY=true` over the same vault folder. While the main
-  instance keeps its accounts database in the vault, create the second one's as an
-  empty file first: startup otherwise reads the in-vault database as one that was
-  never moved, and refuses.
+  `CEREBRUM_VAULT_READ_ONLY=true` over the same vault folder and a database of its
+  own. While the vault holds the accounts file of a main instance of 0.10, create an
+  empty file at the second one's `CEREBRUM_AUTH_DB_PATH`: startup otherwise takes
+  it for its own accounts, and refuses.
 - **Vault access is set per vault,** for an account or a provider (OIDC) group.
   Invites carry no access: the admin sets rules once the account
   exists. There are no per-folder rules. The web app, the MCP

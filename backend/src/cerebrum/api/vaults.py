@@ -158,7 +158,7 @@ def _is_admin(auth_db: AccountsStore, caller: Caller) -> bool:
         return False
     with auth_db.reading() as conn:
         row = conn.execute(
-            "SELECT is_admin FROM users WHERE id = ?", (caller.user_id,)
+            "SELECT is_admin FROM users WHERE id = %s", (caller.user_id,)
         ).fetchone()
     return row is not None and bool(row["is_admin"])
 

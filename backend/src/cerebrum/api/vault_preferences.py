@@ -196,16 +196,16 @@ def _store(
     request model, never from input."""
     names = list(changes)
     columns = "".join(f", {name}" for name in names)
-    marks = ", ?" * len(names)
+    marks = ", %s" * len(names)
     updates = "".join(f", {name} = excluded.{name}" for name in names)
     conn.execute(
         f"INSERT INTO vault_preferences (vault_id, updated_at, updated_by{columns})"  # noqa: S608
-        f" VALUES (?, ?, ?{marks})"
+        f" VALUES (%s, %s, %s{marks})"
         " ON CONFLICT (vault_id) DO UPDATE SET"
         f" updated_at = excluded.updated_at, updated_by = excluded.updated_by{updates}",
         (
             require_vault_id(conn, rule_key(runtime.config)),
-            datetime.now(UTC).isoformat(),
+            datetime.now(UTC),
             int(caller.user_id),
             *(new for _, new in changes.values()),
         ),

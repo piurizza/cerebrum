@@ -6,7 +6,6 @@ from __future__ import annotations
 import csv
 import io
 import json
-import sqlite3
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -23,7 +22,7 @@ from cerebrum.api.deps import (
     require_admin,
 )
 from cerebrum.auth import Caller
-from cerebrum.auth_db import AccountsStore
+from cerebrum.auth_db import AccountsStore, Row
 from cerebrum.settings_store import current_settings
 from cerebrum.vaults import VaultRuntime, caller_role
 
@@ -59,9 +58,9 @@ _SELECT = (
 )
 
 
-# The log without the paths and tags of notes in vaults that aren't in `:readable`,
+# The log without the paths and tags of notes in vaults that aren't in `readable`,
 # for the filter by path too. What an admin set in such a vault stays.
-_UNREADABLE = "vault NOT IN (SELECT value FROM json_each(:readable))"
+_UNREADABLE = "vault <> ALL(%(readable)s)"
 _HIDDEN = f"(path IS NOT NULL OR action = 'tag-rename') AND {_UNREADABLE}"
 _WITHOUT_PATHS = (
     "SELECT id, at, user_id, token_id, channel, vault, action,"
@@ -90,7 +89,7 @@ def readable_vaults(
 class ActivityEntry(BaseModel):
     id: int
     # UTC ISO timestamp.
-    at: str
+    at: datetime
     user_id: int
     username: str
     # False once the account was deactivated (its rows are kept).
@@ -99,7 +98,7 @@ class ActivityEntry(BaseModel):
     token_id: int | None
     token_name: str | None
     # UTC ISO timestamp of the token's revocation, if it was revoked.
-    token_revoked_at: str | None
+    token_revoked_at: datetime | None
     channel: str
     vault: str | None
     action: str
@@ -124,20 +123,17 @@ class ActivityPage(BaseModel):
 class ActivityFilters:
     vault: str | None
     user_id: int | None
-    since: str | None
-    until: str | None
+    since: datetime | None
+    until: datetime | None
     action: str | None = None
     path: str | None = None
 
 
-def _utc_iso(value: datetime | None) -> str | None:
-    """`value` as the UTC ISO text the log stores its times in; a time
-    without an offset counts as UTC."""
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    return value.astimezone(UTC).isoformat()
+def _utc(value: datetime | None) -> datetime | None:
+    """`value` with an offset; a time without one counts as UTC."""
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=UTC)
 
 
 def activity_filters(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -160,18 +156,15 @@ def activity_filters(  # pylint: disable=too-many-arguments,too-many-positional-
         " also matches by the path the note had before.",
     ),
 ) -> ActivityFilters:
-    return ActivityFilters(
-        vault, user_id, _utc_iso(since), _utc_iso(until), action, path
-    )
+    return ActivityFilters(vault, user_id, _utc(since), _utc(until), action, path)
 
 
-# An entry about a note whose path starts with `:path`, a move's old path
-# (`{"from": ...}` in its detail) included. `substr` and not `LIKE`, which
-# ignores case and gives `%` and `_` a meaning.
+# An entry about a note whose path starts with `path`, a move's old path
+# (`{"from": ...}` in its detail) included. Not `LIKE`, which gives `%` and `_` a
+# meaning.
 _PATH_CLAUSE = (
-    "(substr(a.path, 1, length(:path)) = :path OR (a.action = 'move'"
-    " AND substr(CASE WHEN json_valid(a.detail)"
-    " THEN json_extract(a.detail, '$.from') END, 1, length(:path)) = :path))"
+    "(starts_with(a.path, %(path)s) OR (a.action = 'move'"
+    " AND starts_with(a.detail->>'from', %(path)s)))"
 )
 
 
@@ -181,14 +174,14 @@ def _query_page(
     cursor: int | None,
     limit: int,
     readable: list[str] | None,
-) -> list[sqlite3.Row]:
+) -> list[Row]:
     """Up to `limit` entries older than `cursor`, newest first. With `readable`,
     entries about a note in another vault say nothing about it."""
     params = {
         **asdict(filters),
         "cursor": cursor,
         "limit": limit,
-        "readable": json.dumps(readable),
+        "readable": readable,
     }
     select = _SELECT
     if readable is not None:
@@ -196,13 +189,13 @@ def _query_page(
     clauses = [
         clause
         for name, clause in (
-            ("vault", "a.vault = :vault"),
-            ("user_id", "a.user_id = :user_id"),
-            ("since", "a.at >= :since"),
-            ("until", "a.at < :until"),
-            ("action", "a.action = :action"),
+            ("vault", "a.vault = %(vault)s"),
+            ("user_id", "a.user_id = %(user_id)s"),
+            ("since", "a.at >= %(since)s"),
+            ("until", "a.at < %(until)s"),
+            ("action", "a.action = %(action)s"),
             ("path", _PATH_CLAUSE),
-            ("cursor", "a.id < :cursor"),
+            ("cursor", "a.id < %(cursor)s"),
         )
         if params[name] is not None
     ]
@@ -212,24 +205,18 @@ def _query_page(
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     with auth_db.reading() as conn:
         return conn.execute(
-            f"{select}{where} ORDER BY a.id DESC LIMIT :limit",  # noqa: S608 -- fixed clauses
+            f"{select}{where} ORDER BY a.id DESC LIMIT %(limit)s",  # noqa: S608 -- fixed clauses
             params,
         ).fetchall()
 
 
-def _detail(row: sqlite3.Row) -> dict[str, object] | None:
-    """The stored JSON detail as an object; None when absent, unparseable
-    or not an object."""
-    if not row["detail"]:
-        return None
-    try:
-        parsed = json.loads(row["detail"])
-    except ValueError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
+def _detail(row: Row) -> dict[str, object] | None:
+    """The stored detail; None when absent or not an object."""
+    detail = row["detail"]
+    return detail if isinstance(detail, dict) else None
 
 
-def _entry(row: sqlite3.Row) -> ActivityEntry:
+def _entry(row: Row) -> ActivityEntry:
     return ActivityEntry(
         id=row["id"],
         at=row["at"],
@@ -278,23 +265,23 @@ def neutralise_formula(cell: str) -> str:
     return f"'{cell}" if cell.startswith(_FORMULA_STARTS) else cell
 
 
-def _csv_cells(row: sqlite3.Row) -> list[str]:
+def _csv_cells(row: Row) -> list[str]:
     account = row["username"] + ("" if row["is_active"] else " (deactivated)")
     if row["token_id"] is None:
         token = "session"
     elif row["revoked_at"]:
-        token = f"{row['token_name']} (revoked {row['revoked_at'][:10]})"
+        token = f"{row['token_name']} (revoked {row['revoked_at'].date()})"
     else:
         token = row["token_name"]
     cells = [
-        row["at"],
+        row["at"].isoformat(),
         account,
         token,
         row["channel"],
         row["vault"] or "",
         row["action"],
         row["path"] or "",
-        row["detail"] or "",
+        json.dumps(row["detail"], sort_keys=True) if row["detail"] else "",
     ]
     return [neutralise_formula(cell) for cell in cells]
 
@@ -303,8 +290,8 @@ def _csv_chunks(
     auth_db: AccountsStore, filters: ActivityFilters, readable: list[str] | None
 ) -> Iterator[str]:
     """The export as text, one chunk per page of rows, newest first. Each
-    page is read under the accounts lock and the lock is let go before the
-    chunk is sent, so a slow client never holds it."""
+    page's connection goes back to the pool before the chunk is sent, so a slow
+    client never holds one."""
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(CSV_HEADER)

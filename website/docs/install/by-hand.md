@@ -14,11 +14,13 @@ cp .env.example .env
 chmod 600 .env      # it will hold secrets; keep it readable only by you
 ```
 
-Edit `.env` and set the two secrets, each to a long random string. One way to
+Edit `.env` and set the three secrets, each to a long random string. One way to
 make one: `openssl rand -hex 32`.
 
 - `AUTH_JWT_SECRET` signs every sign-in.
 - `AUTH_SETUP_TOKEN` is the invite token for the first account.
+- `CEREBRUM_DATABASE_PASSWORD` is the password of the database that Compose runs beside
+  Cerebrum.
 
 Then create the notes folder and start Cerebrum:
 
@@ -52,8 +54,10 @@ sudo chown -R "$(id -u):$(id -g)" vault
 
 - Notes are a bind mount of `./vault`. To keep them elsewhere, set
   `CEREBRUM_VAULT_HOST_PATH` in `.env`.
-- The search index and the accounts database live in `vault/.cerebrum/`. The
-  install script puts them in a folder of their own, which is safer when the notes
+- The accounts are in a PostgreSQL database, in the Docker volume
+  `cerebrum_database`. To use a server of your own, set `CEREBRUM_DATABASE_URL`.
+- The search index lives in `vault/.cerebrum/`. The
+  install script puts it in a folder of its own, which is safer when the notes
   are synced or shared; to do the same, before the first start or later, see
   [Read-only vault and a second instance](../running/read-only-and-second-instance.md#move-cerebrums-state-out-of-the-vault).
 - The built-in HTTPS certificate lives in a Docker volume.

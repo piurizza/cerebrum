@@ -2,8 +2,8 @@
 
 Reads `docker compose config --format json` on stdin and fails unless the
 stack uses its own project name, mounts only folders inside its work
-folder, runs the `docs-demo` image tags (never retagging the `latest`
-images a real install runs), keeps its volumes to itself, and listens only
+folder, runs the `docs-demo` tags of our images (never retagging the
+`latest` ones a real install runs), keeps its volumes to itself, and listens only
 on this machine on the expected ports. Ports open on 0.0.0.0, or on the
 ports a real `.env` sets, would mean a real `.env` was read.
 
@@ -29,7 +29,7 @@ def validate(config: dict[str, Any], workdir: Path, ports: set[str]) -> list[str
         errors.append(f"project name is {config.get('name')!r}, expected {PROJECT!r}")
     for name, service in config.get("services", {}).items():
         image = service.get("image", "")
-        if not image.endswith(IMAGE_TAG):
+        if name != "database" and not image.endswith(IMAGE_TAG):
             errors.append(f"{name}: image {image!r} does not use the {IMAGE_TAG} tag")
         for mount in service.get("volumes", []):
             if mount.get("type") != "bind":

@@ -23,7 +23,7 @@ from pydantic import BaseModel, StringConstraints
 from cerebrum.accounts.oidc import VerifiedIdentity
 from cerebrum.accounts.vault_access import STILL_LINKED, group_parameters
 from cerebrum.accounts.vault_identity import VAULT_ID_OF_KEY, require_vault_id
-from cerebrum.auth_db import AccountsStore, Connection
+from cerebrum.auth_db import AccountsStore, Connection, one
 from cerebrum.settings import GroupAccessRole, get_settings
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ class GroupRule(BaseModel):
 def remember_groups(conn: Connection, user_id: int, identity: VerifiedIdentity) -> None:
     """Replace what is known of the account's groups with what the provider
     just said."""
-    now = datetime.now(UTC).isoformat(timespec="seconds")
+    now = datetime.now(UTC)
     names = {name for name in identity.groups if 0 < len(name) <= MAX_GROUP_NAME}
     if len(names) != len(identity.groups):
         logger.warning(
@@ -58,15 +58,15 @@ def remember_groups(conn: Connection, user_id: int, identity: VerifiedIdentity) 
             user_id,
         )
     forget_groups(conn, user_id)
-    conn.executemany(
+    conn.cursor().executemany(
         "INSERT INTO group_members (user_id, group_name, issuer, signed_in_at)"
-        " VALUES (?, ?, ?, ?)",
+        " VALUES (%s, %s, %s, %s)",
         [(user_id, name, identity.issuer, now) for name in sorted(names)],
     )
 
 
 def forget_groups(conn: Connection, user_id: int) -> None:
-    conn.execute("DELETE FROM group_members WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM group_members WHERE user_id = %s", (user_id,))
 
 
 def group_access_ends(auth_db: AccountsStore, user_id: int) -> str | None:
@@ -75,22 +75,22 @@ def group_access_ends(auth_db: AccountsStore, user_id: int) -> str | None:
     account has a rule of its own doesn't count: that comes first."""
     issuer, since = group_parameters()
     with auth_db.reading() as conn:
-        row = conn.execute(
+        query = conn.execute(
             "SELECT min(group_members.signed_in_at) AS oldest FROM group_members"
             " JOIN group_rules ON group_rules.group_name = group_members.group_name"
             " JOIN vaults ON vaults.id = group_rules.vault_id"
-            " WHERE group_members.user_id = ? AND group_members.issuer = ?"
-            " AND group_members.signed_in_at > ? AND vaults.removed_at IS NULL"
+            " WHERE group_members.user_id = %s AND group_members.issuer = %s"
+            " AND group_members.signed_in_at > %s AND vaults.removed_at IS NULL"
             f" AND {STILL_LINKED} AND NOT EXISTS (SELECT 1 FROM vault_rules"
             "  WHERE vault_rules.vault_id = vaults.id"
             "  AND vault_rules.user_id = group_members.user_id)",
             (user_id, issuer, since),
-        ).fetchone()
-    if row["oldest"] is None:
+        )
+        oldest: datetime | None = one(query)["oldest"]
+    if oldest is None:
         return None
     days = timedelta(days=get_settings().oidc_group_access_days)
-    ends = datetime.fromisoformat(row["oldest"]) + days
-    return ends.isoformat(timespec="seconds")
+    return (oldest + days).isoformat(timespec="seconds")
 
 
 def list_group_rules(auth_db: AccountsStore, key: str) -> list[GroupRule]:
@@ -102,8 +102,8 @@ def list_group_rules(auth_db: AccountsStore, key: str) -> list[GroupRule]:
             " (SELECT count(*) FROM group_members"
             "  JOIN users ON users.id = group_members.user_id"
             "  WHERE group_members.group_name = group_rules.group_name"
-            "  AND users.is_active AND group_members.issuer = ?"
-            f"  AND group_members.signed_in_at > ? AND {STILL_LINKED}) AS members"
+            "  AND users.is_active AND group_members.issuer = %s"
+            f"  AND group_members.signed_in_at > %s AND {STILL_LINKED}) AS members"
             f" FROM group_rules WHERE vault_id = {VAULT_ID_OF_KEY}"
             " ORDER BY group_name",
             (issuer, since, key),
@@ -120,7 +120,7 @@ def set_group_rule(
     """Give the group `role` on the vault `key` names, replacing its rule."""
     with auth_db.writing() as conn:
         conn.execute(
-            "INSERT INTO group_rules (vault_id, group_name, role) VALUES (?, ?, ?)"
+            "INSERT INTO group_rules (vault_id, group_name, role) VALUES (%s, %s, %s)"
             " ON CONFLICT (vault_id, group_name) DO UPDATE SET role = excluded.role",
             (require_vault_id(conn, key), group, role),
         )
@@ -131,7 +131,7 @@ def delete_group_rule(auth_db: AccountsStore, key: str, group: str) -> bool:
     with auth_db.writing() as conn:
         cursor = conn.execute(
             f"DELETE FROM group_rules WHERE vault_id = {VAULT_ID_OF_KEY}"
-            " AND group_name = ?",
+            " AND group_name = %s",
             (key, group),
         )
     return cursor.rowcount > 0

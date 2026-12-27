@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from typing import cast
 
 import jwt
 import pytest
@@ -12,10 +10,11 @@ from fastapi import FastAPI
 from cerebrum.accounts.oidc import flow_cookie_audience
 from cerebrum.accounts.tokens import TokenLimits, create_api_token
 from cerebrum.auth import AuthenticationError, Caller, verify_credential
-from cerebrum.auth_db import AccountsStore, connect
+from cerebrum.auth_db import AccountsStore, one
 from cerebrum.mcp.auth import SharedFunctionTokenVerifier
 from cerebrum.settings import get_settings
 from tests.accounts_sql import run, token_audience
+from tests.postgres_support import connect_accounts
 
 
 @pytest.fixture
@@ -33,11 +32,11 @@ def _insert_user(auth_db: AccountsStore, *, is_active: bool = True) -> int:
         cursor = conn.execute(
             """
             INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
-            VALUES (?, ?, 0, ?, ?)
+            VALUES (%s, %s, false, %s, %s) RETURNING id
             """,
-            ("carol", "unused-hash", int(is_active), datetime.now(UTC).isoformat()),
+            ("carol", "unused-hash", is_active, datetime.now(UTC).isoformat()),
         )
-    return cast(int, cursor.lastrowid)
+        return int(one(cursor)["id"])
 
 
 def _mint_jwt(
@@ -152,7 +151,7 @@ def test_verify_credential_rejects_revoked_api_token(
     token, meta = create_api_token(user_id, "laptop", auth_db)
     with auth_db.writing() as conn:
         conn.execute(
-            "UPDATE api_tokens SET revoked_at = datetime('now') WHERE id = ?",
+            "UPDATE api_tokens SET revoked_at = now() WHERE id = %s",
             (meta.id,),
         )
 
@@ -177,14 +176,14 @@ def test_verify_credential_updates_last_used_at_on_api_token_success(
     token, meta = create_api_token(user_id, "laptop", auth_db)
 
     before = run(
-        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = ?", (meta.id,)
+        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = %s", (meta.id,)
     ).fetchone()
     assert before["last_used_at"] is None
 
     asyncio.run(verify_credential(token, auth_db))
 
     after = run(
-        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = ?", (meta.id,)
+        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = %s", (meta.id,)
     ).fetchone()
     assert after["last_used_at"] is not None
 
@@ -203,7 +202,7 @@ def test_verify_credential_skips_last_used_at_write_when_already_recent(
     asyncio.run(verify_credential(token, auth_db))
 
     first = run(
-        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = ?", (meta.id,)
+        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = %s", (meta.id,)
     ).fetchone()["last_used_at"]
     assert first is not None
 
@@ -217,7 +216,7 @@ def test_verify_credential_skips_last_used_at_write_when_already_recent(
     asyncio.run(verify_credential(token, auth_db))
 
     second = run(
-        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = ?", (meta.id,)
+        auth_db, "SELECT last_used_at FROM api_tokens WHERE id = %s", (meta.id,)
     ).fetchone()["last_used_at"]
     assert second == first
 
@@ -294,19 +293,13 @@ def test_verify_credential_rejects_a_token_missing_a_required_claim(
         asyncio.run(verify_credential(token, auth_db))
 
 
-def test_each_accounts_database_has_its_own_stable_audience(
-    tmp_path: Path,
-) -> None:
-    first = connect(tmp_path / "a.sqlite3")
-    reopened = connect(tmp_path / "a.sqlite3")
-    other = connect(tmp_path / "b.sqlite3")
-    try:
-        assert token_audience(first) == token_audience(reopened)
-        assert token_audience(first) != token_audience(other)
-        assert token_audience(first).startswith("cerebrum:")
-    finally:
-        for conn in (first, reopened, other):
-            conn.close()
+def test_each_accounts_database_has_its_own_stable_audience() -> None:
+    first = connect_accounts()
+    reopened = connect_accounts()
+    other = connect_accounts(another=True)
+    assert token_audience(first) == token_audience(reopened)
+    assert token_audience(first) != token_audience(other)
+    assert token_audience(first).startswith("cerebrum:")
 
 
 def test_verify_credential_rejects_a_sign_in_flow_cookie(

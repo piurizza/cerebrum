@@ -1745,7 +1745,10 @@ export interface components {
         ActivityEntry: {
             /** Id */
             id: number;
-            /** At */
+            /**
+             * At
+             * Format: date-time
+             */
             at: string;
             /** User Id */
             user_id: number;
@@ -1806,7 +1809,10 @@ export interface components {
             id: number;
             /** Name */
             name: string;
-            /** Created At */
+            /**
+             * Created At
+             * Format: date-time
+             */
             created_at: string;
             /** Last Used At */
             last_used_at: string | null;
@@ -1970,7 +1976,10 @@ export interface components {
             id: number;
             /** Name */
             name: string;
-            /** Created At */
+            /**
+             * Created At
+             * Format: date-time
+             */
             created_at: string;
             /** Last Used At */
             last_used_at: string | null;
@@ -2015,7 +2024,10 @@ export interface components {
             id: number;
             /** Name */
             name: string;
-            /** Created At */
+            /**
+             * Created At
+             * Format: date-time
+             */
             created_at: string;
             /** Last Used At */
             last_used_at: string | null;
@@ -2670,7 +2682,10 @@ export interface components {
         RemovedVault: {
             /** Name */
             name: string;
-            /** Removed At */
+            /**
+             * Removed At
+             * Format: date-time
+             */
             removed_at: string;
         };
         /** RenameTagRequest */
@@ -2985,7 +3000,10 @@ export interface components {
             is_admin: boolean;
             /** Is Active */
             is_active: boolean;
-            /** Created At */
+            /**
+             * Created At
+             * Format: date-time
+             */
             created_at: string;
         };
         /** ValidationError */

@@ -22,7 +22,7 @@ from cerebrum.index import watcher
 from cerebrum.index.db import connect, list_notes
 from cerebrum.main import _run_backstop_rescan, create_app
 from cerebrum.settings import Settings, get_settings
-from tests.accounts_sql import raw
+from tests.accounts_sql import run
 from tests.mcp_test_support import (
     issue_test_access_token,
     mcp_test_client,
@@ -664,8 +664,12 @@ def test_shutdown_waits_for_background_work_before_closing_the_databases(
         if not started.is_set():
             started.set()
             time.sleep(0.5)
-            conn = raw(db) if isinstance(db, AccountsStore) else db
-            finished.append(conn.execute("SELECT 1").fetchone()[0])
+            done = (
+                run(db, "SELECT 1")
+                if isinstance(db, AccountsStore)
+                else db.execute("SELECT 1")
+            )
+            finished.append(done.fetchone()[0])
         return 0
 
     monkeypatch.setattr(module, work, slow)

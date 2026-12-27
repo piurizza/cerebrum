@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import logging
 import posixpath
-import sqlite3
 import threading
 import time
 from collections import OrderedDict
 from datetime import UTC, datetime
+
+import psycopg
 
 from cerebrum.accounts.vault_access import rule_key
 from cerebrum.accounts.vault_identity import VAULT_ID_OF_KEY, require_vault_id
@@ -44,11 +45,14 @@ def set_logs_reads(auth_db: AccountsStore, key: str, logs: bool) -> bool:
         vault_id = require_vault_id(conn, key)
         if logs:
             done = conn.execute(
-                "INSERT OR IGNORE INTO read_logs (vault_id, since) VALUES (?, ?)",
-                (vault_id, datetime.now(UTC).isoformat()),
+                "INSERT INTO read_logs (vault_id, since) VALUES (%s, %s)"
+                " ON CONFLICT DO NOTHING",
+                (vault_id, datetime.now(UTC)),
             )
         else:
-            done = conn.execute("DELETE FROM read_logs WHERE vault_id = ?", (vault_id,))
+            done = conn.execute(
+                "DELETE FROM read_logs WHERE vault_id = %s", (vault_id,)
+            )
         return done.rowcount > 0
 
 
@@ -65,7 +69,7 @@ def record_read(  # pylint: disable=too-many-arguments,too-many-positional-argum
     try:
         if not logs_reads(auth_db, rule_key(runtime.config)):
             return
-    except sqlite3.Error:
+    except psycopg.Error:
         logger.warning("could not tell whether the vault logs reads", exc_info=True)
         return
     name = runtime.config.name

@@ -258,7 +258,7 @@ def require_admin(
     refuse_expiring(request, caller)
     with auth_db.reading() as conn:
         row = conn.execute(
-            "SELECT is_admin FROM users WHERE id = ?", (caller.user_id,)
+            "SELECT is_admin FROM users WHERE id = %s", (caller.user_id,)
         ).fetchone()
 
     if row is None or not row["is_admin"]:

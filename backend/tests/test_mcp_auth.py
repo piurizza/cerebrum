@@ -180,7 +180,7 @@ def test_deactivated_accounts_open_connection_rejected_on_next_call(
 
         auth_db: AccountsStore = client.app.state.auth_db
         with auth_db.writing() as conn:
-            conn.execute("UPDATE users SET is_active = 0")
+            conn.execute("UPDATE users SET is_active = false")
 
         second_response = client.post(
             "/api/mcp", json=INITIALIZE_PAYLOAD, headers=headers

@@ -21,7 +21,7 @@ from cerebrum.accounts.vault_access import rule_key
 from cerebrum.accounts.vault_identity import VAULT_ID_OF_KEY, require_vault_id
 from cerebrum.activity import Channel
 from cerebrum.auth import Caller
-from cerebrum.auth_db import AccountsStore, Connection
+from cerebrum.auth_db import AccountsStore, Connection, one
 from cerebrum.history import recorder as history
 from cerebrum.notes.models import Note
 from cerebrum.notes.parser import parse_note
@@ -212,29 +212,36 @@ class VaultProposals:
         """`text` is None to delete the note."""
         if text is not None:
             _check_text(path, text)
-        now = datetime.now(UTC).isoformat()
+        if "\0" in f"{text or ''}{base.text or ''}":
+            raise ProposalError(
+                "This note has a NUL character in it, which a proposal can't hold"
+            )
+        now = datetime.now(UTC)
         user_id = int(caller.user_id)
         with _deciding, self._db.writing() as conn:
             self._forget_decided(conn)
-            mine = conn.execute(
-                "SELECT COUNT(*) AS every, SUM(path = ?) AS same FROM proposals"
-                " WHERE vault_id = ? AND user_id = ? AND state = 'open'",
-                (path, self._vault_id, user_id),
-            ).fetchone()
+            mine = one(
+                conn.execute(
+                    "SELECT COUNT(*) AS every,"
+                    " COUNT(*) FILTER (WHERE path = %s) AS same FROM proposals"
+                    " WHERE vault_id = %s AND user_id = %s AND state = 'open'",
+                    (path, self._vault_id, user_id),
+                )
+            )
             if mine["every"] >= MOST_OPEN and not mine["same"]:
                 raise ProposalError(
                     f"You have {MOST_OPEN} open proposals here, the most there can "
                     "be: withdraw some, or wait until they are decided"
                 )
-            row = conn.execute(
+            saved = conn.execute(
                 "INSERT INTO proposals (vault_id, path, kind, user_id, channel, text,"
                 " base_version, base_text, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
                 " ON CONFLICT (vault_id, user_id, path) WHERE state = 'open'"
                 " DO UPDATE SET kind = excluded.kind, channel = excluded.channel,"
                 " text = excluded.text, base_version = excluded.base_version,"
                 " base_text = excluded.base_text, updated_at = excluded.updated_at,"
-                " revision = revision + 1 RETURNING id",
+                " revision = proposals.revision + 1 RETURNING id",
                 (
                     self._vault_id,
                     path,
@@ -247,14 +254,15 @@ class VaultProposals:
                     now,
                     now,
                 ),
-            ).fetchone()
-        return self.get(row["id"])
+            )
+            proposal_id = one(saved)["id"]
+        return self.get(proposal_id)
 
     def _forget_decided(self, conn: Connection) -> None:
         since = datetime.now(UTC) - timedelta(days=DECIDED_KEPT_DAYS)
         conn.execute(
-            "DELETE FROM proposals WHERE state != 'open' AND decided_at < ?",
-            (since.isoformat(),),
+            "DELETE FROM proposals WHERE state != 'open' AND decided_at < %s",
+            (since,),
         )
 
     def listed(
@@ -263,17 +271,18 @@ class VaultProposals:
         """The newest `limit`, of everyone or of `author`, for any note or the
         one at `path`, and how many there are."""
         where = (
-            " WHERE p.vault_id = ? AND (p.state = 'open') = ?"
-            " AND (? IS NULL OR p.user_id = ?) AND (? IS NULL OR p.path = ?)"
+            " WHERE p.vault_id = %s AND (p.state = 'open') = %s"
+            " AND (%s::bigint IS NULL OR p.user_id = %s)"
+            " AND (%s::text IS NULL OR p.path = %s)"
         )
         values = (self._vault_id, is_open, author, author, path, path)
         with self._db.reading() as conn:
-            total = conn.execute(f"SELECT COUNT(*){_FROM}{where}", values)
-            count = int(total.fetchone()[0])
+            total = conn.execute(f"SELECT COUNT(*) AS n{_FROM}{where}", values)
+            count = int(one(total)["n"])
             rows = conn.execute(
                 f"SELECT {_COLUMNS}{_FROM}{where}"
                 " ORDER BY COALESCE(p.decided_at, p.updated_at) DESC, p.id DESC"
-                " LIMIT ?",
+                " LIMIT %s",
                 (*values, limit),
             ).fetchall()
         return [Proposal(**row) for row in rows], count
@@ -282,7 +291,7 @@ class VaultProposals:
         with self._db.reading() as conn:
             row = conn.execute(
                 f"SELECT {_COLUMNS}, p.text, p.base_version, p.base_text{_FROM}"
-                " WHERE p.vault_id = ? AND p.id = ?",
+                " WHERE p.vault_id = %s AND p.id = %s",
                 (self._vault_id, proposal_id),
             ).fetchone()
         if row is None:
@@ -293,8 +302,8 @@ class VaultProposals:
         """What `user_id` has open for the note at `path`."""
         with self._db.reading() as conn:
             row = conn.execute(
-                "SELECT id FROM proposals WHERE vault_id = ? AND user_id = ?"
-                " AND path = ? AND state = 'open'",
+                "SELECT id FROM proposals WHERE vault_id = %s AND user_id = %s"
+                " AND path = %s AND state = 'open'",
                 (self._vault_id, user_id, path),
             ).fetchone()
         return None if row is None else self.get(row["id"])
@@ -331,15 +340,15 @@ class VaultProposals:
     def _replace(self, found: Proposal, text: str, base: _Base) -> None:
         with self._db.writing() as conn:
             conn.execute(
-                "UPDATE proposals SET text = ?, kind = ?, base_version = ?,"
-                " base_text = ?, revision = revision + 1, updated_at = ?"
-                " WHERE id = ?",
+                "UPDATE proposals SET text = %s, kind = %s, base_version = %s,"
+                " base_text = %s, revision = revision + 1, updated_at = %s"
+                " WHERE id = %s",
                 (
                     text,
                     _kind(text, base),
                     base.version,
                     base.text,
-                    datetime.now(UTC).isoformat(),
+                    datetime.now(UTC),
                     found.id,
                 ),
             )
@@ -411,13 +420,13 @@ class VaultProposals:
         kept = state == "rejected"
         with self._db.writing() as conn:
             conn.execute(
-                "UPDATE proposals SET state = ?, decided_by = ?, decided_at = ?,"
-                " reason = ?, text = CASE WHEN ? THEN text END,"
-                " base_text = CASE WHEN ? THEN base_text END WHERE id = ?",
+                "UPDATE proposals SET state = %s, decided_by = %s, decided_at = %s,"
+                " reason = %s, text = CASE WHEN %s THEN text END,"
+                " base_text = CASE WHEN %s THEN base_text END WHERE id = %s",
                 (
                     state,
                     by,
-                    datetime.now(UTC).isoformat(),
+                    datetime.now(UTC),
                     reason,
                     kept,
                     kept,
@@ -433,9 +442,11 @@ def follow_move(
     whose author has another for `new` stays."""
     with _deciding, auth_db.writing() as conn:
         conn.execute(
-            "UPDATE OR IGNORE proposals SET path = ?, revision = revision + 1"
-            f" WHERE vault_id = {VAULT_ID_OF_KEY} AND path = ? AND state = 'open'",
-            (new, rule_key(config), old),
+            "UPDATE proposals AS p SET path = %s, revision = revision + 1"
+            f" WHERE vault_id = {VAULT_ID_OF_KEY} AND path = %s AND state = 'open'"
+            " AND NOT EXISTS (SELECT 1 FROM proposals AS o WHERE o.state = 'open'"
+            " AND o.vault_id = p.vault_id AND o.user_id = p.user_id AND o.path = %s)",
+            (new, rule_key(config), old, new),
         )
 
 
@@ -444,7 +455,8 @@ def count_open(auth_db: AccountsStore, user_id: int) -> dict[str, tuple[int, int
     are `user_id`'s."""
     with auth_db.reading() as conn:
         rows = conn.execute(
-            "SELECT v.key, COUNT(*) AS every, SUM(p.user_id = ?) AS own"
+            "SELECT v.key, COUNT(*) AS every,"
+            " COUNT(*) FILTER (WHERE p.user_id = %s) AS own"
             " FROM proposals p JOIN vaults v ON v.id = p.vault_id"
             " WHERE p.state = 'open' AND v.removed_at IS NULL GROUP BY v.id",
             (user_id,),

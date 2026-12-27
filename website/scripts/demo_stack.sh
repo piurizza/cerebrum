@@ -78,6 +78,7 @@ CEREBRUM_UID=$(id -u)
 CEREBRUM_GID=$(id -g)
 AUTH_JWT_SECRET=$(openssl rand -hex 32)
 AUTH_SETUP_TOKEN=$setup_token
+CEREBRUM_DATABASE_PASSWORD=$(openssl rand -hex 32)
 EOF
   )
   if [ "$mode" = read-only ]; then

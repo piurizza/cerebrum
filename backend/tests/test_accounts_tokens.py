@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
 from cerebrum.accounts.service import NotFoundError, User, register_account
 from cerebrum.accounts.tokens import create_api_token, list_api_tokens, revoke_api_token
-from cerebrum.auth_db import AccountsStore
+from cerebrum.auth_db import AccountsStore, one
 from cerebrum.settings import get_settings
 from tests.accounts_sql import run
 
@@ -21,7 +19,7 @@ def _register(auth_db: AccountsStore, username: str) -> User:
     isn't wired up until a later unit -- so `_insert_second_user()` below
     inserts directly instead."""
     setup_token = get_settings().auth_setup_token.get_secret_value()
-    return asyncio.run(register_account(username, VALID_PASSWORD, setup_token, auth_db))
+    return register_account(username, VALID_PASSWORD, setup_token, auth_db)
 
 
 def _insert_second_user(auth_db: AccountsStore, username: str) -> int:
@@ -29,12 +27,11 @@ def _insert_second_user(auth_db: AccountsStore, username: str) -> int:
         cursor = conn.execute(
             """
             INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
-            VALUES (?, 'unused-hash', 0, 1, datetime('now'))
+            VALUES (%s, 'unused-hash', false, true, now()) RETURNING id
             """,
             (username,),
         )
-    assert cursor.lastrowid is not None
-    return cursor.lastrowid
+        return one(cursor)["id"]
 
 
 def test_create_api_token_returns_plaintext_once_and_stores_only_a_hash(
@@ -46,7 +43,7 @@ def test_create_api_token_returns_plaintext_once_and_stores_only_a_hash(
 
     row = run(
         auth_db,
-        "SELECT token_hash, name, user_id FROM api_tokens WHERE id = ?",
+        "SELECT token_hash, name, user_id FROM api_tokens WHERE id = %s",
         (meta.id,),
     ).fetchone()
     assert row is not None

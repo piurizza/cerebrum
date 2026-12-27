@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import jwt
+from fastapi.concurrency import run_in_threadpool
 
 from cerebrum.accounts.tokens import api_token_hash, has_expired
-from cerebrum.auth_db import AccountsStore, token_audience
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
 
 # `_verify_api_token()` records `last_used_at` on every successful use, but
@@ -79,9 +79,7 @@ class NotASessionError(Exception):
     access token."""
 
 
-async def verify_session_credential(
-    credential: str | None, auth_db: AccountsStore
-) -> str:
+def verify_session_credential(credential: str | None, auth_db: AccountsStore) -> str:
     """`verify_credential()`, accepting only a browser session's access
     token, for the few actions a personal API token must never take --
     linking a sign-in provider, which would turn a leaked API token into a
@@ -93,7 +91,7 @@ async def verify_session_credential(
     if not credential:
         raise AuthenticationError("no credential presented")
     try:
-        return await _verify_access_token(credential, auth_db)
+        return _verify_access_token(credential, auth_db)
     except jwt.PyJWTError:
         pass
     _verify_api_token(credential, auth_db)
@@ -150,8 +148,14 @@ async def verify_credential(credential: str | None, auth_db: AccountsStore) -> C
     if not credential:
         raise AuthenticationError("no credential presented")
 
+    # In a thread: every request waits for this, and a database that doesn't
+    # answer would otherwise stop them all.
+    return await run_in_threadpool(_verify, credential, auth_db)
+
+
+def _verify(credential: str, auth_db: AccountsStore) -> Caller:
     try:
-        return Caller(user_id=await _verify_access_token(credential, auth_db))
+        return Caller(user_id=_verify_access_token(credential, auth_db))
     except jwt.PyJWTError:
         # Not a valid/current/correctly-signed access-token JWT -- fall
         # through to the personal-API-token path instead of rejecting
@@ -161,15 +165,14 @@ async def verify_credential(credential: str | None, auth_db: AccountsStore) -> C
         return _verify_api_token(credential, auth_db)
 
 
-async def _verify_access_token(credential: str, auth_db: AccountsStore) -> str:
+def _verify_access_token(credential: str, auth_db: AccountsStore) -> str:
     """The session-access-token half of `verify_credential()`. Raises
     `jwt.PyJWTError` for anything that isn't a valid access-token JWT (so
     the caller can try it as a personal API token), and
     `AuthenticationError` for a valid one whose account is gone or
     inactive."""
     settings = get_settings()
-    with auth_db.reading() as conn:
-        audience = token_audience(conn)
+    audience = auth_db.audience()
     # Expiry, audience and issue time are all required: a token without an
     # expiry would never expire, and one without this instance's audience
     # was issued by another Cerebrum.
@@ -184,7 +187,7 @@ async def _verify_access_token(credential: str, auth_db: AccountsStore) -> str:
     user_id = payload.get("sub")
     with auth_db.reading() as conn:
         row = conn.execute(
-            "SELECT is_active FROM users WHERE id = ?", (user_id,)
+            "SELECT is_active FROM users WHERE id = %s", (user_id,)
         ).fetchone()
     if row is None or not row["is_active"]:
         raise AuthenticationError("invalid credential")
@@ -234,7 +237,7 @@ def _verify_api_token(credential: str, auth_db: AccountsStore) -> Caller:
             JOIN users ON users.id = api_tokens.user_id
             LEFT JOIN users AS responsible
                 ON responsible.id = users.responsible_user_id
-            WHERE api_tokens.token_hash = ? AND api_tokens.revoked_at IS NULL
+            WHERE api_tokens.token_hash = %s AND api_tokens.revoked_at IS NULL
             """,
             (token_hash,),
         ).fetchone()
@@ -252,21 +255,18 @@ def _verify_api_token(credential: str, auth_db: AccountsStore) -> Caller:
     if has_expired(row["expires_at"], now):
         raise TokenRefusedError(TOKEN_EXPIRED)
     last_used_at = row["last_used_at"]
-    stale = (
-        last_used_at is None
-        or now - datetime.fromisoformat(last_used_at) >= _LAST_USED_AT_UPDATE_INTERVAL
-    )
+    stale = last_used_at is None or now - last_used_at >= _LAST_USED_AT_UPDATE_INTERVAL
     if stale:
         with auth_db.writing() as conn:
             conn.execute(
-                "UPDATE api_tokens SET last_used_at = ? WHERE id = ?",
-                (now.isoformat(), row["token_id"]),
+                "UPDATE api_tokens SET last_used_at = %s WHERE id = %s",
+                (now, row["token_id"]),
             )
 
     return Caller(
         user_id=str(row["user_id"]),
         token_id=int(row["token_id"]),
         read_only=bool(row["read_only"]),
-        vaults=None if row["vaults"] is None else frozenset(json.loads(row["vaults"])),
+        vaults=None if row["vaults"] is None else frozenset(row["vaults"]),
         expires=row["expires_at"] is not None,
     )

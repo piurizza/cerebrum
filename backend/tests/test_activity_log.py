@@ -3,7 +3,6 @@ secrets stay out of it, and the daily prune (AE4)."""
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import time
@@ -19,7 +18,6 @@ from cerebrum import activity
 from cerebrum.activity import prune_activity
 from cerebrum.api import activity as activity_api
 from cerebrum.auth_db import AccountsStore, hash_token
-from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.settings import Settings, get_settings
 from cerebrum.settings_store import server_timezone
 from tests.accounts_sql import run
@@ -27,6 +25,7 @@ from tests.mcp_test_support import (
     call_tool_over_http,
     issue_test_access_token,
 )
+from tests.postgres_support import connect_accounts
 from tests.test_vault_routes import sign_up_member
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"rest-of-file"
@@ -89,7 +88,7 @@ def test_a_session_write_records_the_account_and_the_web_channel(
     assert row["channel"] == "web"
     assert (row["vault"], row["action"], row["path"]) == ("default", "create", "a.md")
     assert row["detail"] is None
-    datetime.fromisoformat(row["at"])
+    assert row["at"].utcoffset() == timedelta(0)
 
 
 def test_a_put_records_create_for_a_new_path_and_edit_for_an_existing_one(
@@ -128,7 +127,7 @@ def test_a_move_records_one_row_with_the_old_path_in_detail(admin: TestClient) -
     assert response.status_code == 200
     (row,) = _rows(admin)[before:]
     assert (row["action"], row["path"]) == ("move", "c.md")
-    assert json.loads(row["detail"]) == {"from": "a.md"}
+    assert row["detail"] == {"from": "a.md"}
 
 
 def test_a_delete_attachment_and_task_changes_are_recorded(
@@ -251,7 +250,7 @@ def test_every_mcp_write_tool_records_one_row(admin: TestClient) -> None:
         "delete",
     ]
     assert {row["channel"] for row in rows} == {"mcp"}
-    assert (rows[4]["path"], rows[4]["detail"]) == ("b.md", '{"from": "a.md"}')
+    assert (rows[4]["path"], rows[4]["detail"]) == ("b.md", {"from": "a.md"})
 
 
 def test_a_refused_mcp_write_records_nothing(admin: TestClient) -> None:
@@ -308,11 +307,11 @@ def test_admin_actions_each_record_one_row(admin: TestClient) -> None:
         "account-deactivated",
     ]
     assert {row["user_id"] for row in rows} == {1}
-    assert (rows[0]["vault"], json.loads(rows[0]["detail"])) == (
+    assert (rows[0]["vault"], rows[0]["detail"]) == (
         "default",
         {"account_id": member_id, "role": "read"},
     )
-    assert json.loads(rows[3]["detail"]) == {
+    assert rows[3]["detail"] == {
         "account_id": agent_id,
         "token_id": token_id,
     }
@@ -333,7 +332,7 @@ def test_token_and_invite_secrets_never_reach_the_log(admin: TestClient) -> None
     secrets.append(minted.json()["token"])
     secrets.append(admin.post("/api/invites").json()["token"])
 
-    dump = json.dumps([dict(row) for row in _rows(admin)])
+    dump = repr(_rows(admin))
 
     assert len(_rows(admin)) == 4
     for secret in secrets:
@@ -348,13 +347,13 @@ def _insert_old_rows(auth_db: AccountsStore, ages_days: list[int]) -> None:
     now = datetime.now(UTC)
     with auth_db.writing() as conn:
         conn.execute(
-            "INSERT OR IGNORE INTO users (id, username, password_hash, created_at)"
-            " VALUES (1, 'alpha-lead', 'unused', ?)",
+            "INSERT INTO users (id, username, password_hash, created_at)"
+            " VALUES (1, 'alpha-lead', 'unused', %s) ON CONFLICT DO NOTHING",
             (now.isoformat(),),
         )
-        conn.executemany(
+        conn.cursor().executemany(
             "INSERT INTO activity (at, user_id, channel, action)"
-            " VALUES (?, 1, 'web', 'edit')",
+            " VALUES (%s, 1, 'web', 'edit')",
             [((now - timedelta(days=age)).isoformat(),) for age in ages_days],
         )
 
@@ -372,7 +371,7 @@ def test_the_prune_removes_entries_past_the_retention_and_keeps_newer_ones(
     assert prune_activity(auth_db, 30) == 1
 
     (row,) = run(auth_db, "SELECT at FROM activity").fetchall()
-    age = datetime.now(UTC) - datetime.fromisoformat(row["at"])
+    age = datetime.now(UTC) - row["at"]
     assert timedelta(days=28) < age < timedelta(days=30)
 
 
@@ -428,9 +427,8 @@ def _wait_until(check: Callable[[], bool], timeout: float = 5.0) -> None:
 def seeded_vault(vault: Path) -> Iterator[Path]:
     """A vault whose accounts database already holds a 31-day-old and a
     29-day-old entry."""
-    seed = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
+    seed = connect_accounts()
     _insert_old_rows(seed, [31, 29])
-    seed.close()
     yield vault
 
 
@@ -511,22 +509,37 @@ def test_instance_settings_report_the_activity_switches(admin: TestClient) -> No
 
 
 @pytest.mark.parametrize(
-    ("clause", "index"),
-    [("a.vault = ?", "idx_activity_vault"), ("a.user_id = ?", "idx_activity_user")],
+    ("clause", "value", "index"),
+    [
+        ("a.vault = %s", "hr", "activity_vault"),
+        ("a.user_id = %s", 1, "activity_user"),
+    ],
     ids=["vault", "account"],
 )
 def test_a_filtered_listing_uses_its_index(
-    auth_db: AccountsStore, clause: str, index: str
+    auth_db: AccountsStore, clause: str, value: object, index: str
 ) -> None:
-    plan = run(
-        auth_db,
-        f"EXPLAIN QUERY PLAN {activity_api._SELECT}"  # pylint: disable=protected-access
-        f" WHERE {clause} AND a.id < ? ORDER BY a.id DESC LIMIT ?",
-        ("hr", 100, 51),
-    ).fetchall()
+    with auth_db.writing() as conn:
+        conn.execute(
+            "INSERT INTO users (username, password_hash, created_at)"
+            " VALUES ('one', 'x', now()), ('many', 'x', now())"
+        )
+        # One entry in a thousand is of what the listing asks for.
+        conn.execute(
+            "INSERT INTO activity (at, user_id, channel, vault, action)"
+            " SELECT now(), CASE WHEN rare THEN 1 ELSE 2 END, 'web',"
+            " CASE WHEN rare THEN 'hr' ELSE 'work' END, 'edit'"
+            " FROM (SELECT n % 1000 = 0 AS rare FROM generate_series(1, 5000) n) x"
+        )
+        conn.execute("ANALYZE activity")
+        plan = conn.execute(
+            f"EXPLAIN {activity_api._SELECT}"  # pylint: disable=protected-access
+            f" WHERE {clause} AND a.id < %s ORDER BY a.id DESC LIMIT %s",
+            (value, 5001, 51),
+        ).fetchall()
 
-    steps = " ".join(row["detail"] for row in plan)
-    assert f"USING INDEX {index}" in steps or f"USING COVERING INDEX {index}" in steps
+    steps = " ".join(row["QUERY PLAN"] for row in plan)
+    assert index in steps
 
 
 def test_a_tick_that_changes_nothing_is_not_recorded(admin: TestClient) -> None:

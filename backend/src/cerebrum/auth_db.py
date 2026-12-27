@@ -54,11 +54,14 @@ class AccountsStore:
             yield conn
 
     @contextmanager
-    def writing(self) -> Iterator[Connection]:
+    def writing(self, *, however_long: bool = False) -> Iterator[Connection]:
         """One transaction, undone if the block raises. No other writes in the
-        meantime, so what the block has read stays true until it ends."""
+        meantime, so what the block has read stays true until it ends. Raises
+        when another process writes for too long, unless `however_long`."""
         with self._entered(), self._writing:
             with self._pool.connection() as conn, conn.transaction():
+                if however_long:
+                    conn.execute("SET LOCAL lock_timeout = 0")
                 # Other processes; `_writing` is for this one, and held on
                 # through `after_commit`.
                 conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK,))

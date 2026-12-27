@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import psycopg
@@ -42,6 +44,9 @@ class Follower:
         self._running: asyncio.Task[None] | None = None
         # Removed vaults whose tasks are still stopping.
         self._stopping: set[asyncio.Task[None]] = set()
+        # Of its own: every request may wait for this, and in the pool that all share
+        # it would wait for the scans of the folders. `vaults_lock` lets one in.
+        self._threads = ThreadPoolExecutor(1, "cerebrum-follow")
 
     async def catch_up(self) -> None:
         """Until this process has all that its requests have seen of the database."""
@@ -60,14 +65,25 @@ class Follower:
 
     async def follow_locked(self) -> None:
         """`catch_up` for whoever holds `vaults_lock`, whatever was seen."""
-        known = await asyncio.to_thread(self._read)
+        known = await self.in_thread(self._read)
         if known.changes == self._followed:
             return
-        for stopping in await follow_vaults(self._app, self._auth_db, known.vaults):
-            task = asyncio.create_task(stopping)
-            self._stopping.add(task)
-            task.add_done_callback(self._stopping.discard)
+        await follow_vaults(self._app, self._auth_db, known.vaults)
+        if known.changes < self._followed:
+            # The database was put back under the running server.
+            self._auth_db.changes_seen = known.changes
         self._followed = known.changes
+
+    async def in_thread[T](self, work: Callable[[], T]) -> T:
+        """For what is done with `vaults_lock` held."""
+        return await asyncio.get_running_loop().run_in_executor(self._threads, work)
+
+    def finish(self, stopping: Coroutine[None, None, None]) -> asyncio.Task[None]:
+        """What is left to do for a removed vault, which can take a while."""
+        task = asyncio.create_task(stopping)
+        self._stopping.add(task)
+        task.add_done_callback(self._stopping.discard)
+        return task
 
     def _read(self) -> _Known:
         # The count first: a change made between the two is then followed again.
@@ -79,8 +95,10 @@ class Follower:
         while True:
             await asyncio.sleep(LOOK_SECONDS)
             try:
-                await asyncio.to_thread(self._auth_db.read_changes)
+                changes = await self.in_thread(self._auth_db.read_changes)
                 await self.catch_up()
+                if changes < self._followed:
+                    await self._follow()
             except psycopg.Error as exc:
                 logger.warning("could not look for changed settings: %s", exc)
             except Exception:  # noqa: BLE001 -- the next look may do
@@ -91,3 +109,4 @@ class Follower:
         if self._running is not None:
             await asyncio.gather(self._running, return_exceptions=True)
         await asyncio.gather(*self._stopping, return_exceptions=True)
+        self._threads.shutdown()

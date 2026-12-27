@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -351,17 +351,21 @@ def _configs(app: FastAPI) -> list[VaultConfig]:
 async def _alone(app: FastAPI) -> AsyncIterator[None]:
     """No other create, remove or restore meanwhile, in any process, and this one
     knows of all before."""
-    async with app.state.vaults_lock:
-        others = named_lock("the list of vaults")
-        entering = asyncio.create_task(run_to_end(others.__enter__))
-        try:
-            await asyncio.shield(entering)
+    others = named_lock("the list of vaults")
+    # Before `vaults_lock`, which a request may need: another process can take long.
+    entering = asyncio.get_running_loop().run_in_executor(None, others.__enter__)
+    try:
+        await asyncio.shield(entering)
+        async with app.state.vaults_lock:
             await app.state.follower.follow_locked()
             yield
-        finally:
-            await asyncio.wait([entering])
-            if entering.exception() is None:
-                others.__exit__(None, None, None)
+    finally:
+        # A thread can't be stopped, and it would keep the lock.
+        while not entering.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait([entering])
+        if entering.exception() is None:
+            others.__exit__(None, None, None)
 
 
 async def create_vault(
@@ -383,10 +387,12 @@ async def create_vault(
         except VaultRegistryError as exc:
             raise RuntimeVaultError(409, str(exc)) from exc
         adopted = await _prepare_or_refuse(
-            settings, base, name, _configs(app), refusal=400
+            app, settings, base, name, _configs(app), refusal=400
         )
         config = runtime_config(settings, base, name)
-        runtime = await asyncio.to_thread(_open_runtime, config, settings)
+        runtime = await app.state.follower.in_thread(
+            lambda: _open_runtime(config, settings)
+        )
         try:
             _commit_creation(app, auth_db, caller, runtime)
         except Exception:
@@ -395,7 +401,8 @@ async def create_vault(
     return runtime, adopted
 
 
-async def _prepare_or_refuse(
+async def _prepare_or_refuse(  # pylint: disable=too-many-arguments
+    app: FastAPI,
     settings: Settings,
     base: Path,
     name: str,
@@ -404,7 +411,10 @@ async def _prepare_or_refuse(
     refusal: int,
 ) -> bool:
     try:
-        return await asyncio.to_thread(_prepare_folder, settings, base, name, others)
+        existed: bool = await app.state.follower.in_thread(
+            lambda: _prepare_folder(settings, base, name, others)
+        )
+        return existed
     except VaultRegistryError as exc:
         raise RuntimeVaultError(refusal, str(exc)) from exc
 
@@ -431,10 +441,10 @@ async def restore_vault(
         if row["removed_at"] is None:
             raise RuntimeVaultError(409, f"vault {name!r} is not removed")
         adopted = await _prepare_or_refuse(
-            settings, base, name, _configs(app), refusal=409
+            app, settings, base, name, _configs(app), refusal=409
         )
-        runtime = await asyncio.to_thread(
-            _open_runtime, runtime_config(settings, base, name), settings
+        runtime = await app.state.follower.in_thread(
+            lambda: _open_runtime(runtime_config(settings, base, name), settings)
         )
         try:
             with auth_db.writing() as conn:
@@ -475,24 +485,21 @@ async def remove_vault(app: FastAPI, auth_db: AccountsStore, name: str) -> None:
                 " AND key = %s AND removed_at IS NULL",
                 (datetime.now(UTC), name),
             )
-        await stop_vault(app, runtime)
+        await _withdraw(app, runtime)
+        finishing = app.state.follower.finish(_finish_removal(app, runtime))
         with auth_db.writing() as conn:
             rebuild_effective_settings(app, conn)
+    # Not with the lock held, or every request would wait for it.
+    await asyncio.shield(finishing)
 
 
-async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:
-    """Take `runtime` out of service in KTD12's fixed order. The caller
-    holds the registry lock, so a restore of the same name can't start
-    before. The index stays in its folder: another process may have it open, and
-    SQLite can crash a process whose file is deleted under it."""
-    _withdraw(app, runtime)
-    await _stop_tasks(app, runtime)
-    detach_history(runtime.config.root)
-    _retire_index(app, runtime)
+# Taking a vault out of service, in KTD12's fixed order. The index stays in its
+# folder: another process may have it open, and SQLite can crash a process whose file
+# is deleted under it.
 
 
-def _withdraw(app: FastAPI, runtime: VaultRuntime) -> None:
-    """Nobody reaches the vault here from now on."""
+async def _withdraw(app: FastAPI, runtime: VaultRuntime) -> None:
+    """Nobody reaches the vault here from now on. The caller holds the registry lock."""
     runtime.removed = True
     worker = getattr(app.state, "embedding_worker", None)
     if worker is not None:
@@ -504,28 +511,25 @@ def _withdraw(app: FastAPI, runtime: VaultRuntime) -> None:
     }
     runtime.stop_event.set()
     runtime.rebuild_stop.set()
+    # Now: one of the same name can come back while the tasks still stop.
+    await app.state.follower.in_thread(lambda: detach_history(runtime.config.root))
 
 
-async def _stop_tasks(app: FastAPI, runtime: VaultRuntime) -> None:
+async def _finish_removal(app: FastAPI, runtime: VaultRuntime) -> None:
     await _cancel_tasks([runtime.watcher_task, runtime.backstop_task])
     if runtime.index_task is not None:
         await asyncio.gather(runtime.index_task, return_exceptions=True)
-    # Waits for a batch in flight, which would make its folder again.
     await asyncio.to_thread(app.state.word_worker.remove, runtime.index)
-
-
-def _retire_index(app: FastAPI, runtime: VaultRuntime) -> None:
     runtime.index.retire()
     app.state.retired_indexes.append(runtime.index)
 
 
 async def follow_vaults(
     app: FastAPI, auth_db: AccountsStore, live: dict[str, tuple[int, int]]
-) -> list[Coroutine[None, None, None]]:
+) -> None:
     """Serve the runtime vaults that are `live` in the database, with the settings
     stored there, after another process changed either. The caller holds the registry
-    lock. Gives what is left to do for those removed: their tasks stop, which can take
-    a while."""
+    lock."""
     gone = [
         runtime
         for runtime in app.state.vaults.values()
@@ -533,23 +537,49 @@ async def follow_vaults(
         and live.get(runtime.config.name) != runtime.opened_as
     ]
     for runtime in gone:
-        _withdraw(app, runtime)
-        # Now: one of the same name may come back right below.
-        await asyncio.to_thread(detach_history, runtime.config.root)
-    settings = get_settings()
-    base = settings.cerebrum_vaults_dir
-    opened: list[VaultRuntime] = []
-    for name, opened_as in live.items():
-        if base is None or name in app.state.vaults:
-            continue
-        others = [*_configs(app), *(runtime.config for runtime in opened)]
-        opened.append(await asyncio.to_thread(_open_live, settings, base, name, others))
-        opened[-1].opened_as = opened_as
-    await asyncio.to_thread(_take_over_settings, app, auth_db, opened)
+        # Whatever fails after it, its tasks stop.
+        try:
+            await _withdraw(app, runtime)
+        finally:
+            app.state.follower.finish(_finish_removal(app, runtime))
+    opened = await app.state.follower.in_thread(
+        lambda: _open_and_join(app, auth_db, live)
+    )
     for runtime in opened:
         if runtime.available:
             start_indexing(app, runtime)
-    return [_finish_removal(app, runtime) for runtime in gone]
+
+
+def _open_and_join(
+    app: FastAPI, auth_db: AccountsStore, live: dict[str, tuple[int, int]]
+) -> list[VaultRuntime]:
+    """Open those that aren't served here yet. They join the registry together with
+    the settings."""
+    settings = get_settings()
+    base = settings.cerebrum_vaults_dir
+    opened: list[VaultRuntime] = []
+
+    def join() -> None:
+        apply_effective_settings(app, snapshot, include=opened)
+        added = {runtime.config.name: runtime for runtime in opened}
+        app.state.vaults = {**app.state.vaults, **added}
+
+    try:
+        for name, opened_as in live.items():
+            if base is None or name in app.state.vaults:
+                continue
+            others = [*_configs(app), *(runtime.config for runtime in opened)]
+            opened.append(_open_live(settings, base, name, others))
+            opened[-1].opened_as = opened_as
+        with auth_db.writing() as conn:
+            snapshot = resolve_effective_settings(app, conn, include=opened)
+            # As in `_commit_creation`.
+            auth_db.after_commit(join)
+    except Exception:
+        for runtime in opened:
+            runtime.index.close()
+        raise
+    return opened
 
 
 def _open_live(
@@ -568,25 +598,6 @@ def _open_live(
         source="runtime",
         reason=reason,
     )
-
-
-def _take_over_settings(
-    app: FastAPI, auth_db: AccountsStore, opened: list[VaultRuntime]
-) -> None:
-    def join() -> None:
-        apply_effective_settings(app, snapshot, include=opened)
-        added = {runtime.config.name: runtime for runtime in opened}
-        app.state.vaults = {**app.state.vaults, **added}
-
-    with auth_db.writing() as conn:
-        snapshot = resolve_effective_settings(app, conn, include=opened)
-        # As in `_commit_creation`.
-        auth_db.after_commit(join)
-
-
-async def _finish_removal(app: FastAPI, runtime: VaultRuntime) -> None:
-    await _stop_tasks(app, runtime)
-    _retire_index(app, runtime)
 
 
 async def _cancel_tasks(tasks: Iterable[asyncio.Task[None] | None]) -> None:

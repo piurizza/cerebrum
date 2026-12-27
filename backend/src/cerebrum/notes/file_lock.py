@@ -16,7 +16,6 @@ one file are two locks, and nothing says so.
 
 from __future__ import annotations
 
-import errno
 import fcntl
 import hashlib
 import logging
@@ -40,45 +39,63 @@ _registry_lock = threading.Lock()
 _WAIT_FOR = 38 if sys.platform == "linux" else None
 # `struct flock`: type, where to count from, first byte, how many, and no process.
 _FLOCK = struct.Struct("@hhqqi4x")
+_BYTES = 2**62
+
+
+class _Opened:
+    """The opened file. Closed once `unshare` was called and nobody holds a lock."""
+
+    def __init__(self, file: Path) -> None:
+        self._number = os.open(file, os.O_RDWR | os.O_CREAT, 0o600)
+
+    def __del__(self) -> None:
+        if hasattr(self, "_number"):
+            os.close(self._number)
+
+    def lock(self, byte: int) -> None:
+        self._set(byte, fcntl.F_WRLCK)
+
+    def unlock(self, byte: int) -> None:
+        self._set(byte, fcntl.F_UNLCK)
+
+    def _set(self, byte: int, kind: int) -> None:
+        assert _WAIT_FOR is not None  # noqa: S101
+        flock = _FLOCK.pack(kind, os.SEEK_SET, byte, 1, 0)
+        fcntl.fcntl(self._number, _WAIT_FOR, flock)
 
 
 class _Shared:
     """The file that this process shares with the others, once `share` opened it."""
 
-    opened: int | None = None
+    file: _Opened | None = None
 
 
 def share(file: Path) -> bool:
-    """From now on also keep out other processes that share `file`. Whether that works
-    here: not without Linux, nor on some network disks. Until `unshare`."""
+    """From now on also keep out other processes that share `file`, until `unshare`.
+    Whether that works here: not without Linux, on some network disks, or in a folder
+    where the server may not write."""
     unshare()
     if _WAIT_FOR is None:
         return False
-    file.parent.mkdir(parents=True, exist_ok=True)
-    opened = os.open(file, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        _set(opened, 0, fcntl.F_WRLCK)
-        _set(opened, 0, fcntl.F_UNLCK)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        opened = _Opened(file)
+        # The last byte a path can be: some disks only take smaller numbers.
+        opened.lock(_BYTES - 1)
+        opened.unlock(_BYTES - 1)
     except OSError as exc:
-        os.close(opened)
-        if exc.errno not in {errno.ENOLCK, errno.ENOSYS, errno.EINVAL, errno.ENOTSUP}:
-            raise
-        logger.warning("%s can't be locked: %s", file, exc.strerror)
+        logger.warning(
+            "%s can't be locked (%s), so only one server process can use the notes",
+            file,
+            exc.strerror,
+        )
         return False
-    _Shared.opened = opened
+    _Shared.file = opened
     return True
 
 
 def unshare() -> None:
-    """No lock may be held or waited for."""
-    opened, _Shared.opened = _Shared.opened, None
-    if opened is not None:
-        os.close(opened)
-
-
-def _set(opened: int, byte: int, kind: int) -> None:
-    assert _WAIT_FOR is not None  # noqa: S101
-    fcntl.fcntl(opened, _WAIT_FOR, _FLOCK.pack(kind, os.SEEK_SET, byte, 1, 0))
+    _Shared.file = None
 
 
 @contextmanager
@@ -99,19 +116,19 @@ def named_lock(name: str) -> Iterator[None]:
     with _registry_lock:
         lock = _locks.setdefault(name, threading.Lock())
     with lock:
-        opened = _Shared.opened
+        opened = _Shared.file
         if opened is None:
             yield
             return
         byte = _byte_of(name)
-        _set(opened, byte, fcntl.F_WRLCK)
+        opened.lock(byte)
         try:
             yield
         finally:
-            _set(opened, byte, fcntl.F_UNLCK)
+            opened.unlock(byte)
 
 
 def _byte_of(name: str) -> int:
-    """One of 2^62: that two names have the same will not happen."""
+    """So many that two names won't have the same."""
     digest = hashlib.blake2b(os.fsencode(name), digest_size=8).digest()
-    return int.from_bytes(digest, "big") >> 2
+    return int.from_bytes(digest, "big") % _BYTES

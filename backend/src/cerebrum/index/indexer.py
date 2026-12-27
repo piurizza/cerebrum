@@ -201,10 +201,11 @@ class _ReadNote:
     parsed: ParsedNote
     content_hash: str
     mtime: float
-    # The file's size when read: with the mtime, how a rescan tells the
+    # The file's size and number when read: with the mtime, how a rescan tells the
     # file changed since (`_stamp`), where a coarse clock gives a save the
     # same mtime.
     size: int
+    inode: int
     # Why the note could only be read in part, None when all of it was.
     problem: str | None = None
 
@@ -243,6 +244,7 @@ def _read_note(
         content_hash=hash_content(raw_content),
         mtime=stat.st_mtime,
         size=stat.st_size,
+        inode=stat.st_ino,
     )
 
 
@@ -360,7 +362,8 @@ def move_in_index(
     corrects (see SPEC.md)."""
     old_path, new_path = move
     try:
-        remove_note(index, old_path)
+        # Someone may have made another note where this one was.
+        sync_note_in_index(index, vault_root, old_path)
         for path in (new_path, *relinked):
             upsert_note(index, vault_root, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
@@ -605,18 +608,19 @@ def _index_again(index: IndexFile, vault_root: Path, paths: list[str]) -> bool:
     return unmarked
 
 
-def _stamp(file: Path) -> tuple[float, int] | None:
-    """The file's mtime and size, or None when it is gone."""
+def _stamp(file: Path) -> tuple[float, int, int] | None:
+    """The file's mtime, size and number, or None when it is gone. A save makes a
+    new file, with a number of its own."""
     try:
         stat = file.stat()
     except OSError:
         return None
-    return stat.st_mtime, stat.st_size
+    return stat.st_mtime, stat.st_size, stat.st_ino
 
 
 def _changed_since_read(vault_root: Path, note: _ReadNote) -> bool:
     """Whether `note`'s file was saved, or removed, after it was read."""
-    return _stamp(vault_root / note.path) != (note.mtime, note.size)
+    return _stamp(vault_root / note.path) != (note.mtime, note.size, note.inode)
 
 
 def _match_unambiguous_pairs(

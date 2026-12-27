@@ -24,11 +24,19 @@ _REMEMBERED = 600.0
 
 type Move = tuple[str, str]
 
+# Those that could not be written to the index, by when: at least this process then
+# knows them. Without that, a move would break links when the disk is full.
+_unwritten: dict[tuple[IndexFile, Move], float] = {}
+
 
 def _remember(index: IndexFile, move: Move) -> None:
-    """Never fails: at worst the watcher relinks."""
+    """Never fails."""
     old, new = move
     now = time.time()
+    for key, at in list(_unwritten.items()):
+        if at < now - _REMEMBERED:
+            _unwritten.pop(key, None)
+    _unwritten.pop((index, (new, old)), None)
     try:
         with index.writing() as conn:
             conn.execute("DELETE FROM own_moves WHERE at < ?", (now - _REMEMBERED,))
@@ -39,11 +47,13 @@ def _remember(index: IndexFile, move: Move) -> None:
                 (old, new, now),
             )
     except sqlite3.Error:
+        _unwritten[(index, move)] = now
         logger.warning("could not note a move in the index", exc_info=True)
 
 
 def _forget(index: IndexFile, move: Move) -> None:
     """The move wasn't made, or has been undone."""
+    _unwritten.pop((index, move), None)
     try:
         with index.writing() as conn:
             _delete(conn, move)
@@ -68,6 +78,8 @@ def noted_in(index: IndexFile) -> NoteTheMove:
 
 def is_own(index: IndexFile, move: Move) -> bool:
     old, new = move
+    if _unwritten.get((index, move), 0) >= time.time() - _REMEMBERED:
+        return True
     with index.reading() as conn:
         since = time.time() - _REMEMBERED
         own, back = conn.execute(
@@ -80,7 +92,7 @@ def is_own(index: IndexFile, move: Move) -> bool:
         return True
     # Another program's. When it only took a move of ours back, a later one like
     # ours isn't ours.
-    if back:
+    if back or (index, (new, old)) in _unwritten:
         _forget(index, (new, old))
     return False
 

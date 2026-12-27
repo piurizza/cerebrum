@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -21,6 +22,7 @@ from cerebrum.index.index_file import IndexFile
 from cerebrum.index.own_moves import is_own, noted_in
 from cerebrum.notes import file_lock
 from cerebrum.notes.service import move_note, read_note, write_note
+from cerebrum.settings import get_settings
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux", reason="only Linux has the locks"
@@ -237,3 +239,77 @@ def test_moves_through_the_api_are_noted(authenticated_client: TestClient) -> No
     moved = client.post("/api/notes/new/a.md/move", json={"new_path": "b.md"})
     assert moved.is_success
     assert is_own(index, ("new/a.md", "b.md"))
+
+
+def test_the_server_shares_its_lock(authenticated_client: TestClient) -> None:
+    """Without that nothing here would hold."""
+    lock = get_settings().auth_db_path.with_name("notes.lock")
+    vault = get_settings().cerebrum_vault_path.resolve()
+    work = """
+import time
+with file_lock.file_lock(vault / "a.md"):
+    print("has it", flush=True)
+    time.sleep(1)
+    (vault / "a.md").write_text("from the other process")
+"""
+    with _process(vault, lock, work) as process:
+        _go(process)
+        assert process.stdout is not None
+        assert process.stdout.readline() == "has it\n"
+        new = {"X-Create-Only": "1"}
+        answer = authenticated_client.put("/api/notes/a.md", content="x", headers=new)
+    assert answer.status_code == 412, answer.text
+
+
+def test_a_lock_that_is_held_outlives_unshare(vault: Path, lock: Path) -> None:
+    assert file_lock.share(lock)
+    with file_lock.file_lock(vault / "a.md"):
+        file_lock.unshare()
+        assert file_lock.share(lock)
+        assert file_lock.share(lock)
+
+
+def test_a_server_that_may_not_write_there_starts(
+    vault: Path, lock: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    lock.mkdir(parents=True)
+    assert not file_lock.share(lock)
+    assert "only one server process" in caplog.text
+    lock.parent.joinpath("file").touch()
+    assert not file_lock.share(lock.parent / "file/notes.lock")
+    write_note(vault, "a.md", "text")
+
+
+def test_a_move_the_index_could_not_take_is_known_here(
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    move = ("a.md", "b.md")
+    write_note(vault, "a.md", "text")
+    with monkeypatch.context() as patched:
+
+        def full() -> None:
+            raise sqlite3.OperationalError("database or disk is full")
+
+        patched.setattr(db, "writing", full)
+        move_note(vault, *move, note_the_move=noted_in(db))
+    assert is_own(db, move)
+    # Back again by another program: the next one like ours isn't ours.
+    assert not is_own(db, ("b.md", "a.md"))
+    assert not is_own(db, move)
+
+
+def test_a_new_note_where_one_was_moved_away_stays_in_the_index(
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_note(vault, "a.md", "first")
+    move_note(vault, "a.md", "b.md")
+    remove = indexer.remove_note
+
+    def slow(index: IndexFile, path: str) -> None:
+        write_note(vault, "a.md", "second")
+        indexer.upsert_note(index, vault, path)
+        remove(index, path)
+
+    monkeypatch.setattr(indexer, "remove_note", slow)
+    indexer.move_in_index(db, vault, ("a.md", "b.md"), [])
+    assert {note.path for note in list_notes(db)} == {"a.md", "b.md"}

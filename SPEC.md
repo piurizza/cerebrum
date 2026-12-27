@@ -530,7 +530,7 @@ machine:
   Of two saves the first can come to its rows last. So the file is looked at again
   inside the write, and read again when it has changed since.
 - **Moves made here** are noted in the vault's index for ten minutes, for the process that
-  watches the folder.
+  watches the folder. Where the index can't take one, this process remembers it.
 
 ### Ranking in a large vault
 

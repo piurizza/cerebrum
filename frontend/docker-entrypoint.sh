@@ -52,9 +52,10 @@ echo "client_max_body_size $((MAX_BYTES + 1048576));" > /etc/nginx/cerebrum-uplo
 # address goes in brackets; one with a zone (fe80::1%eth0) nginx can't use.
 # A name in /etc/hosts (extra_hosts, localhost) isn't in DNS, where alone
 # `resolve` looks, and its address doesn't change: nginx reads it at start.
-# resolver_timeout is also how long it waits after a lookup that failed, as while
-# the backend is replaced: 30 seconds unless set, in which the old address can be
-# another container's.
+# resolver_timeout is also how long it waits after a lookup that failed, other than
+# with "no such name", as can happen while the backend is replaced: 30 seconds
+# unless set, in which the old address can be another container's. More than 5: only
+# then does it ask the next DNS server when one doesn't answer.
 # keepalive 0: a new connection per request. nginx otherwise reuses them, and
 # one the backend has just closed as idle (uvicorn: 5 s) can fail a POST.
 BACKEND_ADDRESS="${CEREBRUM_BACKEND_ADDRESS:-backend:8000}"
@@ -75,7 +76,7 @@ if awk -v host="${BACKEND_ADDRESS%:*}" '
 fi
 cat > /etc/nginx/cerebrum-backend.conf <<EOF
 resolver ${RESOLVERS:-127.0.0.11 }valid=5s;
-resolver_timeout 5s;
+resolver_timeout 7s;
 upstream cerebrum_backend {
     zone cerebrum_backend 64k;
     server $BACKEND_ADDRESS$RESOLVE;

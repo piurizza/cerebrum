@@ -462,7 +462,8 @@ class WordIndex:
                 if other.name != name:
                     shutil.rmtree(other, ignore_errors=True)
 
-    def _take_over(self, index: IndexFile, state: sqlite3.Row) -> bool:
+    def _writer(self, state: sqlite3.Row) -> tantivy.IndexWriter | None:
+        """None while another process has it."""
         folder = self.folder / state["name"]
         if state["generation"] == 0:
             folder.mkdir(parents=True, exist_ok=True)
@@ -470,12 +471,17 @@ class WordIndex:
         else:
             words = tantivy.Index.open(str(folder))
         try:
-            writer = words.writer(_WRITER_BYTES, 1)
+            return words.writer(_WRITER_BYTES, 1)
         except ValueError as exc:
             if "LockBusy" in str(exc):
-                # Another process is at it. Look again later.
-                return True
+                return None
             raise
+
+    def _take_over(self, index: IndexFile, state: sqlite3.Row) -> bool:
+        writer = self._writer(state)
+        if writer is None:
+            # Look again later.
+            return True
         # Read only now, as another process may have just ended.
         with index.reading() as conn:
             rows = read_rows(

@@ -105,7 +105,8 @@ CREATE TABLE IF NOT EXISTS word_index (
     version    INTEGER NOT NULL,
     generation INTEGER NOT NULL,
     ready      INTEGER NOT NULL,
-    slack      REAL NOT NULL
+    slack      REAL NOT NULL,
+    average    REAL NOT NULL
 );
 
 -- The notes it doesn't have yet as they are now. `number` tells one change of a

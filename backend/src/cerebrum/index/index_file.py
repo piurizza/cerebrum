@@ -261,6 +261,11 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         with self._write_lock:
             self._writer.close()
 
+    def is_there(self) -> bool:
+        """Whether the file is still the one that was opened: not in memory, and not
+        deleted since."""
+        return self._path is not None and _file_id(self._path) == self._file_id
+
     def _take_reader(self) -> sqlite3.Connection | None:
         """None when only the writing connection has this index: one in memory,
         or a file deleted or replaced while the server runs."""
@@ -269,7 +274,7 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
                 raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
             if self._idle:
                 return self._idle.pop()
-        if self._path is None or _file_id(self._path) != self._file_id:
+        if self._path is None or not self.is_there():
             return None
         try:
             # `rw`: never makes a file.

@@ -66,15 +66,17 @@ TITLE_WEIGHT = 5
 _K1 = 1.2
 _B = 0.75
 _LEAST_IDF = 1e-6
-# Tantivy keeps the length of a note rounded down, so its scores are a little too high
-# and never too low: once no proposed note can still come before those found, the
-# search has ended. For that, a note must not count as longer than it is, as one of
-# long words would, with more beginnings. So each gets this many entries for each of
-# its words. `slack` in `word_index` is by how much the score of one with more can be
-# too low.
+# Once no proposed note can still come before those found, a search has ended. So
+# Tantivy's score of a note times `_Search._highest` must never be under the real one:
+# - It keeps the length of a note rounded down, which only makes scores higher.
+# - A note must not count as longer than it is, as one of long words would, with more
+#   beginnings. So each gets this many entries for each of its words. `slack` in
+#   `word_index` is by how much the score of one with more can be too low.
+# - Its average length counts replaced and deleted notes until it drops them, so the
+#   average it has is read from it (`_average_in`).
 _ENTRIES_A_WORD = 16
-# For what changes the average length until the next update.
-_TOLERANCE = 1.02
+# It has only 7 digits.
+_ROUNDING = 1.001
 
 _COUNTS = f"""
     SELECT doc, sum(times) AS length,
@@ -125,6 +127,8 @@ class _Opened:
     searcher: tantivy.Searcher
     # How many notes have an entry, once asked for.
     having: dict[str, int] = field(default_factory=dict)
+    # The average length it scores with, in words, once asked for.
+    averages: list[float] = field(default_factory=list)
 
 
 def _schema() -> tantivy.Schema:
@@ -203,14 +207,30 @@ def _damping(length: float, average: float) -> float:
 
 def _slack(note: _Note, entries: int, average: float) -> float:
     """By how much Tantivy's score of a note can be too low at most: when a word is
-    there once. With half the average, as that can go down later."""
+    there once. With half the average, as that can go down later: `_lost_slack`."""
     counted = max(entries / _ENTRIES_A_WORD, note.length)
     average /= 2
     return (1 + _damping(counted, average)) / (1 + _damping(note.length, average))
 
 
+def _lost_slack(state: sqlite3.Row, average: float) -> bool:
+    """Whether `slack` no longer holds, as notes are now so much shorter."""
+    return bool(average < state["average"] / 2)
+
+
+def _average_in(explanation: Any) -> float | None:
+    """The average length in what Tantivy says of a score."""
+    if str(explanation.get("description", "")).startswith("avgdl"):
+        return float(explanation["value"]) / _ENTRIES_A_WORD
+    for part in explanation.get("details", []):
+        average = _average_in(part)
+        if average is not None:
+            return average
+    return None
+
+
 def _words_of(groups: Sequence[Sequence[QueryTerm]]) -> list[list[_Word]] | None:
-    """None when one is a phrase, or too long."""
+    """None when one is a phrase, too long, or a group without a word (`_`)."""
     found = []
     for group in groups:
         words = []
@@ -219,8 +239,9 @@ def _words_of(groups: Sequence[Sequence[QueryTerm]]) -> list[list[_Word]] | None
             if len(stems) > 1 or (stems and len(stems[0]) > _LONGEST_START):
                 return None
             words += [_Word(stem, term.starts) for stem in stems]
-        if words:
-            found.append(words)
+        if not words:
+            return None
+        found.append(words)
     return found or None
 
 
@@ -232,6 +253,8 @@ class WordIndex:
         self._lock = threading.Lock()
         self._opened: _Opened | None = None
         self._rest_until = 0.0
+        # The folder a search failed in, to be made again.
+        self._damaged: str | None = None
         self._changed: dict[tuple[str, int, int, int], _Note] = {}
 
     # Searching.
@@ -248,11 +271,14 @@ class WordIndex:
     ) -> list[dict[str, Any]] | None:
         """The rows `db.search_notes` gets from SQLite for these terms, or None
         when SQLite has to be asked. Only notes in `scope`, whose tags `keeps`
-        accepts. `conn` is reading."""
-        if limit > _MOST_WANTED or time.monotonic() < self._rest_until:
+        accepts. `conn` is reading.
+
+        The folder may be newer than what `conn` reads, when an update ends just
+        then. That one search can then score a note as it is a moment later."""
+        if not 0 < limit <= _MOST_WANTED or time.monotonic() < self._rest_until:
             return None
-        state = _state(conn)
-        if state is None or not state["ready"]:
+        state = _usable(conn)
+        if state is None:
             return None
         words = _words_of(groups)
         if words is None:
@@ -262,12 +288,13 @@ class WordIndex:
             if changed is None:
                 return None
             opened = self._open(state["name"], state["generation"])
-            search = _Search(conn, opened, words, every, changed, state["slack"])
+            search = _Search(conn, opened, words, every, changed, state)
             return search.rows(limit, scope, keeps)
         except sqlite3.Error:
             raise
         except BaseException as exc:
             self._rest(exc)
+            self._damaged = state["name"]
             return None
 
     def with_every_word(
@@ -278,8 +305,7 @@ class WordIndex:
     ) -> set[str] | None:
         """Those of `paths` whose note has a term of each group; None when SQLite
         has to be asked."""
-        state = _state(conn)
-        if state is None or not state["ready"] or len(paths) > _MOST_CHANGED:
+        if _usable(conn) is None or len(paths) > _MOST_CHANGED:
             return None
         words = _words_of(groups)
         if words is None:
@@ -354,7 +380,8 @@ class WordIndex:
                 if opened is None or (
                     opened.name != name or opened.generation < generation
                 ):
-                    index = tantivy.Index(_SCHEMA, path=str(self.folder / name))
+                    # Never makes one: it would be empty, and look fine.
+                    index = tantivy.Index.open(str(self.folder / name))
                     opened = _Opened(name, generation, index.searcher())
                     self._opened = opened
         return opened
@@ -390,25 +417,31 @@ class WordIndex:
             return False
 
     def _update(self, index: IndexFile) -> bool:
+        if not index.is_there():
+            # Its vault was removed, maybe by another process: leave no folder.
+            return False
         with index.reading() as conn:
             state = _state(conn)
+            _, average = _totals(conn)
             [notes] = conn.execute("SELECT count(*) FROM notes").fetchone()
             [waits] = conn.execute(
                 "SELECT EXISTS (SELECT 1 FROM word_changes)"
             ).fetchone()
         if state is None and notes < FEWEST_NOTES:
             return False
-        if state is None or not self._is_there(state):
+        if state is None or not self._is_good(state, average):
             self._begin(index)
             return True
         if not waits:
             if not state["ready"]:
                 _mark_ready(index, state["name"])
             return False
-        return self._take_over(index, state["name"])
+        return self._take_over(index, state)
 
-    def _is_there(self, state: sqlite3.Row) -> bool:
-        if state["version"] != _VERSION:
+    def _is_good(self, state: sqlite3.Row, average: float) -> bool:
+        if state["version"] != _VERSION or state["name"] == self._damaged:
+            return False
+        if _lost_slack(state, average):
             return False
         file = self.folder / state["name"] / "meta.json"
         return bool(state["generation"] == 0) or file.exists()
@@ -418,8 +451,8 @@ class WordIndex:
         with index.writing() as conn:
             conn.execute("DELETE FROM word_index")
             conn.execute(
-                "INSERT INTO word_index (name, version, generation, ready, slack)"
-                " VALUES (?, ?, 0, 0, 1)",
+                "INSERT INTO word_index (name, version, generation, ready, slack,"
+                " average) VALUES (?, ?, 0, 0, 1, 0)",
                 (name, _VERSION),
             )
             conn.execute("DELETE FROM word_changes")
@@ -429,11 +462,15 @@ class WordIndex:
                 if other.name != name:
                     shutil.rmtree(other, ignore_errors=True)
 
-    def _take_over(self, index: IndexFile, name: str) -> bool:
-        folder = self.folder / name
-        folder.mkdir(parents=True, exist_ok=True)
+    def _take_over(self, index: IndexFile, state: sqlite3.Row) -> bool:
+        folder = self.folder / state["name"]
+        if state["generation"] == 0:
+            folder.mkdir(parents=True, exist_ok=True)
+            words = tantivy.Index(_SCHEMA, path=str(folder))
+        else:
+            words = tantivy.Index.open(str(folder))
         try:
-            writer = tantivy.Index(_SCHEMA, path=str(folder)).writer(_WRITER_BYTES, 1)
+            writer = words.writer(_WRITER_BYTES, 1)
         except ValueError as exc:
             if "LockBusy" in str(exc):
                 # Another process is at it. Look again later.
@@ -475,8 +512,8 @@ class WordIndex:
             )
             conn.execute(
                 "UPDATE word_index SET generation = generation + 1,"
-                " slack = max(slack, ?) WHERE name = ?",
-                (slack, name),
+                " slack = max(slack, ?), average = max(average, ?) WHERE name = ?",
+                (slack, average, state["name"]),
             )
         writer.wait_merging_threads()
         return True
@@ -488,6 +525,14 @@ def words_folder(index_path: Path) -> Path:
 
 def _state(conn: sqlite3.Connection) -> sqlite3.Row | None:
     state: sqlite3.Row | None = conn.execute("SELECT * FROM word_index").fetchone()
+    return state
+
+
+def _usable(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """The state, when searches can use the folder."""
+    state = _state(conn)
+    if state is None or not state["ready"] or state["version"] != _VERSION:
+        return None
     return state
 
 
@@ -507,12 +552,12 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         groups: list[list[_Word]],
         every: bool,
         changed: Mapping[int, _Note | None],
-        slack: float,
+        state: sqlite3.Row,
     ) -> None:
         self._conn = conn
+        self._opened = opened
         self._searcher = opened.searcher
-        self._having = opened.having
-        self._too_low = slack * _TOLERANCE
+        self._state = state
         self._groups = groups
         self._every = every
         self._changed = changed
@@ -520,11 +565,11 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         self._idf = {word: self._idf_of(word) for group in groups for word in group}
 
     def _idf_of(self, word: _Word) -> float:
-        having = self._having.get(word.entry)
+        having = self._opened.having.get(word.entry)
         if having is None:
             # `doc_freq` also counts notes that were deleted.
             having = self._count(self._term(word))
-            self._having[word.entry] = having
+            self._opened.having[word.entry] = having
         if self._changed:
             as_it_was = tantivy.Query.boolean_query(
                 [
@@ -576,7 +621,11 @@ class _Search:  # pylint: disable=too-many-instance-attributes
                 for number, note in fresh.items()
                 if number in replaced
             }
-            if self._score_all(found, replaced, scores, limit) or len(hits) < most:
+            highest = self._highest(hits[0][1]) if hits else 1.0
+            if highest is None:
+                return None
+            done = self._score_all(found, replaced, scores, limit, highest)
+            if done or len(hits) < most:
                 return self._rows_of(scores)[:limit]
             # A filter dropped many, or many score the same. As many more as that
             # calls for.
@@ -584,12 +633,28 @@ class _Search:  # pylint: disable=too-many-instance-attributes
             most = max(most * limit * 2 // max(kept, 1), most * 3)
         return None
 
-    def _score_all(
+    def _highest(self, address: tantivy.DocAddress) -> float | None:
+        """How many times Tantivy's score the real one can be. `address` is of a note
+        that was found."""
+        if not self._opened.averages:
+            explanation = self._query().explain(self._searcher, address).to_json()
+            average = _average_in(json.loads(explanation))
+            if average is None:
+                return None
+            self._opened.averages.append(average)
+        average = self._opened.averages[0]
+        if _lost_slack(self._state, average):
+            return None
+        slack: float = self._state["slack"]
+        return slack * max(1.0, self._average / average) * _ROUNDING
+
+    def _score_all(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         found: Mapping[int, tuple[float, tantivy.DocAddress]],
         replaced: Mapping[int, int],
         scores: dict[int, float],
         limit: int,
+        highest: float,
     ) -> bool:
         """Adds the scores of those `found`, until none can be among the first
         `limit` any more. Whether it came to that."""
@@ -601,7 +666,7 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         for number, (score, address) in found.items():
             if number not in replaced:
                 continue
-            if len(best) == limit and best[0] > score * self._too_low:
+            if len(best) == limit and best[0] > score * highest:
                 return True
             scores[number] = self._score(self._note_at(address))
             if not replaced[number]:
@@ -719,5 +784,6 @@ def _totals(conn: sqlite3.Connection) -> tuple[int, float]:
         if byte < 0x80:
             numbers.append(value)
             value = 0
-    notes, *words = numbers
+    # No numbers at all before the first note.
+    notes, *words = numbers or [0]
     return notes, max(sum(words), 1) / max(notes, 1)

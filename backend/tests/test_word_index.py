@@ -71,6 +71,14 @@ _WORDS = [
     "boy",
     "boys",
 ]
+_SOUNDS = [f"{one}{two}" for one in "bdfgklmnprstvz" for two in "aeiou"]
+# As in real notes, a few words are in many notes and most in a few: only then does
+# it show in the scores how rare a word is.
+_RARE = [
+    "".join(random.Random(number).choices(_SOUNDS, k=2 + number % 4))
+    for number in range(2_000)
+]
+_HOW_OFTEN = [1 / (rank + 3) for rank in range(len(_RARE))]
 _QUERIES = [
     "deploy",
     "the",
@@ -90,7 +98,20 @@ _QUERIES = [
     "#team status:open run note",
     "nothing",
     "nothing cat",
+    "_ cat",
+    *(
+        " ".join(random.Random(number).choices(_RARE[:: 1 + number % 9], k=k))
+        for number in range(12)
+        for k in (1, 3, 8)
+    ),
 ]
+
+
+def _body(chance: random.Random, words: int) -> str:
+    return " ".join(
+        chance.choices(_RARE, _HOW_OFTEN, k=words)
+        + chance.choices(_WORDS, k=chance.randint(0, 4))
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -102,7 +123,7 @@ def every_vault_is_large(monkeypatch: pytest.MonkeyPatch) -> None:
 def index(vault: Path, tmp_path: Path) -> Iterator[IndexFile]:
     chance = random.Random(1)
     for number in range(400):
-        _write(vault, number, " ".join(chance.choices(_WORDS, k=chance.randint(1, 60))))
+        _write(vault, number, _body(chance, chance.randint(1, 60)))
     with closing(connect(tmp_path / "index.sqlite3")) as opened:
         rebuild_index(opened, vault)
         _update(opened)
@@ -136,7 +157,7 @@ def _update(index: IndexFile) -> None:
 def _answers(index: IndexFile, query: str, scope: NoteScope) -> Any:
     return [
         [
-            (hit.path, round(hit.score or 0, 9))
+            (hit.path, f"{hit.score:.12e}")
             for hit in search(index, query, limit, match_all=match_all, scope=scope)
         ]
         for limit in (1, 10, 40)
@@ -171,8 +192,8 @@ def _is_as_sqlite(
 def test_a_search_answers_as_sqlite_does(
     index: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert _is_as_sqlite(index, monkeypatch) > 80
-    assert _is_as_sqlite(index, monkeypatch, NoteScope(folder="work")) > 50
+    assert _is_as_sqlite(index, monkeypatch) > 150
+    assert _is_as_sqlite(index, monkeypatch, NoteScope(folder="work")) > 150
     assert _is_as_sqlite(index, monkeypatch, NoteScope(folder="nowhere")) >= 0
 
 
@@ -184,14 +205,14 @@ def test_a_search_sees_what_was_just_saved(
         upsert_note(index, vault, _write(vault, number, body))
     remove_note(index, search(index, "cat", 3)[2].path)
     assert search(index, "cat", 1)[0].path == "work/n5.md"
-    assert _is_as_sqlite(index, monkeypatch) > 80
+    assert _is_as_sqlite(index, monkeypatch) > 150
     # And read again: saved twice before it was taken over.
     upsert_note(index, vault, _write(vault, 5, "über"))
     assert search(index, "cat", 1)[0].path != "work/n5.md"
     assert index_sql(index, "SELECT generation FROM word_index").fetchone()[0] == before
     _update(index)
     assert not index_sql(index, "SELECT * FROM word_changes")
-    assert _is_as_sqlite(index, monkeypatch) > 80
+    assert _is_as_sqlite(index, monkeypatch) > 150
 
 
 def test_after_many_changes_sqlite_answers_until_they_are_taken_over(
@@ -201,7 +222,7 @@ def test_after_many_changes_sqlite_answers_until_they_are_taken_over(
         upsert_note(index, vault, _write(vault, number, f"cat {number}"))
     assert _is_as_sqlite(index, monkeypatch) == 0
     _update(index)
-    assert _is_as_sqlite(index, monkeypatch) > 80
+    assert _is_as_sqlite(index, monkeypatch) > 150
 
 
 def test_a_change_during_the_update_is_not_lost(
@@ -228,11 +249,11 @@ def test_another_process_sees_the_update(
     index: IndexFile, vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with closing(connect(tmp_path / "index.sqlite3")) as other:
-        assert _is_as_sqlite(other, monkeypatch) > 80
+        assert _is_as_sqlite(other, monkeypatch) > 150
         upsert_note(index, vault, _write(vault, 5, "kubernetes " * 9))
         _update(index)
         assert search(other, "kubernetes", 1)[0].path == "work/n5.md"
-        assert _is_as_sqlite(other, monkeypatch) > 80
+        assert _is_as_sqlite(other, monkeypatch) > 150
 
 
 def _die_after_writing(file: Path) -> None:
@@ -256,10 +277,10 @@ def test_a_process_that_dies_during_the_update_blocks_nobody(
     dying.start()
     dying.join(30)
     assert dying.exitcode == 1
-    assert _is_as_sqlite(index, monkeypatch) > 80
+    assert _is_as_sqlite(index, monkeypatch) > 150
     _update(index)
     assert not index_sql(index, "SELECT * FROM word_changes")
-    assert _is_as_sqlite(index, monkeypatch) > 80
+    assert _is_as_sqlite(index, monkeypatch) > 150
 
 
 def test_one_process_updates_at_a_time(index: IndexFile, vault: Path) -> None:
@@ -277,9 +298,10 @@ def test_one_process_updates_at_a_time(index: IndexFile, vault: Path) -> None:
     assert not index_sql(index, "SELECT * FROM word_changes")
 
 
-@pytest.mark.parametrize("damage", ["gone", "emptied", "one file gone"])
+@pytest.mark.parametrize(
+    "damage", ["gone", "emptied", "no files", "*.store", "*.idx", "*.term", "*.fast"]
+)
 def test_a_damaged_folder_is_made_again(
-    vault: Path,
     tmp_path: Path,
     index: IndexFile,
     damage: str,
@@ -289,21 +311,84 @@ def test_a_damaged_folder_is_made_again(
     index.close()
     if damage == "gone":
         shutil.rmtree(folder)
-    else:
-        for file in folder.glob("*.store" if damage == "one file gone" else "*"):
-            if damage == "emptied":
-                file.write_bytes(b"")
-            else:
-                file.unlink()
+    for file in folder.glob(damage if "*" in damage else "*"):
+        if damage == "emptied":
+            file.write_bytes(b"")
+        elif damage == "no files":
+            file.unlink()
+        else:
+            data = file.read_bytes()
+            file.write_bytes(bytes(len(data) // 2) + data[len(data) // 2 :])
     with closing(connect(tmp_path / "index.sqlite3")) as again:
-        assert _is_as_sqlite(again, monkeypatch) == 0
-        monkeypatch.setattr(word_index, "_REST_SECONDS", 0)
+        # Some may be answered before the damage is read.
+        assert _is_as_sqlite(again, monkeypatch) < 10
         _words(again)._rest_until = 0  # pylint: disable=protected-access
-        upsert_note(again, vault, _write(vault, 5, "kubernetes"))
+        # On its own: nothing has to be saved for it.
         _update(again)
-        _update(again)
-        assert _is_as_sqlite(again, monkeypatch) > 80
-        assert len(list(_words(again).folder.iterdir())) == 1
+        assert _is_as_sqlite(again, monkeypatch) > 150
+        assert [other.name for other in _words(again).folder.iterdir()] != [folder.name]
+
+
+@pytest.mark.parametrize("change", ["deleted", "filled in"])
+def test_what_tantivy_still_counts_of_old_notes_changes_nothing(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Many short notes that are gone make its average length far too short."""
+    chance = random.Random(2)
+    stubs = [_write(vault, number, "cat") for number in range(1000, 1800)]
+    for path in stubs:
+        upsert_note(index, vault, path)
+    _update(index)
+    for number, path in enumerate(stubs[:500]):
+        if change == "deleted":
+            remove_note(index, path)
+        else:
+            _write(vault, 1000 + number, _body(chance, chance.randint(50, 400)))
+            upsert_note(index, vault, path)
+    _update(index)
+    assert _is_as_sqlite(index, monkeypatch) > 150
+
+
+def test_a_very_long_note_that_waits_changes_nothing(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upsert_note(index, vault, _write(vault, 5, _body(random.Random(3), 60_000)))
+    assert _is_as_sqlite(index, monkeypatch) > 150
+
+
+def test_a_folder_is_made_again_when_notes_became_much_shorter(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What it knows of notes with long words holds for the average they had."""
+    [folder] = _words(index).folder.iterdir()
+    for number in range(400):
+        upsert_note(index, vault, _write(vault, number, "cat" if number else "dog"))
+    _update(index)
+    assert folder not in list(_words(index).folder.iterdir())
+    assert _is_as_sqlite(index, monkeypatch) > 150
+
+
+def test_a_search_that_began_earlier_does_not_go_back_to_an_older_folder(
+    index: IndexFile, vault: Path
+) -> None:
+    [state] = index_sql(index, "SELECT * FROM word_index")
+    name, before = state["name"], state["generation"]
+    upsert_note(index, vault, _write(vault, 5, "kubernetes"))
+    _update(index)
+    words = _words(index)
+    newest = words._open(name, before + 1)  # pylint: disable=protected-access
+    assert words._open(name, before) is newest  # pylint: disable=protected-access
+
+
+def test_an_index_that_was_deleted_leaves_no_folder(
+    index: IndexFile, vault: Path, tmp_path: Path
+) -> None:
+    """By another process, which removed the vault."""
+    upsert_note(index, vault, _write(vault, 5, "kubernetes"))
+    (tmp_path / "index.sqlite3").unlink()
+    shutil.rmtree(_words(index).folder)
+    assert not _words(index).update(index)
+    assert not _words(index).folder.exists()
 
 
 def test_phrases_ids_and_long_words_are_left_to_sqlite(
@@ -317,12 +402,17 @@ def test_phrases_ids_and_long_words_are_left_to_sqlite(
 
 
 def test_a_small_vault_and_one_in_memory_have_none(
-    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    vault: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setattr(word_index, "FEWEST_NOTES", 3)
     for number in range(2):
         _write(vault, number, "cat")
     with closing(connect(tmp_path / "index.sqlite3")) as small:
+        assert not _words(small).update(small)
+        assert not caplog.text
         rebuild_index(small, vault)
         assert not _words(small).update(small)
         assert not _words(small).folder.exists()
@@ -363,7 +453,7 @@ def test_the_worker_brings_an_index_up_to_date_after_each_save(
             _wait_until_nothing_waits(index)
             upsert_note(index, vault, _write(vault, 5, "kubernetes"))
             _wait_until_nothing_waits(index)
-            assert _is_as_sqlite(index, monkeypatch) > 50
+            assert _is_as_sqlite(index, monkeypatch) > 150
             worker.remove(index)
             upsert_note(index, vault, _write(vault, 6, "kubernetes"))
             time.sleep(0.5)
@@ -409,13 +499,32 @@ def test_notes_with_only_a_long_title_and_ties_are_ranked_as_sqlite_does(
 ) -> None:
     """Tantivy counts the first as longer than they are, and rounds the others."""
     for number in range(300):
-        body = ["", "cat", "cat " * 40 + "x " * number][number % 3]
-        title = "characteristically cat" if number % 2 else "cat"
-        (vault / f"n{number}.md").write_text(f"# {title}\n\n{body}\n", encoding="utf-8")
+        rare = _RARE[number % 40]
+        body = ["", rare, f"{rare} " * 9 + "x " * number][number % 3]
+        title = f"characteristically {rare}" if number % 2 else rare
+        (vault / f"n{number}.md").write_text(
+            f"---\ntitle: {title}\n---\n{body}\n", encoding="utf-8"
+        )
     with closing(connect(tmp_path / "index.sqlite3")) as index:
         rebuild_index(index, vault)
         _update(index)
-        assert _is_as_sqlite(index, monkeypatch) > 50
+        assert _is_as_sqlite(index, monkeypatch) > 150
+
+
+def test_a_short_note_with_a_very_long_word_still_comes_first(
+    vault: Path, tmp_path: Path
+) -> None:
+    """Tantivy counts it as longer than all the others with the word."""
+    for number in range(200):
+        # A word in the title counts as five.
+        body = ("meeting " if number < 60 else "about ") * 5 + "more " * (number % 30)
+        (vault / f"n{number}.md").write_text(f"{body}\n", encoding="utf-8")
+    title = f"meeting {'long' * 8}"
+    (vault / "first.md").write_text(f"---\ntitle: {title}\n---\n", encoding="utf-8")
+    with closing(connect(tmp_path / "index.sqlite3")) as index:
+        rebuild_index(index, vault)
+        _update(index)
+        assert [hit.path for hit in search(index, "meeting", 1)] == ["first.md"]
 
 
 def test_removing_a_vault_removes_its_word_index(

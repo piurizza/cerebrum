@@ -8,6 +8,7 @@ import sqlite3
 import threading
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import uvicorn
@@ -31,6 +32,7 @@ from cerebrum.api.search import CORRECTED_HEADER, MEANING_SKIPPED_HEADER, MODE_H
 from cerebrum.api.status import metrics_router
 from cerebrum.auth_db import AccountsStore
 from cerebrum.background import run_to_end
+from cerebrum.database.copy_accounts import copy_accounts, is_copy_of
 from cerebrum.database.migrate import migrate
 from cerebrum.database.pool import DatabaseError, Pool, open_pool
 from cerebrum.history.worker import run_history, stop_history
@@ -120,28 +122,75 @@ def _is_there(path: Path) -> bool:
     return True
 
 
-def _refuse_to_leave_accounts_behind(
-    settings: Settings, auth_db: AccountsStore
-) -> None:
-    """Stop startup when the accounts of 0.10 are still in their file and the
-    database has none. Starting anyway would look as if they were lost, and make
-    AUTH_SETUP_TOKEN usable again by anyone who has it. An empty file says that
-    those in the vault are another server's."""
-    configured = settings.cerebrum_auth_db_path
-    old = settings.cerebrum_vault_path / ".cerebrum" / "auth.sqlite3"
-    if configured is not None and _is_there(configured):
-        old = configured
-    if not _is_there(old) or old.stat().st_size == 0:
-        return
-    with auth_db.reading() as conn:
-        if conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+def _take_over_old_accounts(settings: Settings, auth_db: AccountsStore) -> None:
+    """Copy the accounts of 0.10 into a database that has none. Never start
+    without them: it would look as if they were lost, and make AUTH_SETUP_TOKEN
+    usable again by anyone who has it."""
+    in_vault = settings.cerebrum_vault_path / ".cerebrum" / "auth.sqlite3"
+    old = settings.cerebrum_auth_db_path or in_vault
+    has_accounts = _has_accounts(auth_db)
+    if not _is_there(old):
+        if has_accounts:
             return
-    raise RuntimeError(
-        f"The accounts of Cerebrum 0.10 are in {old}, and the database has none"
-        " yet. This version can't copy them. Go back to 0.10, which works as"
-        " before: nothing was changed. If they are another server's, set"
-        " CEREBRUM_AUTH_DB_PATH to an empty file."
-    )
+        if old == in_vault or not _is_there(in_vault):
+            logger.info("no accounts yet, and none of an older version in %s", old)
+            return
+        raise RuntimeError(
+            f"CEREBRUM_AUTH_DB_PATH names {old}, which isn't there, and the vault has"
+            f" the accounts of an older Cerebrum in {in_vault}. If they are this"
+            " server's, remove CEREBRUM_AUTH_DB_PATH and start again: they are copied"
+            f" to the database. If they are another server's, make {old} an empty"
+            " file."
+        )
+    # Empty: those in the vault are another server's.
+    if old.stat().st_size == 0:
+        return
+    note = old.with_name(f"{old.name}.copied")
+    if has_accounts:
+        _check_copied_accounts(old, note, auth_db)
+        return
+    if _is_there(note):
+        raise RuntimeError(
+            f"The accounts in {old} were already copied to a database, and the one in"
+            " use has none. If that database was lost, restore a backup of it. To"
+            f" copy the old accounts again, as they were then, delete {note}. To start"
+            f" without any, move {old} away and make an empty file there."
+        )
+    if copy_accounts(old, auth_db):
+        _note_the_copy(note)
+
+
+def _has_accounts(auth_db: AccountsStore) -> bool:
+    with auth_db.reading() as conn:
+        return conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+
+
+def _note_the_copy(note: Path) -> None:
+    try:
+        note.write_text(f"{datetime.now(UTC).isoformat()}\n", encoding="utf-8")
+    except OSError as exc:
+        logger.warning("could not note in %s that it was copied: %s", note, exc)
+
+
+def _check_copied_accounts(old: Path, note: Path, auth_db: AccountsStore) -> None:
+    """Never stops the start: the file is no longer needed."""
+    try:
+        if not note.exists():
+            # The server was stopped between the two.
+            if is_copy_of(old, auth_db):
+                _note_the_copy(note)
+            return
+        files = (old, old.with_name(f"{old.name}-wal"))
+        used = max(file.stat().st_mtime for file in files if file.exists())
+        if used > note.stat().st_mtime:
+            logger.warning(
+                "%s was used after its accounts were copied, as by going back to an"
+                " older version. What changed there, such as a revoked token, is not"
+                " in the database.",
+                old,
+            )
+    except (OSError, sqlite3.Error) as exc:
+        logger.info("could not look at the old accounts in %s: %s", old, exc)
 
 
 def _check_settings_at_startup(app: FastAPI, settings: Settings) -> None:
@@ -399,7 +448,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.database = _open_database(settings, stack)
         # Before the vaults: the runtime vaults are recorded in it (KTD12).
         app.state.auth_db = AccountsStore(app.state.database)
-        _refuse_to_leave_accounts_behind(settings, app.state.auth_db)
+        _take_over_old_accounts(settings, app.state.auth_db)
         configs = settings.vault_configs()
         refuse_names_of_runtime_vaults(app.state.auth_db, configs)
         # Each configured vault's identity, before anything reads a rule or

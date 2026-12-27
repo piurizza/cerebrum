@@ -62,9 +62,9 @@ class _FailingStore(AccountsStore):
         self._fail_on_call = fail_on_call
 
     @contextmanager
-    def writing(self) -> Iterator[Connection]:
+    def writing(self, *, however_long: bool = False) -> Iterator[Connection]:
         # pylint: disable-next=contextmanager-generator-missing-cleanup
-        with super().writing() as conn:
+        with super().writing(however_long=however_long) as conn:
             yield cast(Connection, _FailAfterNCalls(conn, self._fail_on_call))
 
 

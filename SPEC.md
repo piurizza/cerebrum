@@ -150,7 +150,10 @@ uses none of it behaves as before, with nothing new to configure.
   (`vault_rules`, see [Access](#access)). Changes to its
   tables are the numbered files in `database/migrations/`, which the server runs
   once each at startup, in one transaction. A server that finds the accounts file
-  of 0.10 (`auth.sqlite3`) and no accounts in the database refuses to start.
+  of 0.9 or 0.10 (`auth.sqlite3`) and no accounts in the database copies them, in
+  one transaction that is dropped if a table's row count differs, and never
+  changes the file. It notes that in `auth.sqlite3.copied` beside it, and then
+  refuses to start on an empty database: old accounts must not come back unasked.
 - **Read-only mode** (`CEREBRUM_VAULT_READ_ONLY=true`) serves a vault some
   other tool owns -- a git checkout a cron keeps pulled, a synced folder, an
   Obsidian vault edited elsewhere -- without ever writing to it. Startup
@@ -1443,8 +1446,8 @@ how consistently each was cited as high-value across that research.
 - **A separate set of accounts needs a second instance** with
   `CEREBRUM_VAULT_READ_ONLY=true` over the same vault folder and a database of its
   own. While the vault holds the accounts file of a main instance of 0.10, create an
-  empty file at the second one's `CEREBRUM_AUTH_DB_PATH`: startup otherwise takes
-  it for its own accounts, and refuses.
+  empty file at the second one's `CEREBRUM_AUTH_DB_PATH`: startup otherwise
+  can't tell whose accounts those are, and refuses.
 - **Vault access is set per vault,** for an account or a provider (OIDC) group.
   Invites carry no access: the admin sets rules once the account
   exists. There are no per-folder rules. The web app, the MCP

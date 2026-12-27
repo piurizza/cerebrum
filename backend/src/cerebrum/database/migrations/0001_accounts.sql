@@ -166,7 +166,7 @@ CREATE TABLE vault_policy (
     access_without_rule text CHECK (
         access_without_rule IN ('none', 'read', 'propose', 'write')
     ),
-    review_period_days  integer CHECK (review_period_days >= 1)
+    review_period_days  bigint CHECK (review_period_days >= 1)
 );
 
 -- The vaults whose reads are logged too, and since when.
@@ -181,10 +181,10 @@ CREATE TABLE instance_settings (
     id                      integer PRIMARY KEY CHECK (id = 1),
     activity_log            boolean,
     -- 0: kept for ever.
-    activity_retention_days integer CHECK (activity_retention_days >= 0),
+    activity_retention_days bigint CHECK (activity_retention_days >= 0),
     timezone                text,
     -- 0: no limit.
-    token_max_days          integer CHECK (token_max_days >= 0),
+    token_max_days          bigint CHECK (token_max_days >= 0),
     updated_at              timestamptz,
     updated_by              bigint REFERENCES users (id)
 );

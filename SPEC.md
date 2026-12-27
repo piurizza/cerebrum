@@ -144,7 +144,9 @@ uses none of it behaves as before, with nothing new to configure.
   queries (listing, backlinks, graph, search) and can be deleted and
   rebuilt from the vault at any time with no data loss. It must be on a disk
   of the machine the server runs on, not in a network folder: its connections
-  share memory (see [Reading and writing](#reading-and-writing)).
+  share memory (see [Reading and writing](#reading-and-writing)). A vault of 2,000
+  notes or more also has a folder beside that file, `index.sqlite3-words`, just as
+  derived (see [Ranking in a large vault](#ranking-in-a-large-vault)).
 - **Accounts, sessions and API tokens** live in a PostgreSQL database (16 or
   newer, `CEREBRUM_DATABASE_URL`), the accounts database. Unlike the index it is
   not derived: back it up. Compose runs one beside the backend, unless that
@@ -511,6 +513,32 @@ fetch gives Python's lock away and queues for it. So a list comes as one piece o
 
 The embedding worker is told of a note after its block has ended: told
 earlier, it would look before the note is there to see, and go back to sleep.
+
+### Ranking in a large vault
+
+FTS5 scores every note that has any word of a query, so the time grows with the
+vault: a sentence takes about 35 ms in 22,000 notes and 200 ms in 100,000. From
+2,000 notes on, a vault also has a [Tantivy](https://github.com/quickwit-oss/tantivy)
+index (`index/word_index.py`), which passes over notes that can't reach the first
+places: 3 and 4 ms for the same.
+
+- **The answer is the one FTS5 gives**, with the same scores and order. Tantivy only
+  proposes notes. Each is scored again with FTS5's formula, from word counts made by
+  FTS5's own tokenizer, until none that is left can still come before those found.
+- **It lives in `<index file>-words/<id>/`.** The table `word_index` says which folder
+  is in use, and how often it was written.
+- **A saved note is found at once.** Triggers put each changed note in `word_changes`,
+  in the transaction of the change, and a search reads up to 50 such notes itself. With
+  more of them waiting, FTS5 answers.
+- **One thread for all vaults** (`index/word_worker.py`) brings the folders up to date,
+  500 notes at a time, shortly after a change. When several server processes share an
+  index, Tantivy's lock on the folder lets one at it. It commits to the folder first and
+  then to SQLite, so a process that stops in between leaves notes that are only taken
+  over once more.
+- **Anything else is left to FTS5**: phrases and ids (`"red door"`, `ABC-123`), words of
+  more than 32 letters, a search for more than 200 notes, one whose filters keep few of
+  the first 5,000. So is every search for a minute after an error in the folder, which
+  is then made again.
 
 ### PostgreSQL (1.0, in progress on the `v1` branch)
 

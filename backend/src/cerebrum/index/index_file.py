@@ -12,7 +12,10 @@ from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from cerebrum.index.word_index import WordIndex
 
 # How long a write waits for one of another process, in milliseconds.
 BUSY_TIMEOUT_MS = 5000
@@ -156,6 +159,8 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         self._path = path
         self._file_id = _file_id(path)
         self._prepare_reader = prepare_reader
+        # What ranks the notes of a large vault; see `word_index.py`.
+        self.words: WordIndex | None = None
         self._turns = _Turns(MOST_READERS)
         # Guards the two below, for no longer than it takes to touch them.
         self._state_lock = threading.Lock()

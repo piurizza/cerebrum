@@ -9,7 +9,7 @@ in `~/cerebrum-server`.
 | Your notes and images | `vault/` | They are the notes. |
 | The database | PostgreSQL, in the Docker volume `cerebrum_database` | Accounts, password hashes, sessions, API tokens, invites and the [note history](note-history.md). It can't be rebuilt. |
 | Settings and secrets | `.env` | Holds `AUTH_JWT_SECRET`, `AUTH_SETUP_TOKEN` and, if you use one, `OIDC_CLIENT_SECRET`. |
-| The search index | `data/index.sqlite3`, or `vault/.cerebrum/index.sqlite3` | Optional: Cerebrum rebuilds it from the notes on every start. |
+| The search index | `data/index.sqlite3`, or `vault/.cerebrum/index.sqlite3` | Optional: Cerebrum rebuilds it from the notes on every start. The same goes for the folder `index.sqlite3-words` beside it. |
 
 The note history is no backup by itself, as it is on the same disk as the notes.
 

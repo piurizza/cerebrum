@@ -65,6 +65,8 @@ def test_what_is_in_it(settings: Settings, tmp_path: Path) -> None:
     state = tmp_path / "work" / ".cerebrum"
     state.mkdir()
     (state / "index.sqlite3").write_text("made again")
+    (state / "index.sqlite3-words" / "one").mkdir(parents=True)
+    (state / "index.sqlite3-words" / "one" / "meta.json").write_text("made again")
     (tmp_path / "made" / "new").mkdir(parents=True)
     write_note(tmp_path / "made" / "new", "n.md", "three")
     # Removed in the app, which keeps its notes.

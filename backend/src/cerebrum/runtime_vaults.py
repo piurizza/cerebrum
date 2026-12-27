@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,6 +33,7 @@ from cerebrum.history.recorder import detach as detach_history
 from cerebrum.history.worker import start_history
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
+from cerebrum.index.word_index import words_folder
 from cerebrum.settings import Settings, VaultConfig, get_settings
 from cerebrum.settings_store import (
     EffectiveSettings,
@@ -167,6 +169,7 @@ def _delete_index_files(index_path: Path) -> None:
             file.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("could not delete %s: %s", file, exc)
+    shutil.rmtree(words_folder(index_path), ignore_errors=True)
 
 
 # Starting a vault.
@@ -236,6 +239,7 @@ def _start_tasks_unless_stopped(app: FastAPI, runtime: VaultRuntime) -> None:
     worker = getattr(app.state, "embedding_worker", None)
     if worker is not None:
         worker.register(runtime)
+    app.state.word_worker.add(runtime.index)
     app.state.start_vault_tasks(runtime)
 
 
@@ -471,6 +475,8 @@ async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:
     await _cancel_tasks([runtime.watcher_task, runtime.backstop_task])
     if runtime.index_task is not None:
         await asyncio.gather(runtime.index_task, return_exceptions=True)
+    # Waits for a batch in flight, which would make its folder again.
+    await asyncio.to_thread(app.state.word_worker.remove, runtime.index)
     if runtime.reason is None:
         _delete_index_files(runtime.config.index_path)
     detach_history(runtime.config.root)
@@ -517,6 +523,11 @@ async def stop_embedding_worker(app: FastAPI) -> None:
     worker = getattr(app.state, "embedding_worker", None)
     if worker is not None:
         await asyncio.to_thread(worker.stop)
+
+
+async def stop_word_worker(app: FastAPI) -> None:
+    """As `stop_embedding_worker`, for the thread behind the word indexes."""
+    await asyncio.to_thread(app.state.word_worker.stop)
 
 
 def close_vault_indexes(app: FastAPI) -> None:

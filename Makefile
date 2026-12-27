@@ -72,7 +72,7 @@ type-check:
 test: test-backend test-embedder test-frontend test-desktop test-website
 
 test-backend:
-	cd backend && $(UV) run pytest
+	cd backend && $(UV) run pytest -n 4 --dist loadfile
 
 test-embedder:
 	cd embedder && $(UV) run pytest

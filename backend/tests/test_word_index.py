@@ -15,16 +15,28 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import tantivy
 from fastapi.testclient import TestClient
 
-from cerebrum.index import word_index
-from cerebrum.index.db import connect, connect_in_memory, paths_with_every_word
+from cerebrum.index import few_notes, word_index
+from cerebrum.index.db import (
+    connect,
+    connect_in_memory,
+    marked_bodies,
+    paths_with_every_word,
+    snippets,
+)
 from cerebrum.index.db import search_notes as search
+from cerebrum.index.few_notes import reading_few
 from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import rebuild_index, remove_note, upsert_note
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
+from cerebrum.index.search_query import query_terms
+from cerebrum.index.spelling import corrected_query
 from cerebrum.index.word_index import WordIndex
 from cerebrum.index.word_worker import THREAD_NAME, WordWorker
+from cerebrum.search.recall import recall
+from cerebrum.search.similar import similar_note
 from tests.index_support import index_sql
 
 # `admin` and `vaults_dir` are fixtures.
@@ -99,6 +111,12 @@ _QUERIES = [
     "nothing",
     "nothing cat",
     "_ cat",
+    '"cat run"',
+    '"the plan" deploy',
+    "room ABC-123",
+    "ABC-123 v1.2 cat",
+    '#team "cat run" status:open',
+    f"cat {'long' * 12}",
     *(
         " ".join(random.Random(number).choices(_RARE[:: 1 + number % 9], k=k))
         for number in range(12)
@@ -108,15 +126,18 @@ _QUERIES = [
 
 
 def _body(chance: random.Random, words: int) -> str:
-    return " ".join(
-        chance.choices(_RARE, _HOW_OFTEN, k=words)
-        + chance.choices(_WORDS, k=chance.randint(0, 4))
-    )
+    said = chance.choices(_RARE, _HOW_OFTEN, k=words)
+    said += chance.choices(_WORDS, k=chance.randint(0, 4))
+    if chance.random() < 0.1:
+        said.append(chance.choice(["cat run", "ABC-123", "v1.2 ABC-123", "long" * 12]))
+    return " ".join(said)
 
 
 @pytest.fixture(autouse=True)
 def every_vault_is_large(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(word_index, "FEWEST_NOTES", 1)
+    monkeypatch.setattr(few_notes, "FEWEST_NOTES", 1)
+    monkeypatch.setattr(few_notes, "_CHARS_A_NOTE", 1_000)
 
 
 @pytest.fixture
@@ -311,7 +332,10 @@ def test_a_damaged_folder_is_made_again(
     index.close()
     if damage == "gone":
         shutil.rmtree(folder)
-    for file in folder.glob(damage if "*" in damage else "*"):
+    files = [file for file in folder.rglob("*") if file.is_file()]
+    if "*" in damage:
+        files = list(folder.glob(damage))
+    for file in files:
         if damage == "emptied":
             file.write_bytes(b"")
         elif damage == "no files":
@@ -391,14 +415,210 @@ def test_an_index_that_was_deleted_leaves_no_folder(
     assert not _words(index).folder.exists()
 
 
-def test_phrases_ids_and_long_words_are_left_to_sqlite(
-    index: IndexFile, vault: Path
+def test_notes_with_a_phrase_or_an_id_are_ranked_with_the_rest(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    long = "x" * 40
-    upsert_note(index, vault, _write(vault, 5, f"the red door ABC-123 {long}y"))
+    queries = ['"cat run"', "ABC-123", "ABC-123 cat", f"cat {'long' * 12}"]
+    upsert_note(index, vault, _write(vault, 5, "cat run ABC-123"))
+    ranked = WordIndex.ranked
+
+    def always(*args: Any, **kwargs: Any) -> Any:
+        rows = ranked(*args, **kwargs)
+        assert rows is not None
+        return rows
+
+    with monkeypatch.context() as patched:
+        patched.setattr(WordIndex, "ranked", always)
+        fast = [
+            [(hit.path, hit.score) for hit in search(index, query, 10)]
+            for query in queries
+        ]
+    monkeypatch.setattr(index, "words", None)
+    assert fast == [
+        [(hit.path, hit.score) for hit in search(index, query, 10)] for query in queries
+    ]
+
+
+def test_a_phrase_of_many_notes_is_left_to_sqlite(
+    index: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = search(index, '"cat run"', 10)
+    monkeypatch.setattr(word_index, "_MOST_WITH_PHRASE", 1)
+    with index.reading() as conn:
+        [[term]] = query_terms('"cat run"')
+        assert (
+            _words(index).ranked(
+                conn, [[term]], 10, every=False, scope=EVERY_NOTE, keeps=None
+            )
+            is None
+        )
+    assert search(index, '"cat run"', 10) == found
+
+
+def _told(index: IndexFile) -> Any:
+    """What is said about notes, by all that asks for a few of them."""
+    chance = random.Random(4)
+    told: list[Any] = []
+    for _ in range(40):
+        prompt = _body(chance, 12)
+        if chance.random() < 0.5:
+            prompt += " ABC-123"
+        hits = search(index, prompt, 10)
+        paths = [hit.path for hit in hits]
+        told += [
+            [(h.path, h.score, h.match, h.snippet) for h in recall(index, prompt, 5)],
+            paths_with_every_word(index, prompt, paths),
+            snippets(index, prompt, paths),
+            marked_bodies(index, prompt, paths),
+        ]
+    return told + [similar_note(index, note) for note in ("work/n5.md", "work/copy.md")]
+
+
+def test_recall_snippets_and_similar_notes_are_as_with_sqlite(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = (vault / "work/n5.md").read_text(encoding="utf-8")
+    (vault / "work/copy.md").write_text(text, encoding="utf-8")
+    upsert_note(index, vault, "work/copy.md")
+    fast = _told(index)
+    assert sum(1 for notes in fast[:-2:4] if notes) > 10
+    assert fast[-1] == "work/n5.md"
+    index_sql(index, "DELETE FROM word_index")
+    monkeypatch.setattr(index, "words", None)
+    assert fast == _told(index)
+
+
+def _corrections(index: IndexFile) -> list[str | None]:
+    """For words with a letter or two wrong."""
+    chance = random.Random(6)
+    letters = "abdeghiklmnoprstuyé"
+    queries = []
+    for _ in range(150):
+        words = chance.choices([word for word in _RARE + _WORDS if len(word) > 3], k=2)
+        for _ in range(chance.randint(1, 3)):
+            at = chance.randrange(3)
+            word = words[0]
+            letter = chance.choice(letters)
+            words[0] = chance.choice(
+                [
+                    word[:at] + letter + word[at:],
+                    word[:at] + letter + word[at + 1 :],
+                    word[:at] + word[at + 1] + word[at] + word[at + 2 :],
+                ]
+            )
+        queries.append(" ".join(words))
+    queries += ["zanzibr", "wintrgarten", "zebrastrpes"]
+    return [corrected_query(index, query, EVERY_NOTE) for query in queries]
+
+
+def test_a_misspelt_word_is_corrected_as_with_sqlite(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upsert_note(index, vault, _write(vault, 900, "zebrastripes"))
     _update(index)
-    for query in ('"red door"', "ABC-123", long):
-        assert [hit.path for hit in search(index, query, 5)][0] == "work/n5.md"
+    # Words of a note that has just been saved, and of one that is gone.
+    upsert_note(index, vault, _write(vault, 901, "Zanzibar Wintergarten mountain"))
+    remove_note(index, "home/n900.md")
+    with index.reading() as conn:
+        near = _words(index).near(conn, "zanzibr", 1)
+        assert near is not None
+        assert ("zanzibar", 1) in near
+        assert "mountain" not in dict(near)
+        gone = _words(index).near(conn, "zebrastrpe", 2)
+        assert gone is not None
+        assert not [word for word, _ in gone if word.startswith("zebra")]
+    fast = _corrections(index)
+    assert fast[-3:] == ["Zanzibar", "Wintergarten", None]
+    assert sum(1 for query in fast if query) > 75
+    _update(index)
+    assert _corrections(index) == fast
+    monkeypatch.setattr(index, "words", None)
+    assert _corrections(index) == fast
+
+
+def test_a_word_with_too_many_near_ones_is_left_to_sqlite(
+    index: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fast = _corrections(index)
+    monkeypatch.setattr(word_index, "_MOST_NEAR", 2)
+    with index.reading() as conn:
+        assert _words(index).near(conn, "deploi", 2) is None
+    assert _corrections(index) == fast
+
+
+@pytest.mark.parametrize("files", ["*", "*.store", "*.term"])
+def test_a_damaged_list_of_words_is_made_again(
+    tmp_path: Path, index: IndexFile, files: str
+) -> None:
+    expected = _corrections(index)
+    [folder] = _words(index).folder.iterdir()
+    index.close()
+    for file in list((folder / "known").glob(files)):
+        if file.is_file():
+            file.write_bytes(bytes(file.stat().st_size))
+    with closing(connect(tmp_path / "index.sqlite3")) as again:
+        assert _corrections(again) == expected
+        _words(again)._rest_until = 0  # pylint: disable=protected-access
+        _update(again)
+        assert [other.name for other in _words(again).folder.iterdir()] != [folder.name]
+        with again.reading() as conn:
+            assert _words(again).near(conn, "deploi", 1)
+
+
+def test_each_word_is_kept_once(index: IndexFile, vault: Path) -> None:
+    def kept() -> int:
+        [folder] = _words(index).folder.iterdir()
+        return int(tantivy.Index.open(str(folder / "known")).searcher().num_docs)
+
+    before = kept()
+    upsert_note(index, vault, _write(vault, 5, "deploy cat zanzibar"))
+    _update(index)
+    assert kept() == before + 1
+    upsert_note(index, vault, _write(vault, 6, "zanzibar cat 123"))
+    _update(index)
+    assert kept() == before + 1
+
+
+def test_many_notes_with_an_id_are_not_read_for_a_long_query(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(100):
+        upsert_note(index, vault, _write(vault, 1000 + number, f"ABC-123 {number}"))
+    _update(index)
+    read: list[int] = []
+    folders = word_index._Folder  # pylint: disable=protected-access
+    notes = folders.notes
+
+    def counted(self: Any, numbers: list[int]) -> Any:
+        read.append(len(numbers))
+        return notes(self, numbers)
+
+    monkeypatch.setattr(folders, "notes", counted)
+    search(index, "ABC-123 cat", 10)
+    assert max(read) >= 100
+    read.clear()
+    query = "ABC-123 " + " ".join(_RARE[:150])
+    found = [(hit.path, hit.score) for hit in search(index, query, 10)]
+    assert not any(read)
+    monkeypatch.setattr(index, "words", None)
+    assert found == [(hit.path, hit.score) for hit in search(index, query, 10)]
+
+
+@pytest.mark.parametrize(
+    ("name", "limit"),
+    [("_MOST_NOTES", 1), ("_CHARS_A_NOTE", 0), ("FEWEST_NOTES", 401)],
+)
+def test_only_a_few_short_notes_are_copied(
+    index: IndexFile, monkeypatch: pytest.MonkeyPatch, name: str, limit: int
+) -> None:
+    paths = [hit.path for hit in search(index, "cat run", 10)]
+    with reading_few(index, paths) as conn:
+        assert conn.execute("SELECT count(*) FROM notes").fetchone()[0] == len(paths)
+    found = snippets(index, "cat run", paths)
+    monkeypatch.setattr(few_notes, name, limit)
+    with reading_few(index, paths) as conn:
+        assert conn.execute("SELECT count(*) FROM notes").fetchone()[0] == 400
+    assert snippets(index, "cat run", paths) == found
 
 
 def test_a_small_vault_and_one_in_memory_have_none(
@@ -540,15 +760,15 @@ def test_notes_with_long_titles_do_not_slow_the_others_down(
     _update(index)
     assert index_sql(index, "SELECT slack FROM word_index").fetchone()[0] > 1.1
     scored = 0
-    searches = word_index._Search  # pylint: disable=protected-access
-    note_at = searches._note_at  # pylint: disable=protected-access
+    folders = word_index._Folder  # pylint: disable=protected-access
+    note_at = folders.note_at
 
     def counted(*args: Any) -> Any:
         nonlocal scored
         scored += 1
         return note_at(*args)
 
-    monkeypatch.setattr(searches, "_note_at", counted)
+    monkeypatch.setattr(folders, "note_at", counted)
     search(index, f"{_RARE[0]} {_RARE[1]} {_RARE[2]}", 10)
     assert 10 <= scored < 60 + often
     assert _is_as_sqlite(index, monkeypatch) > 150
@@ -591,7 +811,7 @@ def test_a_search_that_would_score_too_many_is_left_to_sqlite(
     index: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(word_index, "_LEAST_SPENT", 200)
-    assert 20 < _is_as_sqlite(index, monkeypatch) < 300
+    assert 20 < _is_as_sqlite(index, monkeypatch) < 350
 
 
 def test_a_folder_that_counts_too_many_deleted_notes_is_made_again(

@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from cerebrum.index.few_notes import reading_few
 from cerebrum.index.index_file import BUSY_TIMEOUT_MS, IndexFile, read_rows, transaction
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.search_query import (
@@ -330,7 +331,14 @@ def search_notes(
 
     scope = scope.narrowed(parsed.filters)
     if terms:
-        rows = _ranked(index, terms, parsed, limit, match_all=match_all, scope=scope)
+        rows = _ranked(
+            index,
+            terms,
+            limit,
+            match_all=match_all,
+            scope=scope,
+            keeps=parsed.matches if parsed.has_tags else None,
+        )
     else:
         where, params = scope.where()
         sql = (
@@ -339,7 +347,7 @@ def search_notes(
             f"FROM notes WHERE {where} "  # noqa: S608 -- fixed clauses
             "ORDER BY path LIMIT :limit"
         )
-        params["limit"] = _capped(parsed, limit)
+        params["limit"] = -1 if limit is None or parsed.has_tags else limit
         with index.reading() as conn:
             rows = read_rows(conn, sql, params)
     # Build a hit only for a row that passes the tag filter, and stop at the
@@ -356,26 +364,21 @@ def search_notes(
     return matching
 
 
-def _capped(parsed: ParsedQuery, limit: int | None) -> int:
-    """The LIMIT for SQLite. Without a tag filter it can stop at `limit`; with one
-    it cannot know how many rows will pass, so the cap is applied to those."""
-    return -1 if limit is None or parsed.has_tags else limit
-
-
 def _ranked(  # pylint: disable=too-many-arguments
     index: IndexFile,
     terms: list[list[QueryTerm]],
-    parsed: ParsedQuery,
     limit: int | None,
     *,
-    match_all: bool,
-    scope: NoteScope,
+    match_all: bool = False,
+    scope: NoteScope = EVERY_NOTE,
+    keeps: Callable[[list[str]], bool] | None = None,
 ) -> list[dict[str, Any]]:
-    """The rows of `_RANKED_SEARCH`, from the word index where the vault has one."""
+    """The rows of `_RANKED_SEARCH`, from the word index where the vault has one.
+    Without a tag filter (`keeps`) at most `limit`; with one maybe more, and not all
+    of them pass it."""
     where, params = scope.where()
     with index.reading() as conn:
         if index.words is not None and limit is not None:
-            keeps = parsed.matches if parsed.has_tags else None
             rows = index.words.ranked(
                 conn, terms, limit, every=match_all, scope=scope, keeps=keeps
             )
@@ -384,7 +387,7 @@ def _ranked(  # pylint: disable=too-many-arguments
         params = {
             **params,
             "words": fts_match(terms, match_all=match_all),
-            "limit": _capped(parsed, limit),
+            "limit": -1 if limit is None or keeps is not None else limit,
         }
         return read_rows(conn, _RANKED_SEARCH.format(scope=where), params)
 
@@ -402,13 +405,8 @@ def paths_with_every_word(
         JOIN notes n ON n.id = notes_fts.rowid
         WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    terms = query_terms(parse_for(index, query, scope).text, match_all=True)
-    with index.reading() as conn:
-        if index.words is not None:
-            found = index.words.with_every_word(conn, terms, paths)
-            if found is not None:
-                return found
-        words = fts_match(terms, match_all=True)
+    words = fts_query(parse_for(index, query, scope).text, match_all=True)
+    with reading_few(index, paths) as conn:
         rows = read_rows(conn, sql, (json.dumps(paths), words))
     return {row["path"] for row in rows}
 
@@ -431,28 +429,45 @@ def count_notes(index: IndexFile) -> int:
     return count
 
 
-def paths_with(index: IndexFile, term: str, limit: int) -> set[str]:
-    """The notes that match the FTS5 term `term`, at most `limit` of them."""
+def notes_with(index: IndexFile, terms: list[QueryTerm], most: int) -> list[int]:
+    """How many notes have each of `terms`; anything above `most` when it is more."""
+    sql = f"""
+        SELECT count(*) FROM
+        (SELECT 1 FROM notes_fts WHERE notes_fts MATCH ? LIMIT {most + 1})
+    """
+    with index.reading() as conn:
+        having = index.words.having(conn, terms) if index.words is not None else None
+        return [
+            conn.execute(sql, (str(term),)).fetchone()[0] if known is None else known
+            for term, known in zip(terms, having or [None] * len(terms), strict=True)
+        ]
+
+
+def which_have(
+    index: IndexFile, terms: list[QueryTerm], paths: list[str]
+) -> list[set[str]]:
+    """For each of `terms`, those of `paths` whose note has it."""
     sql = """
         SELECT n.path
         FROM notes_fts
         JOIN notes n ON n.id = notes_fts.rowid
-        WHERE notes_fts MATCH ?
-        LIMIT ?
+        WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    with index.reading() as conn:
-        return {row["path"] for row in read_rows(conn, sql, (term, limit))}
+    wanted = json.dumps(paths)
+    with reading_few(index, paths) as conn:
+        return [
+            {row["path"] for row in read_rows(conn, sql, (wanted, str(term)))}
+            for term in terms
+        ]
 
 
-def ranked_notes(index: IndexFile, match: str, limit: int) -> list[SearchHit]:
-    """The best `limit` notes for the FTS5 query `match`, ranked and scored as
-    in `search_notes`. Without those another note replaced."""
-    where, params = _NOT_REPLACED.where()
-    params.update(words=match, limit=limit)
-    with index.reading() as conn:
-        rows = read_rows(conn, _RANKED_SEARCH.format(scope=where), params)
+def ranked_notes(
+    index: IndexFile, terms: list[list[QueryTerm]], limit: int
+) -> list[SearchHit]:
+    """The best `limit` notes with any of `terms`, ranked and scored as in
+    `search_notes`. Without those another note replaced."""
     hits = []
-    for row in rows:
+    for row in _ranked(index, terms, limit, scope=_NOT_REPLACED):
         hit = row_to_hit(row)
         hit.score = -row["rank_score"]
         hits.append(hit)
@@ -480,7 +495,7 @@ def snippets_of(index: IndexFile, match: str, paths: list[str]) -> dict[str, str
         JOIN notes n ON n.id = notes_fts.rowid
         WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    with index.reading() as conn:
+    with reading_few(index, paths) as conn:
         rows = read_rows(conn, sql, (json.dumps(paths), match))
     # Without a match in the body it would be the start of the note: the mark
     # says there is one.
@@ -499,7 +514,7 @@ def marked_bodies(index: IndexFile, query: str, paths: list[str]) -> dict[str, s
         JOIN notes n ON n.id = notes_fts.rowid
         WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    with index.reading() as conn:
+    with reading_few(index, paths) as conn:
         rows = read_rows(conn, sql, (json.dumps(paths), match))
     return {row["path"]: row["body"] for row in rows}
 

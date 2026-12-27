@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import cast
 
 import pytest
@@ -60,7 +59,7 @@ def _signs_in(admin: TestClient, password: str) -> bool:
 def _live_sessions(admin: TestClient, person: Person) -> int:
     row = run(
         _db(admin),
-        "SELECT count(*) FROM refresh_tokens WHERE user_id = ? AND revoked_at IS NULL",
+        "SELECT count(*) FROM refresh_tokens WHERE user_id = %s AND revoked_at IS NULL",
         (person.id,),
     )
     return int(row.fetchone()[0])
@@ -121,7 +120,7 @@ def test_a_sign_in_does_not_outlive_a_reset(
         is_right = checked(password_hash, password)
         with _db(admin).writing() as db:
             db.execute(
-                "UPDATE users SET password_hash = 'another' WHERE id = ?", (bob.id,)
+                "UPDATE users SET password_hash = 'another' WHERE id = %s", (bob.id,)
             )
         return is_right
 
@@ -172,7 +171,7 @@ def test_erasing_leaves_a_number(admin: TestClient) -> None:
     _api_token(admin, bob)
     db = _db(admin)
     with db.writing() as conn:
-        conn.execute("UPDATE users SET is_admin = 0 WHERE id = ?", (bob.id,))
+        conn.execute("UPDATE users SET is_admin = false WHERE id = %s", (bob.id,))
     _rule(admin, bob.id, "hr", "propose")
     for name in ("a", "b", "c"):
         made = admin.put(f"/api/v/hr/notes/{name}.md", content="x", headers=bob.session)
@@ -190,7 +189,7 @@ def test_erasing_leaves_a_number(admin: TestClient) -> None:
         # As a damaged entry would be.
         conn.execute(
             "INSERT INTO activity (at, user_id, channel, action, detail)"
-            " VALUES ('2026-01-01', 1, 'web', 'edit', '{broken')"
+            " VALUES ('2026-01-01', 1, 'web', 'edit', '[1]')"
         )
 
     path = f"/api/accounts/{bob.id}/erase"
@@ -206,7 +205,7 @@ def test_erasing_leaves_a_number(admin: TestClient) -> None:
     everything = dump(db)
     assert "'bob'" not in everything
     assert '"bob"' not in everything
-    row = run(db, "SELECT * FROM users WHERE id = ?", (bob.id,)).fetchone()
+    row = run(db, "SELECT * FROM users WHERE id = %s", (bob.id,)).fetchone()
     assert row["password_hash"] == NO_PASSWORD_HASH
     assert run(db, "SELECT count(*) FROM vault_rules").fetchone()[0] == 0
     # What it did is still there.
@@ -226,12 +225,12 @@ def test_an_erased_agent_keeps_its_entries_without_names(
     if taken != "somebody":
         with _db(admin).writing() as db:
             db.execute(
-                "UPDATE users SET username = ? WHERE username = ?",
+                "UPDATE users SET username = %s WHERE username = %s",
                 (f"erased-{agent_id}", taken),
             )
     admin.post(f"/api/accounts/{agent_id}/deactivate")
     assert admin.post(f"/api/accounts/{agent_id}/erase").status_code == 204
     (entry,) = _activity(admin, "agent-created")
-    detail = json.loads(entry["detail"])
+    detail = entry["detail"]
     assert detail["account_id"] == agent_id
     assert "bot-of-carol" not in dump(_db(admin))

@@ -59,16 +59,16 @@ def recent_emergency_access(
     with auth_db.reading() as conn:
         rows = conn.execute(
             "SELECT e.user_id, users.username, e.reason, e.granted_at, e.expires_at,"
-            " e.user_id = ? AS is_mine, e.expires_at > ?"
+            " e.user_id = %s AS is_mine, e.expires_at > %s"
             "  AND users.is_admin AND users.is_active AS is_active"
             " FROM emergency_access e JOIN users ON users.id = e.user_id"
-            f" WHERE e.vault_id = {VAULT_ID_OF_KEY} AND e.expires_at > ?"
+            f" WHERE e.vault_id = {VAULT_ID_OF_KEY} AND e.expires_at > %s"
             " ORDER BY e.id DESC",
             (
                 int(caller.user_id),
-                now.isoformat(),
+                now,
                 key,
-                (now - SHOWN_FOR).isoformat(),
+                now - SHOWN_FOR,
             ),
         ).fetchall()
     return [EmergencyAccess(**row) for row in rows]
@@ -85,31 +85,31 @@ def take_emergency_access(  # pylint: disable=too-many-arguments,too-many-positi
     """Let `caller`, an admin, read the vault for `hours` from now. Another one
     ends the one before."""
     now = _now()
-    until = (now + timedelta(hours=hours)).isoformat()
+    until = now + timedelta(hours=hours)
     user_id = int(caller.user_id)
     with auth_db.writing() as conn:
         _end(conn, key, user_id)
         conn.execute(
-            "DELETE FROM emergency_access WHERE expires_at <= ?",
-            ((now - SHOWN_FOR).isoformat(),),
+            "DELETE FROM emergency_access WHERE expires_at <= %s",
+            (now - SHOWN_FOR,),
         )
         conn.execute(
             "INSERT INTO emergency_access"
             " (vault_id, user_id, reason, granted_at, expires_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (require_vault_id(conn, key), user_id, reason, now.isoformat(), until),
+            " VALUES (%s, %s, %s, %s, %s)",
+            (require_vault_id(conn, key), user_id, reason, now, until),
         )
-        detail: dict[str, object] = {"reason": reason, "expires_at": until}
+        detail: dict[str, object] = {"reason": reason, "expires_at": until.isoformat()}
         _log(conn, caller, vault, "emergency-access", detail)
 
 
 def _end(conn: Connection, key: str, user_id: int) -> bool:
     """End a running one now; whether there was one. The caller holds the lock
     and the transaction."""
-    now = _now().isoformat()
+    now = _now()
     cursor = conn.execute(
-        "UPDATE emergency_access SET expires_at = ?"
-        f" WHERE vault_id = {VAULT_ID_OF_KEY} AND user_id = ? AND expires_at > ?",
+        "UPDATE emergency_access SET expires_at = %s"
+        f" WHERE vault_id = {VAULT_ID_OF_KEY} AND user_id = %s AND expires_at > %s",
         (now, key, user_id, now),
     )
     return cursor.rowcount > 0

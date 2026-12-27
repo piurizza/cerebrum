@@ -176,11 +176,6 @@ def _check(snapshot: EffectiveSettings, requested: dict[str, object]) -> None:
     refuse_locked(snapshot.instance, requested)
 
 
-def _stored_value(value: object) -> object:
-    """A value as the `instance_settings` column holds it."""
-    return int(value) if isinstance(value, bool) else value
-
-
 @router.put(
     "/instance-settings",
     response_model=InstanceSettings,
@@ -204,17 +199,17 @@ def put_instance_settings(
         changes = stored_changes(read_stored_settings(conn).instance, requested)
         if changes:
             # Column names come from the request model, never from input.
-            assignments = "".join(f", {name} = ?" for name in changes)
+            assignments = "".join(f", {name} = %s" for name in changes)
             sql = (
-                "UPDATE instance_settings SET updated_at = ?, updated_by = ?"
+                "UPDATE instance_settings SET updated_at = %s, updated_by = %s"
                 f"{assignments} WHERE id = 1"
             )
             conn.execute(
                 sql,
                 (
-                    datetime.now(UTC).isoformat(),
+                    datetime.now(UTC),
                     int(caller.user_id),
-                    *(_stored_value(new) for _, new in changes.values()),
+                    *(new for _, new in changes.values()),
                 ),
             )
             record_changes(conn, caller, None, "settings.changed", changes)

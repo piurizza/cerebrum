@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import json
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import cast
 
 from pydantic import BaseModel
 
 from cerebrum.accounts.service import NotFoundError, can_sign_in
 from cerebrum.accounts.vault_access import name_of_key
-from cerebrum.auth_db import AccountsStore, Connection, hash_token
+from cerebrum.auth_db import AccountsStore, Connection, hash_token, one
 
 # Cosmetic only, for log/identification purposes (e.g. spotting a leaked
 # token shape in a log line) -- NOT a security boundary. The token's
@@ -50,8 +48,8 @@ class TokenLimits:
 NO_LIMITS = TokenLimits()
 
 
-def has_expired(expires_at: str | None, now: datetime) -> bool:
-    return expires_at is not None and datetime.fromisoformat(expires_at) <= now
+def has_expired(expires_at: datetime | None, now: datetime) -> bool:
+    return expires_at is not None and expires_at <= now
 
 
 class ApiTokenMeta(BaseModel):
@@ -61,8 +59,8 @@ class ApiTokenMeta(BaseModel):
 
     id: int
     name: str
-    created_at: str
-    last_used_at: str | None
+    created_at: datetime
+    last_used_at: datetime | None
     revoked: bool
     # True for a token that may only read notes (R8).
     read_only: bool
@@ -70,7 +68,7 @@ class ApiTokenMeta(BaseModel):
     # the account's owner made it.
     created_by: int | None
     # When it stops working, or None for never.
-    expires_at: str | None
+    expires_at: datetime | None
     expired: bool
     # The only vaults it reaches, by name, or None for every vault of its
     # account. A vault that is gone is left out.
@@ -146,7 +144,7 @@ def insert_api_token(
     transaction as the insert.
     """
     secret = f"{_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
-    created_at = datetime.now(UTC).isoformat()
+    created_at = datetime.now(UTC)
     if limits.expires_at is not None or limits.vaults is not None:
         token = f"{_LIMITED_PREFIX}{secret}"
     elif limits.read_only:
@@ -155,48 +153,47 @@ def insert_api_token(
         token = f"{_AGENT_PREFIX}{secret}"
     else:
         token = secret
-    expires_at = limits.expires_at.isoformat() if limits.expires_at else None
-    vaults = None if limits.vaults is None else json.dumps(limits.vaults)
+    vaults = None if limits.vaults is None else list(limits.vaults)
     cursor = conn.execute(
         """
         INSERT INTO api_tokens
             (user_id, name, token_hash, created_at, read_only, created_by,
              expires_at, vaults)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
         """,
         (
             user_id,
             name,
             api_token_hash(token),
             created_at,
-            int(limits.read_only),
+            limits.read_only,
             created_by,
-            expires_at,
+            limits.expires_at,
             vaults,
         ),
     )
     meta = ApiTokenMeta(
-        id=cast(int, cursor.lastrowid),
+        id=int(one(cursor)["id"]),
         name=name,
         created_at=created_at,
         last_used_at=None,
         revoked=False,
         read_only=limits.read_only,
         created_by=created_by,
-        expires_at=expires_at,
+        expires_at=limits.expires_at,
         expired=False,
         vaults=_vault_names(conn, vaults),
     )
     return token, meta
 
 
-def _vault_names(conn: Connection, vaults: str | None) -> list[str] | None:
+def _vault_names(conn: Connection, vaults: list[int] | None) -> list[str] | None:
     """The names of a token's vaults (its `vaults` column)."""
     if vaults is None:
         return None
     rows = conn.execute(
-        "SELECT key FROM vaults WHERE removed_at IS NULL"
-        " AND id IN (SELECT value FROM json_each(?)) ORDER BY key",
+        "SELECT key FROM vaults WHERE removed_at IS NULL AND id = ANY(%s) ORDER BY key",
         (vaults,),
     ).fetchall()
     return [name_of_key(row["key"]) for row in rows]
@@ -211,7 +208,7 @@ def list_api_tokens(user_id: int, auth_db: AccountsStore) -> list[ApiTokenMeta]:
             SELECT id, name, created_at, last_used_at, revoked_at, read_only,
                 created_by, expires_at, vaults
             FROM api_tokens
-            WHERE user_id = ?
+            WHERE user_id = %s
             ORDER BY created_at DESC
             """,
             (user_id,),
@@ -245,10 +242,10 @@ def revoke_api_token(user_id: int, token_id: int, auth_db: AccountsStore) -> Non
     with auth_db.writing() as conn:
         cursor = conn.execute(
             """
-            UPDATE api_tokens SET revoked_at = ?
-            WHERE id = ? AND user_id = ? AND revoked_at IS NULL
+            UPDATE api_tokens SET revoked_at = %s
+            WHERE id = %s AND user_id = %s AND revoked_at IS NULL
             """,
-            (datetime.now(UTC).isoformat(), token_id, user_id),
+            (datetime.now(UTC), token_id, user_id),
         )
         if cursor.rowcount == 0:
             raise NotFoundError(f"no api token {token_id} for this account")

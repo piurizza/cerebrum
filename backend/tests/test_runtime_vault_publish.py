@@ -48,10 +48,11 @@ def _store_templates_folder(client: TestClient, name: str, folder: str) -> None:
     auth_db = app.state.auth_db
     with auth_db.writing() as conn:
         vault_id = conn.execute(
-            "SELECT id FROM vaults WHERE key = ? AND removed_at IS NULL", (name,)
-        ).fetchone()[0]
+            "SELECT id FROM vaults WHERE key = %s AND removed_at IS NULL", (name,)
+        ).fetchone()["id"]
         conn.execute(
-            "INSERT INTO vault_preferences (vault_id, templates_folder) VALUES (?, ?)",
+            "INSERT INTO vault_preferences (vault_id, templates_folder)"
+            " VALUES (%s, %s)",
             (vault_id, folder),
         )
         snapshot = resolve_effective_settings(app, conn)
@@ -63,7 +64,7 @@ def _rebuild_when_the_lock_frees(app: FastAPI) -> threading.Thread:
     resolves against whatever the registry holds by then."""
 
     def change() -> None:
-        with app.state.auth_db.reading() as conn:
+        with app.state.auth_db.writing() as conn:
             snapshot = resolve_effective_settings(app, conn)
             apply_effective_settings(app, snapshot)
 
@@ -178,7 +179,7 @@ def test_a_restore_that_cannot_resolve_its_settings_changes_nothing(
     with _db(admin).reading() as conn:
         removed_at = conn.execute(
             "SELECT removed_at FROM vaults WHERE key = 'support'"
-        ).fetchone()[0]
+        ).fetchone()["removed_at"]
     assert removed_at is not None
     assert current_settings() is before
     assert not in_use(_db(admin))

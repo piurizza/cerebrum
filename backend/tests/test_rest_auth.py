@@ -265,7 +265,7 @@ def test_deactivated_accounts_token_rejected_on_next_rest_request(
 
     auth_db: AccountsStore = client.app.state.auth_db
     with auth_db.writing() as conn:
-        conn.execute("UPDATE users SET is_active = 0")
+        conn.execute("UPDATE users SET is_active = false")
 
     response = client.get("/api/notes", headers=headers)
     assert response.status_code == 401

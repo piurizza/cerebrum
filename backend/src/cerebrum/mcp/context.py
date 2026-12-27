@@ -357,7 +357,7 @@ class RefusedCalls(Middleware):
 def _named(auth_db: AccountsStore, caller: Caller) -> str:
     with auth_db.reading() as conn:
         row = conn.execute(
-            "SELECT username FROM users WHERE id = ?", (caller.user_id,)
+            "SELECT username FROM users WHERE id = %s", (caller.user_id,)
         ).fetchone()
     token = "" if caller.token_id is None else f" with token {caller.token_id}"
     return f"{row['username'] if row else caller.user_id}{token}"

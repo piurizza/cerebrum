@@ -109,7 +109,7 @@ def test_a_token_ends_on_its_date(admin: TestClient) -> None:
     db = _auth_db(admin)
     with db.writing() as conn:
         conn.execute(
-            "UPDATE api_tokens SET expires_at = ? WHERE id = ?",
+            "UPDATE api_tokens SET expires_at = %s WHERE id = %s",
             ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), made["id"]),
         )
     late = _as(admin, made["token"], "GET", "/notes")

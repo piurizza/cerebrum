@@ -59,7 +59,7 @@ def _insert_invite(
             """
             INSERT INTO invites
                 (token_hash, created_by, expires_at, consumed_at, consumed_by)
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s)
             """,
             (
                 token_hash,
@@ -278,7 +278,7 @@ def test_authenticate_with_deactivated_account_fails(
 ) -> None:
     _bootstrap_admin(auth_db, "alice")
     with auth_db.writing() as conn:
-        conn.execute("UPDATE users SET is_active = 0 WHERE username = 'alice'")
+        conn.execute("UPDATE users SET is_active = false WHERE username = 'alice'")
 
     with pytest.raises(InvalidCredentialError):
         asyncio.run(authenticate("alice", VALID_PASSWORD, auth_db))
@@ -368,7 +368,7 @@ def test_waiting_for_one_account_does_not_hold_up_another(
 def _make_password_less(auth_db: AccountsStore, username: str) -> None:
     with auth_db.writing() as conn:
         conn.execute(
-            "UPDATE users SET password_hash = ? WHERE username = ?",
+            "UPDATE users SET password_hash = %s WHERE username = %s",
             (NO_PASSWORD_HASH, username),
         )
 

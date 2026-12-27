@@ -49,7 +49,7 @@ def _admin(client: TestClient, vault: Path) -> TestClient:
 
 def _give(admin: TestClient, username: str, role: str) -> None:
     db: AccountsStore = admin.app.state.auth_db  # type: ignore[attr-defined]
-    found = run(db, "SELECT id FROM users WHERE username = ?", (username,))
+    found = run(db, "SELECT id FROM users WHERE username = %s", (username,))
     add_rule(db, int(found.fetchone()["id"]), MAIN_VAULT_KEY, role)
 
 
@@ -381,8 +381,8 @@ def test_edits_at_the_same_time_are_all_in_it(
     config = replace(get_settings().vault_configs()[0], root=vault)
     with auth_db.writing() as conn:
         conn.execute(
-            "INSERT OR IGNORE INTO vaults (key, source, created_at)"
-            " VALUES ('@main', 'main', '')"
+            "INSERT INTO vaults (key, source, created_at)"
+            " VALUES ('@main', 'main', now()) ON CONFLICT DO NOTHING"
         )
     member_id = add_accounts(auth_db)[1]
     caller = Caller(user_id=member_id)

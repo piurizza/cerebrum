@@ -9,6 +9,7 @@ from typing import Any, cast
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from psycopg_pool import PoolTimeout
 
 from cerebrum.settings import get_settings
 
@@ -130,6 +131,27 @@ def test_half_a_character_is_refused(
         headers={"Content-Type": "application/json"},
     )
     assert answer.status_code in (400, 422), answer.text
+
+
+def test_what_the_database_cannot_hold_is_refused(
+    client: TestClient,
+) -> None:
+    who = {"username": "a\x00b", "password": "p" * 15}
+    made = client.post("/api/auth/login", json=who)
+    assert _code(made, 422) == "invalid_request"
+
+
+def test_a_database_that_is_gone_is_a_503(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    def gone() -> None:
+        raise PoolTimeout("couldn't get a connection after 30.00 sec")
+
+    monkeypatch.setattr(client.app.state.database, "connection", gone)
+    answer = client.get("/api/notes")
+    assert _code(answer, 503) == "unavailable"
+    assert "30.00" not in answer.text
 
 
 def test_an_unexpected_error_says_nothing_of_itself(

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 
+import psycopg
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -106,6 +107,18 @@ async def _half_a_character(_request: Request, exc: Exception) -> JSONResponse:
     return _answer(422, "The text has a broken character", "invalid_request")
 
 
+async def _not_storable(_request: Request, exc: Exception) -> JSONResponse:
+    """A character that PostgreSQL has no room for (NUL), or an id beyond its
+    numbers. Logged, as it can come from a request that was carried out in part."""
+    logger.warning("The database refused a value", exc_info=exc)
+    return _answer(422, "The database can't hold a value in this", "invalid_request")
+
+
+async def _no_database(_request: Request, exc: Exception) -> JSONResponse:
+    logger.error("The database doesn't answer", exc_info=exc)
+    return _answer(503, "The database doesn't answer. Try again later.", "unavailable")
+
+
 async def _invalid_cursor(_request: Request, exc: Exception) -> JSONResponse:
     return _answer(422, str(exc), "invalid_cursor")
 
@@ -139,6 +152,8 @@ def add_error_answers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, _refused)
     app.add_exception_handler(RequestValidationError, _invalid)
     app.add_exception_handler(UnicodeEncodeError, _half_a_character)
+    app.add_exception_handler(psycopg.DataError, _not_storable)
+    app.add_exception_handler(psycopg.OperationalError, _no_database)
     app.add_exception_handler(InvalidCursorError, _invalid_cursor)
     app.add_exception_handler(VaultFolderMissingError, _vault_folder_missing)
     app.add_exception_handler(TooManyAttemptsError, _too_many_attempts)

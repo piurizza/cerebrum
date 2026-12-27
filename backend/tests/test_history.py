@@ -29,6 +29,7 @@ from cerebrum.notes.service import (
 from cerebrum.notes.trash import discard_note, restore_note
 from cerebrum.settings import Settings
 from tests.mcp_test_support import issue_test_access_token, mcp_test_client
+from tests.postgres_support import connect_accounts
 from tests.test_mcp_tools import _call, _mcp_server
 
 DAY = 86_400
@@ -538,6 +539,7 @@ def _serve(vault: Path, port: int, log: Path) -> subprocess.Popen[bytes]:
 
 
 def test_a_hard_kill_during_saves_loses_none_of_them(tmp_path: Path) -> None:
+    connect_accounts()  # makes the database that the server is told of
     vault = tmp_path / "vault"
     vault.mkdir()
     with socket.socket() as probe:

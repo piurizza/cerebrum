@@ -4,7 +4,8 @@
 
 The archive has the folders of an install made by the install script: `vault/`
 is the main vault, `vaults/<name>/` each other one, and `data/` what is kept
-beside the accounts database (`other/<name>/` what is kept in neither).
+beside the vaults (`other/<name>/` what is kept in neither). The PostgreSQL
+database is in `data/database/`, a file for each table as `COPY` writes it.
 Without the search index, which is made again, and without `.env`, which this
 program can't see."""
 
@@ -22,9 +23,13 @@ import time
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, BinaryIO
+
+import psycopg
+from psycopg import sql
 
 from cerebrum.auth_db import AccountsStore
+from cerebrum.database.pool import DatabaseError, Pool, open_pool
 from cerebrum.history.versions import FILE_NAME as HISTORY_FILE
 from cerebrum.history.worker import history_folder
 from cerebrum.runtime_vaults import list_removed, live_runtime_names, runtime_config
@@ -49,16 +54,25 @@ class _ChangingError(Exception):
 
 class Backup:
     def __init__(self, settings: Settings, archive: tarfile.TarFile) -> None:
-        self._accounts = settings.auth_db_path.resolve()
+        self._settings = settings
+        self._data = settings.auth_db_path.resolve().parent
         self._archive = archive
         self.problems: list[str] = []
-        self._vaults = _vaults(settings, self.problems)
+        self._vaults = settings.vault_configs()
 
     def write(self) -> None:
-        self._add_database(self._accounts, self._name(self._accounts, "accounts"))
+        try:
+            url = self._settings.cerebrum_database_url
+            pool = open_pool(url.get_secret_value() if url else "")
+        except DatabaseError as exc:
+            self.problems.append(f"the accounts and settings: {exc}")
+        else:
+            with pool:
+                self._vaults = _vaults(self._settings, pool, self.problems)
+                self._add_tables(pool)
         # The state is written by itself, as copying its files could mix two
         # moments.
-        own = {Path(f"{self._accounts}{end}") for end in _SIDE_FILES}
+        own: set[Path] = set()
         for config in self._vaults:
             index = config.index_path.resolve()
             own |= {Path(f"{index}{end}") for end in _SIDE_FILES}
@@ -82,8 +96,8 @@ class Backup:
             if file.is_relative_to(root):
                 top = "vault" if config.is_default else f"vaults/{config.name}"
                 return (Path(top) / file.relative_to(root)).as_posix()
-        if file.is_relative_to(self._accounts.parent):
-            return f"data/{file.relative_to(self._accounts.parent).as_posix()}"
+        if file.is_relative_to(self._data):
+            return f"data/{file.relative_to(self._data).as_posix()}"
         return f"other/{owner}/{file.name}"
 
     def _add_folder(self, folder: Path, own: set[Path]) -> None:
@@ -139,6 +153,27 @@ class Backup:
             content.seek(0)
             self._archive.addfile(about, content)
 
+    def _add_tables(self, pool: Pool) -> None:
+        """Every table, all as of one moment."""
+        try:
+            with pool.connection() as conn:
+                conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+                with conn.transaction():
+                    tables = conn.execute(
+                        "SELECT tablename FROM pg_tables"
+                        " WHERE schemaname = current_schema() ORDER BY tablename"
+                    ).fetchall()
+                    for table in (row["tablename"] for row in tables):
+                        with tempfile.SpooledTemporaryFile(_IN_MEMORY) as content:
+                            command = sql.SQL("COPY {} TO STDOUT")
+                            name = sql.Identifier(table)
+                            with conn.cursor().copy(command.format(name)) as rows:
+                                for part in rows:
+                                    content.write(part)
+                            self._add_own(content, f"data/database/{table}.copy")
+        except (psycopg.Error, OSError) as exc:
+            self.problems.append(f"the accounts and settings: {exc}")
+
     def _add_database(self, file: Path, name: str) -> None:
         """A copy as of one moment, whatever is being written."""
         try:
@@ -147,12 +182,15 @@ class Backup:
             self.problems.append(f"{file}: {exc}")
             return
         with content:
-            about = tarfile.TarInfo(name)
-            about.size, about.mode = content.seek(0, os.SEEK_END), 0o600
-            about.mtime = int(time.time())
-            about.uid, about.gid = os.getuid(), os.getgid()
-            content.seek(0)
-            self._archive.addfile(about, content)
+            self._add_own(content, name)
+
+    def _add_own(self, content: IO[bytes], name: str) -> None:
+        about = tarfile.TarInfo(name)
+        about.size, about.mode = content.seek(0, os.SEEK_END), 0o600
+        about.mtime = int(time.time())
+        about.uid, about.gid = os.getuid(), os.getgid()
+        content.seek(0)
+        self._archive.addfile(about, content)
 
 
 def _database_copy(file: Path) -> BinaryIO:
@@ -172,17 +210,17 @@ def _state(file: os.stat_result) -> tuple[int, int, int]:
     return file.st_ino, file.st_size, file.st_mtime_ns
 
 
-def _vaults(settings: Settings, problems: list[str]) -> list[VaultConfig]:
+def _vaults(settings: Settings, pool: Pool, problems: list[str]) -> list[VaultConfig]:
     """Those of the settings and those made in the app. A removed one too, while
     its folder is there: it can still be restored in the app."""
     configs = settings.vault_configs()
-    if not settings.auth_db_path.exists():
-        return configs
-    uri = f"{settings.auth_db_path.resolve().as_uri()}?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
-        accounts = AccountsStore(db)
+    accounts = AccountsStore(pool)
+    try:
         names = live_runtime_names(accounts)
         removed = [vault.name for vault in list_removed(accounts)]
+    except psycopg.Error as exc:
+        problems.append(f"the vaults made in the app: {exc}")
+        return configs
     base = settings.cerebrum_vaults_dir
     if base is None:
         problems += [

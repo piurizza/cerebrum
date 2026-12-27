@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import select
 from typing import Any
 
 import psycopg
@@ -31,8 +32,8 @@ class DatabaseError(RuntimeError):
 
 def open_pool(url: str, *, wait_seconds: float = _STARTUP_SECONDS) -> Pool:
     """Connections to the database at `url`, once it answers and can hold
-    Cerebrum's data. Used as `with pool.connection() as conn:`, which is one
-    transaction: committed at its end, undone if it raises."""
+    Cerebrum's data. A statement by itself may only read. What writes does so in
+    a transaction: `with pool.connection() as conn, conn.transaction():`."""
     parts = _parse(url)
     where = _describe(parts)
     pool: Pool = ConnectionPool(
@@ -41,10 +42,8 @@ def open_pool(url: str, *, wait_seconds: float = _STARTUP_SECONDS) -> Pool:
         max_size=_MOST_CONNECTIONS,
         open=False,
         name="cerebrum",
-        # A connection that a restart of the database cut is replaced, instead
-        # of failing the request that gets it.
-        check=ConnectionPool.check_connection,
-        configure=_use_utc,
+        check=_check,
+        configure=_prepare,
         kwargs=_connection_options(parts),
     )
     try:
@@ -72,11 +71,24 @@ def _connection_options(parts: dict[str, Any]) -> dict[str, Any]:
     return options
 
 
-def _use_utc(conn: Connection) -> None:
-    """Times are kept and read in UTC; the apps show them in local time. Not as
-    a connection option: PgBouncer refuses those."""
+def _check(conn: Connection) -> None:
+    """Raises for a connection that a restart of the database cut, which the pool
+    then replaces instead of failing the request that gets it. The database sends
+    nothing on an idle one until it ends it, so only then is it asked."""
+    if select.select([conn], [], [], 0)[0]:
+        ConnectionPool.check_connection(conn)
+
+
+def _prepare(conn: Connection) -> None:
+    """Not as connection options: PgBouncer refuses those."""
+    # So that a read takes one trip to the database, without a BEGIN and COMMIT.
+    conn.autocommit = True
+    # Times are kept and read in UTC; the apps show them in local time.
     conn.execute("SET TIME ZONE 'UTC'")
-    conn.commit()
+    conn.execute("SET default_transaction_read_only = on")
+    # Those of `conn.transaction()`, whatever the database's own defaults are.
+    conn.read_only = False
+    conn.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
 
 
 def _require_usable(conn: Connection, where: str) -> None:

@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import secrets
-import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import cast
 
 import anyio
 from argon2 import PasswordHasher
@@ -24,7 +22,7 @@ from cerebrum.accounts.throttle import (
     end_confirming,
     end_sign_in,
 )
-from cerebrum.auth_db import AccountsStore, Connection, hash_token
+from cerebrum.auth_db import AccountsStore, Connection, UniqueViolation, hash_token, one
 from cerebrum.settings import get_settings
 
 # Below this, a compromised/guessed password is cheap to brute-force even
@@ -65,7 +63,7 @@ def can_sign_in(conn: Connection, user_id: int) -> bool:
     `person` does, an `agent` is reached through its tokens only. The hash
     alone does not tell: a provider person has `NO_PASSWORD_HASH` too."""
     row = conn.execute(
-        "SELECT 1 FROM users WHERE id = ? AND kind = 'person'", (user_id,)
+        "SELECT 1 FROM users WHERE id = %s AND kind = 'person'", (user_id,)
     ).fetchone()
     return row is not None
 
@@ -78,7 +76,7 @@ def other_admin_has_password(conn: Connection, user_id: int) -> bool:
     row = conn.execute(
         """
         SELECT 1 FROM users
-        WHERE is_admin = 1 AND is_active = 1 AND id != ? AND password_hash != ?
+        WHERE is_admin AND is_active AND id != %s AND password_hash != %s
         LIMIT 1
         """,
         (user_id, NO_PASSWORD_HASH),
@@ -138,7 +136,7 @@ class User(BaseModel):
     username: str
     is_admin: bool
     is_active: bool
-    created_at: str
+    created_at: datetime
 
 
 def check_password_length(password: str) -> None:
@@ -156,11 +154,11 @@ def hash_password(password: str) -> str:
 def revoke_sessions(conn: Connection, user_id: int) -> None:
     """End every session of the account, and a reset link not used yet."""
     conn.execute(
-        "UPDATE refresh_tokens SET revoked_at = ?"
-        " WHERE user_id = ? AND revoked_at IS NULL",
-        (datetime.now(UTC).isoformat(), user_id),
+        "UPDATE refresh_tokens SET revoked_at = %s"
+        " WHERE user_id = %s AND revoked_at IS NULL",
+        (datetime.now(UTC), user_id),
     )
-    conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM password_resets WHERE user_id = %s", (user_id,))
 
 
 def is_first_account(auth_db: AccountsStore) -> bool:
@@ -174,13 +172,13 @@ def find_valid_invite_token_hash(auth_db: AccountsStore, token: str) -> str | No
     (`api/oidc.py`), which checks the invite before sending the browser to
     the provider and consumes it, by hash, in the callback."""
     token_hash = hash_token(token)
-    now = datetime.now(UTC).isoformat()
+    now = datetime.now(UTC)
     with auth_db.reading() as conn:
         valid = invite_hash_is_valid(conn, token_hash, now)
     return token_hash if valid else None
 
 
-def invite_hash_is_valid(conn: Connection, token_hash: str, now: str) -> bool:
+def invite_hash_is_valid(conn: Connection, token_hash: str, now: datetime) -> bool:
     """Whether `token_hash` names an invite that is unexpired at `now` and
     not yet consumed. The
     OpenID Connect sign-up re-checks the invite inside the transaction that
@@ -188,7 +186,7 @@ def invite_hash_is_valid(conn: Connection, token_hash: str, now: str) -> bool:
     row = conn.execute(
         """
         SELECT 1 FROM invites
-        WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ?
+        WHERE token_hash = %s AND consumed_at IS NULL AND expires_at > %s
         """,
         (token_hash, now),
     ).fetchone()
@@ -196,7 +194,7 @@ def invite_hash_is_valid(conn: Connection, token_hash: str, now: str) -> bool:
 
 
 def _bootstrap_first_admin(
-    auth_db: AccountsStore, username: str, password_hash: str, created_at: str
+    auth_db: AccountsStore, username: str, password_hash: str, created_at: datetime
 ) -> int:
     # WHERE NOT EXISTS makes this INSERT atomic against a second, concurrent
     # bootstrap attempt: at most one of two racing callers can observe zero
@@ -207,21 +205,22 @@ def _bootstrap_first_admin(
             """
             INSERT INTO users
                 (username, password_hash, is_admin, is_active, created_at, kind)
-            SELECT ?, ?, 1, 1, ?, 'person'
+            SELECT %s, %s, true, true, %s, 'person'
             WHERE NOT EXISTS (SELECT 1 FROM users)
+            RETURNING id
             """,
             (username, password_hash, created_at),
         )
         if cursor.rowcount != 1:
             raise InvalidTokenError("setup token already used to bootstrap an account")
-        return cast(int, cursor.lastrowid)
+        return int(one(cursor)["id"])
 
 
 def _register_with_invite(
     auth_db: AccountsStore,
     username: str,
     password_hash: str,
-    created_at: str,
+    created_at: datetime,
     invite_token_hash: str,
 ) -> int:
     # Insert the user before consuming the invite (rather than the other
@@ -237,16 +236,17 @@ def _register_with_invite(
             """
             INSERT INTO users
                 (username, password_hash, is_admin, is_active, created_at, kind)
-            VALUES (?, ?, 0, 1, ?, 'person')
+            VALUES (%s, %s, false, true, %s, 'person')
+            RETURNING id
             """,
             (username, password_hash, created_at),
         )
-        user_id = cast(int, insert_cursor.lastrowid)
+        user_id = int(one(insert_cursor)["id"])
 
         update_cursor = conn.execute(
             """
-            UPDATE invites SET consumed_at = ?, consumed_by = ?
-            WHERE token_hash = ? AND consumed_at IS NULL
+            UPDATE invites SET consumed_at = %s, consumed_by = %s
+            WHERE token_hash = %s AND consumed_at IS NULL
             """,
             (created_at, user_id, invite_token_hash),
         )
@@ -299,7 +299,7 @@ async def register_account(
     # would block every other in-flight request for the duration of each
     # registration, so it's offloaded to a worker thread.
     password_hash = await anyio.to_thread.run_sync(hash_password, password)
-    created_at = datetime.now(UTC).isoformat()
+    created_at = datetime.now(UTC)
 
     try:
         if invite_token_hash is not None:
@@ -310,7 +310,7 @@ async def register_account(
             user_id = _bootstrap_first_admin(
                 auth_db, username, password_hash, created_at
             )
-    except sqlite3.IntegrityError as exc:
+    except UniqueViolation as exc:
         # Not pre-checked with a SELECT (that would be its own race window)
         # -- the UNIQUE constraint on users.username is the sole arbiter.
         raise UsernameTakenError(username) from exc
@@ -384,7 +384,7 @@ async def authenticate(
         row = conn.execute(
             """
             SELECT id, username, password_hash, is_admin, is_active, created_at
-            FROM users WHERE username = ?
+            FROM users WHERE username = %s
             """,
             (username,),
         ).fetchone()
@@ -408,7 +408,7 @@ async def authenticate(
     # deactivated: that ends every session, so none may start after it.
     with auth_db.reading() as conn:
         is_current = conn.execute(
-            "SELECT 1 FROM users WHERE id = ? AND password_hash = ? AND is_active",
+            "SELECT 1 FROM users WHERE id = %s AND password_hash = %s AND is_active",
             (row["id"], row["password_hash"]),
         ).fetchone()
     if is_current is None:
@@ -460,8 +460,8 @@ async def change_password(
         conn.execute(
             """
             UPDATE users
-            SET password_hash = ?
-            WHERE id = ?
+            SET password_hash = %s
+            WHERE id = %s
             """,
             (new_hash, user_id),
         )
@@ -489,7 +489,7 @@ async def confirm_current_password(
         row = conn.execute(
             """
             SELECT id, username, password_hash, is_admin, is_active, created_at
-            FROM users WHERE id = ?
+            FROM users WHERE id = %s
             """,
             (user_id,),
         ).fetchone()

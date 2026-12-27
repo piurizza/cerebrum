@@ -75,8 +75,9 @@ AGENT_ROLE_CAP: AccessRole = "write"
 # What a vault gives accounts without a rule: the ladder up to
 # `DEFAULT_ACCESS_CAP`, never maintainer or owner (R5). The one definition:
 # the policy checks, the request model and `vault_role` derive from it.
-# `auth_schema.sql`'s CHECK on `vault_settings.access_without_rule` repeats
-# it in SQL, and a test keeps the two equal.
+# `database/migrations/0001_accounts.sql`'s CHECK on
+# `vault_policy.access_without_rule` repeats it in SQL, and a test keeps the two
+# equal.
 DefaultAccessRole = Literal["none", "read", "propose", "write"]
 DEFAULT_ACCESS_CAP: AccessRole = "write"
 # What a group of the identity provider can be given on a vault.
@@ -274,7 +275,7 @@ class Settings(BaseSettings):
     cerebrum_index_path: Path | None = None
     cerebrum_auth_db_path: Path | None = None
     # The PostgreSQL database, as `postgresql://user:password@host:5432/name`.
-    # Blank means none, while nothing is kept in it yet (`database/`).
+    # Holds the accounts and settings (`auth_db.py`).
     cerebrum_database_url: SecretStr | None = None
     # Serve the vault without ever writing to it: note and attachment
     # writes are refused, MCP write tools aren't offered, and an external

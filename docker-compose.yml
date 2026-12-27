@@ -22,6 +22,9 @@ services:
       # instead of silently starting with an empty/missing secret.
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?}
       AUTH_SETUP_TOKEN: ${AUTH_SETUP_TOKEN:?}
+      # The PostgreSQL database with the accounts and settings: the `database`
+      # service below, or a server of your own (then that one isn't started).
+      CEREBRUM_DATABASE_URL: ${CEREBRUM_DATABASE_URL:-postgresql://cerebrum:${CEREBRUM_DATABASE_PASSWORD:?set it in .env to the output of openssl rand -hex 32}@database:5432/cerebrum}
       # Opt-in for bind-mount/network filesystems where inotify events are
       # unreliable (Docker Desktop on macOS/Windows, NFS) -- left empty by
       # default so the operator decides, not an auto-detect guess.
@@ -164,6 +167,33 @@ services:
       # minutes. Failed checks in this window don't count, so the frontend
       # (which waits for a healthy backend) is not given up on meanwhile.
       start_period: 10m
+    depends_on:
+      database:
+        condition: service_healthy
+        # Not started with a server of your own.
+        required: false
+
+  # The accounts and settings. pgvector is PostgreSQL with one extension more.
+  database:
+    image: pgvector/pgvector:1.0.0-pg18-trixie
+    # In no profile, so always started, unless CEREBRUM_DATABASE_URL names a
+    # server of your own.
+    profiles: ["${CEREBRUM_DATABASE_URL:+not-used}"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cerebrum
+      # Read once, when the database is made.
+      POSTGRES_PASSWORD: ${CEREBRUM_DATABASE_PASSWORD:-}
+    volumes:
+      - cerebrum_database:/var/lib/postgresql
+    healthcheck:
+      # Over the network: while it is being made, it answers only inside.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "cerebrum"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 1m
+    # No `ports`: only the backend, over the compose network, talks to it.
 
   frontend:
     # Same as the backend's `image:` above.
@@ -223,4 +253,5 @@ services:
     # No `ports`: only the backend, over the compose network, talks to it.
 
 volumes:
+  cerebrum_database:
   cerebrum_tls_certs:

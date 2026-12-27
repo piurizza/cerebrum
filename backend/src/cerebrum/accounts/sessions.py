@@ -79,9 +79,9 @@ def _insert_refresh_token(
     conn.execute(
         """
         INSERT INTO refresh_tokens (user_id, token_hash, family_id, expires_at)
-        VALUES (?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s)
         """,
-        (user_id, hash_token(refresh_token), family_id, expires_at.isoformat()),
+        (user_id, hash_token(refresh_token), family_id, expires_at),
     )
     return refresh_token
 
@@ -108,7 +108,6 @@ def refresh_session(refresh_token: str, auth_db: AccountsStore) -> tuple[str, st
     legitimate).
     """
     now = datetime.now(UTC)
-    now_iso = now.isoformat()
     token_hash = hash_token(refresh_token)
 
     # One block spans the UPDATE attempt and, when it misses, the follow-up
@@ -126,11 +125,11 @@ def refresh_session(refresh_token: str, auth_db: AccountsStore) -> tuple[str, st
         # its result happen in one round trip against the connection.
         rotate_cursor = conn.execute(
             """
-            UPDATE refresh_tokens SET revoked_at = ?
-            WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
+            UPDATE refresh_tokens SET revoked_at = %s
+            WHERE token_hash = %s AND revoked_at IS NULL AND expires_at > %s
             RETURNING user_id, family_id
             """,
-            (now_iso, token_hash, now_iso),
+            (now, token_hash, now),
         )
         owner_row = rotate_cursor.fetchone()
 
@@ -147,7 +146,7 @@ def refresh_session(refresh_token: str, auth_db: AccountsStore) -> tuple[str, st
         # doesn't exist, is expired, or was already rotated away. One more
         # SELECT (no WHERE on revoked_at/expires_at) tells which.
         existing_row = conn.execute(
-            "SELECT family_id, revoked_at FROM refresh_tokens WHERE token_hash = ?",
+            "SELECT family_id, revoked_at FROM refresh_tokens WHERE token_hash = %s",
             (token_hash,),
         ).fetchone()
 
@@ -158,10 +157,10 @@ def refresh_session(refresh_token: str, auth_db: AccountsStore) -> tuple[str, st
             # one.
             conn.execute(
                 """
-                UPDATE refresh_tokens SET revoked_at = ?
-                WHERE family_id = ? AND revoked_at IS NULL
+                UPDATE refresh_tokens SET revoked_at = %s
+                WHERE family_id = %s AND revoked_at IS NULL
                 """,
-                (now_iso, existing_row["family_id"]),
+                (now, existing_row["family_id"]),
             )
             reuse_detected = True
 
@@ -178,10 +177,10 @@ def end_session(refresh_token: str, auth_db: AccountsStore) -> None:
     with auth_db.writing() as conn:
         conn.execute(
             """
-            UPDATE refresh_tokens SET revoked_at = ?
+            UPDATE refresh_tokens SET revoked_at = %s
             WHERE revoked_at IS NULL AND family_id = (
-                SELECT family_id FROM refresh_tokens WHERE token_hash = ?
+                SELECT family_id FROM refresh_tokens WHERE token_hash = %s
             )
             """,
-            (datetime.now(UTC).isoformat(), hash_token(refresh_token)),
+            (datetime.now(UTC), hash_token(refresh_token)),
         )

@@ -3,9 +3,9 @@ under the vault's id, a default access that stops at write (R5)."""
 
 from __future__ import annotations
 
-import sqlite3
 from typing import get_args
 
+import psycopg
 import pytest
 from pydantic import ValidationError
 
@@ -65,8 +65,8 @@ def test_a_default_access_above_write_is_refused(
 def test_the_sql_check_allows_exactly_the_defaults_python_defines(
     auth_db: AccountsStore,
 ) -> None:
-    """`DefaultAccessRole` is the one definition; `auth_schema.sql` repeats
-    it in a CHECK, and the two must not drift apart."""
+    """`DefaultAccessRole` is the one definition; the table repeats it in a
+    CHECK, and the two must not drift apart."""
     accepted = []
     probe = vault_id(auth_db, "probe")
     for level in ROLE_LADDER:
@@ -74,11 +74,11 @@ def test_the_sql_check_allows_exactly_the_defaults_python_defines(
             with auth_db.writing() as conn:
                 conn.execute(
                     "INSERT INTO vault_policy (vault_id, access_without_rule)"
-                    " VALUES (?, ?)",
+                    " VALUES (%s, %s)",
                     (probe, level),
                 )
                 conn.execute("DELETE FROM vault_policy")
-        except sqlite3.IntegrityError:
+        except psycopg.IntegrityError:
             continue
         accepted.append(level)
 

@@ -99,7 +99,7 @@ def _changes(admin: TestClient, vault: str | None = None) -> list[dict[str, obje
             " WHERE action = 'vault.preferences_changed' ORDER BY id"
         ).fetchall()
     return [
-        {**dict(row), "detail": json.loads(row["detail"])}
+        {**dict(row), "detail": row["detail"]}
         for row in rows
         if vault is None or row["vault"] == vault
     ]
@@ -117,9 +117,9 @@ def _store(admin: TestClient, sql: str, *params: object) -> None:
 def _vault_id(admin: TestClient, key: str) -> int:
     with accounts_db(admin).reading() as conn:
         row = conn.execute(
-            "SELECT id FROM vaults WHERE key = ? AND removed_at IS NULL", (key,)
+            "SELECT id FROM vaults WHERE key = %s AND removed_at IS NULL", (key,)
         ).fetchone()
-    return int(row[0])
+    return int(row["id"])
 
 
 # Reading.
@@ -490,7 +490,7 @@ def test_a_field_the_main_vaults_variable_sets_is_locked_there(
 def test_null_clears_the_value_stored_under_a_lock(admin: TestClient) -> None:
     _store(
         admin,
-        "INSERT INTO vault_preferences (vault_id, link_format) VALUES (?, 'markdown')",
+        "INSERT INTO vault_preferences (vault_id, link_format) VALUES (%s, 'markdown')",
         _vault_id(admin, "@main"),
     )
     locked = _field(admin, "default", "link_format")

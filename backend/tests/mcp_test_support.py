@@ -15,7 +15,6 @@ from fastapi.testclient import TestClient
 from fastmcp import FastMCP
 
 from cerebrum.auth_db import AccountsStore
-from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.index.db import connect
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.main import create_app
@@ -23,6 +22,7 @@ from cerebrum.mcp.server import create_mcp_server
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime
 from tests.accounts_sql import run
+from tests.postgres_support import connect_accounts
 
 INITIALIZE_PAYLOAD = {
     "jsonrpc": "2.0",
@@ -204,14 +204,14 @@ def _json_rpc_message(body: str) -> dict[str, Any]:
 
 
 def member_accounts_db() -> AccountsStore:
-    """An in-memory accounts database holding only account `1`, a plain
+    """An accounts database holding only account `1`, a plain
     member -- the account `mcp_caller` signs in as -- with no access
     rules, so it may use the main vault and no other."""
-    auth_db = connect_auth_db(Path(":memory:"))
+    auth_db = connect_accounts(another=True)
     with auth_db.writing() as conn:
         conn.execute(
             "INSERT INTO users (id, username, password_hash, created_at)"
-            " VALUES (1, 'member', 'unused', ?)",
+            " VALUES (1, 'member', 'unused', %s)",
             (datetime.now(UTC).isoformat(),),
         )
     return auth_db
@@ -268,14 +268,14 @@ def add_accounts(auth_db: AccountsStore) -> tuple[str, str]:
     """An admin and a plain account, as the ids a token would carry."""
     created = datetime.now(UTC).isoformat()
     ids = []
-    for username, is_admin in (("admin", 1), ("member", 0)):
+    for username, is_admin in (("admin", True), ("member", False)):
         cursor = run(
             auth_db,
             "INSERT INTO users (username, password_hash, is_admin, created_at) "
-            "VALUES (?, 'unused', ?, ?)",
+            "VALUES (%s, 'unused', %s, %s) RETURNING id",
             (username, is_admin, created),
         )
-        ids.append(str(cursor.lastrowid))
+        ids.append(str(cursor.fetchone()["id"]))
     return ids[0], ids[1]
 
 

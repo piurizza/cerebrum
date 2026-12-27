@@ -36,12 +36,12 @@ def _insert_user(
         conn.execute(
             """
             INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
-            VALUES (?, ?, 0, ?, ?)
+            VALUES (%s, %s, false, %s, %s)
             """,
             (
                 username,
                 _password_hasher.hash(password),
-                int(is_active),
+                is_active,
                 datetime.now(UTC).isoformat(),
             ),
         )
@@ -57,7 +57,7 @@ def _insert_user_with_hash(
         conn.execute(
             """
             INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
-            VALUES (?, ?, 0, 1, ?)
+            VALUES (%s, %s, false, true, %s)
             """,
             (username, password_hash, datetime.now(UTC).isoformat()),
         )
@@ -496,7 +496,7 @@ def _link(client: TestClient, username: str, subject: str) -> None:
         conn.execute(
             """
             INSERT INTO oidc_identities (issuer, subject, user_id, created_at)
-            SELECT ?, ?, id, ? FROM users WHERE username = ?
+            SELECT %s, %s, id, %s FROM users WHERE username = %s
             """,
             (_OIDC_ISSUER, subject, datetime.now(UTC).isoformat(), username),
         )
@@ -564,7 +564,7 @@ def test_password_switch_off_ignores_a_link_from_another_issuer(
         conn.execute(
             """
             INSERT INTO oidc_identities (issuer, subject, user_id, created_at)
-            SELECT 'https://old-idp.test', 'nico-subject', id, ? FROM users
+            SELECT 'https://old-idp.test', 'nico-subject', id, %s FROM users
             WHERE username = 'nico'
             """,
             (datetime.now(UTC).isoformat(),),

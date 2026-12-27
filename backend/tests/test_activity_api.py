@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from cerebrum.api.activity import CSV_PAGE_SIZE, ActivityFilters, _csv_chunks
 from cerebrum.auth_db import AccountsStore
@@ -48,10 +49,10 @@ def _seed(  # pylint: disable=too-many-arguments
     """`count` rows one minute apart from `start`, oldest first."""
     auth_db = _auth_db(client)
     with auth_db.writing() as conn:
-        conn.executemany(
+        conn.cursor().executemany(
             "INSERT INTO activity"
             " (at, user_id, token_id, channel, vault, action, path, detail)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
             [
                 (
                     (start + timedelta(minutes=i)).isoformat(),
@@ -61,7 +62,7 @@ def _seed(  # pylint: disable=too-many-arguments
                     vault,
                     action,
                     path,
-                    detail,
+                    detail and Jsonb(json.loads(detail)),
                 )
                 for i in range(count)
             ],
@@ -113,13 +114,13 @@ def test_entries_come_newest_first_with_account_and_token_names(
 
     entries = admin.get("/api/activity").json()["entries"]
 
-    assert [e["at"] for e in entries] == [
-        (_BASE + timedelta(minutes=1)).isoformat(),
-        _BASE.isoformat(),
+    assert [datetime.fromisoformat(e["at"]) for e in entries] == [
+        _BASE + timedelta(minutes=1),
+        _BASE,
     ]
     assert entries[0] | {"id": 0} == {
         "id": 0,
-        "at": (_BASE + timedelta(minutes=1)).isoformat(),
+        "at": "2026-03-01T12:01:00Z",
         "user_id": 1,
         "username": "mcp-test-user",
         "user_active": True,
@@ -156,7 +157,7 @@ def test_a_change_made_in_settings_shows_what_changed(admin: TestClient) -> None
     ]
 
 
-@pytest.mark.parametrize("stored", ["not json", "[1, 2]", "7", '"text"', ""])
+@pytest.mark.parametrize("stored", ["[1, 2]", "7", '"text"', "null"])
 def test_a_detail_that_is_not_an_object_reads_as_none(
     admin: TestClient, stored: str
 ) -> None:
@@ -203,7 +204,7 @@ def test_filters_by_action_and_path_prefix(admin: TestClient) -> None:
     _seed(admin, 1, action="delete", path="Old_a/x.md")
     _seed(admin, 1, action="move", path="new/x.md", detail='{"from": "old_a/x.md"}')
     _seed(admin, 1, action="move", path="new/y.md", detail='{"from": "z.md"}')
-    _seed(admin, 1, action="move", path="new/z.md", detail="not json")
+    _seed(admin, 1, action="move", path="new/z.md", detail="[7]")
     _seed(admin, 1, action="settings", path=None, detail='{"from": "old_a/"}')
 
     def rows(query: str) -> list[tuple[str, str]]:

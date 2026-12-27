@@ -24,7 +24,7 @@ from cerebrum.api.deps import (
 )
 from cerebrum.api.trash import check_may_read_trash, note_refusals_as_http_errors
 from cerebrum.auth import Caller
-from cerebrum.auth_db import AccountsStore
+from cerebrum.auth_db import AccountsStore, one
 from cerebrum.index.board import BoardColumn, board_query, read_board
 from cerebrum.index.db import search_notes
 from cerebrum.index.scope import NoteScope
@@ -148,9 +148,9 @@ def get_board(
 
 def _username(auth_db: AccountsStore, caller: Caller) -> str:
     with auth_db.reading() as conn:
-        row = conn.execute(
-            "SELECT username FROM users WHERE id = ?", (caller.user_id,)
-        ).fetchone()
+        row = one(
+            conn.execute("SELECT username FROM users WHERE id = %s", (caller.user_id,))
+        )
     return str(row["username"])
 
 

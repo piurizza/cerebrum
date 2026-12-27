@@ -142,12 +142,12 @@ def _rules(client: TestClient, vault: str) -> list[tuple[int, str]]:
         rows = conn.execute(
             "SELECT vault_rules.user_id, vault_rules.role FROM vault_rules"
             " JOIN vaults ON vaults.id = vault_rules.vault_id"
-            " WHERE vaults.key = ?"
+            " WHERE vaults.key = %s"
             " AND (vaults.removed_at IS NULL OR vaults.source = 'runtime')"
             " ORDER BY vault_rules.user_id",
             (vault,),
         ).fetchall()
-    return [(row[0], row[1]) for row in rows]
+    return [(row["user_id"], row["role"]) for row in rows]
 
 
 def _put_rule(client: TestClient, user_id: int, vault: str, role: str) -> None:
@@ -855,9 +855,9 @@ def test_create_remove_and_restore_are_recorded_in_the_activity_log(
     ).fetchall()
 
     assert [(r["action"], r["vault"], r["detail"]) for r in rows] == [
-        ("vault-created", "support", '{"adopted": true, "name": "support"}'),
-        ("vault-removed", "support", '{"name": "support"}'),
-        ("vault-restored", "support", '{"adopted": true, "name": "support"}'),
+        ("vault-created", "support", {"adopted": True, "name": "support"}),
+        ("vault-removed", "support", {"name": "support"}),
+        ("vault-restored", "support", {"adopted": True, "name": "support"}),
     ]
 
 

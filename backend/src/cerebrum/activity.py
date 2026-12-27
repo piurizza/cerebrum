@@ -8,7 +8,6 @@ retention."""
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI
+from psycopg.types.json import Jsonb
 
 from cerebrum.accounts.tokens import ApiTokenMeta
 from cerebrum.auth import Caller
@@ -63,16 +63,16 @@ def add_activity_entry(  # pylint: disable=too-many-arguments,too-many-positiona
     conn.execute(
         "INSERT INTO activity"
         " (at, user_id, token_id, channel, vault, action, path, detail)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
         (
-            datetime.now(UTC).isoformat(),
+            datetime.now(UTC),
             int(caller.user_id),
             caller.token_id,
             channel,
             vault,
             action,
             path,
-            None if detail is None else json.dumps(detail, sort_keys=True),
+            None if detail is None else Jsonb(detail),
         ),
     )
 
@@ -119,7 +119,8 @@ def record_rest_activity(  # pylint: disable=too-many-arguments,too-many-positio
 
 def token_limits(meta: ApiTokenMeta) -> dict[str, object]:
     """The end date and vaults of a new token, where it has them."""
-    limits = {"expires_at": meta.expires_at, "vaults": meta.vaults}
+    ends = meta.expires_at and meta.expires_at.isoformat()
+    limits = {"expires_at": ends, "vaults": meta.vaults}
     return {name: value for name, value in limits.items() if value is not None}
 
 
@@ -175,7 +176,7 @@ def record_admin_activity(
     )
 
 
-def _delete_batch(auth_db: AccountsStore, cutoff: str, action: str | None) -> int:
+def _delete_batch(auth_db: AccountsStore, cutoff: datetime, action: str | None) -> int:
     """Delete up to `PRUNE_BATCH_SIZE` entries older than `cutoff`, all or those
     of one `action`, holding
     the accounts lock for that batch only so sign-ins never wait behind a
@@ -183,8 +184,8 @@ def _delete_batch(auth_db: AccountsStore, cutoff: str, action: str | None) -> in
     with auth_db.writing() as conn:
         cursor = conn.execute(
             "DELETE FROM activity WHERE id IN"
-            " (SELECT id FROM activity WHERE at < ? AND action = coalesce(?, action)"
-            " LIMIT ?)",
+            " (SELECT id FROM activity WHERE at < %s AND action = coalesce(%s, action)"
+            " LIMIT %s)",
             (cutoff, action, PRUNE_BATCH_SIZE),
         )
         return cursor.rowcount
@@ -202,9 +203,7 @@ def prune_activity(
     if retention_days is None:
         return 0
     try:
-        cutoff = (
-            (now or datetime.now(UTC)) - timedelta(days=retention_days)
-        ).isoformat()
+        cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
     except OverflowError:
         # So many days back that no entry can be older: nothing to delete.
         return 0

@@ -489,9 +489,7 @@ def read_stored_settings(conn: Connection) -> StoredSettings:
     if row is not None:
         instance = StoredInstance(
             token_max_days=row["token_max_days"],
-            activity_log=None
-            if row["activity_log"] is None
-            else bool(row["activity_log"]),
+            activity_log=row["activity_log"],
             activity_retention_days=row["activity_retention_days"],
             timezone=row["timezone"],
         )
@@ -606,7 +604,9 @@ def rebuild_effective_settings(
     include: Iterable[VaultRuntime] = (),
 ) -> EffectiveSettings:
     """Resolve and apply a new snapshot in one step, for a caller that has
-    nothing of its own left to write (startup, a removed vault). A caller
+    nothing of its own left to write (startup, a removed vault). In a `writing()`
+    block all the same: a change saved meanwhile would be replaced by the older
+    snapshot. A caller
     that writes the tables first resolves inside its transaction and applies
     after the commit instead (see `resolve_effective_settings`)."""
     snapshot = resolve_effective_settings(app, conn, include)

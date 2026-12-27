@@ -100,7 +100,7 @@ def set_vault_rule_locked(
     if not at_least(AGENT_ROLE_CAP, role) and not can_sign_in(conn, user_id):
         raise ForbiddenError(AGENT_ROLE_REFUSED)
     conn.execute(
-        "INSERT INTO vault_rules (vault_id, user_id, role) VALUES (?, ?, ?)"
+        "INSERT INTO vault_rules (vault_id, user_id, role) VALUES (%s, %s, %s)"
         " ON CONFLICT (vault_id, user_id) DO UPDATE SET role = excluded.role",
         (require_vault_id(conn, key), user_id, role),
     )
@@ -132,7 +132,7 @@ def list_vault_rules_on(
             "SELECT vault_rules.user_id, vault_rules.role FROM vault_rules"
             " JOIN users ON users.id = vault_rules.user_id"
             f" WHERE vault_rules.vault_id = {VAULT_ID_OF_KEY} "
-            " AND NOT (users.is_admin AND ?) ORDER BY vault_rules.user_id",
+            " AND NOT (users.is_admin AND %s) ORDER BY vault_rules.user_id",
             (key, admins_use_every_vault()),
         ).fetchall()
     return [
@@ -149,7 +149,7 @@ def _refuse_own_rule(
     if acting_user_id != user_id or admins_use_every_vault():
         return
     own = conn.execute(
-        "SELECT role FROM vault_rules WHERE user_id = ?"
+        "SELECT role FROM vault_rules WHERE user_id = %s"
         f" AND vault_id = {VAULT_ID_OF_KEY}",
         (user_id, key),
     ).fetchone()
@@ -168,22 +168,22 @@ def _refuse_last_owner_loss(
     owner rule from the vault's last standing owner: an active, non-admin
     account with an `owner` rule. `new_role` is `None` for a removal."""
     admin = conn.execute(
-        "SELECT is_admin FROM users WHERE id = ?", (acting_user_id,)
+        "SELECT is_admin FROM users WHERE id = %s", (acting_user_id,)
     ).fetchone()
     if admin is not None and admin["is_admin"]:
         return
     vault_id = vault_id_for_key(conn, key)
     current = conn.execute(
-        "SELECT role FROM vault_rules WHERE vault_id = ? AND user_id = ?",
+        "SELECT role FROM vault_rules WHERE vault_id = %s AND user_id = %s",
         (vault_id, user_id),
     ).fetchone()
     if current is None or current["role"] != "owner" or new_role == "owner":
         return
     other = conn.execute(
         "SELECT 1 FROM vault_rules JOIN users ON users.id = vault_rules.user_id"
-        " WHERE vault_rules.vault_id = ? AND vault_rules.role = 'owner'"
-        " AND vault_rules.user_id != ? AND users.is_active"
-        " AND NOT (users.is_admin AND ?)",
+        " WHERE vault_rules.vault_id = %s AND vault_rules.role = 'owner'"
+        " AND vault_rules.user_id != %s AND users.is_active"
+        " AND NOT (users.is_admin AND %s)",
         (vault_id, user_id, admins_use_every_vault()),
     ).fetchone()
     if other is None:
@@ -207,7 +207,7 @@ def set_vault_rule_by(
     owners stepping down at once cannot both succeed."""
     with auth_db.writing() as conn:
         account = conn.execute(
-            "SELECT is_admin FROM users WHERE id = ?", (user_id,)
+            "SELECT is_admin FROM users WHERE id = %s", (user_id,)
         ).fetchone()
         if account is None:
             raise NotFoundError(f"no account {user_id}")
@@ -230,7 +230,7 @@ def delete_vault_rule_by(
         _refuse_own_rule(conn, acting_user_id, user_id, key)
         _refuse_last_owner_loss(conn, acting_user_id, user_id, key, None)
         conn.execute(
-            "DELETE FROM vault_rules WHERE user_id = ?"
+            "DELETE FROM vault_rules WHERE user_id = %s"
             f" AND vault_id = {VAULT_ID_OF_KEY}",
             (user_id, key),
         )
@@ -256,7 +256,7 @@ def backfill_agent_rules(auth_db: AccountsStore, vaults: Iterable[VaultConfig]) 
     many rules it wrote."""
     with auth_db.writing() as conn:
         done = conn.execute(
-            "SELECT 1 FROM startup_backfills WHERE name = ?", (AGENT_RULES_BACKFILL,)
+            "SELECT 1 FROM startup_backfills WHERE name = %s", (AGENT_RULES_BACKFILL,)
         ).fetchone()
         if done is not None:
             return 0
@@ -264,8 +264,8 @@ def backfill_agent_rules(auth_db: AccountsStore, vaults: Iterable[VaultConfig]) 
         for vault in vaults:
             written += _backfill_vault(conn, vault)
         conn.execute(
-            "INSERT INTO startup_backfills (name, done_at) VALUES (?, ?)",
-            (AGENT_RULES_BACKFILL, datetime.now(UTC).isoformat()),
+            "INSERT INTO startup_backfills (name, done_at) VALUES (%s, %s)",
+            (AGENT_RULES_BACKFILL, datetime.now(UTC)),
         )
     if written:
         logger.info("gave agent accounts %d explicit vault rules", written)
@@ -280,7 +280,7 @@ def _backfill_vault(conn: Connection, vault: VaultConfig) -> int:
     if vault_id is None:
         return 0
     stored = conn.execute(
-        "SELECT access_without_rule FROM vault_policy WHERE vault_id = ?", (vault_id,)
+        "SELECT access_without_rule FROM vault_policy WHERE vault_id = %s", (vault_id,)
     ).fetchone()
     level = default_level(vault, stored["access_without_rule"] if stored else None)
     if not at_least(level, "read"):
@@ -291,7 +291,7 @@ def _backfill_vault(conn: Connection, vault: VaultConfig) -> int:
         " WHERE NOT users.is_admin AND users.kind = 'agent'"
         " AND NOT EXISTS ("
         "   SELECT 1 FROM vault_rules"
-        "   WHERE vault_rules.user_id = users.id AND vault_rules.vault_id = ?)",
+        "   WHERE vault_rules.user_id = users.id AND vault_rules.vault_id = %s)",
         (vault_id,),
     ).fetchall()
     for agent in agents:

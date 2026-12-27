@@ -57,7 +57,7 @@ def runtime_vault_names(auth_db: AccountsStore) -> dict[str, bool]:
         rows = conn.execute(
             "SELECT key, removed_at FROM vaults WHERE source = 'runtime'"
         ).fetchall()
-    return {row[0]: row[1] is not None for row in rows}
+    return {row["key"]: row["removed_at"] is not None for row in rows}
 
 
 def check_name_free(

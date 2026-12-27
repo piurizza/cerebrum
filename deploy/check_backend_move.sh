@@ -32,6 +32,11 @@ docker network disconnect "$network" "$backend"
 squatter=$(docker run -d --network "$network" \
 	--entrypoint sleep "$(docker inspect -f '{{.Image}}' "$frontend")" 300)
 trap 'docker rm -f "$squatter" >/dev/null' EXIT
+# Long enough for nginx to look the name up (every 5 seconds) while nothing has
+# it, as when Compose replaces the backend: it must soon look again.
+# This tests `resolver_timeout` only where the lookup then fails, as on GitHub's
+# runners, and not where the answer is that there is no such name.
+sleep 7
 docker network connect --alias backend "$network" "$backend"
 new_address=$(address "$backend")
 echo "backend moved from $old_address to $new_address"

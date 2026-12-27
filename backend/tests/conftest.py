@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -9,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 
 # `cerebrum.main` builds a module-level `app = create_app()` at import time
 # (so uvicorn can resolve the "cerebrum.main:app" string target) -- so the
@@ -117,7 +117,7 @@ def vault(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def db(vault: Path) -> Iterator[sqlite3.Connection]:
+def db(vault: Path) -> Iterator[IndexFile]:
     conn = connect(vault / ".cerebrum" / "index.sqlite3")
     yield conn
     conn.close()

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -16,6 +15,7 @@ from fastmcp import FastMCP
 
 from cerebrum.auth_db import AccountsStore
 from cerebrum.index.db import connect
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.main import create_app
 from cerebrum.mcp.server import create_mcp_server
@@ -217,12 +217,12 @@ def member_accounts_db() -> AccountsStore:
     return auth_db
 
 
-def vault_runtime(position: int, conn: sqlite3.Connection) -> VaultRuntime:
+def vault_runtime(position: int, conn: IndexFile) -> VaultRuntime:
     """The runtime of the settings' vault at `position` (0 is the main
     vault), indexed in `conn`."""
     return VaultRuntime(
         config=get_settings().vault_configs()[position],
-        conn=conn,
+        index=conn,
         pending_renames=PendingRenameCache(window_seconds=30),
     )
 
@@ -280,9 +280,7 @@ def add_accounts(auth_db: AccountsStore) -> tuple[str, str]:
 
 
 @contextmanager
-def multi_vault_mcp(
-    db: sqlite3.Connection, auth_db: AccountsStore
-) -> Iterator[FastMCP]:
+def multi_vault_mcp(db: IndexFile, auth_db: AccountsStore) -> Iterator[FastMCP]:
     """The MCP server over every vault the settings describe, each
     indexed from its folder -- the main one in `db`."""
     configs = get_settings().vault_configs()
@@ -290,7 +288,7 @@ def multi_vault_mcp(
     app.state.vaults = {}
     app.state.default_vault = configs[0].name
     app.state.auth_db = auth_db
-    extra_conns: list[sqlite3.Connection] = []
+    extra_conns: list[IndexFile] = []
     try:
         for position, config in enumerate(configs):
             if config.is_default:
@@ -308,7 +306,7 @@ def multi_vault_mcp(
 
 @contextmanager
 def member_mcp(
-    db: sqlite3.Connection, auth_db: AccountsStore, monkeypatch: pytest.MonkeyPatch
+    db: IndexFile, auth_db: AccountsStore, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[FastMCP, str]]:
     """`multi_vault_mcp` with a plain account that only its rules give a vault,
     and that account's id."""

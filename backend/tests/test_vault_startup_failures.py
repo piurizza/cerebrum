@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum import runtime_vaults
+from cerebrum.index.index_file import IndexFile
 from tests.mcp_test_support import (
     call_tool_over_http,
     issue_test_access_token,
@@ -142,7 +143,7 @@ def test_a_failed_index_build_makes_an_extra_vault_unavailable(
     work_root = work.resolve()
     real_rebuild = runtime_vaults.rebuild_index
 
-    def rebuild(conn: sqlite3.Connection, root: Path, *args: Any, **kw: Any) -> None:
+    def rebuild(conn: IndexFile, root: Path, *args: Any, **kw: Any) -> None:
         if root.resolve() == work_root:
             raise sqlite3.DatabaseError("database disk image is malformed")
         real_rebuild(conn, root, *args, **kw)

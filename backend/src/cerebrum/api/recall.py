@@ -53,7 +53,7 @@ def recall_notes(
     take turns, and are refused, as in `GET /api/search-vaults`."""
     state = request.app.state
     found = [
-        [(vault, hit) for hit in recall(vault.conn, body.prompt, body.k)]
+        [(vault, hit) for hit in recall(vault.index, body.prompt, body.k)]
         for vault in searchable_vaults(state, auth_db, caller, body.vaults)
     ]
     return RecallAnswer(

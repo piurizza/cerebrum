@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sqlite3
 from pathlib import Path
 
 from watchfiles import BaseFilter, Change, awatch
@@ -16,6 +15,7 @@ from watchfiles._rust_notify import (  # noqa: PLC2701  # pylint: disable=no-nam
 )
 
 from cerebrum.background import run_to_end
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache, apply_watch_batch
 from cerebrum.notes.wikilinks import is_hidden_path
 from cerebrum.settings import Settings
@@ -47,7 +47,7 @@ class VaultFilter(BaseFilter):
 
 
 async def watch_vault(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     settings: Settings,
     stop_event: asyncio.Event,
@@ -110,7 +110,7 @@ async def watch_vault(
             # errors (transient races included), mirroring the containment
             # this loop used to do itself.
             await run_to_end(
-                apply_watch_batch, conn, vault_root, rel_paths, pending_renames
+                apply_watch_batch, index, vault_root, rel_paths, pending_renames
             )
     except (OSError, WatchfilesRustInternalError) as exc:
         # OSError also covers FileNotFoundError/PermissionError raised by

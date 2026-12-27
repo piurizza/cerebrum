@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -10,6 +9,7 @@ import pytest
 from cerebrum.graph.service import get_backlinks
 from cerebrum.index import indexer
 from cerebrum.index.db import list_notes, search_notes
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import (
     PendingRenameCache,
     apply_watch_batch,
@@ -17,6 +17,7 @@ from cerebrum.index.indexer import (
     upsert_note,
 )
 from cerebrum.notes.service import read_note, write_note
+from tests.index_support import index_sql
 
 # Rename-pairing tests split out of test_indexer.py (U1-U4): same-batch
 # pairing (origin plan), cross-window pairing across separate watcher
@@ -27,7 +28,7 @@ from cerebrum.notes.service import read_note, write_note
 
 
 def test_rebuild_index_pairs_new_path_against_pending_cache(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     """Happy path (U4/R9): rebuild_index consults pending_renames for a
     genuinely new (never-before-indexed) path the same way
@@ -49,7 +50,7 @@ def test_rebuild_index_pairs_new_path_against_pending_cache(
 
 
 def test_rebuild_index_default_pending_renames_none_behaves_as_before(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """Edge case: rebuild_index's default (no pending_renames argument)
     behaves identically to before this plan -- the FastAPI-startup
@@ -62,7 +63,7 @@ def test_rebuild_index_default_pending_renames_none_behaves_as_before(
 
 
 def test_rebuild_index_empty_pending_renames_short_circuits(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     """Edge case: an empty (but non-None) pending_renames behaves the
     same as None -- no hashing performed for a plain new note."""
@@ -76,7 +77,7 @@ def test_rebuild_index_empty_pending_renames_short_circuits(
 
 def test_a_new_note_saved_after_the_rename_check_is_indexed_as_it_is_now(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     pending_renames: PendingRenameCache,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -108,7 +109,7 @@ def test_a_new_note_saved_after_the_rename_check_is_indexed_as_it_is_now(
 
 
 def test_backstop_rescan_pairs_rename_split_across_watcher_and_backstop(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     """Integration (R9): a delete observed by apply_watch_batch and a
     create later observed by the backstop rescan -- not another
@@ -135,7 +136,7 @@ def test_backstop_rescan_pairs_rename_split_across_watcher_and_backstop(
 
 
 def test_read_only_backstop_rescan_indexes_split_rename_without_relinking(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """Read-only mirror of the test above."""
     pending_renames = PendingRenameCache(30, retarget=False)
@@ -155,7 +156,7 @@ def test_read_only_backstop_rescan_indexes_split_rename_without_relinking(
 
 
 def test_backstop_rescan_prunes_expired_entries_before_matching(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """Regression (found in code review): rebuild_index's cache-aware
     branch never called pending_renames.prune() -- only apply_watch_batch
@@ -188,7 +189,7 @@ def test_backstop_rescan_prunes_expired_entries_before_matching(
 
 
 def test_backstop_rescan_reappeared_path_invalidates_pending_entry(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     """Regression (found in code review): rebuild_index's cache-aware
     branch never invalidated a reappeared path's stale entry (R8) --
@@ -268,7 +269,7 @@ def test_pending_rename_cache_survives_concurrent_add_and_pop_from_two_threads()
 
 
 def test_apply_watch_batch_pairs_unambiguous_rename(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     write_note(vault, "x.md", "content")
     write_note(vault, "old.md", "See [X](x.md).")
@@ -280,15 +281,15 @@ def test_apply_watch_batch_pairs_unambiguous_rename(
     apply_watch_batch(db, vault, {"old.md", "new.md"}, pending_renames)
 
     assert {note.path for note in list_notes(db)} == {"x.md", "new.md"}
-    stale_rows = db.execute(
-        "SELECT * FROM links WHERE source_path = 'old.md'"
+    stale_rows = index_sql(
+        db, "SELECT * FROM links WHERE source_path = 'old.md'"
     ).fetchall()
-    assert stale_rows == []
+    assert not stale_rows
     assert [note.path for note in get_backlinks(db, "x.md")] == ["new.md"]
 
 
 def test_apply_watch_batch_relinks_third_note_on_rename(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     write_note(vault, "target.md", "content")
     write_note(vault, "linker.md", "See [T](target.md).")
@@ -306,7 +307,7 @@ def test_apply_watch_batch_relinks_third_note_on_rename(
 
 
 def test_read_only_rename_indexes_both_paths_without_relinking(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """Read-only mirror of the test above: the rename is indexed as a
     delete plus a create, and the linking note's bytes are left alone."""
@@ -329,7 +330,7 @@ def test_read_only_rename_indexes_both_paths_without_relinking(
 
 
 def test_apply_watch_batch_pairs_multiple_independent_renames(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     write_note(vault, "a.md", "content a")
     write_note(vault, "b.md", "content b")
@@ -345,7 +346,7 @@ def test_apply_watch_batch_pairs_multiple_independent_renames(
 
 
 def test_apply_watch_batch_ambiguous_hash_falls_back_to_independent_ops(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     # Two simultaneous deletions with IDENTICAL content, and one new
     # arrival matching that content: the hash is ambiguous on the "gone"
@@ -366,7 +367,7 @@ def test_apply_watch_batch_ambiguous_hash_falls_back_to_independent_ops(
 
 
 def test_apply_watch_batch_never_treats_already_indexed_path_as_rename_target(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     # "deleted.md" is removed; "b.md" already has an index row (an
     # existing note being edited) and just happens to be edited to the
@@ -391,7 +392,7 @@ def test_apply_watch_batch_never_treats_already_indexed_path_as_rename_target(
 
 
 def test_apply_watch_batch_different_content_not_paired(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     write_note(vault, "old.md", "content")
     write_note(vault, "linker.md", "See [Old](old.md).")
@@ -409,7 +410,7 @@ def test_apply_watch_batch_different_content_not_paired(
 
 
 def test_apply_watch_batch_cross_window_pairing(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     """R1: a rename whose delete and create land in separate
     `apply_watch_batch` calls (separate watcher debounce batches) still
@@ -436,7 +437,7 @@ def test_apply_watch_batch_cross_window_pairing(
 
 
 def test_apply_watch_batch_cross_window_pairing_expires_outside_window(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """R3: a pending deletion older than the configured window is
     dropped and never pairs."""
@@ -460,7 +461,7 @@ def test_apply_watch_batch_cross_window_pairing_expires_outside_window(
 
 
 def test_apply_watch_batch_cross_window_ambiguous_pending_hash_not_paired(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     """R2: two unrelated notes deleted in separate earlier batches share
     a content hash -- a later new arrival with that hash pairs with
@@ -482,7 +483,7 @@ def test_apply_watch_batch_cross_window_ambiguous_pending_hash_not_paired(
 
 
 def test_apply_watch_batch_same_batch_new_arrival_hash_collision_not_paired(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     """R2: two new-arrival paths in the SAME batch sharing a content hash
     that matches exactly one pending deletion must not pair -- without
@@ -511,7 +512,7 @@ def test_apply_watch_batch_same_batch_new_arrival_hash_collision_not_paired(
 
 
 def test_apply_watch_batch_reappeared_path_invalidates_pending_entry(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     """R8: a path that reappears (with different content, before its
     pending entry is matched or expires) invalidates its own stale entry
@@ -545,7 +546,7 @@ def test_apply_watch_batch_reappeared_path_invalidates_pending_entry(
 
 def test_apply_watch_batch_failed_same_batch_pair_still_feeds_pending_cache(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     pending_renames: PendingRenameCache,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -577,7 +578,7 @@ def test_apply_watch_batch_failed_same_batch_pair_still_feeds_pending_cache(
 
 def test_apply_watch_batch_retarget_failure_falls_back_to_independent_ops(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     pending_renames: PendingRenameCache,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -602,7 +603,7 @@ def test_apply_watch_batch_retarget_failure_falls_back_to_independent_ops(
 
 def test_apply_watch_batch_cross_window_retarget_failure_falls_back_to_upsert(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     pending_renames: PendingRenameCache,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -626,7 +627,7 @@ def test_apply_watch_batch_cross_window_retarget_failure_falls_back_to_upsert(
 
 
 def test_apply_watch_batch_cross_window_pairing_relocates_attachments(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     """Integration: a cross-window match composes with U1's attachment
     relocation, not just link text -- confirms both units compose
@@ -657,7 +658,7 @@ def test_apply_watch_batch_cross_window_pairing_relocates_attachments(
 
 
 def test_read_only_cross_window_rename_leaves_attachments_in_place(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """Read-only mirror of the test above: nothing on disk moves."""
     pending_renames = PendingRenameCache(30, retarget=False)
@@ -683,7 +684,7 @@ def test_read_only_cross_window_rename_leaves_attachments_in_place(
 
 def test_apply_watch_batch_contains_upsert_failure_for_one_retargeted_path(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     pending_renames: PendingRenameCache,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -698,7 +699,7 @@ def test_apply_watch_batch_contains_upsert_failure_for_one_retargeted_path(
 
     original_upsert = indexer.upsert_note
 
-    def flaky_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
+    def flaky_upsert(conn: IndexFile, vault_root: Path, path: str) -> None:
         if path == "linker-a.md":
             raise FileNotFoundError(path)
         original_upsert(conn, vault_root, path)
@@ -726,7 +727,7 @@ def test_apply_watch_batch_contains_upsert_failure_for_one_retargeted_path(
 
 
 def test_apply_watch_batch_malformed_frontmatter_does_not_crash_batch(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     """Regression: `_guarded_upsert` used to only catch
     `FileNotFoundError`/`PermissionError`, so a note with malformed
@@ -755,7 +756,7 @@ def test_apply_watch_batch_malformed_frontmatter_does_not_crash_batch(
 
 def test_hash_new_arrivals_transient_read_failure_does_not_crash_batch(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     pending_renames: PendingRenameCache,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -880,7 +881,7 @@ def test_pending_rename_cache_remove_by_path_no_entry_is_a_no_op() -> None:
 
 
 def test_apply_watch_batch_rename_rewrites_wikilinks(
-    vault: Path, db: sqlite3.Connection, pending_renames: PendingRenameCache
+    vault: Path, db: IndexFile, pending_renames: PendingRenameCache
 ) -> None:
     write_note(vault, "linker.md", "See [[Old|the old note]].")
     (vault / "Old.md").write_text("shared body", encoding="utf-8")
@@ -897,7 +898,7 @@ def test_apply_watch_batch_rename_rewrites_wikilinks(
 @pytest.mark.parametrize("reverse_pairs", [False, True])
 def test_folder_rename_on_disk_keeps_wikilinks_on_the_same_notes(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     pending_renames: PendingRenameCache,
     monkeypatch: pytest.MonkeyPatch,
     reverse_pairs: bool,

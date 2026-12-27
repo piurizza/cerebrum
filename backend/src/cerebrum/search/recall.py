@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import math
 import re
-import sqlite3
 from dataclasses import dataclass, replace
 
 from cerebrum.index.db import count_notes, paths_with, ranked_notes, snippets_of
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.search_query import ID_WEIGHT, ids_in
 from cerebrum.notes.models import SearchHit
 
@@ -39,13 +39,13 @@ MOST_WORDS = 200
 LONGEST_WORD = 64
 
 
-def recall(conn: sqlite3.Connection, prompt: str, k: int) -> list[SearchHit]:
+def recall(index: IndexFile, prompt: str, k: int) -> list[SearchHit]:
     """At most `k` notes that answer `prompt`, best first, often none."""
-    terms = _terms(conn, prompt)
+    terms = _terms(index, prompt)
     match = " OR ".join(
         term.match for term in terms if term.notes for _ in range(term.times)
     )
-    hits = ranked_notes(conn, match, 4 * k) if match else []
+    hits = ranked_notes(index, match, 4 * k) if match else []
     if not hits:
         return []
     has = {hit.path: [term for term in terms if hit.path in term.notes] for hit in hits}
@@ -65,7 +65,7 @@ def recall(conn: sqlite3.Connection, prompt: str, k: int) -> list[SearchHit]:
             hit.match = "all" if len(has[hit.path]) == len(terms) else "some"
             kept.append(hit)
     kept = kept[:k]
-    around = snippets_of(conn, match, [hit.path for hit in kept])
+    around = snippets_of(index, match, [hit.path for hit in kept])
     for hit in kept:
         hit.snippet = around.get(hit.path)
     return kept
@@ -89,14 +89,14 @@ class _Term:
     names_note: bool = False
 
 
-def _terms(conn: sqlite3.Connection, prompt: str) -> list[_Term]:
-    total = count_notes(conn)
+def _terms(index: IndexFile, prompt: str) -> list[_Term]:
+    total = count_notes(index)
     # With only a few notes, no word can be called common.
     common = max(3, int(total * COMMON))
     few = max(1, int(total * RARE))
 
     def term(match: str, *, is_id: bool = False, named: bool = False) -> _Term | None:
-        notes = paths_with(conn, match, common + 1)
+        notes = paths_with(index, match, common + 1)
         if len(notes) > common:
             return None
         weight = math.log(1 + (total - len(notes) + 0.5) / (len(notes) + 0.5))

@@ -10,7 +10,6 @@ real embedding worker, one pass at a time.
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -21,6 +20,7 @@ from fastapi.testclient import TestClient
 from fastmcp import Client
 
 from cerebrum.index.db import search_notes, snippets
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.index.scope import NoteScope
 from cerebrum.main import create_app
@@ -31,6 +31,7 @@ from cerebrum.search import embeddings, hybrid
 from cerebrum.search.worker import EmbeddingWorker
 from cerebrum.settings import Settings, get_settings
 from cerebrum.vaults import VaultRuntime
+from tests.index_support import index_sql
 from tests.mcp_test_support import (
     INITIALIZE_PAYLOAD,
     MCP_HEADERS,
@@ -117,11 +118,11 @@ def _write(vault: Path, notes: dict[str, str]) -> None:
         write_note(vault, path, text)
 
 
-def _embed_all(db: sqlite3.Connection, vault: Path) -> None:
+def _embed_all(db: IndexFile, vault: Path) -> None:
     config = vault_config("default", is_default=True)
     runtime = VaultRuntime(
         config=config.__class__(**{**config.__dict__, "root": vault}),
-        conn=db,
+        index=db,
         pending_renames=PendingRenameCache(30),
     )
     worker = EmbeddingWorker()
@@ -132,9 +133,7 @@ def _embed_all(db: sqlite3.Connection, vault: Path) -> None:
 
 
 @pytest.fixture
-def indexed(
-    vault: Path, db: sqlite3.Connection, endpoint: TopicEndpoint
-) -> sqlite3.Connection:
+def indexed(vault: Path, db: IndexFile, endpoint: TopicEndpoint) -> IndexFile:
     del endpoint
     _write(vault, _NOTES)
     rebuild_index(db, vault)
@@ -142,7 +141,7 @@ def indexed(
     return db
 
 
-def _paths(db: sqlite3.Connection, query: str, limit: int | None = 10) -> list[str]:
+def _paths(db: IndexFile, query: str, limit: int | None = 10) -> list[str]:
     return [hit.path for hit in hybrid.search(db, query, limit=limit)]
 
 
@@ -150,7 +149,7 @@ def _paths(db: sqlite3.Connection, query: str, limit: int | None = 10) -> list[s
 
 
 def test_ae1_a_paraphrase_finds_the_note_sharing_none_of_its_words(
-    indexed: sqlite3.Connection,
+    indexed: IndexFile,
 ) -> None:
     """AE1: "deploy fails" shares no word with the Italian note, while the
     keyword search alone ranks the note that has "fail" in it first."""
@@ -159,13 +158,13 @@ def test_ae1_a_paraphrase_finds_the_note_sharing_none_of_its_words(
     assert _paths(indexed, "deploy fails")[0] == "rilascio.md"
 
 
-def test_ae2_an_exact_title_match_stays_first(indexed: sqlite3.Connection) -> None:
+def test_ae2_an_exact_title_match_stays_first(indexed: IndexFile) -> None:
     assert _paths(indexed, "quarterly budget")[0] == "budget.md"
     assert _paths(indexed, "Orto sul balcone")[0] == "orto.md"
 
 
 def test_the_very_word_comes_before_a_longer_one(
-    indexed: sqlite3.Connection, vault: Path
+    indexed: IndexFile, vault: Path
 ) -> None:
     for name, room in (("x", "3"), *((letter, "30") for letter in "abcdef")):
         write_note(vault, f"note-{name}.md", f"# Other\n\nroom {room} is free\n")
@@ -175,7 +174,7 @@ def test_the_very_word_comes_before_a_longer_one(
 
 
 def test_a_note_matching_some_of_the_words_is_still_returned(
-    indexed: sqlite3.Connection,
+    indexed: IndexFile,
 ) -> None:
     """R4: every note keyword search finds is in the hybrid answer."""
     keyword = {hit.path for hit in search_notes(indexed, "budget review sleep", 200)}
@@ -184,7 +183,7 @@ def test_a_note_matching_some_of_the_words_is_still_returned(
 
 
 def test_a_note_without_a_vector_yet_is_found_by_keyword(
-    vault: Path, indexed: sqlite3.Connection
+    vault: Path, indexed: IndexFile
 ) -> None:
     """A note saved after the worker's last pass has no vector; keyword
     search still finds it."""
@@ -195,7 +194,7 @@ def test_a_note_without_a_vector_yet_is_found_by_keyword(
 
 
 def test_no_vectors_at_all_returns_the_keyword_order(
-    vault: Path, db: sqlite3.Connection, endpoint: TopicEndpoint
+    vault: Path, db: IndexFile, endpoint: TopicEndpoint
 ) -> None:
     del endpoint
     _write(vault, _NOTES)
@@ -205,7 +204,7 @@ def test_no_vectors_at_all_returns_the_keyword_order(
 
 
 def test_notes_far_from_the_nearest_are_left_out(
-    indexed: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    indexed: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The vector search always has nearest notes; only those within
     `MEANING_BAND` of the nearest are kept, so a query about releases does
@@ -222,18 +221,18 @@ def test_notes_far_from_the_nearest_are_left_out(
 
 
 def test_a_tag_filter_applies_to_the_notes_found_by_meaning(
-    indexed: sqlite3.Connection,
+    indexed: IndexFile,
 ) -> None:
     assert _paths(indexed, "deploy fails #casa") == []
     assert _paths(indexed, "tomatoes #casa") == ["orto.md"]
     assert "orto.md" not in _paths(indexed, "tomatoes -#casa")
 
 
-def test_the_limit_caps_the_fused_list(indexed: sqlite3.Connection) -> None:
+def test_the_limit_caps_the_fused_list(indexed: IndexFile) -> None:
     assert len(_paths(indexed, "budget sleep garden", limit=2)) == 2
 
 
-def test_a_query_of_only_tags_lists_as_before(indexed: sqlite3.Connection) -> None:
+def test_a_query_of_only_tags_lists_as_before(indexed: IndexFile) -> None:
     assert _paths(indexed, "#finance") == ["budget.md"]
 
 
@@ -244,7 +243,7 @@ def test_a_query_of_only_tags_lists_as_before(indexed: sqlite3.Connection) -> No
     "query", ["quarterly budget", "deploy fails", "budget -#meetings", "a", ""]
 )
 def test_ae3_without_an_endpoint_the_answer_is_the_keyword_search(
-    vault: Path, db: sqlite3.Connection, query: str
+    vault: Path, db: IndexFile, query: str
 ) -> None:
     _write(vault, _NOTES)
     rebuild_index(db, vault)
@@ -266,7 +265,7 @@ def test_ae3_without_an_endpoint_the_answer_is_the_keyword_search(
 
 
 def test_a_one_character_query_embeds_nothing(
-    indexed: sqlite3.Connection, endpoint: TopicEndpoint
+    indexed: IndexFile, endpoint: TopicEndpoint
 ) -> None:
     before = endpoint.query_requests
 
@@ -275,7 +274,7 @@ def test_a_one_character_query_embeds_nothing(
 
 
 def test_an_endpoint_down_gives_keyword_results_and_is_not_asked_again_at_once(
-    indexed: sqlite3.Connection, endpoint: TopicEndpoint
+    indexed: IndexFile, endpoint: TopicEndpoint
 ) -> None:
     endpoint.fail = True
     sent = len(endpoint.requests)
@@ -289,7 +288,7 @@ def test_an_endpoint_down_gives_keyword_results_and_is_not_asked_again_at_once(
 
 
 def test_the_endpoint_is_asked_again_after_the_retry_interval(
-    indexed: sqlite3.Connection,
+    indexed: IndexFile,
     endpoint: TopicEndpoint,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -304,7 +303,7 @@ def test_the_endpoint_is_asked_again_after_the_retry_interval(
 
 
 def test_a_repeated_query_is_embedded_once(
-    indexed: sqlite3.Connection, endpoint: TopicEndpoint
+    indexed: IndexFile, endpoint: TopicEndpoint
 ) -> None:
     before = endpoint.query_requests
     first = _paths(indexed, "deploy fails")
@@ -314,7 +313,7 @@ def test_a_repeated_query_is_embedded_once(
 
 
 def test_a_search_waits_at_most_the_query_timeout(
-    indexed: sqlite3.Connection,
+    indexed: IndexFile,
     endpoint: TopicEndpoint,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -516,7 +515,7 @@ def test_mcp_meaning_is_on_by_default_and_needs_an_endpoint(
 
 
 def test_quoted_words_find_only_the_notes_that_hold_them(
-    indexed: sqlite3.Connection,
+    indexed: IndexFile,
 ) -> None:
     """Budget meeting is as near in meaning, without the words side by side."""
     assert set(_paths(indexed, "quarterly budget")) >= {"budget.md", "budget-notes.md"}
@@ -525,19 +524,19 @@ def test_quoted_words_find_only_the_notes_that_hold_them(
     assert _paths(indexed, '"budget quarterly"') == []
 
 
-def test_quoted_words_do_not_lift_the_limit(indexed: sqlite3.Connection) -> None:
+def test_quoted_words_do_not_lift_the_limit(indexed: IndexFile) -> None:
     assert len(_paths(indexed, '"budget" note', limit=1)) == 1
 
 
 # --- scores, modes and filters -------------------------------------------
 
 
-def _answer(db: sqlite3.Connection, query: str, **options: Any) -> hybrid.Answer:
+def _answer(db: IndexFile, query: str, **options: Any) -> hybrid.Answer:
     return hybrid.answer(db, query, **options)
 
 
 def test_the_hits_say_how_they_matched_and_scores_fall(
-    indexed: sqlite3.Connection,
+    indexed: IndexFile,
 ) -> None:
     answer = _answer(indexed, "deploy fails")
 
@@ -555,7 +554,7 @@ def test_the_hits_say_how_they_matched_and_scores_fall(
     ]
 
 
-def test_each_mode_finds_its_own_notes(indexed: sqlite3.Connection) -> None:
+def test_each_mode_finds_its_own_notes(indexed: IndexFile) -> None:
     def paths(mode: hybrid.Mode) -> list[str]:
         answer = _answer(indexed, "deploy fails", mode=mode)
         assert (answer.mode, answer.skipped) == (mode, None)
@@ -568,7 +567,7 @@ def test_each_mode_finds_its_own_notes(indexed: sqlite3.Connection) -> None:
 
 @pytest.mark.parametrize("mode", [None, "hybrid", "meaning"])
 def test_meaning_that_was_skipped_is_said(
-    indexed: sqlite3.Connection, endpoint: TopicEndpoint, mode: hybrid.Mode | None
+    indexed: IndexFile, endpoint: TopicEndpoint, mode: hybrid.Mode | None
 ) -> None:
     endpoint.fail = True
 
@@ -582,7 +581,7 @@ def test_meaning_that_was_skipped_is_said(
 
 
 def test_a_folder_narrows_what_meaning_finds(
-    vault: Path, db: sqlite3.Connection, endpoint: TopicEndpoint
+    vault: Path, db: IndexFile, endpoint: TopicEndpoint
 ) -> None:
     """Even when more notes than are looked at otherwise are nearer."""
     del endpoint
@@ -597,7 +596,7 @@ def test_a_folder_narrows_what_meaning_finds(
 
 
 def test_a_longer_answer_starts_with_the_shorter_one(
-    vault: Path, db: sqlite3.Connection, endpoint: TopicEndpoint
+    vault: Path, db: IndexFile, endpoint: TopicEndpoint
 ) -> None:
     """`offset` cuts the answer, so its order can't depend on the limit."""
     del endpoint
@@ -625,7 +624,7 @@ def test_a_longer_answer_starts_with_the_shorter_one(
 
 
 def test_an_id_ranks_its_note_first_with_meaning_on(
-    vault: Path, db: sqlite3.Connection, endpoint: TopicEndpoint
+    vault: Path, db: IndexFile, endpoint: TopicEndpoint
 ) -> None:
     """Above notes titled with a number that starts the same."""
     del endpoint
@@ -638,7 +637,7 @@ def test_an_id_ranks_its_note_first_with_meaning_on(
 
 
 def test_quoted_words_far_from_any_meaning_keep_the_keyword_order(
-    indexed: sqlite3.Connection,
+    indexed: IndexFile,
 ) -> None:
     quoted = '"random is" deploy'
     keyword = _answer(indexed, quoted, mode="keyword").hits
@@ -657,7 +656,7 @@ def test_quoted_words_far_from_any_meaning_keep_the_keyword_order(
     ],
 )
 def test_a_snippet_is_short_and_shows_the_word(
-    vault: Path, db: sqlite3.Connection, body: str, start: str
+    vault: Path, db: IndexFile, body: str, start: str
 ) -> None:
     _write(vault, {"a.md": _note("A", body)})
     rebuild_index(db, vault)
@@ -703,13 +702,13 @@ def test_search_over_rest_takes_a_mode_filters_and_an_offset(
         assert get(q="#x", folder="work").json() == []
 
 
-def test_a_property_filter_narrows_every_mode(indexed: sqlite3.Connection) -> None:
+def test_a_property_filter_narrows_every_mode(indexed: IndexFile) -> None:
     [path] = [hit.path for hit in hybrid.answer(indexed, "tomatoes", 1).hits]
-    with indexed:
-        indexed.execute(
-            "INSERT INTO properties VALUES (?, 'status', 'open', NULL, NULL, 'open')",
-            (path,),
-        )
+    index_sql(
+        indexed,
+        "INSERT INTO properties VALUES (?, 'status', 'open', NULL, NULL, 'open')",
+        (path,),
+    )
     for mode in ("keyword", "hybrid", "meaning"):
         kept = hybrid.answer(indexed, "pomodori garden status:open", 5, mode=mode).hits
         assert {hit.path for hit in kept} <= {path}

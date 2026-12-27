@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +13,7 @@ from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
 
 from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import upsert_note
 from cerebrum.mcp import task_tools
 from cerebrum.settings import get_settings
@@ -40,7 +40,7 @@ pytestmark = pytest.mark.usefixtures("mcp_caller")
 
 def test_read_only_vault_still_lists_tasks(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     read_only_env: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -59,7 +59,7 @@ def test_read_only_vault_still_lists_tasks(
 
 @pytest.fixture
 def task_mcp(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[FastMCP]:
     """The MCP server over `vault`, with "now" fixed at 23:30 UTC on
     26 October 2026 and the vault's time zone UTC unless a test sets
@@ -74,7 +74,7 @@ def task_mcp(
     get_settings.cache_clear()
 
 
-def _indexed(vault: Path, db: sqlite3.Connection, path: str, content: str) -> None:
+def _indexed(vault: Path, db: IndexFile, path: str, content: str) -> None:
     _write_note(vault, path, content)
     upsert_note(db, vault, path)
 
@@ -106,7 +106,7 @@ def test_add_task_without_a_date_uses_today_in_the_vault_time_zone(
 
 
 def test_add_task_appends_to_the_given_days_note_and_is_listed(
-    vault: Path, db: sqlite3.Connection, task_mcp: FastMCP
+    vault: Path, db: IndexFile, task_mcp: FastMCP
 ) -> None:
     _indexed(vault, db, "daily/2026-10-20.md", "# Mine\n\n- [ ] First\n")
 
@@ -143,7 +143,7 @@ def test_add_task_refuses_empty_text_or_a_loose_date(
 
 
 def test_set_task_done_ticks_with_today_and_unticks(
-    vault: Path, db: sqlite3.Connection, task_mcp: FastMCP
+    vault: Path, db: IndexFile, task_mcp: FastMCP
 ) -> None:
     _indexed(vault, db, "a.md", "# A\n- [ ] Water the herbs\n")
     locator = {"path": "a.md", "line": 2, "text": "Water the herbs"}
@@ -172,7 +172,7 @@ def test_set_task_done_ticks_with_today_and_unticks(
 
 
 def test_set_task_done_records_the_date_given(
-    vault: Path, db: sqlite3.Connection, task_mcp: FastMCP
+    vault: Path, db: IndexFile, task_mcp: FastMCP
 ) -> None:
     _indexed(vault, db, "a.md", "- [ ] Call the plumber\n")
 
@@ -194,7 +194,7 @@ def test_set_task_done_records_the_date_given(
 
 
 def test_set_task_done_on_a_changed_line_fails_naming_the_note(
-    vault: Path, db: sqlite3.Connection, task_mcp: FastMCP
+    vault: Path, db: IndexFile, task_mcp: FastMCP
 ) -> None:
     _indexed(vault, db, "a.md", "- [ ] Call the plumber\n")
     # Edited behind the index's back: the task moved down a line.
@@ -222,7 +222,7 @@ def test_set_task_done_on_a_changed_line_fails_naming_the_note(
 
 
 def test_set_task_done_on_a_deleted_note_fails_and_drops_its_tasks(
-    vault: Path, db: sqlite3.Connection, task_mcp: FastMCP
+    vault: Path, db: IndexFile, task_mcp: FastMCP
 ) -> None:
     _indexed(vault, db, "a.md", "- [ ] Call the plumber\n")
     (vault / "a.md").unlink()
@@ -292,7 +292,7 @@ def test_add_task_to_an_unreadable_note_fails_without_writing(
 
 
 def test_list_done_tasks_covers_today_and_the_days_before_it(
-    vault: Path, db: sqlite3.Connection, task_mcp: FastMCP
+    vault: Path, db: IndexFile, task_mcp: FastMCP
 ) -> None:
     _indexed(
         vault,
@@ -321,7 +321,7 @@ def test_list_done_tasks_covers_today_and_the_days_before_it(
 
 
 def test_list_open_tasks_does_not_use_a_date(
-    vault: Path, db: sqlite3.Connection, task_mcp: FastMCP
+    vault: Path, db: IndexFile, task_mcp: FastMCP
 ) -> None:
     _indexed(vault, db, "a.md", "---\ntitle: Chores\n---\n- [ ] Mow\n")
 
@@ -349,7 +349,7 @@ def test_list_open_tasks_does_not_use_a_date(
 
 
 def test_list_tasks_filters_by_tags_folder_and_words(
-    vault: Path, db: sqlite3.Connection, task_mcp: FastMCP
+    vault: Path, db: IndexFile, task_mcp: FastMCP
 ) -> None:
     _indexed(
         vault,
@@ -402,7 +402,7 @@ def test_list_tasks_filters_by_tags_folder_and_words(
 
 
 def test_list_tasks_limit_keeps_the_first_and_reports_the_total(
-    vault: Path, db: sqlite3.Connection, task_mcp: FastMCP
+    vault: Path, db: IndexFile, task_mcp: FastMCP
 ) -> None:
     _indexed(vault, db, "a.md", "- [ ] One\n- [ ] Two\n- [ ] Three\n")
 
@@ -465,7 +465,7 @@ def test_task_writing_tools_say_to_take_the_locator_from_list_tasks(
 
 def test_task_tools_use_the_daily_and_templates_folders_of_the_vault_named(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[[str | None], None],

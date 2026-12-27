@@ -81,7 +81,7 @@ def list_all_notes(
     vault: VaultRuntime = Depends(get_vault),
 ) -> list[NoteMeta]:
     page = list_notes_page(
-        vault.conn,
+        vault.index,
         limit=limit,
         cursor=cursor,
         scope=scope,
@@ -103,7 +103,7 @@ def list_problems(
     frontmatter, text that isn't UTF-8, or a file the server may not read.
     Apart from the last, they are listed and searchable by what could be
     read of them."""
-    return list_note_problems(vault.conn, limit)
+    return list_note_problems(vault.index, limit)
 
 
 @router.get(
@@ -118,7 +118,7 @@ def list_properties(
     """The frontmatter keys the notes use, each with the number of notes that
     have it, the most used first. A search filters by them: `status:open`,
     `due<2027-01-15`."""
-    return list_property_keys(vault.conn, limit)
+    return list_property_keys(vault.index, limit)
 
 
 def _read(access: VaultAccess, path: str) -> Note:
@@ -259,7 +259,7 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
     # response -- the index is a disposable cache and self-heals on the
     # next startup rescan (see SPEC.md).
     try:
-        upsert_note_in_index(vault.conn, vault.config.root, path)
+        upsert_note_in_index(vault.index, vault.config.root, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index for %s after a successful write", path)
     record_rest_activity(
@@ -301,7 +301,7 @@ def delete_note_endpoint(
         )
 
     try:
-        remove_note_from_index(vault.conn, path)
+        remove_note_from_index(vault.index, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception(
             "Failed to update index for %s after a successful delete", path
@@ -336,7 +336,7 @@ def move_note_endpoint(
             read_note(vault.config.root, path)
             with rest_change(vault.config.root, caller, "restore"):
                 restore_note(vault.config.root, path)
-            sync_note_in_index(vault.conn, vault.config.root, new_path)
+            sync_note_in_index(vault.index, vault.config.root, new_path)
             record_rest_activity(
                 auth_db, caller, vault.config.name, "restore", new_path
             )
@@ -348,10 +348,10 @@ def move_note_endpoint(
                 path,
                 new_path,
                 title=body.title,
-                notes_to_read=notes_to_relink(vault.conn),
+                notes_to_read=notes_to_relink(vault.index),
             )
 
-    move_in_index(vault.conn, vault.config.root, (path, new_path), retargeted_paths)
+    move_in_index(vault.index, vault.config.root, (path, new_path), retargeted_paths)
     follow_move(auth_db, vault.config, path, new_path)
     # One entry, whatever number of notes had their links retargeted.
     record_rest_activity(

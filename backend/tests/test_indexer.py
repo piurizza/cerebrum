@@ -13,6 +13,7 @@ from cerebrum.graph.models import GraphEdge
 from cerebrum.graph.service import get_backlinks, get_graph
 from cerebrum.index import indexer
 from cerebrum.index.db import connect, list_notes, search_notes
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import (
     PendingRenameCache,
     apply_watch_batch,
@@ -24,12 +25,11 @@ from cerebrum.index.version import INDEX_VERSION, index_is_current
 from cerebrum.notes.models import ParsedNote
 from cerebrum.notes.service import InvalidNotePathError, write_note
 from cerebrum.tasks.service import list_open_tasks
+from tests.index_support import index_sql
 from tests.legacy_index import make_legacy_index
 
 
-def test_rebuild_index_populates_notes_and_links(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_rebuild_index_populates_notes_and_links(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "---\ntitle: A\n---\nSee [B](b.md).\n")
     write_note(vault, "b.md", "---\ntitle: B\n---\nNo links here.\n")
 
@@ -42,9 +42,7 @@ def test_rebuild_index_populates_notes_and_links(
     assert {edge.source: edge.target for edge in graph.edges} == {"a.md": "b.md"}
 
 
-def test_rebuild_index_removes_deleted_notes(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_rebuild_index_removes_deleted_notes(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "content")
     rebuild_index(db, vault)
 
@@ -55,7 +53,7 @@ def test_rebuild_index_removes_deleted_notes(
 
 
 def test_rebuild_index_keeps_a_note_saved_after_the_disk_scan(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A note written (and indexed) while the rescan is still scanning is
     not in the scan result, but its file exists, so its row stays."""
@@ -74,7 +72,7 @@ def test_rebuild_index_keeps_a_note_saved_after_the_disk_scan(
     assert {note.path for note in list_notes(db)} == {"late.md"}
 
 
-def test_upsert_note_updates_backlinks(vault: Path, db: sqlite3.Connection) -> None:
+def test_upsert_note_updates_backlinks(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "See [B](b.md).")
     write_note(vault, "b.md", "content")
     upsert_note(db, vault, "a.md")
@@ -85,9 +83,7 @@ def test_upsert_note_updates_backlinks(vault: Path, db: sqlite3.Connection) -> N
     assert [note.path for note in backlinks] == ["a.md"]
 
 
-def test_upsert_note_raw_content_skips_disk_read(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_upsert_note_raw_content_skips_disk_read(vault: Path, db: IndexFile) -> None:
     """upsert_note's optional raw_content param uses the supplied content
     instead of reading the file -- used by rebuild_index's cache-aware
     branch to avoid a redundant read+hash for content it already read to
@@ -100,9 +96,7 @@ def test_upsert_note_raw_content_skips_disk_read(
     assert [note.path for note in get_backlinks(db, "b.md")] == ["a.md"]
 
 
-def test_remove_note_drops_its_outgoing_links(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_remove_note_drops_its_outgoing_links(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "See [B](b.md).")
     write_note(vault, "b.md", "content")
     upsert_note(db, vault, "a.md")
@@ -128,16 +122,15 @@ def _spy_parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
-def _task_rows(db: sqlite3.Connection, path: str) -> list[sqlite3.Row]:
-    return db.execute(
+def _task_rows(db: IndexFile, path: str) -> list[sqlite3.Row]:
+    return index_sql(
+        db,
         "SELECT line, checked, text FROM tasks WHERE source_path = ? ORDER BY line",
         (path,),
     ).fetchall()
 
 
-def test_upsert_note_persists_open_and_closed_tasks(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_upsert_note_persists_open_and_closed_tasks(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "- [ ] Open one\n- [x] Closed one\n- [ ] Open two\n")
 
     upsert_note(db, vault, "a.md")
@@ -151,7 +144,7 @@ def test_upsert_note_persists_open_and_closed_tasks(
 
 
 def test_upsert_note_replaces_stale_task_rows_on_reupsert(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     write_note(vault, "a.md", "- [ ] First\n- [ ] Second\n")
     upsert_note(db, vault, "a.md")
@@ -168,7 +161,7 @@ def test_upsert_note_replaces_stale_task_rows_on_reupsert(
     ]
 
 
-def test_remove_note_drops_its_task_rows(vault: Path, db: sqlite3.Connection) -> None:
+def test_remove_note_drops_its_task_rows(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "- [ ] A task\n")
     upsert_note(db, vault, "a.md")
 
@@ -176,21 +169,21 @@ def test_remove_note_drops_its_task_rows(vault: Path, db: sqlite3.Connection) ->
     # raise sqlite3.OperationalError, and must actually delete the rows.
     remove_note(db, "a.md")
 
-    assert _task_rows(db, "a.md") == []
+    assert not _task_rows(db, "a.md")
 
 
 def test_upsert_note_with_no_checkboxes_persists_no_task_rows(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     write_note(vault, "a.md", "Just prose, no checkboxes here.\n")
 
     upsert_note(db, vault, "a.md")
 
-    assert _task_rows(db, "a.md") == []
+    assert not _task_rows(db, "a.md")
 
 
 def test_rebuild_index_force_backfills_tasks_after_schema_version_reset(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """Regression test: rebuild_index normally skips a note whose mtime
     hasn't changed since it was last indexed -- correct on an ordinary
@@ -205,15 +198,14 @@ def test_rebuild_index_force_backfills_tasks_after_schema_version_reset(
     write_note(vault, "a.md", "- [ ] Existing task\n")
     rebuild_index(db, vault)  # first pass: fresh db, user_version -> current
 
-    db.execute("PRAGMA user_version = 0")
-    db.execute("DELETE FROM tasks WHERE source_path = 'a.md'")
-    db.commit()
-    assert _task_rows(db, "a.md") == []
+    index_sql(db, "PRAGMA user_version = 0")
+    index_sql(db, "DELETE FROM tasks WHERE source_path = 'a.md'")
+    assert not _task_rows(db, "a.md")
 
     rebuild_index(db, vault)
 
     assert [row["text"] for row in _task_rows(db, "a.md")] == ["Existing task"]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == INDEX_VERSION
+    assert index_sql(db, "PRAGMA user_version").fetchone()[0] == INDEX_VERSION
 
 
 def test_an_index_from_before_descriptions_gains_them_after_one_rescan(
@@ -235,15 +227,13 @@ def test_an_index_from_before_descriptions_gains_them_after_one_rescan(
         rebuild_index(reopened, vault)
 
         assert [h.path for h in search_notes(reopened, "supplier")] == ["a.md"]
-        row = reopened.execute("SELECT description FROM notes").fetchone()
+        row = index_sql(reopened, "SELECT description FROM notes").fetchone()
         assert row["description"] == "Supplier contacts"
     finally:
         reopened.close()
 
 
-def test_a_note_is_found_by_its_description_alone(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_a_note_is_found_by_its_description_alone(vault: Path, db: IndexFile) -> None:
     write_note(
         vault, "a.md", "---\ntitle: Alpha\ndescription: supplier list\n---\nzzz\n"
     )
@@ -253,7 +243,7 @@ def test_a_note_is_found_by_its_description_alone(
 
 
 def test_rebuild_index_retries_a_note_that_failed_during_the_backfill(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A note that fails during the one-shot backfill pass must not be
     silently orphaned: its mtime never changes again on its own, so the
@@ -265,9 +255,8 @@ def test_rebuild_index_retries_a_note_that_failed_during_the_backfill(
     write_note(vault, "b.md", "- [ ] Task B\n")
     rebuild_index(db, vault)  # user_version -> current, both notes indexed
 
-    db.execute("PRAGMA user_version = 0")
-    db.execute("DELETE FROM tasks")
-    db.commit()
+    index_sql(db, "PRAGMA user_version = 0")
+    index_sql(db, "DELETE FROM tasks")
 
     original_parse = indexer.parse_note
 
@@ -281,10 +270,10 @@ def test_rebuild_index_retries_a_note_that_failed_during_the_backfill(
     rebuild_index(db, vault)
 
     assert [row["text"] for row in _task_rows(db, "a.md")] == ["Task A"]
-    assert _task_rows(db, "b.md") == []
-    assert db.execute("PRAGMA user_version").fetchone()[0] == INDEX_VERSION
+    assert not _task_rows(db, "b.md")
+    assert index_sql(db, "PRAGMA user_version").fetchone()[0] == INDEX_VERSION
     # b.md keeps its row, marked so the mtime check reads it again.
-    mtime = db.execute("SELECT mtime FROM notes WHERE path = 'b.md'").fetchone()[0]
+    mtime = index_sql(db, "SELECT mtime FROM notes WHERE path = 'b.md'").fetchone()[0]
     assert mtime == -1
 
     monkeypatch.setattr(indexer, "parse_note", original_parse)
@@ -294,7 +283,7 @@ def test_rebuild_index_retries_a_note_that_failed_during_the_backfill(
 
 
 def test_rebuild_index_skips_version_bump_when_a_failed_note_cant_be_marked(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When a failed note can't be marked for a retry either, the version
     stays where it was, so the next rescan runs the whole backfill again
@@ -302,8 +291,7 @@ def test_rebuild_index_skips_version_bump_when_a_failed_note_cant_be_marked(
     write_note(vault, "a.md", "- [ ] Task A\n")
     write_note(vault, "b.md", "- [ ] Task B\n")
     rebuild_index(db, vault)
-    db.execute("PRAGMA user_version = 0")
-    db.commit()
+    index_sql(db, "PRAGMA user_version = 0")
 
     original_parse = indexer.parse_note
 
@@ -317,11 +305,11 @@ def test_rebuild_index_skips_version_bump_when_a_failed_note_cant_be_marked(
 
     rebuild_index(db, vault)
 
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 0
+    assert index_sql(db, "PRAGMA user_version").fetchone()[0] == 0
 
 
 def test_rebuild_index_resumes_mtime_skip_after_schema_backfill(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The backfill in the test above must be one-time, not perpetual --
     once user_version is current, an unchanged note's mtime should skip
@@ -336,9 +324,7 @@ def test_rebuild_index_resumes_mtime_skip_after_schema_backfill(
     assert not calls
 
 
-def test_broken_link_surfaces_as_ghost_node(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_broken_link_surfaces_as_ghost_node(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "See [Missing](missing.md).")
     upsert_note(db, vault, "a.md")
 
@@ -349,9 +335,7 @@ def test_broken_link_surfaces_as_ghost_node(
     assert nodes_by_path["missing.md"].exists is False
 
 
-def test_upsert_note_dedupes_duplicate_links(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_upsert_note_dedupes_duplicate_links(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "See [Home](b.md) and again [Home](b.md).")
     write_note(vault, "b.md", "content")
 
@@ -363,7 +347,7 @@ def test_upsert_note_dedupes_duplicate_links(
 
 
 def test_get_backlinks_dedupes_multiple_distinct_links_from_same_note(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     # Two DIFFERENT links (different text/fragment) from the same note to
     # the same target are two rows in `links`, but still one backlink.
@@ -378,7 +362,7 @@ def test_get_backlinks_dedupes_multiple_distinct_links_from_same_note(
 
 
 def test_get_graph_dedupes_multiple_distinct_links_between_same_notes(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     write_note(vault, "a.md", "See [Home](b.md) and also [Elsewhere](b.md#section).")
     write_note(vault, "b.md", "content")
@@ -391,7 +375,7 @@ def test_get_graph_dedupes_multiple_distinct_links_between_same_notes(
 
 
 def test_rebuild_index_skips_unchanged_note(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_note(vault, "a.md", "content")
     rebuild_index(db, vault)
@@ -403,9 +387,7 @@ def test_rebuild_index_skips_unchanged_note(
     assert not calls
 
 
-def test_rebuild_index_reprocesses_changed_note(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_rebuild_index_reprocesses_changed_note(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "---\ntitle: Old\n---\nBody.\n")
     rebuild_index(db, vault)
 
@@ -416,7 +398,7 @@ def test_rebuild_index_reprocesses_changed_note(
     assert notes[0].title == "New"
 
 
-def test_search_notes_matches_body_content(vault: Path, db: sqlite3.Connection) -> None:
+def test_search_notes_matches_body_content(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "---\ntitle: Recipe\n---\nHow to bake bread.\n")
     write_note(vault, "b.md", "---\ntitle: Travel\n---\nNotes about Japan.\n")
     upsert_note(db, vault, "a.md")
@@ -427,23 +409,21 @@ def test_search_notes_matches_body_content(vault: Path, db: sqlite3.Connection) 
     assert [note.path for note in results] == ["a.md"]
 
 
-def test_search_notes_matches_title(vault: Path, db: sqlite3.Connection) -> None:
+def test_search_notes_matches_title(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "---\ntitle: Recipe\n---\nBody.\n")
     upsert_note(db, vault, "a.md")
 
     assert [note.path for note in search_notes(db, "Recipe")] == ["a.md"]
 
 
-def test_search_notes_is_prefix_match(vault: Path, db: sqlite3.Connection) -> None:
+def test_search_notes_is_prefix_match(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "---\ntitle: Recipe\n---\nBaking instructions.\n")
     upsert_note(db, vault, "a.md")
 
     assert [note.path for note in search_notes(db, "bak")] == ["a.md"]
 
 
-def test_search_notes_empty_query_returns_nothing(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_search_notes_empty_query_returns_nothing(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "content")
     upsert_note(db, vault, "a.md")
 
@@ -451,9 +431,7 @@ def test_search_notes_empty_query_returns_nothing(
     assert not search_notes(db, "   ")
 
 
-def test_search_notes_ignores_deleted_notes(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_search_notes_ignores_deleted_notes(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "---\ntitle: Recipe\n---\nBread.\n")
     upsert_note(db, vault, "a.md")
     remove_note(db, "a.md")
@@ -466,7 +444,7 @@ _CHURN_ITERATIONS = 30
 
 def _run_rebuild(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     outcomes: list[Exception | None],
     index: int,
 ) -> None:
@@ -479,7 +457,7 @@ def _run_rebuild(
 
 
 def _run_write_churn(
-    target: tuple[Path, sqlite3.Connection, str],
+    target: tuple[Path, IndexFile, str],
     outcomes: list[Exception | None],
     index: int,
 ) -> None:
@@ -494,7 +472,7 @@ def _run_write_churn(
 
 
 def _run_read_churn(
-    db: sqlite3.Connection,
+    db: IndexFile,
     outcomes: list[Exception | None],
     index: int,
 ) -> None:
@@ -508,7 +486,7 @@ def _run_read_churn(
 
 
 def _run_graph_read_churn(
-    db: sqlite3.Connection,
+    db: IndexFile,
     outcomes: list[Exception | None],
     index: int,
 ) -> None:
@@ -522,7 +500,7 @@ def _run_graph_read_churn(
 
 
 def test_concurrent_rebuild_index_and_writes_do_not_raise(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """Regression test for KTD5: rebuild_index's unlocked
     `SELECT path, mtime FROM notes` used to be able to race a concurrent
@@ -564,7 +542,7 @@ def test_concurrent_rebuild_index_and_writes_do_not_raise(
 
 
 def test_concurrent_list_and_search_notes_with_writes_do_not_raise(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """Regression test for KTD5: list_notes and search_notes's unlocked
     reads used to be able to race a concurrent upsert_note/remove_note
@@ -595,7 +573,7 @@ def test_concurrent_list_and_search_notes_with_writes_do_not_raise(
 
 
 def test_concurrent_graph_reads_with_writes_do_not_raise(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """Regression test: get_graph/get_backlinks (graph/service.py) had the
     same unlocked-read hazard as list_notes/search_notes/rebuild_index
@@ -625,18 +603,18 @@ def test_concurrent_graph_reads_with_writes_do_not_raise(
     assert outcomes == [None, None, None, None]
 
 
-def _index(vault: Path, db: sqlite3.Connection, notes: dict[str, str]) -> None:
+def _index(vault: Path, db: IndexFile, notes: dict[str, str]) -> None:
     for path, content in notes.items():
         write_note(vault, path, content)
         upsert_note(db, vault, path)
 
 
-def _edges(db: sqlite3.Connection) -> set[tuple[str, str]]:
+def _edges(db: IndexFile) -> set[tuple[str, str]]:
     return {(edge.source, edge.target) for edge in get_graph(db).edges}
 
 
 def test_wikilink_becomes_a_graph_edge_and_a_backlink(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     _index(vault, db, {"a.md": "See [[B|the B note]].", "folder/B.md": "content"})
 
@@ -645,7 +623,7 @@ def test_wikilink_becomes_a_graph_edge_and_a_backlink(
 
 
 def test_same_named_notes_each_get_only_their_own_wikilink_backlinks(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     _index(
         vault,
@@ -667,7 +645,7 @@ def test_same_named_notes_each_get_only_their_own_wikilink_backlinks(
 
 
 def test_markdown_link_and_wikilink_to_one_note_are_one_edge(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     _index(vault, db, {"a.md": "[B](b.md) and [[b]] and [[B#Part]]", "b.md": "x"})
 
@@ -676,7 +654,7 @@ def test_markdown_link_and_wikilink_to_one_note_are_one_edge(
 
 
 def test_unresolved_wikilink_is_a_ghost_until_the_note_exists(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     _index(vault, db, {"a.md": "[[Missing]] and ![[photo.png]] and [[#Top]]"})
 
@@ -694,35 +672,33 @@ def test_unresolved_wikilink_is_a_ghost_until_the_note_exists(
     assert [note.path for note in get_backlinks(db, "notes/missing.md")] == ["a.md"]
 
 
-def test_removing_a_note_removes_its_wikilinks(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_removing_a_note_removes_its_wikilinks(vault: Path, db: IndexFile) -> None:
     _index(vault, db, {"a.md": "[[B]]", "B.md": "x"})
 
     remove_note(db, "a.md")
 
-    assert db.execute("SELECT COUNT(*) FROM wikilinks").fetchone()[0] == 0
+    assert index_sql(db, "SELECT COUNT(*) FROM wikilinks").fetchone()[0] == 0
     assert not get_backlinks(db, "B.md")
 
 
 def test_rebuild_index_backfills_wikilinks_from_an_older_index(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     write_note(vault, "a.md", "[[B]]")
     write_note(vault, "B.md", "x")
     rebuild_index(db, vault)
     # An index built before wikilinks existed: no rows, older version.
-    db.execute("DELETE FROM wikilinks")
-    db.execute("PRAGMA user_version = 1")
+    index_sql(db, "DELETE FROM wikilinks")
+    index_sql(db, "PRAGMA user_version = 1")
 
     rebuild_index(db, vault)
 
     assert _edges(db) == {("a.md", "B.md")}
-    assert db.execute("PRAGMA user_version").fetchone()[0] == INDEX_VERSION
+    assert index_sql(db, "PRAGMA user_version").fetchone()[0] == INDEX_VERSION
 
 
 def test_upsert_note_stores_task_lines_counted_from_the_top_of_the_file(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     # Written as is: write_note would rewrite the frontmatter.
     (vault / "a.md").write_text(
@@ -737,7 +713,7 @@ def test_upsert_note_stores_task_lines_counted_from_the_top_of_the_file(
 
 
 def test_rebuild_index_reindexes_every_note_from_a_version_2_index(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A version-2 index counted task lines from the note body, after the
     frontmatter. Every note goes through upsert_note once more so its task
@@ -745,9 +721,8 @@ def test_rebuild_index_reindexes_every_note_from_a_version_2_index(
     (vault / "a.md").write_text("---\ntitle: A\n---\n- [ ] Water\n", encoding="utf-8")
     (vault / "b.md").write_text("No tasks.\n", encoding="utf-8")
     rebuild_index(db, vault)
-    db.execute("UPDATE tasks SET line = 1 WHERE source_path = 'a.md'")
-    db.execute("PRAGMA user_version = 2")
-    db.commit()
+    index_sql(db, "UPDATE tasks SET line = 1 WHERE source_path = 'a.md'")
+    index_sql(db, "PRAGMA user_version = 2")
 
     calls = _spy_parses(monkeypatch)
 
@@ -755,23 +730,23 @@ def test_rebuild_index_reindexes_every_note_from_a_version_2_index(
 
     assert sorted(calls) == ["a.md", "b.md"]
     assert [row["line"] for row in _task_rows(db, "a.md")] == [4]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == INDEX_VERSION
+    assert index_sql(db, "PRAGMA user_version").fetchone()[0] == INDEX_VERSION
 
 
 def _index_row_from_before_hidden_folders_were_skipped(
-    db: sqlite3.Connection, path: str
+    db: IndexFile, path: str
 ) -> None:
-    with db:
-        db.execute(
-            "INSERT INTO notes (path, title, content_hash, mtime) "
-            "VALUES (?, 'Old', '', 0)",
-            (path,),
-        )
-        db.execute(
-            "INSERT INTO notes_fts (rowid, title, body) "
-            "SELECT id, 'Old', 'stale' FROM notes WHERE path = ?",
-            (path,),
-        )
+    index_sql(
+        db,
+        "INSERT INTO notes (path, title, content_hash, mtime) VALUES (?, 'Old', '', 0)",
+        (path,),
+    )
+    index_sql(
+        db,
+        "INSERT INTO notes_fts (rowid, title, body) "
+        "SELECT id, 'Old', 'stale' FROM notes WHERE path = ?",
+        (path,),
+    )
 
 
 def _plant(vault: Path, path: str, text: str) -> None:
@@ -781,7 +756,7 @@ def _plant(vault: Path, path: str, text: str) -> None:
 
 
 def test_rebuild_index_drops_a_previously_indexed_hidden_note(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     write_note(vault, "a.md", "content")
     _plant(vault, ".trash/x.md", "stale")
@@ -794,7 +769,7 @@ def test_rebuild_index_drops_a_previously_indexed_hidden_note(
 
 
 def test_upsert_note_on_a_hidden_path_removes_it_from_the_index(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     # A move upserts directly, never through a vault scan, so a note moved
     # into .trash/ must be dropped here.
@@ -827,14 +802,14 @@ def _symlinks_out_of_the_vault(vault: Path, tmp_path: Path) -> list[str]:
     return ["escape.md", "sibling.md"]
 
 
-def _assert_nothing_from_outside_is_indexed(db: sqlite3.Connection) -> None:
+def _assert_nothing_from_outside_is_indexed(db: IndexFile) -> None:
     assert not search_notes(db, "SECRETTOKEN")
     assert not search_notes(db, "SIBLINGTOKEN")
     assert {task.text for task in list_open_tasks(db, "templates")} <= {"real task"}
 
 
 def test_rebuild_index_skips_symlinks_out_of_the_vault(
-    vault: Path, db: sqlite3.Connection, tmp_path: Path
+    vault: Path, db: IndexFile, tmp_path: Path
 ) -> None:
     _symlinks_out_of_the_vault(vault, tmp_path)
     write_note(vault, "real.md", "- [ ] real task")
@@ -851,7 +826,7 @@ def test_rebuild_index_skips_symlinks_out_of_the_vault(
 
 
 def test_upsert_note_refuses_symlinks_out_of_the_vault(
-    vault: Path, db: sqlite3.Connection, tmp_path: Path
+    vault: Path, db: IndexFile, tmp_path: Path
 ) -> None:
     for path in _symlinks_out_of_the_vault(vault, tmp_path):
         with pytest.raises(InvalidNotePathError):
@@ -862,7 +837,7 @@ def test_upsert_note_refuses_symlinks_out_of_the_vault(
 
 
 def test_watch_batch_never_reads_symlinks_out_of_the_vault(
-    vault: Path, db: sqlite3.Connection, tmp_path: Path
+    vault: Path, db: IndexFile, tmp_path: Path
 ) -> None:
     paths = _symlinks_out_of_the_vault(vault, tmp_path)
     write_note(vault, "real.md", "- [ ] real task")
@@ -894,5 +869,5 @@ def test_an_index_of_version_8_gets_the_task_columns(tmp_path: Path) -> None:
     with closing(connect(file)) as conn:
         assert not index_is_current(conn)
         rebuild_index(conn, tmp_path / "vault", PendingRenameCache(30))
-        row = conn.execute("SELECT in_progress, heading FROM tasks").fetchone()
+        row = index_sql(conn, "SELECT in_progress, heading FROM tasks").fetchone()
         assert tuple(row) == (1, "House")

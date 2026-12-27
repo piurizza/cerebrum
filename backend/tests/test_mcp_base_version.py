@@ -3,7 +3,6 @@ the caller read it is refused, and nothing is written."""
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -11,6 +10,7 @@ import pytest
 from fastmcp import FastMCP
 from fastmcp.client.client import CallToolResult
 
+from cerebrum.index.index_file import IndexFile
 from cerebrum.notes.service import (
     NoteNotFoundError,
     NoteVersionConflictError,
@@ -28,7 +28,7 @@ _NOTE = "---\ntitle: A\n---\nbody\n"
 
 @pytest.fixture(name="mcp")
 def _mcp(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[FastMCP]:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()

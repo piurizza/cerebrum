@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import sqlite3
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -41,6 +40,7 @@ os.environ.setdefault(
 # pylint: disable=wrong-import-position
 
 from cerebrum.index.db import connect_in_memory, search_notes
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.search import embeddings, hybrid, vectors
 from cerebrum.search.embeddings import EmbeddingsUnavailableError
@@ -51,7 +51,7 @@ from cerebrum.vaults import VaultRuntime
 
 # pylint: enable=wrong-import-position
 
-Rule = Callable[[sqlite3.Connection, str], list[str]]
+Rule = Callable[[IndexFile, str], list[str]]
 
 # (first hit, in the top 10, no hit at all)
 Score = tuple[int, int, int]
@@ -71,37 +71,38 @@ def _words(query: str) -> list[str]:
 
 
 def _sql_rule(joiner: str, order: str) -> Rule:
-    def run(conn: sqlite3.Connection, query: str) -> list[str]:
+    def run(index: IndexFile, query: str) -> list[str]:
         terms = _words(query)
         if not terms:
             return []
-        rows = conn.execute(
-            "SELECT n.path FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid "
-            "WHERE notes_fts MATCH ? ORDER BY " + order,
-            (joiner.join(f"{t}*" for t in terms),),
-        )
-        return [row["path"] for row in rows]
+        with index.reading() as conn:
+            rows = conn.execute(
+                "SELECT n.path FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid "
+                "WHERE notes_fts MATCH ? ORDER BY " + order,
+                (joiner.join(f"{t}*" for t in terms),),
+            )
+            return [row["path"] for row in rows]
 
     return run
 
 
-def _keyword(conn: sqlite3.Connection, query: str) -> list[str]:
-    return [hit.path for hit in search_notes(conn, query, limit=10)]
+def _keyword(index: IndexFile, query: str) -> list[str]:
+    return [hit.path for hit in search_notes(index, query, limit=10)]
 
 
-def _recall(conn: sqlite3.Connection, query: str) -> list[str]:
-    return [hit.path for hit in recall(conn, query, 10)]
+def _recall(index: IndexFile, query: str) -> list[str]:
+    return [hit.path for hit in recall(index, query, 10)]
 
 
-def _hybrid(conn: sqlite3.Connection, query: str) -> list[str]:
-    return [hit.path for hit in hybrid.search(conn, query, limit=10)]
+def _hybrid(index: IndexFile, query: str) -> list[str]:
+    return [hit.path for hit in hybrid.search(index, query, limit=10)]
 
 
-def _meaning_only(conn: sqlite3.Connection, query: str) -> list[str]:
+def _meaning_only(index: IndexFile, query: str) -> list[str]:
     vector = embeddings.embed_query(" ".join(_words(query)))
     return [
         path
-        for path, _ in vectors.nearest_paths(conn, vector, embeddings.model_id(), 10)
+        for path, _ in vectors.nearest_paths(index, vector, embeddings.model_id(), 10)
     ]
 
 
@@ -137,7 +138,7 @@ def load_queries(path: Path) -> list[Query]:
     return queries
 
 
-def embed_index(conn: sqlite3.Connection, vault: Path) -> str | None:
+def embed_index(index: IndexFile, vault: Path) -> str | None:
     """Embed every note of the in-memory index through the embedding worker,
     as the server would. Returns why it could not, or None when it did."""
     if not embeddings.configured():
@@ -156,7 +157,7 @@ def embed_index(conn: sqlite3.Connection, vault: Path) -> str | None:
     )
     runtime = VaultRuntime(
         config=config,
-        conn=conn,
+        index=index,
         pending_renames=PendingRenameCache(30),
     )
     worker = EmbeddingWorker()
@@ -176,31 +177,29 @@ def score(
 ) -> tuple[dict[str, dict[str, Score]], str | None]:
     """For each rule, the score over all queries (`ALL`) and per kind; and
     why the meaning rules were skipped, or None when they ran."""
-    conn = connect_in_memory()
+    index = connect_in_memory()
     try:
-        rebuild_index(conn, vault)
-        skipped = embed_index(conn, vault)
+        rebuild_index(index, vault)
+        skipped = embed_index(index, vault)
         rules = dict(KEYWORD_RULES)
         if skipped is None:
             rules.update(MEANING_RULES)
         return {
-            name: _score_rule(conn, rule, queries) for name, rule in rules.items()
+            name: _score_rule(index, rule, queries) for name, rule in rules.items()
         }, skipped
     finally:
-        conn.close()
+        index.close()
 
 
-def _score_rule(
-    conn: sqlite3.Connection, rule: Rule, queries: list[Query]
-) -> dict[str, Score]:
+def _score_rule(index: IndexFile, rule: Rule, queries: list[Query]) -> dict[str, Score]:
     tally: dict[str, list[int]] = {}
     for query in queries:
-        paths = rule(conn, query.text)
+        paths = rule(index, query.text)
         hit = (paths[:1] == [query.expected], query.expected in paths[:10], not paths)
         for kind in (ALL,) if query.kind == ALL else (ALL, query.kind):
             counts = tally.setdefault(kind, [0, 0, 0])
-            for index, value in enumerate(hit):
-                counts[index] += value
+            for place, value in enumerate(hit):
+                counts[place] += value
     return {kind: (c[0], c[1], c[2]) for kind, c in tally.items()}
 
 

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import sqlite3
 import threading
 from collections.abc import Callable
 from contextlib import suppress
@@ -16,7 +15,8 @@ from watchfiles._rust_notify import (  # pylint: disable=no-name-in-module
 
 from cerebrum.graph.service import get_backlinks
 from cerebrum.index import indexer, watcher
-from cerebrum.index.db import list_notes, write_lock
+from cerebrum.index.db import list_notes
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import (
     PendingRenameCache,
     apply_watch_batch,
@@ -26,6 +26,7 @@ from cerebrum.index.indexer import (
 from cerebrum.index.watcher import VaultFilter, watch_vault
 from cerebrum.notes.service import read_note, write_note
 from cerebrum.settings import Settings
+from tests.index_support import index_sql
 
 
 def _settings(debounce_ms: int = 100) -> Settings:
@@ -46,7 +47,7 @@ async def _wait_until(check: Callable[[], bool], timeout: float = 5.0) -> None:
 
 
 async def _run_and_wait(
-    conn: sqlite3.Connection,
+    conn: IndexFile,
     vault_root: Path,
     settings: Settings,
     mutate: Callable[[], None],
@@ -91,7 +92,7 @@ def test_vault_filter_accepts_a_vault_inside_a_hidden_folder() -> None:
     assert vault_filter(Change.added, "/home/me/.local/share/vault/.git/a.md") is False
 
 
-def test_creating_md_file_indexes_it(vault: Path, db: sqlite3.Connection) -> None:
+def test_creating_md_file_indexes_it(vault: Path, db: IndexFile) -> None:
     settings = _settings()
 
     def mutate() -> None:
@@ -103,9 +104,7 @@ def test_creating_md_file_indexes_it(vault: Path, db: sqlite3.Connection) -> Non
     asyncio.run(_run_and_wait(db, vault, settings, mutate, check))
 
 
-def test_deleting_md_file_removes_index_row(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_deleting_md_file_removes_index_row(vault: Path, db: IndexFile) -> None:
     write_note(vault, "a.md", "content")
     upsert_note(db, vault, "a.md")
     settings = _settings()
@@ -120,7 +119,7 @@ def test_deleting_md_file_removes_index_row(
 
 
 def test_non_md_and_hidden_folder_changes_are_ignored(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     settings = _settings()
 
@@ -149,7 +148,7 @@ def test_non_md_and_hidden_folder_changes_are_ignored(
 
 
 def test_external_rename_removes_old_and_indexes_new(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     write_note(vault, "old.md", "content")
     upsert_note(db, vault, "old.md")
@@ -165,9 +164,7 @@ def test_external_rename_removes_old_and_indexes_new(
     asyncio.run(_run_and_wait(db, vault, settings, mutate, check))
 
 
-def test_external_rename_relinks_third_note(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_external_rename_relinks_third_note(vault: Path, db: IndexFile) -> None:
     """End-to-end complement to `test_apply_watch_batch_relinks_third_note_on_rename`
     (test_indexer.py) -- proves the same rename-pairing + link-repointing
     behavior through the REAL `watch_vault`/`awatch` loop, not by calling
@@ -193,7 +190,7 @@ def test_external_rename_relinks_third_note(
 
 
 def test_unrelated_delete_and_create_in_same_batch_stay_independent(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """A plain delete and a plain create with DIFFERENT content landing in
     the same debounce batch must not be mistaken for a rename -- both are
@@ -214,7 +211,7 @@ def test_unrelated_delete_and_create_in_same_batch_stay_independent(
 
 
 def test_awatch_file_not_found_error_is_caught(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def fake_awatch(  # pylint: disable=unreachable
         *_args: object, **_kwargs: object
@@ -236,7 +233,7 @@ def test_awatch_file_not_found_error_is_caught(
 
 
 def test_awatch_rust_internal_error_is_caught_midstream(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def fake_awatch(*_args: object, **_kwargs: object):
         yield set()
@@ -257,7 +254,7 @@ def test_awatch_rust_internal_error_is_caught_midstream(
 def test_relative_vault_root_does_not_raise(
     tmp_path: Path,
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Regression: `watch_vault` must `.resolve()` `vault_root` itself.
@@ -283,7 +280,7 @@ def test_relative_vault_root_does_not_raise(
 
 
 def test_debounce_setting_is_forwarded_to_awatch(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     captured: dict[str, object] = {}
 
@@ -307,7 +304,7 @@ def test_debounce_setting_is_forwarded_to_awatch(
 
 
 def test_per_file_processing_error_does_not_kill_watcher(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Regression: a single file's transient processing error (e.g. an
     `upsert_note` race) must not end the whole `watch_vault` coroutine --
@@ -320,9 +317,7 @@ def test_per_file_processing_error_does_not_kill_watcher(
     real_upsert_note = indexer.upsert_note
     calls: list[str] = []
 
-    def flaky_upsert_note(
-        conn: sqlite3.Connection, vault_root: Path, path: str
-    ) -> None:
+    def flaky_upsert_note(conn: IndexFile, vault_root: Path, path: str) -> None:
         calls.append(path)
         if path == "a.md":
             raise FileNotFoundError("simulated delete-race")
@@ -354,7 +349,7 @@ def test_per_file_processing_error_does_not_kill_watcher(
 
 
 def test_same_path_conflicting_events_resolved_by_file_existence(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Regression: `awatch()` yields a `set`, not a chronologically ordered
     sequence -- a rapid delete-then-recreate of the same path within one
@@ -389,7 +384,7 @@ def test_same_path_conflicting_events_resolved_by_file_existence(
 
 
 def test_burst_of_rapid_writes_dispatches_once(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Several writes to the same file within the debounce window must
     collapse into a single dispatched index write -- proving
@@ -398,9 +393,7 @@ def test_burst_of_rapid_writes_dispatches_once(
     calls: list[str] = []
     real_upsert_note = indexer.upsert_note
 
-    def counting_upsert_note(
-        conn: sqlite3.Connection, vault_root: Path, path: str
-    ) -> None:
+    def counting_upsert_note(conn: IndexFile, vault_root: Path, path: str) -> None:
         calls.append(path)
         real_upsert_note(conn, vault_root, path)
 
@@ -431,7 +424,7 @@ def test_burst_of_rapid_writes_dispatches_once(
 
 
 def test_external_rename_in_read_only_vault_does_not_relink(
-    vault: Path, db: sqlite3.Connection, tmp_path: Path
+    vault: Path, db: IndexFile, tmp_path: Path
 ) -> None:
     """Read-only variant of `test_external_rename_relinks_third_note`,
     through the real watch loop: `watch_vault` builds its own rename cache
@@ -463,14 +456,14 @@ def test_external_rename_in_read_only_vault_does_not_relink(
 
 
 def test_a_note_indexed_as_it_is_now_is_not_indexed_again(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     file = vault / "a.md"
     file.write_text("one\n", encoding="utf-8")
     upsert_note(db, vault, "a.md")
     indexed: list[str] = []
 
-    def upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
+    def upsert(conn: IndexFile, vault_root: Path, path: str) -> None:
         indexed.append(path)
         upsert_note(conn, vault_root, path)
 
@@ -493,7 +486,7 @@ def test_a_note_indexed_as_it_is_now_is_not_indexed_again(
 
 
 def test_an_indexed_note_that_now_leads_out_of_the_vault_stops_no_batch(
-    vault: Path, tmp_path: Path, db: sqlite3.Connection
+    vault: Path, tmp_path: Path, db: IndexFile
 ) -> None:
     outside = tmp_path / "outside.md"
     outside.write_text("secret\n", encoding="utf-8")
@@ -506,13 +499,13 @@ def test_an_indexed_note_that_now_leads_out_of_the_vault_stops_no_batch(
 
     apply_watch_batch(db, vault, {"a.md", "b.md"}, PendingRenameCache(30))
 
-    bodies = [row[0] for row in db.execute("SELECT body FROM notes_fts")]
+    bodies = [row[0] for row in index_sql(db, "SELECT body FROM notes_fts")]
     assert "changed" in bodies
     assert not any("secret" in body for body in bodies)
 
 
 def test_a_row_that_is_still_being_written_does_not_count_as_indexed(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     file = vault / "a.md"
     file.write_text("one\n", encoding="utf-8")
@@ -523,12 +516,12 @@ def test_a_row_that_is_still_being_written_does_not_count_as_indexed(
         target=apply_watch_batch, args=(db, vault, {"a.md"}, PendingRenameCache(30))
     )
 
-    with suppress(RuntimeError), write_lock, db:
-        db.execute("UPDATE notes SET content_hash = ?, mtime = ?", row)
+    with suppress(RuntimeError), db.writing() as conn:
+        conn.execute("UPDATE notes SET content_hash = ?, mtime = ?", row)
         batch.start()
         batch.join(0.2)
         assert batch.is_alive()
         raise RuntimeError  # undoes the update
 
     batch.join(5)
-    assert db.execute("SELECT body FROM notes_fts").fetchall()[0][0] == "two"
+    assert index_sql(db, "SELECT body FROM notes_fts").fetchall()[0][0] == "two"

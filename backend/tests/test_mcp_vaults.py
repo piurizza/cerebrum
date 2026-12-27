@@ -8,7 +8,6 @@ import asyncio
 import json
 import os
 import shutil
-import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +17,7 @@ from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
 
 from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 from cerebrum.read_only import VaultFolderMissingError
 from cerebrum.settings import get_settings
 from tests.mcp_test_support import (
@@ -49,7 +49,7 @@ def _forget_settings() -> Iterator[None]:
 @pytest.fixture
 def vaults(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[..., None],
@@ -214,7 +214,7 @@ def test_a_call_without_a_signed_in_account_is_refused(vaults: _Vaults) -> None:
 
 def test_vaults_with_different_link_formats_point_to_list_vaults(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -242,7 +242,7 @@ def test_vaults_with_different_link_formats_point_to_list_vaults(
 
 def test_vaults_that_agree_on_a_link_format_still_point_to_list_vaults(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -266,7 +266,7 @@ def test_vaults_that_agree_on_a_link_format_still_point_to_list_vaults(
         get_settings.cache_clear()
 
 
-def test_a_single_vault_offers_no_list_vaults(db: sqlite3.Connection) -> None:
+def test_a_single_vault_offers_no_list_vaults(db: IndexFile) -> None:
     """With one vault there is nothing to choose between, so the tool
     list stays what a single-vault install has always offered."""
 
@@ -282,7 +282,7 @@ def test_a_single_vault_offers_no_list_vaults(db: sqlite3.Connection) -> None:
 @pytest.mark.usefixtures("read_only_env")
 def test_a_multi_vault_server_with_only_read_only_vaults_offers_no_writes(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -333,7 +333,7 @@ def test_the_vault_argument_points_to_list_vaults_with_several_vaults(
 
 
 def test_a_single_vault_says_to_leave_a_wrong_one_out(
-    db: sqlite3.Connection,
+    db: IndexFile,
 ) -> None:
     mcp = _mcp_server(db)
 
@@ -360,7 +360,7 @@ def test_leaving_vault_out_when_the_main_vault_is_refused_says_so(
 
 
 def test_a_single_vault_server_says_the_account_has_no_access(
-    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With one vault, "leave `vault` out" would loop: the agent already did."""
     monkeypatch.setattr("cerebrum.vaults.vault_role", lambda *args: None)
@@ -458,7 +458,7 @@ def _tool_names(mcp: FastMCP) -> list[str]:
 
 
 def test_without_a_base_folder_a_single_vault_offers_exactly_the_v060_tools(
-    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("CEREBRUM_VAULTS_DIR", raising=False)
     get_settings.cache_clear()
@@ -467,7 +467,7 @@ def test_without_a_base_folder_a_single_vault_offers_exactly_the_v060_tools(
 
 
 def test_a_single_vault_with_a_base_folder_offers_list_vaults_and_the_writes(
-    db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    db: IndexFile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULTS_DIR", str(tmp_path))
     get_settings.cache_clear()

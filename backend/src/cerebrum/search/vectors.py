@@ -9,12 +9,12 @@ over the same rows. Both give the same order; equal distances go by path.
 from __future__ import annotations
 
 import math
-import sqlite3
 import sys
 from array import array
 from operator import mul
 
-from cerebrum.index.db import distance_engine, write_lock
+from cerebrum.index.db import distance_engine
+from cerebrum.index.index_file import IndexFile, read_rows
 from cerebrum.search.embeddings import Vector
 
 _SQL_VEC_NEAREST = """
@@ -47,7 +47,7 @@ def from_blob(blob: bytes) -> Vector:
 
 
 def nearest_paths(
-    conn: sqlite3.Connection, query: Vector, model: str, limit: int | None
+    index: IndexFile, query: Vector, model: str, limit: int | None
 ) -> list[tuple[str, float]]:
     """The `limit` notes (or all) whose vector (made by `model`) is closest
     to `query`, as `(path, cosine distance)`, nearest first. A note with no
@@ -56,16 +56,17 @@ def nearest_paths(
     is skipped."""
     if (limit is not None and limit <= 0) or not any(query):
         return []
-    if distance_engine(conn) == "sqlite-vec":
-        return _nearest_sqlite_vec(conn, query, model, limit)
-    return _nearest_python(conn, query, model, limit)
+    if distance_engine(index) == "sqlite-vec":
+        return _nearest_sqlite_vec(index, query, model, limit)
+    return _nearest_python(index, query, model, limit)
 
 
 def _nearest_sqlite_vec(
-    conn: sqlite3.Connection, query: Vector, model: str, limit: int | None
+    index: IndexFile, query: Vector, model: str, limit: int | None
 ) -> list[tuple[str, float]]:
-    with write_lock:
-        rows = conn.execute(
+    with index.reading() as conn:
+        rows = read_rows(
+            conn,
             _SQL_VEC_NEAREST,
             (
                 to_blob(query),
@@ -73,7 +74,7 @@ def _nearest_sqlite_vec(
                 len(query) * query.itemsize,
                 -1 if limit is None else limit,
             ),
-        ).fetchall()
+        )
     return [(row["path"], float(row["distance"])) for row in rows]
 
 
@@ -87,9 +88,9 @@ def _cosine_distance(a: Vector, b: Vector, norm_a: float) -> float:
 
 
 def _nearest_python(
-    conn: sqlite3.Connection, query: Vector, model: str, limit: int | None
+    index: IndexFile, query: Vector, model: str, limit: int | None
 ) -> list[tuple[str, float]]:
-    with write_lock:
+    with index.reading() as conn:
         rows = conn.execute(_ROWS, (model,)).fetchall()
     norm_a = math.sqrt(sum(map(mul, query, query)))
     scored: list[tuple[float, str]] = []

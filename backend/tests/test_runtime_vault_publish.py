@@ -24,6 +24,7 @@ from cerebrum.settings_store import (
 )
 from cerebrum.vaults import VaultRuntime
 from tests.accounts_sql import in_use
+from tests.index_support import index_sql
 
 # The runtime-vault tests' own fixtures, imported so pytest finds them here too.
 from tests.test_runtime_vaults import (  # noqa: F401  # pylint: disable=unused-import
@@ -174,7 +175,7 @@ def test_a_restore_that_cannot_resolve_its_settings_changes_nothing(
     assert len(opened) == 1
     runtime = opened[0]
     with pytest.raises(sqlite3.ProgrammingError):
-        runtime.conn.execute("SELECT 1")
+        index_sql(runtime.index, "SELECT 1")
     assert "support" not in app.state.vaults
     with _db(admin).reading() as conn:
         removed_at = conn.execute(
@@ -199,7 +200,7 @@ def test_a_creation_that_cannot_resolve_its_settings_changes_nothing(
     assert len(opened) == 1
     runtime = opened[0]
     with pytest.raises(sqlite3.ProgrammingError):
-        runtime.conn.execute("SELECT 1")
+        index_sql(runtime.index, "SELECT 1")
     assert "support" not in app.state.vaults
     with _db(admin).reading() as conn:
         rows = conn.execute("SELECT 1 FROM vaults WHERE key = 'support'")

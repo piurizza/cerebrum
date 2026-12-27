@@ -90,7 +90,7 @@ def restore_endpoint(
         rest_change(vault.config.root, caller, "restore"),
     ):
         restored = restore_note(vault.config.root, body.path)
-    sync_note_in_index(vault.conn, vault.config.root, restored)
+    sync_note_in_index(vault.index, vault.config.root, restored)
     record_rest_activity(auth_db, caller, vault.config.name, "restore", restored)
     return RestoredNote(path=restored)
 

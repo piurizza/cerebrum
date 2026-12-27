@@ -195,7 +195,7 @@ def test_stale_notes_go_by_their_own_date_and_then_the_file_s(
         (vault / path).write_text(text, encoding="utf-8")
         os.utime(vault / path, (old, old))
     app = cast(FastAPI, client.app)
-    rebuild_index(app.state.vaults["default"].conn, vault)
+    rebuild_index(app.state.vaults["default"].index, vault)
     client.put("/api/vaults/default/review-period", json={"review_period_days": 60})
     assert _lists(client) == ([], ["said.md", "daily-plans/x.md", "file.md"])
     answer = client.get("/api/reviews", params={"limit": 1}).json()["stale"]

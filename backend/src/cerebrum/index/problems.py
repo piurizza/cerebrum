@@ -8,7 +8,7 @@ import logging
 import sqlite3
 from datetime import UTC, datetime
 
-from cerebrum.index.db import write_lock
+from cerebrum.index.index_file import IndexFile, read_rows
 from cerebrum.notes.models import NoteProblem, NoteProblems
 
 logger = logging.getLogger(__name__)
@@ -19,7 +19,7 @@ _MAX_ERROR_LENGTH = 500
 
 def record_problem(conn: sqlite3.Connection, path: str, error: str) -> None:
     """Notes that `path` needs repair, and logs it when that is news. The
-    caller holds `write_lock` and the transaction."""
+    caller is in a `writing` block."""
     error = error[:_MAX_ERROR_LENGTH]
     known = conn.execute(
         "SELECT error FROM note_problems WHERE path = ?", (path,)
@@ -33,19 +33,20 @@ def record_problem(conn: sqlite3.Connection, path: str, error: str) -> None:
     )
 
 
-def count_note_problems(conn: sqlite3.Connection) -> int:
-    with write_lock:
+def count_note_problems(index: IndexFile) -> int:
+    with index.reading() as conn:
         return int(conn.execute("SELECT COUNT(*) FROM note_problems").fetchone()[0])
 
 
-def list_note_problems(conn: sqlite3.Connection, limit: int) -> NoteProblems:
+def list_note_problems(index: IndexFile, limit: int) -> NoteProblems:
     """The files that need repair, by path, at most `limit` of them."""
-    with write_lock:
+    with index.reading() as conn:
         total = int(conn.execute("SELECT COUNT(*) FROM note_problems").fetchone()[0])
-        rows = conn.execute(
+        rows = read_rows(
+            conn,
             "SELECT path, error, first_seen FROM note_problems ORDER BY path LIMIT ?",
             (limit,),
-        ).fetchall()
+        )
     return NoteProblems(
         total=total,
         notes=[

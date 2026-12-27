@@ -31,7 +31,6 @@ helps to order it.
 from __future__ import annotations
 
 import re
-import sqlite3
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -43,6 +42,7 @@ from cerebrum.index.db import (
     search_hits_for_paths,
     search_notes,
 )
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.search_query import has_phrase
 from cerebrum.index.spelling import corrected_query
@@ -93,16 +93,14 @@ class _MeaningSkippedError(Exception):
         self.reason: Skipped = reason
 
 
-def search(
-    conn: sqlite3.Connection, query: str, limit: int | None = None
-) -> list[SearchHit]:
+def search(index: IndexFile, query: str, limit: int | None = None) -> list[SearchHit]:
     """The hits of `answer`, in the instance's own mode."""
-    return answer(conn, query, limit).hits
+    return answer(index, query, limit).hits
 
 
 # The arguments are the query, its filters and how to search, each optional.
 def answer(  # pylint: disable=too-many-arguments
-    conn: sqlite3.Connection,
+    index: IndexFile,
     query: str,
     limit: int | None = None,
     *,
@@ -118,49 +116,49 @@ def answer(  # pylint: disable=too-many-arguments
     one replaced (`superseded_by`) comes last. A query with words that finds
     nothing is tried again with the nearest words the notes have, unless
     `correct` is False."""
-    found = _answer(conn, query, limit, mode, scope)
+    found = _answer(index, query, limit, mode, scope)
     if correct and not found.hits and found.mode in ("keyword", "hybrid"):
-        other = corrected_query(conn, query, scope)
+        other = corrected_query(index, query, scope)
         if other is not None:
-            second = _answer(conn, other, limit, mode, scope)
+            second = _answer(index, other, limit, mode, scope)
             if second.hits:
                 found = replace(second, corrected=other)
-    replaced = replaced_notes(conn, [hit.path for hit in found.hits])
+    replaced = replaced_notes(index, [hit.path for hit in found.hits])
     for hit in found.hits:
         hit.superseded_by = replaced.get(hit.path)
     return found
 
 
 def _answer(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     query: str,
     limit: int | None,
     mode: Mode | None,
     scope: NoteScope,
 ) -> Answer:
-    if not has_search_words(conn, query, scope):
-        return Answer(search_notes(conn, query, limit, scope=scope), None)
+    if not has_search_words(index, query, scope):
+        return Answer(search_notes(index, query, limit, scope=scope), None)
     if mode is None:
         mode = "hybrid" if embeddings.configured() else "keyword"
     skipped: Skipped | None = None
     if mode != "keyword":
         try:
-            hits = _by_meaning(conn, query, limit, mode, scope)
+            hits = _by_meaning(index, query, limit, mode, scope)
             if mode == "hybrid":
-                _say_which_have_every_word(conn, query, hits, scope)
+                _say_which_have_every_word(index, query, hits, scope)
             return Answer(hits, mode)
         except _MeaningSkippedError as exc:
             skipped = exc.reason
-    hits = search_notes(conn, query, limit, scope=scope)
-    _say_which_have_every_word(conn, query, hits, scope)
+    hits = search_notes(index, query, limit, scope=scope)
+    _say_which_have_every_word(index, query, hits, scope)
     return Answer(hits, "keyword", skipped)
 
 
 def _say_which_have_every_word(
-    conn: sqlite3.Connection, query: str, hits: list[SearchHit], scope: NoteScope
+    index: IndexFile, query: str, hits: list[SearchHit], scope: NoteScope
 ) -> None:
     """Set each hit's `match`, unless only its meaning brought it here."""
-    whole = paths_with_every_word(conn, query, [hit.path for hit in hits], scope)
+    whole = paths_with_every_word(index, query, [hit.path for hit in hits], scope)
     for hit in hits:
         if hit.path in whole:
             hit.match = "all"
@@ -169,20 +167,20 @@ def _say_which_have_every_word(
 
 
 def _by_meaning(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     query: str,
     limit: int | None,
     mode: Mode,
     scope: NoteScope,
 ) -> list[SearchHit]:
     """The answer in a mode that uses meaning."""
-    nearest = _nearest(conn, query, scope)
+    nearest = _nearest(index, query, scope)
     # Words in quotes ask for those words: meaning then orders the notes
     # keyword search finds, all of them, and adds none.
-    quoted = has_phrase(parse_for(conn, query, scope).text)
+    quoted = has_phrase(parse_for(index, query, scope).text)
     any_word: list[SearchHit] = []
     if quoted or mode == "hybrid":
-        any_word = search_notes(conn, query, None if quoted else limit, scope=scope)
+        any_word = search_notes(index, query, None if quoted else limit, scope=scope)
     if quoted:
         found = {hit.path for hit in any_word}
         nearest = [near for near in nearest if near[0].path in found]
@@ -192,9 +190,9 @@ def _by_meaning(
     if mode == "meaning":
         for hit, nearness in nearest:
             hit.score, hit.match = nearness, "meaning"
-        return _replaced_last(conn, [hit for hit, _ in nearest])[:limit]
+        return _replaced_last(index, [hit for hit, _ in nearest])[:limit]
 
-    every_word = _every_word(conn, query, limit, scope)
+    every_word = _every_word(index, query, limit, scope)
     ranked = fuse(every_word[:CANDIDATES], [hit for hit, _ in nearest])
     listed = {hit.path for hit in ranked}
     for rank, hit in enumerate(every_word, start=1):
@@ -210,16 +208,16 @@ def _by_meaning(
     for hit in any_word:
         if hit.path not in listed:
             ranked.append(hit)
-    return _replaced_last(conn, ranked)[:limit]
+    return _replaced_last(index, ranked)[:limit]
 
 
-def _replaced_last(conn: sqlite3.Connection, hits: list[SearchHit]) -> list[SearchHit]:
-    replaced = replaced_notes(conn, [hit.path for hit in hits])
+def _replaced_last(index: IndexFile, hits: list[SearchHit]) -> list[SearchHit]:
+    replaced = replaced_notes(index, [hit.path for hit in hits])
     return sorted(hits, key=lambda hit: hit.path in replaced)
 
 
 def _every_word(
-    conn: sqlite3.Connection, query: str, limit: int | None, scope: NoteScope
+    index: IndexFile, query: str, limit: int | None, scope: NoteScope
 ) -> list[SearchHit]:
     """The notes with every word of `query`: as many as are returned, so that
     whatever comes after the fused list has only some of the words. Those past
@@ -227,17 +225,17 @@ def _every_word(
     on `limit`."""
     # One word is all of them, and the any-word search ranks it better when it
     # is an id such as `!245`.
-    several = len(re.findall(r"\w+", parse_for(conn, query, scope).text)) > 1
+    several = len(re.findall(r"\w+", parse_for(index, query, scope).text)) > 1
     enough = None if limit is None else max(limit, CANDIDATES)
-    return search_notes(conn, query, enough, match_all=several, scope=scope)
+    return search_notes(index, query, enough, match_all=several, scope=scope)
 
 
 def _nearest(
-    conn: sqlite3.Connection, query: str, scope: NoteScope
+    index: IndexFile, query: str, scope: NoteScope
 ) -> list[tuple[SearchHit, float]]:
     """The notes nearest `query` in meaning, nearest first, within
     `MEANING_BAND` of the nearest, each with its cosine similarity."""
-    parsed = parse_for(conn, query, scope)
+    parsed = parse_for(index, query, scope)
     scope = scope.narrowed(parsed.filters)
     text = " ".join(re.findall(r"\w+", parsed.text))
     if not embeddings.configured():
@@ -251,7 +249,7 @@ def _nearest(
     # A filter drops some of the nearest notes, so look at all of them.
     narrowed = parsed.has_tags or has_phrase(parsed.text) or not scope.is_everything
     scored = vectors.nearest_paths(
-        conn, query_vector, embeddings.model_id(), None if narrowed else CANDIDATES
+        index, query_vector, embeddings.model_id(), None if narrowed else CANDIDATES
     )
     if not scored:
         raise _MeaningSkippedError("no note has been read for it yet")
@@ -262,7 +260,7 @@ def _nearest(
     # ("deploy fails #casa" finding the garden note).
     band = scored[0][1] + MEANING_BAND
     near = [(path, distance) for path, distance in scored if distance <= band]
-    hits = search_hits_for_paths(conn, [path for path, _ in near], scope)
+    hits = search_hits_for_paths(index, [path for path, _ in near], scope)
     return [
         (hits[path], 1.0 - distance)
         for path, distance in near

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import sqlite3
 import threading
 from dataclasses import dataclass, field
 from typing import Literal
@@ -18,6 +17,7 @@ from cerebrum.accounts.vault_access import (
 from cerebrum.accounts.vault_identity import vault_id_for_key
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.read_only import (
     VaultFolderMissingError,
@@ -36,13 +36,13 @@ VaultSource = Literal["env", "runtime"]
 
 @dataclass
 class VaultRuntime:  # pylint: disable=too-many-instance-attributes
-    """One served vault while the app runs: its settings, its own index
-    connection, and the watcher and backstop that keep that index current.
+    """One served vault while the app runs: its settings, its own index,
+    and the watcher and backstop that keep that index current.
     The lifespan builds one per `Settings.vault_configs()` entry and keeps
     them in `app.state.vaults`, keyed by name."""
 
     config: VaultConfig
-    conn: sqlite3.Connection
+    index: IndexFile
     # Shared by this vault's watcher and backstop (R9); never by two
     # vaults, so a rename can only pair within one vault.
     pending_renames: PendingRenameCache

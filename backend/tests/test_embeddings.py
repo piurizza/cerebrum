@@ -19,9 +19,11 @@ import pytest
 
 from cerebrum.index import db
 from cerebrum.index.db import connect_in_memory, distance_engine
+from cerebrum.index.index_file import IndexFile
 from cerebrum.search import embeddings, vectors
 from cerebrum.search.embeddings import EmbeddingsUnavailableError
 from cerebrum.settings import get_settings
+from tests.index_support import index_sql
 
 URL = "http://embedder.test:8000"
 MODEL = "intfloat/multilingual-e5-small"
@@ -423,12 +425,13 @@ def _pseudo_random(seed: int, width: int = 8) -> list[float]:
 
 
 def _store(
-    conn: sqlite3.Connection,
+    conn: IndexFile,
     path: str,
     vector: array[float] | None,
     model: str = STORED_MODEL,
 ) -> None:
-    conn.execute(
+    index_sql(
+        conn,
         "INSERT INTO note_vectors (path, content_hash, model, vector) "
         "VALUES (?, 'h', ?, ?)",
         (path, model, None if vector is None else vectors.to_blob(vector)),
@@ -439,7 +442,7 @@ def _distance(a: array[float], b: array[float]) -> float:
     return 1.0 - sum(x * y for x, y in zip(a, b, strict=True))
 
 
-def _need_sqlite_vec(conn: sqlite3.Connection, reason: str) -> None:
+def _need_sqlite_vec(conn: IndexFile, reason: str) -> None:
     """Stop a test that needs the sqlite-vec engine when it did not load.
     Elsewhere that is a skip, since a Python build without extension
     loading is legitimate; CI sets CEREBRUM_REQUIRE_SQLITE_VEC=1 so a broken
@@ -454,7 +457,7 @@ def _need_sqlite_vec(conn: sqlite3.Connection, reason: str) -> None:
 
 
 @pytest.fixture
-def conn() -> Iterator[sqlite3.Connection]:
+def conn() -> Iterator[IndexFile]:
     connection = connect_in_memory()
     yield connection
     connection.close()
@@ -464,7 +467,7 @@ def conn() -> Iterator[sqlite3.Connection]:
 def engine(
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
-    conn: sqlite3.Connection,
+    conn: IndexFile,
 ) -> str:
     name = str(request.param)
     if name == "sqlite-vec":
@@ -479,9 +482,7 @@ def test_blob_round_trip() -> None:
     assert list(vectors.from_blob(vectors.to_blob(vector))) == list(vector)
 
 
-def test_nearest_paths_orders_by_cosine_distance(
-    conn: sqlite3.Connection, engine: str
-) -> None:
+def test_nearest_paths_orders_by_cosine_distance(conn: IndexFile, engine: str) -> None:
     rows = {f"note-{i:02d}.md": _unit(_pseudo_random(i + 1)) for i in range(40)}
     for path, vec in rows.items():
         _store(conn, path, vec)
@@ -494,7 +495,7 @@ def test_nearest_paths_orders_by_cosine_distance(
 
 
 def test_the_two_engines_return_the_same_order(
-    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    conn: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for i in range(60):
         scale = 1 + i % 3  # unnormalised too
@@ -510,7 +511,7 @@ def test_the_two_engines_return_the_same_order(
 
 
 def test_nearest_paths_ignores_other_models_null_vectors_and_wrong_widths(
-    conn: sqlite3.Connection, engine: str
+    conn: IndexFile, engine: str
 ) -> None:
     query = _unit(_pseudo_random(3))
     _store(conn, "far.md", array("f", [-v for v in query]))
@@ -523,7 +524,7 @@ def test_nearest_paths_ignores_other_models_null_vectors_and_wrong_widths(
 
 
 def test_nearest_paths_with_nothing_stored_or_a_zero_query(
-    conn: sqlite3.Connection, engine: str
+    conn: IndexFile, engine: str
 ) -> None:
     query = array("f", [1.0] * 8)
     assert vectors.nearest_paths(conn, query, STORED_MODEL, 5) == [], engine
@@ -532,7 +533,7 @@ def test_nearest_paths_with_nothing_stored_or_a_zero_query(
     assert vectors.nearest_paths(conn, query, STORED_MODEL, 0) == []
 
 
-def test_equal_distances_go_by_path(conn: sqlite3.Connection, engine: str) -> None:
+def test_equal_distances_go_by_path(conn: IndexFile, engine: str) -> None:
     query = _unit([1.0] * 8)
     for path in ("b.md", "c.md", "a.md"):
         _store(conn, path, query)
@@ -540,7 +541,7 @@ def test_equal_distances_go_by_path(conn: sqlite3.Connection, engine: str) -> No
     assert [path for path, _ in result] == ["a.md", "b.md", "c.md"], engine
 
 
-def test_the_active_engine_is_reported(conn: sqlite3.Connection) -> None:
+def test_the_active_engine_is_reported(conn: IndexFile) -> None:
     can_load = hasattr(sqlite3.Connection, "enable_load_extension")
     assert distance_engine(conn) in ("sqlite-vec", "python")
     if not can_load:
@@ -568,7 +569,7 @@ def test_the_require_flag_turns_a_missing_engine_into_a_failure(
 
 
 def test_the_python_fallback_ranks_like_sqlite_vec(
-    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    conn: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The fallback is a real connection whose extension never loaded (not
     a patched engine name), so it covers the path a Python without

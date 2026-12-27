@@ -8,12 +8,11 @@ sets `reviewed`, which counts from then on, also over an older `review_by`."""
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import date
 
 from pydantic import BaseModel
 
-from cerebrum.index.db import write_lock
+from cerebrum.index.index_file import IndexFile, read_rows
 
 _DATES = """
     WITH dates AS (
@@ -73,12 +72,12 @@ class ReviewList(BaseModel):
 
 
 def due_notes(
-    conn: sqlite3.Connection, today: date, period_days: int | None, limit: int
+    index: IndexFile, today: date, period_days: int | None, limit: int
 ) -> ReviewList:
     """The notes due for a review by `today`, the longest due first. Without a
     period, only those with a `review_by`."""
     return _listed(
-        conn,
+        index,
         _DUE,
         {
             "today": today.isoformat(),
@@ -89,7 +88,7 @@ def due_notes(
 
 
 def stale_notes(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     before: date,
     limit: int,
     *,
@@ -100,15 +99,15 @@ def stale_notes(
     folders = [folder.strip("/") + "/" for folder in skipped_folders]
     skipped = json.dumps([folder for folder in folders if folder != "/"])
     return _listed(
-        conn, _STALE, {"before": before.isoformat(), "skipped": skipped, "limit": limit}
+        index,
+        _STALE,
+        {"before": before.isoformat(), "skipped": skipped, "limit": limit},
     )
 
 
-def _listed(
-    conn: sqlite3.Connection, query: str, params: dict[str, object]
-) -> ReviewList:
-    with write_lock:
-        rows = conn.execute(query, params).fetchall()
+def _listed(index: IndexFile, query: str, params: dict[str, object]) -> ReviewList:
+    with index.reading() as conn:
+        rows = read_rows(conn, query, params)
     return ReviewList(
         total=rows[0]["total"] if rows else 0,
         notes=[

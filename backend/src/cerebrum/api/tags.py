@@ -64,7 +64,7 @@ def rename_tag_route(
     old = normalize_tag(body.tag)
     paths = [
         note.path
-        for note in list_notes(vault.conn)
+        for note in list_notes(vault.index)
         if old and any(tags_match(tag, old) for tag in note.tags)
     ]
     if not paths:
@@ -75,7 +75,7 @@ def rename_tag_route(
     with rest_change(root, caller, "tag-rename"):
         for path, done in rename_tag(root, paths, old, new):
             (changed if done else failed).append(path)
-            sync_note_in_index(vault.conn, root, path)
+            sync_note_in_index(vault.index, root, path)
     # One entry, whatever number of notes had the tag.
     record_activity(
         auth_db,

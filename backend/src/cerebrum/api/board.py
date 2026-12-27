@@ -112,11 +112,11 @@ def get_board(
         columns = ["todo", "doing", "done"] if by_status else []
     parsed = board_query(board.query)
     found = search_notes(
-        vault.conn, "type:board", scope=NoteScope(keys=frozenset({"type"}))
+        vault.index, "type:board", scope=NoteScope(keys=frozenset({"type"}))
     )
     skipped = f"{vault.config.templates_folder.strip('/')}/"
     shown, hidden = read_board(
-        vault.conn,
+        vault.index,
         vault.config.root,
         board.query,
         board.group_by,

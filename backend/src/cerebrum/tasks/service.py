@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 
-from cerebrum.index.db import write_lock
+from cerebrum.index.index_file import IndexFile, read_rows
 from cerebrum.index.paging import page_by_key
 from cerebrum.notes.date_format import format_date
 from cerebrum.notes.models import Note, ParsedTask
@@ -39,20 +38,20 @@ class TaskConflictError(Exception):
     an appended line wouldn't be a task."""
 
 
-def list_open_tasks(conn: sqlite3.Connection, templates_folder: str) -> list[TaskItem]:
+def list_open_tasks(index: IndexFile, templates_folder: str) -> list[TaskItem]:
     """Every unticked task, by note path and line, leaving out notes under
     `templates_folder`."""
-    return _list_tasks(conn, checked=False, templates_folder=templates_folder)
+    return _list_tasks(index, checked=False, templates_folder=templates_folder)
 
 
 def list_done_tasks(
-    conn: sqlite3.Connection, since: date, templates_folder: str
+    index: IndexFile, since: date, templates_folder: str
 ) -> list[TaskItem]:
     """Every task ticked with a done marker dated `since` or later, newest
     first, leaving out notes under `templates_folder`. A task ticked
     without a done marker has no date to list it under."""
     tasks = _list_tasks(
-        conn, checked=True, templates_folder=templates_folder, min_done=since
+        index, checked=True, templates_folder=templates_folder, min_done=since
     )
     # Stable, so a day's tasks keep their path and line order.
     tasks.sort(key=lambda task: task.done_date or since, reverse=True)
@@ -89,7 +88,7 @@ def page_of_tasks(
 
 
 def _list_tasks(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     *,
     checked: bool,
     templates_folder: str,
@@ -99,13 +98,9 @@ def _list_tasks(
     leaving out notes under `templates_folder`. `min_done` is for ticked
     tasks: with it, only those done on that day or later, so a task
     without a done marker is left out."""
-    # write_lock: this read races the filesystem watcher/backstop rescan's
-    # sustained writes against the same shared connection -- see
-    # index/db.py's write_lock docstring for the exact hazard
-    # (sqlite3.InterfaceError) an unlocked read can hit here (mirrors
-    # graph/service.py's identical reasoning for its own reads).
-    with write_lock:
-        rows = conn.execute(
+    with index.reading() as conn:
+        rows = read_rows(
+            conn,
             """
             SELECT t.source_path, n.title, n.tags, t.line, t.checked, t.text,
                    t.in_progress, t.heading, t.indent
@@ -115,7 +110,7 @@ def _list_tasks(
             ORDER BY n.path, t.line
             """,
             (checked,),
-        ).fetchall()
+        )
     templates_prefix = f"{templates_folder}/"
     tasks: list[TaskItem] = []
     # The cheap rejections come first, so a skipped row's tags are never

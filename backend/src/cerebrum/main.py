@@ -5,6 +5,7 @@ import functools
 import logging
 import os
 import sqlite3
+import sys
 import threading
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -37,6 +38,7 @@ from cerebrum.database.migrate import migrate
 from cerebrum.database.pool import DatabaseError, Pool, open_pool
 from cerebrum.history.worker import run_history, stop_history
 from cerebrum.index.db import connect, connect_in_memory
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.index.version import index_is_current
 from cerebrum.index.watcher import watch_vault
@@ -46,7 +48,7 @@ from cerebrum.mcp.server import create_mcp_server
 from cerebrum.notes.service import vault_folder_ids
 from cerebrum.request_log import RememberClient, log_clients
 from cerebrum.runtime_vaults import (
-    close_vault_connections,
+    close_vault_indexes,
     start_indexing,
     startup_runtime_configs,
     stop_all_vault_tasks,
@@ -64,9 +66,14 @@ from cerebrum.vaults import VaultRuntime, VaultSource
 
 logger = logging.getLogger(__name__)
 
+# How long a busy thread keeps the others waiting, 5 ms unless set. A save runs some
+# twenty statements and queues again after each, so under heavy load it took a
+# third of a second.
+THREAD_TURN_SECONDS = 0.0005
+
 
 async def _run_backstop_rescan(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     settings: Settings,
     pending_renames: PendingRenameCache | None = None,
@@ -97,7 +104,7 @@ async def _run_backstop_rescan(
         try:
             await asyncio.sleep(settings.watcher_backstop_interval_seconds)
             await run_to_end(
-                rebuild_index, conn, vault_root, pending_renames, stop=stop
+                rebuild_index, index, vault_root, pending_renames, stop=stop
             )
         # `asyncio.CancelledError` is a `BaseException`, not an `Exception`
         # (Python 3.8+) -- this deliberately does *not* catch it, so
@@ -221,8 +228,8 @@ def _prepare_vault_folder(config: VaultConfig) -> bool:
     return False
 
 
-def _open_index(config: VaultConfig, folder_exists: bool) -> sqlite3.Connection:
-    """The vault's index connection. When the folder is missing and the
+def _open_index(config: VaultConfig, folder_exists: bool) -> IndexFile:
+    """The vault's index. When the folder is missing and the
     index file would live inside it, the index is kept in memory instead,
     since opening the file would create the folder."""
     if not folder_exists and config.index_path.resolve().is_relative_to(
@@ -232,9 +239,7 @@ def _open_index(config: VaultConfig, folder_exists: bool) -> sqlite3.Connection:
     return connect(config.index_path)
 
 
-def _unavailable_index(
-    config: VaultConfig, step: str, exc: Exception
-) -> sqlite3.Connection:
+def _unavailable_index(config: VaultConfig, step: str, exc: Exception) -> IndexFile:
     """An empty in-memory index for an extra vault whose own index failed
     to `step` at startup -- an unwritable folder, a corrupt file. One
     extra vault must not take the server and the other vaults down with
@@ -281,8 +286,8 @@ def _mark_unavailable(runtime: VaultRuntime, reason: str) -> None:
     if runtime.reason is None:
         runtime.reason = reason
     runtime.available = False
-    runtime.conn.close()
-    runtime.conn = connect_in_memory()
+    runtime.index.close()
+    runtime.index = connect_in_memory()
 
 
 def _refuse_vaults_nested_on_the_host(
@@ -342,7 +347,7 @@ def _start_background_tasks(runtime: VaultRuntime, settings: Settings) -> None:
         if root.is_dir():
             runtime.watcher_task = asyncio.create_task(
                 watch_vault(
-                    runtime.conn,
+                    runtime.index,
                     root,
                     settings,
                     runtime.stop_event,
@@ -351,7 +356,7 @@ def _start_background_tasks(runtime: VaultRuntime, settings: Settings) -> None:
             )
         runtime.backstop_task = asyncio.create_task(
             _run_backstop_rescan(
-                runtime.conn,
+                runtime.index,
                 root,
                 settings,
                 runtime.pending_renames,
@@ -386,22 +391,22 @@ def _build_runtime(
     same; the main vault's failure stops startup."""
     available = reason is None
     if reason is not None:
-        conn = connect_in_memory()
+        index = connect_in_memory()
     else:
         folder_exists = _prepare_vault_folder(config)
         try:
-            conn = _open_index(config, folder_exists)
+            index = _open_index(config, folder_exists)
         except Exception as exc:
             if config.is_default:
                 raise
-            conn = _unavailable_index(config, "open", exc)
+            index = _unavailable_index(config, "open", exc)
             available = False
-    stack.callback(conn.close)
+    stack.callback(index.close)
     # `retarget=False` keeps a read-only vault's renames from rewriting the
     # notes that link to them (see PendingRenameCache).
     return VaultRuntime(
         config=config,
-        conn=conn,
+        index=index,
         pending_renames=PendingRenameCache(
             settings.watcher_rename_pairing_window_seconds,
             retarget=not config.read_only,
@@ -421,7 +426,7 @@ def _start_indexing_every_vault(app: FastAPI, vaults: dict[str, VaultRuntime]) -
     leaves the vault `unavailable`."""
     for runtime in vaults.values():
         if runtime.available:
-            runtime.indexing = not index_is_current(runtime.conn)
+            runtime.indexing = not index_is_current(runtime.index)
             start_indexing(app, runtime)
 
 
@@ -444,6 +449,7 @@ def _open_database(settings: Settings, stack: AsyncExitStack) -> Pool:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     _check_settings_at_startup(app, settings)
+    sys.setswitchinterval(THREAD_TURN_SECONDS)
     async with AsyncExitStack() as stack:
         app.state.database = _open_database(settings, stack)
         # Before the vaults: the runtime vaults are recorded in it (KTD12).
@@ -484,15 +490,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # `vault_configs()` lists the main vault first.
         app.state.default_vault = configs[0].name
         # The registry is replaced, never mutated, under this lock
-        # (`runtime_vaults.py`); a removed vault's connection waits in
-        # `retired_conns` for shutdown, which closes every connection after
+        # (`runtime_vaults.py`); a removed vault's index waits in
+        # `retired_indexes` for shutdown, which closes every index after
         # the tasks have stopped.
         app.state.vaults_lock = asyncio.Lock()
-        app.state.retired_conns = []
+        app.state.retired_indexes = []
         app.state.start_vault_tasks = functools.partial(
             _start_background_tasks, settings=settings
         )
-        stack.callback(close_vault_connections, app)
+        stack.callback(close_vault_indexes, app)
         stack.callback(stop_history, app)
 
         # FastMCP's ASGI sub-app has its own lifespan (managing its internal

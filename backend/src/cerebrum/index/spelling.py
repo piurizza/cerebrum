@@ -6,7 +6,8 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from cerebrum.index.db import parse_for, write_lock
+from cerebrum.index.db import parse_for
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.scope import NoteScope
 from cerebrum.index.search_query import has_phrase
 
@@ -23,13 +24,11 @@ _LONGEST = 40
 _ENDINGS = (("", ""), ("i", "y"), ("", "e"), ("", "s"), ("", "ing"))
 
 
-def corrected_query(
-    conn: sqlite3.Connection, query: str, scope: NoteScope
-) -> str | None:
+def corrected_query(index: IndexFile, query: str, scope: NoteScope) -> str | None:
     """`query` with the words no note has replaced by the nearest that one has.
     None where a word has no near one, or stands in quotes: those ask for
     exactly these letters."""
-    text = parse_for(conn, query, scope).text
+    text = parse_for(index, query, scope).text
     words = list(dict.fromkeys(re.findall(r"\w+", text)))
     if has_phrase(text) or not 0 < len(words) <= _MOST_WORDS:
         return None
@@ -39,10 +38,10 @@ def corrected_query(
     if not wrong:
         return None
     stems = _stems(wrong)
-    known = _known_words(conn, stems)
+    known = _known_words(index, stems)
     changed = query
     for word, stem in zip(wrong, stems, strict=True):
-        near = _nearest(conn, word, stem, known)
+        near = _nearest(index, word, stem, known)
         # Not in a tag, a property or an address.
         alone = rf"(?<![\w#:<>=./-]){re.escape(word)}(?![\w:<>=/-])"
         if near is not None:
@@ -50,24 +49,23 @@ def corrected_query(
     return changed if changed != query else None
 
 
-def _known_words(conn: sqlite3.Connection, stems: list[str]) -> list[tuple[str, int]]:
+def _known_words(index: IndexFile, stems: list[str]) -> list[tuple[str, int]]:
     """The words of the index about as long as one of `stems`, with the number of
-    notes that have each. One read for a whole query: it takes about a tenth of a
-    second with 10,000 notes, and others wait for it."""
+    notes that have each. As one text: tens of thousands of rows would each wait
+    for Python's lock while other searches run."""
     lengths = [len(stem) for stem in stems]
-    with write_lock:
-        conn.execute(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS temp.note_words"
-            " USING fts5vocab(main, notes_fts, row)"
-        )
-        return conn.execute(
-            "SELECT term, doc FROM temp.note_words WHERE length(term) BETWEEN ? AND ?",
+    with index.reading() as conn:
+        [text] = conn.execute(
+            "SELECT group_concat(doc || ' ' || term, char(10)) FROM temp.note_words"
+            " WHERE length(term) BETWEEN ? AND ?",
             (min(lengths) - 2, max(lengths) + 2),
-        ).fetchall()
+        ).fetchone()
+    pairs = (line.split(" ", 1) for line in (text or "").split("\n") if line)
+    return [(term, int(notes)) for notes, term in pairs]
 
 
 def _nearest(
-    conn: sqlite3.Connection, word: str, stem: str, known: list[tuple[str, int]]
+    index: IndexFile, word: str, stem: str, known: list[tuple[str, int]]
 ) -> str | None:
     most = 2 if len(word) >= _LONG else 1
     near = []
@@ -82,14 +80,14 @@ def _nearest(
         ]
         for form, stem_again in zip(forms, _stems(forms), strict=True):
             if stem_again == term:
-                return _as_written(conn, form)
+                return _as_written(index, form)
     return None
 
 
-def _as_written(conn: sqlite3.Connection, form: str) -> str:
+def _as_written(index: IndexFile, form: str) -> str:
     """The word as a note has it, for the person to read: "Kubernetes" where
     `form` is "kubernet"."""
-    with write_lock:
+    with index.reading() as conn:
         row = conn.execute(
             "SELECT snippet(notes_fts, -1, char(2), char(3), '', 1) FROM notes_fts"
             " WHERE notes_fts MATCH ? LIMIT 1",

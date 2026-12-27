@@ -349,7 +349,7 @@ def restore_note_version(  # pylint: disable=too-many-arguments,too-many-positio
                 must_not_exist=body.base_version is None,
                 expected_version=body.base_version,
             )
-    sync_note_in_index(vault.conn, vault.config.root, path)
+    sync_note_in_index(vault.index, vault.config.root, path)
     record_rest_activity(
         auth_db, caller, vault.config.name, "restore", path, {"version": body.id}
     )

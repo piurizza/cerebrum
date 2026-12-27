@@ -85,7 +85,7 @@ def patch_properties(
         note = set_note_properties(
             vault.config.root, path, changes, expected_version=body.base_version
         )
-    sync_note_in_index(vault.conn, vault.config.root, path)
+    sync_note_in_index(vault.index, vault.config.root, path)
     record_rest_activity(auth_db, caller, vault.config.name, "edit", path)
     record_read(auth_db, caller, rest_channel(caller), vault, path)
     return note
@@ -128,7 +128,7 @@ def list_reviews(
     stale = ReviewList(total=0, notes=[])
     if period is not None and period < today.toordinal():
         stale = stale_notes(
-            vault.conn,
+            vault.index,
             today - timedelta(days=period),
             limit,
             skipped_folders=(
@@ -139,6 +139,6 @@ def list_reviews(
     return ReviewLists(
         today=today,
         period_days=period,
-        due=due_notes(vault.conn, today, period, limit),
+        due=due_notes(vault.index, today, period, limit),
         stale=stale,
     )

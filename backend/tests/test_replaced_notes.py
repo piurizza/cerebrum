@@ -4,7 +4,6 @@ what another one says already."""
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from fastmcp import Client
 
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import upsert_note
 from cerebrum.search import hybrid
 from cerebrum.search.recall import recall
@@ -25,13 +25,13 @@ DEPLOY = (
 )
 
 
-def _add(db: sqlite3.Connection, vault: Path, path: str, text: str) -> None:
+def _add(db: IndexFile, vault: Path, path: str, text: str) -> None:
     (vault / path).write_text(text, encoding="utf-8")
     upsert_note(db, vault, path)
 
 
 def test_a_replaced_note_comes_last_and_says_what_to_read(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     # The better match by far, and still not the answer.
     old = "---\ntitle: Deploy\nsuperseded_by: Ops/New.md\n---\ndeploy deploy"
@@ -59,9 +59,7 @@ def test_over_rest_also_in_a_list_by_filters(authenticated_client: TestClient) -
         assert hit["superseded_by"] == "[[New]]"
 
 
-def test_a_note_nearly_like_another_is_named(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_a_note_nearly_like_another_is_named(vault: Path, db: IndexFile) -> None:
     _add(db, vault, "deploys.md", DEPLOY)
     _add(db, vault, "copy.md", DEPLOY.replace("Tuesday", "Wednesday"))
     _add(db, vault, "other.md", "Deploys are approved by operations, see the list.")
@@ -87,9 +85,7 @@ def test_a_note_nearly_like_another_is_named(
     assert similar_note(db, "menu.md") is None
 
 
-def test_every_shape_of_superseded_by_is_shown(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_every_shape_of_superseded_by_is_shown(vault: Path, db: IndexFile) -> None:
     long = "see " * 100
     for path, value in {"a.md": "[x.md, y.md]", "b.md": long, "c.md": '""'}.items():
         _add(db, vault, path, f"---\nsuperseded_by: {value}\n---\ndeploy")
@@ -103,7 +99,7 @@ def test_every_shape_of_superseded_by_is_shown(
 
 @pytest.mark.usefixtures("mcp_caller")
 def test_create_note_warns_and_saves_all_the_same(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()

@@ -22,6 +22,7 @@ from cerebrum.api.deps import get_vault_access
 from cerebrum.api.router import vault_router
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
+from cerebrum.index.db import connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.settings import AccessLevel, VaultConfig
@@ -364,7 +365,7 @@ def _registry(tmp_path: Path, *, read_only: bool = False) -> State:
         )
         state.vaults[config.name] = VaultRuntime(
             config=config,
-            conn=sqlite3.connect(":memory:"),
+            index=connect_in_memory(),
             pending_renames=PendingRenameCache(window_seconds=30),
         )
     return state

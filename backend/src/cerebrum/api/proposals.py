@@ -305,7 +305,7 @@ def accept_proposal(  # pylint: disable=too-many-arguments,too-many-positional-a
             trash_days=get_settings().cerebrum_trash_retention_days,
         )
     try:
-        sync_note_in_index(runtime.conn, runtime.config.root, accepted.path)
+        sync_note_in_index(runtime.index, runtime.config.root, accepted.path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index for %s", accepted.path)
     detail: dict[str, object] = {

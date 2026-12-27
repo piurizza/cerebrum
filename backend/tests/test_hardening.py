@@ -53,7 +53,8 @@ def test_a_production_app_answers_no_cross_origin_preflight(
 
 
 def test_the_index_database_syncs_normally_not_fully(tmp_path: Path) -> None:
-    conn = connect(tmp_path / "index.sqlite3")
+    index = connect(tmp_path / "index.sqlite3")
 
-    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1  # NORMAL
-    conn.close()
+    with index.writing() as conn:
+        assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1  # NORMAL
+    index.close()

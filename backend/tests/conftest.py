@@ -55,6 +55,7 @@ from tests.oidc_fake import (  # noqa: E402
 )
 from tests.postgres_support import (  # noqa: E402
     TestDatabases,
+    attach_history,
     connect_accounts,
     databases_of_a_test,
     new_database,
@@ -257,8 +258,8 @@ def fake_provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeProvider]:
 
 
 @pytest.fixture
-def history(vault: Path, tmp_path: Path) -> Iterator[VaultHistory]:
-    recorder.attach(vault, tmp_path / "state")
+def history(vault: Path) -> Iterator[VaultHistory]:
+    attach_history(vault)
     found = recorder.history_of(vault)
     assert found is not None
     yield found

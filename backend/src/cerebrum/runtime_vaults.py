@@ -25,6 +25,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from cerebrum.accounts.vault_identity import set_history_aside
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
 from cerebrum.background import run_to_end
@@ -178,7 +179,7 @@ def start_indexing(app: FastAPI, runtime: VaultRuntime) -> None:
     and restored runtime vaults at startup (KTD9), and a vault created or
     restored while the server runs (KTD13) -- so `stop_all_vault_tasks`
     stops every scan in flight at shutdown."""
-    start_history(runtime.config)
+    start_history(runtime.config, app.state.database)
     runtime.index_task = asyncio.create_task(_index_then_watch(app, runtime))
 
 
@@ -315,6 +316,7 @@ def _commit_creation(
             "UPDATE vaults SET removed_at = %s WHERE key = %s AND removed_at IS NULL",
             (now, config.name),
         )
+        set_history_aside(conn, config.name, str(config.root))
         conn.execute(
             "INSERT INTO vaults"
             " (key, source, created_at, created_by, last_root, last_seen_at)"

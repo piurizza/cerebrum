@@ -16,6 +16,7 @@ from cerebrum.search import embeddings
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime
 from tests.mcp_test_support import issue_test_access_token
+from tests.postgres_support import attach_history
 from tests.test_vault_routes import sign_up_member
 
 
@@ -67,9 +68,8 @@ def test_only_an_admin_reads_it(admin: TestClient) -> None:
 def test_a_history_that_could_not_be_opened_shows(
     admin: TestClient, vault: Path, tmp_path: Path
 ) -> None:
-    # A file where the folder should go.
-    (tmp_path / "state").write_text("")
-    recorder.attach(vault, tmp_path / "state" / "history")
+    (tmp_path / "damaged").write_text("damaged" * 100)
+    attach_history(vault, old_file=tmp_path / "damaged")
     try:
         told = _status(admin)
     finally:

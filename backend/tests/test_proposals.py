@@ -29,6 +29,7 @@ from tests.mcp_test_support import (
     issue_test_access_token,
     member_mcp,
 )
+from tests.postgres_support import attach_history
 from tests.test_mcp_tools import _call, _write_note
 from tests.test_vault_routes import sign_up_member, vault_config
 from tests.vault_rows import add_rule
@@ -86,8 +87,8 @@ def _accept(
 
 
 @pytest.fixture(name="_history")
-def _with_history(vault: Path, tmp_path: Path) -> Iterator[None]:
-    recorder.attach(vault, tmp_path / "state")
+def _with_history(vault: Path) -> Iterator[None]:
+    attach_history(vault)
     yield
     recorder.detach(vault)
 

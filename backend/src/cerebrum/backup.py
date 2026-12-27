@@ -28,10 +28,10 @@ from typing import IO, BinaryIO
 import psycopg
 from psycopg import sql
 
+from cerebrum.accounts.vault_access import rule_key
 from cerebrum.auth_db import AccountsStore
 from cerebrum.database.pool import DatabaseError, Pool, open_pool
-from cerebrum.history.versions import FILE_NAME as HISTORY_FILE
-from cerebrum.history.worker import history_folder
+from cerebrum.history.worker import old_history_file
 from cerebrum.runtime_vaults import list_removed, live_runtime_names, runtime_config
 from cerebrum.settings import Settings, VaultConfig, get_settings
 
@@ -61,30 +61,30 @@ class Backup:
         self._vaults = settings.vault_configs()
 
     def write(self) -> None:
+        in_database: set[str] = set()
         try:
             url = self._settings.cerebrum_database_url
             pool = open_pool(url.get_secret_value() if url else "")
         except DatabaseError as exc:
-            self.problems.append(f"the accounts and settings: {exc}")
+            self.problems.append(f"the database: {exc}")
         else:
             with pool:
+                in_database = _histories(pool)
                 self._vaults = _vaults(self._settings, pool, self.problems)
                 self._add_tables(pool)
-        # The state is written by itself, as copying its files could mix two
+        # An old history is written by itself, as copying its files could mix two
         # moments.
         own: set[Path] = set()
         for config in self._vaults:
             index = config.index_path.resolve()
             own |= {Path(f"{index}{end}") for end in _SIDE_FILES}
-            history = history_folder(config).resolve()
-            own.add(history)
-            # Without its file it is said to be missing, unless it is off: what an
-            # unreleased Cerebrum kept with git may be there.
-            if history.is_dir() and (
-                config.history or (history / HISTORY_FILE).exists()
-            ):
-                name = f"{self._name(history, config.name)}/{HISTORY_FILE}"
-                self._add_database(history / HISTORY_FILE, name)
+            history = old_history_file(config)
+            folder = history.parent.resolve()
+            own.add(folder)
+            # What 0.10 kept, until the vault's history is turned on again.
+            if rule_key(config) not in in_database and history.exists():
+                name = f"{self._name(folder, config.name)}/{history.name}"
+                self._add_database(folder / history.name, name)
         for config in self._vaults:
             self._add_folder(config.root.resolve(), own)
 
@@ -172,7 +172,7 @@ class Backup:
                                     content.write(part)
                             self._add_own(content, f"data/database/{table}.copy")
         except (psycopg.Error, OSError) as exc:
-            self.problems.append(f"the accounts and settings: {exc}")
+            self.problems.append(f"the database: {exc}")
 
     def _add_database(self, file: Path, name: str) -> None:
         """A copy as of one moment, whatever is being written."""
@@ -208,6 +208,17 @@ def _database_copy(file: Path) -> BinaryIO:
 
 def _state(file: os.stat_result) -> tuple[int, int, int]:
     return file.st_ino, file.st_size, file.st_mtime_ns
+
+
+def _histories(pool: Pool) -> set[str]:
+    """The vaults whose history is in the database."""
+    try:
+        with pool.connection() as conn:
+            rows = conn.execute("SELECT vault FROM histories").fetchall()
+    except psycopg.Error:
+        # Without its tables, which `_add_tables` reports.
+        return set()
+    return {row["vault"] for row in rows}
 
 
 def _vaults(settings: Settings, pool: Pool, problems: list[str]) -> list[VaultConfig]:

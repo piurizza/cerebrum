@@ -28,9 +28,9 @@ from cerebrum.api.trash import (
 )
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
+from cerebrum.history.errors import HistoryError
 from cerebrum.history.recorder import history_of
 from cerebrum.history.versions import (
-    HistoryError,
     VaultHistory,
     Version,
     is_beginning,

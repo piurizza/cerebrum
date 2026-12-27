@@ -9,6 +9,7 @@ import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import cache
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -17,6 +18,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from cerebrum.auth_db import AccountsStore
 from cerebrum.database.migrate import migrate
 from cerebrum.database.pool import Pool, open_pool
+from cerebrum.history import recorder
 
 
 def server_url() -> str:
@@ -126,3 +128,15 @@ def connect_accounts(*, another: bool = False) -> AccountsStore:
     databases = _current[-1]
     url = databases.another() if another else databases.main
     return AccountsStore(databases.open_pool(url))
+
+
+def connect_pool() -> Pool:
+    """Connections to the database of the running test's servers."""
+    databases = _current[-1]
+    return databases.open_pool(databases.main)
+
+
+def attach_history(
+    vault: Path, name: str = "@main", old_file: Path | None = None
+) -> None:
+    recorder.attach(vault, name, connect_pool(), old_file)

@@ -370,7 +370,7 @@ def authenticate(
     been verified, so it reveals nothing about the account to someone who
     doesn't know the password: it counts as a wrong password too.
     """
-    begin_sign_in(origin, username)
+    begin_sign_in(auth_db, origin, username)
     with auth_db.reading() as conn:
         row = conn.execute(
             """
@@ -410,7 +410,7 @@ def authenticate(
     )
     if password_login_open is not None and not password_login_open(user):
         raise InvalidCredentialError("password login is closed to this account")
-    end_sign_in(origin, username)
+    end_sign_in(auth_db, origin, username)
     return user
 
 
@@ -484,11 +484,11 @@ def confirm_current_password(
     if row is None or not row["is_active"]:
         raise InvalidCredentialError("account not found or inactive")
 
-    begin_confirming(user_id)
+    begin_confirming(auth_db, user_id)
     password_ok = _verify_password_or_dummy(row["password_hash"], password)
     if not password_ok:
         raise InvalidCredentialError("current password is incorrect")
-    end_confirming(user_id)
+    end_confirming(auth_db, user_id)
 
     return User(
         id=row["id"],

@@ -64,7 +64,7 @@ from cerebrum.api.errors import Refusal
 from cerebrum.api.setting_fields import locked_message
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
-from cerebrum.read_log import forget_reads, set_logs_reads
+from cerebrum.read_log import set_logs_reads
 from cerebrum.settings import (
     AccessRole,
     DefaultAccessRole,
@@ -342,7 +342,6 @@ def set_read_log_route(
     change itself is always in the activity log."""
     name = runtime.config.name
     if set_logs_reads(auth_db, rule_key(runtime.config), body.logs_reads):
-        forget_reads()
         record_activity(
             auth_db,
             caller,

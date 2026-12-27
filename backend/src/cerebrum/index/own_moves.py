@@ -78,22 +78,26 @@ def noted_in(index: IndexFile) -> NoteTheMove:
 
 def is_own(index: IndexFile, move: Move) -> bool:
     old, new = move
-    if _unwritten.get((index, move), 0) >= time.time() - _REMEMBERED:
-        return True
+    back = (new, old)
     with index.reading() as conn:
-        since = time.time() - _REMEMBERED
-        own, back = conn.execute(
-            "SELECT EXISTS (SELECT 1 FROM own_moves WHERE (old, new) = (?1, ?2)"
-            " AND at >= ?3),"
-            " EXISTS (SELECT 1 FROM own_moves WHERE (old, new) = (?2, ?1))",
-            (old, new, since),
-        ).fetchone()
-    if own:
+        rows = conn.execute(
+            "SELECT old, new, at FROM own_moves"
+            " WHERE (old, new) IN (VALUES (?1, ?2), (?2, ?1))",
+            move,
+        ).fetchall()
+    noted = {(row[0], row[1]): row[2] for row in rows}
+    # What could not be written is only known here.
+    made, undone = (
+        max(noted.get(one, 0), _unwritten.get((index, one), 0)) for one in (move, back)
+    )
+    if made >= time.time() - _REMEMBERED and made > undone:
         return True
     # Another program's. When it only took a move of ours back, a later one like
     # ours isn't ours.
-    if back or (index, (new, old)) in _unwritten:
-        _forget(index, (new, old))
+    if undone:
+        _forget(index, back)
+        if made:
+            _forget(index, move)
     return False
 
 

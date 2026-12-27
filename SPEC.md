@@ -531,6 +531,9 @@ machine:
   inside the write, and read again when it has changed since.
 - **Moves made here** are noted in the vault's index for ten minutes, for the process that
   watches the folder. Where the index can't take one, this process remembers it.
+- **Wrong passwords and reads logged lately** are in PostgreSQL, in two `UNLOGGED` tables:
+  quick to write, and empty after a crash of the database. Their keys are digests, so no
+  address or name is kept there as it is.
 
 ### Ranking in a large vault
 
@@ -1319,7 +1322,8 @@ reason.
       the docs.)
 - waiting after repeated wrong passwords, per address and account and per
       address (`accounts/throttle.py`), never a lock on the account, which
-      would let anyone keep its owner out. In memory; 429 with
+      would let anyone keep its owner out. Counted in the database, for
+      all server processes together; 429 with
       `Retry-After`. A wrong username costs the same time as a wrong
       password (dummy Argon2 hash) and waits the same.
 - the session cookie is `Secure`, under the name `__Secure-refresh_token`,

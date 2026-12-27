@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from cerebrum import activity, read_log
+from cerebrum import read_log
 from cerebrum.activity import prune_to_current_retention
+from cerebrum.auth import Caller
 from tests.accounts_sql import run
 from tests.mcp_test_support import call_tool_over_http
+from tests.postgres_support import connect_accounts
 from tests.test_vault_owner_access import (
     _agent,
     _api_token,
@@ -24,11 +28,6 @@ from tests.test_vault_owner_access import (
 )
 
 __all__ = ["admin", "extra_vaults"]
-
-
-@pytest.fixture(autouse=True)
-def _no_reads_yet() -> None:
-    read_log.forget_reads()
 
 
 def _reads(admin: TestClient) -> list[dict[str, Any]]:
@@ -80,7 +79,7 @@ def test_a_read_is_logged_only_where_switched_on(admin: TestClient) -> None:
     assert [one["channel"] for one in _reads(admin)] == ["api", "web"]
 
     assert _switch(admin, False) == 204
-    read_log.forget_reads()
+    run(_db(admin), "DELETE FROM lately_read")
     admin.get("/api/v/hr/notes/pay.md", headers=bob.session)
     assert len(_reads(admin)) == 2
 
@@ -170,7 +169,7 @@ def test_a_failed_entry_hides_no_later_read(
         raise sqlite3.OperationalError("disk full")
 
     with monkeypatch.context() as patch:
-        patch.setattr(activity, "add_activity_entry", fail)
+        patch.setattr(read_log, "add_activity_entry", fail)
         assert admin.get("/api/v/hr/notes/a.md").status_code == 200
     assert not _reads(admin)
     admin.get("/api/v/hr/notes/a.md")
@@ -224,3 +223,32 @@ def test_a_write_that_gives_the_note_back_is_a_read_too(admin: TestClient) -> No
         "b.md",
         "a.md",
     ]
+
+
+def test_several_servers_log_a_read_once(admin: TestClient) -> None:
+    _switch(admin, True)
+    admin.put("/api/v/hr/notes/a.md", json={"content": "x"})
+    run(_db(admin), "DELETE FROM lately_read")
+    before = len(_reads(admin))
+    servers = [_db(admin), connect_accounts()]
+    app = admin.app
+    assert isinstance(app, FastAPI)
+    vault = app.state.vaults["hr"]
+
+    def read(number: int) -> None:
+        caller = Caller("1")
+        read_log.record_read(servers[number % 2], caller, "web", vault, "a.md")
+
+    with ThreadPoolExecutor(8) as threads:
+        list(threads.map(read, range(24)))
+    assert len(_reads(admin)) == before + 1
+
+
+def test_a_clock_put_back_does_not_stop_the_log(admin: TestClient) -> None:
+    admin.put("/api/v/hr/notes/a.md", json={"content": "x"})
+    _switch(admin, True)
+    admin.get("/api/v/hr/notes/a.md")
+    run(_db(admin), "UPDATE lately_read SET at = at + interval '1 hour'")
+    for _ in range(2):
+        admin.get("/api/v/hr/notes/a.md")
+    assert len(_reads(admin)) == 2

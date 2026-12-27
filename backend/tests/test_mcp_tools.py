@@ -499,7 +499,8 @@ class _RaceState:
     separately, and so each attempt gets fresh `results`/`results_lock`
     without leaking into the next."""
 
-    mcp: FastMCP
+    # One each: a server object can't serve two event loops at once.
+    servers: tuple[FastMCP, FastMCP]
     barrier: threading.Barrier
     results: dict[int, CallToolResult] = field(default_factory=dict)
     results_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -514,7 +515,7 @@ def _race_create_note(state: _RaceState, thread_id: int, note_path: str) -> None
     reference to a loop variable a later iteration will reassign."""
 
     async def run() -> None:
-        async with Client(state.mcp) as client:
+        async with Client(state.servers[thread_id]) as client:
             state.barrier.wait(timeout=5)
             result = await client.call_tool(
                 "create-note",
@@ -562,12 +563,12 @@ def test_create_note_concurrent_calls_for_same_new_path_only_one_succeeds(
     """
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
-    mcp = _mcp_server(db)
+    servers = (_mcp_server(db), _mcp_server(db))
 
     try:
         for attempt in range(15):
             path = f"race-{attempt}.md"
-            state = _RaceState(mcp=mcp, barrier=threading.Barrier(2, timeout=5))
+            state = _RaceState(servers, threading.Barrier(2, timeout=5))
 
             with ThreadPoolExecutor(max_workers=2) as executor:
                 futures = [

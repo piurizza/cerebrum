@@ -76,7 +76,7 @@ class Throttle:
         if known is None or known["last"] > now:
             return 0
         wait = self.allowance.wait_after(known["count"])
-        since = (now - known["last"]).total_seconds()
+        since: float = (now - known["last"]).total_seconds()
         return max(0, math.ceil(wait - since))
 
     def begin(self) -> None:

@@ -206,8 +206,8 @@ An admin removes an app vault with **Remove** in **Vaults (admin)**
 
 - ends access at once, for people and for assistants. The vault is gone from
   the switcher, and its address answers "Vault not found".
-- keeps the folder and every note in it. Cerebrum deletes only the vault's
-  search index, which it rebuilds on restore.
+- keeps the folder and every note in it, and the search index in its `.cerebrum`
+  folder.
 - keeps the vault's access rules. They give nothing while the vault is
   removed.
 - keeps the name taken. You can't create a new vault with that name, because
@@ -217,7 +217,7 @@ An admin removes an app vault with **Remove** in **Vaults (admin)**
 Removed vaults are listed under **Removed**, with **Restore**
 (`POST /api/vaults/{name}/restore`, and `GET /api/vaults/removed` lists them).
 Restoring brings back the folder, the notes and the access the vault had, and
-indexes it again. If someone deleted the folder in the meantime, the vault
+looks for notes that changed in the meantime. If someone deleted the folder in the meantime, the vault
 comes back empty.
 
 To get rid of the notes, delete the folder yourself on the host. A removed

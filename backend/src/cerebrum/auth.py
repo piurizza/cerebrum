@@ -187,8 +187,12 @@ def _verify_access_token(credential: str, auth_db: AccountsStore) -> str:
     user_id = payload.get("sub")
     with auth_db.reading() as conn:
         row = conn.execute(
-            "SELECT is_active FROM users WHERE id = %s", (user_id,)
+            "SELECT is_active, (SELECT changes FROM instance) AS changes"
+            " FROM users WHERE id = %s",
+            (user_id,),
         ).fetchone()
+    if row is not None:
+        auth_db.saw(row["changes"])
     if row is None or not row["is_active"]:
         raise AuthenticationError("invalid credential")
 
@@ -232,7 +236,8 @@ def _verify_api_token(credential: str, auth_db: AccountsStore) -> Caller:
                    users.is_active AS is_active,
                    users.responsible_user_id AS responsible_user_id,
                    responsible.is_active AS responsible_is_active,
-                   users.kind = 'agent' AS is_agent
+                   users.kind = 'agent' AS is_agent,
+                   (SELECT changes FROM instance) AS changes
             FROM api_tokens
             JOIN users ON users.id = api_tokens.user_id
             LEFT JOIN users AS responsible
@@ -244,6 +249,7 @@ def _verify_api_token(credential: str, auth_db: AccountsStore) -> Caller:
 
     if row is None or not row["is_active"]:
         raise AuthenticationError("invalid credential")
+    auth_db.saw(row["changes"])
     if row["is_agent"]:
         # An agent works only while a person answers for it (R27, KTD8).
         if row["responsible_user_id"] is None:

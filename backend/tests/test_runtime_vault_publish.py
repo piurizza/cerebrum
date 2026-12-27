@@ -165,6 +165,8 @@ def test_a_restore_that_cannot_resolve_its_settings_changes_nothing(
     app = _app(admin)
     assert admin.post("/api/vaults", json={"name": "support"}).status_code == 201
     assert admin.delete("/api/vaults/support").status_code == 204
+    # The next request looks whether another process changed something too.
+    admin.get("/api/vaults")
     before = current_settings()
     opened = _remember_runtimes(monkeypatch)
     _fail_resolving(monkeypatch)

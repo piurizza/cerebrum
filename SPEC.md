@@ -234,12 +234,13 @@ uses none of it behaves as before, with nothing new to configure.
   refuses a create or restore (409); at startup it serves that vault
   `unavailable` with a reason instead of failing startup, and startup refuses
   a base folder that overlaps another vault, an index or the accounts
-  database. Create, remove and restore hold one lock from copying the
-  registry to assigning it, and the registry is replaced, never mutated. A
+  database. Create, remove and restore hold one lock, across the server's processes, from
+  copying the registry to assigning it, and the registry is replaced, never mutated. A
   new vault is listed at once as `indexing` and its index is built in the
   background; writes are accepted meanwhile. Removal sets `removed_at`, ends
-  access (404), stops the vault's watcher, backstop and rebuild, deletes its
-  index database and keeps the folder, the `vault_rules` rows and the name: a
+  access (404), stops the vault's watcher, backstop and rebuild, and keeps the folder
+  with its index (another process may have it open; SQLite can crash a process whose
+  file is deleted under it), the `vault_rules` rows and the name: a
   removed name can't be created again (409, with a hint to restore it).
   Restore clears `removed_at` on the same row (so the same vault id), creates the folder empty if it is gone, and
   starts the vault like a create, with its rules in effect again. An unmounted
@@ -534,6 +535,13 @@ machine:
 - **Wrong passwords and reads logged lately** are in PostgreSQL, in two `UNLOGGED` tables:
   quick to write, and empty after a crash of the database. Their keys are digests, so no
   address or name is kept there as it is.
+- **Settings and the list of vaults** are held in each process. The database counts their
+  changes (triggers, `instance.changes`), and each request reads that count in the
+  statement that looks up its credential. A process that is behind takes over the
+  settings, opens new vaults and closes removed ones before the request goes on
+  (`following.py`), so a change holds everywhere for the next request. `LISTEN` would
+  hold a connection and leave a moment in between. A process nobody asks looks every
+  5 seconds.
 
 ### Ranking in a large vault
 

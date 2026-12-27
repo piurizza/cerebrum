@@ -37,6 +37,8 @@ class AccountsStore:
         self._writing = threading.Lock()
         self._block = _Block()
         self._audience = ""
+        self._seeing = threading.Lock()
+        self.changes_seen = 0
 
     def audience(self) -> str:
         """`token_audience`, which never changes, read once: each request's
@@ -68,6 +70,18 @@ class AccountsStore:
                 yield conn
             for then in self._block.after_commit:
                 then()
+
+    def saw(self, changes: int) -> None:
+        """How often the settings and vaults had changed when a request looked
+        (`following.py`)."""
+        with self._seeing:
+            self.changes_seen = max(self.changes_seen, changes)
+
+    def read_changes(self) -> int:
+        with self.reading() as conn:
+            changes = int(one(conn.execute("SELECT changes FROM instance"))["changes"])
+        self.saw(changes)
+        return changes
 
     def after_commit(self, then: Callable[[], None]) -> None:
         """Called in a `writing()` block: do `then` once it has committed, and

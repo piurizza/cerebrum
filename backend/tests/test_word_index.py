@@ -43,6 +43,7 @@ from tests.index_support import index_sql
 from tests.test_runtime_vaults import (  # noqa: F401  # pylint: disable=unused-import
     _create_ready,
     _search,
+    _wait_status,
     _write_note,
     admin,
     vaults_dir,
@@ -849,7 +850,7 @@ def test_a_vault_without_notes_has_no_folder(
     assert not caplog.text
 
 
-def test_removing_a_vault_removes_its_word_index(
+def test_a_restored_vault_uses_the_word_index_it_had(
     admin: TestClient,  # noqa: F811
     vaults_dir: Path,  # noqa: F811
 ) -> None:
@@ -865,6 +866,7 @@ def test_removing_a_vault_removes_its_word_index(
 
     assert admin.delete("/api/vaults/support").status_code == 204
 
-    assert not words.exists()
-    assert not (state / "index.sqlite3").exists()
-    assert (vaults_dir / "support" / "guide.md").is_file()
+    _write_note(vaults_dir / "support", "later.md")
+    assert admin.post("/api/vaults/support/restore").status_code == 200
+    _wait_status(admin, "support", "ready")
+    assert set(_search(admin, "support", "supportword")) == {"guide.md", "later.md"}

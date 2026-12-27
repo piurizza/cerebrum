@@ -28,10 +28,8 @@ resolves the new snapshot inside its transaction (`resolve_effective_settings`:
 a failure rolls the write back) and applies it only after the commit
 (`apply_effective_settings`), under the same lock.
 
-One uvicorn worker serves the app (`backend/Dockerfile`), so rebuilding in
-this process is enough for every reader to see a change at once. A second
-worker would keep serving its old snapshot until it restarted; running more
-than one would need a change notification first.
+Another server process rebuilds its own snapshot with the next request it gets
+(`following.py`).
 """
 
 from __future__ import annotations
@@ -511,9 +509,8 @@ def read_stored_settings(conn: Connection) -> StoredSettings:
 
 # The module-level holder. `record_activity` and the MCP tools have no app or
 # request to read `app.state` from, so the live snapshot is also kept here;
-# `app.state.effective_settings` is the same object. Single-worker only: the
-# snapshot lives in this process, so a second uvicorn worker would not see a
-# change until it restarted (see the module docstring).
+# `app.state.effective_settings` is the same object. Another
+# process's change reaches this one with its next request (`following.py`).
 class _Holder:
     snapshot: EffectiveSettings | None = None
 

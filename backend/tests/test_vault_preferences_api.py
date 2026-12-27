@@ -414,6 +414,8 @@ def test_a_bad_path_is_a_422_and_nothing_is_written(
 def test_a_failure_resolving_the_snapshot_rolls_the_change_back(
     admin: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The next request looks whether another process changed something too.
+    admin.get("/api/vaults")
     before = current_settings()
 
     def boom(*_args: object, **_kwargs: object) -> None:

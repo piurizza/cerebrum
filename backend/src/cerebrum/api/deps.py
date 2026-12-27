@@ -164,12 +164,14 @@ async def get_caller(
     this dependency).
     """
     try:
-        return await verify_credential(bearer_credential(request), auth_db)
+        caller = await verify_credential(bearer_credential(request), auth_db)
     except TokenRefusedError as exc:
         # An expired token, or an agent's whose responsible person is gone.
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except AuthenticationError as exc:
         raise HTTPException(status_code=401, detail="Not authenticated") from exc
+    await request.app.state.follower.catch_up()
+    return caller
 
 
 # Routes that only read, and take what to read in a body; as their own router

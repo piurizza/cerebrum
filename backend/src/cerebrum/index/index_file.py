@@ -109,20 +109,17 @@ class _Turns:
     @contextmanager
     def nobody(self, seconds: float) -> Iterator[bool]:
         """Lets nobody in during the block. False when those who were in took
-        longer than `seconds` to end, or when another thread is doing this."""
+        longer than `seconds` to end. For one thread at a time."""
         with self._lock:
-            mine = not self._held_back
-            if mine:
-                self._held_back = True
-                self._nobody.clear()
-                self._let_in()
+            self._held_back = True
+            self._nobody.clear()
+            self._let_in()
         try:
-            yield mine and self._nobody.wait(seconds)
+            yield self._nobody.wait(seconds)
         finally:
-            if mine:
-                with self._lock:
-                    self._held_back = False
-                    self._let_in()
+            with self._lock:
+                self._held_back = False
+                self._let_in()
 
     def _let_in(self) -> None:
         if self._held_back:
@@ -165,6 +162,7 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         self._idle: list[sqlite3.Connection] = []
         self._keep_idle = True
         self._closed = False
+        self._emptying = threading.Lock()
         self._log_again_at = 0.0
 
     @contextmanager
@@ -206,25 +204,36 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
                 return
         except OSError:
             return
-        with self._turns.nobody(_LOG_WAIT_SECONDS) as alone:
-            done = alone and self._empty_log()
-        if not done:
-            self._log_again_at = time.monotonic() + _LOG_AGAIN_SECONDS
+        # pylint: disable-next=consider-using-with
+        if not self._emptying.acquire(blocking=False):
+            return
+        try:
+            with self._turns.nobody(_LOG_WAIT_SECONDS) as alone:
+                done = alone and self._empty_log()
+            if not done:
+                self._log_again_at = time.monotonic() + _LOG_AGAIN_SECONDS
+        finally:
+            self._emptying.release()
 
     def _empty_log(self) -> bool:
-        """False when a read of another process was in the way."""
-        with self._write_lock:
+        """False when another write, or a read of another process, was in the way:
+        every new read here waits meanwhile."""
+        # pylint: disable-next=consider-using-with
+        if not self._write_lock.acquire(timeout=_LOG_BUSY_MS / 1000):
+            return False
+        try:
+            self._writer.execute(f"PRAGMA busy_timeout = {_LOG_BUSY_MS}")
             try:
-                self._writer.execute(f"PRAGMA busy_timeout = {_LOG_BUSY_MS}")
-                try:
-                    [busy, *_] = self._writer.execute(
-                        "PRAGMA wal_checkpoint(TRUNCATE)"
-                    ).fetchone()
-                finally:
-                    self._writer.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-            except sqlite3.Error:
-                # What was written is kept all the same.
-                return False
+                [busy, *_] = self._writer.execute(
+                    "PRAGMA wal_checkpoint(TRUNCATE)"
+                ).fetchone()
+            finally:
+                self._writer.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        except sqlite3.Error:
+            # What was written is kept all the same.
+            return False
+        finally:
+            self._write_lock.release()
         return not busy
 
     def retire(self) -> None:

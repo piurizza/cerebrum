@@ -6,6 +6,7 @@ import posixpath
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from cerebrum.accounts.vault_access import at_least
 from cerebrum.activity import record_rest_activity, rest_change, rest_channel
@@ -34,7 +35,6 @@ from cerebrum.api.trash import (
 )
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
-from cerebrum.background import run_to_end
 from cerebrum.index.indexer import move_in_index, sync_note_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
@@ -260,8 +260,11 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
     # response -- the index is a disposable cache and self-heals on the
     # next startup rescan (see SPEC.md).
     try:
-        # In a thread: it waits for its turn to write.
-        await run_to_end(upsert_note_in_index, vault.index, vault.config.root, path)
+        # In a thread, as it waits for its turn to write. One of those that answer
+        # requests: rescans can fill the ones `run_to_end` uses.
+        await run_in_threadpool(
+            upsert_note_in_index, vault.index, vault.config.root, path
+        )
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index for %s after a successful write", path)
     record_rest_activity(

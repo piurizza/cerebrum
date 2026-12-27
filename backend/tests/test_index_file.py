@@ -136,13 +136,13 @@ def test_nobody_is_let_in_until_the_block_ends() -> None:
         with turns.turn():
             order.append("in")
 
+    with turns.nobody(1) as alone:
+        assert alone
     with turns.turn(), turns.nobody(0.01) as alone:
         assert not alone
     late = threading.Thread(target=enter)
     with turns.nobody(1) as alone:
         assert alone
-        with turns.nobody(1) as second:
-            assert not second
         late.start()
         late.join(0.05)
         order.append("alone")
@@ -241,17 +241,84 @@ def test_a_long_read_holds_a_write_up_only_once(
     assert _count(index) == 21
 
 
+def test_reads_do_not_wait_for_a_long_write_when_the_log_is_long(
+    index: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index_sql(index, _ADD, ("a.md",))
+    monkeypatch.setattr(index_file, "LONG_LOG_BYTES", 1)
+    writing, end = threading.Event(), threading.Event()
+
+    def write() -> None:
+        with index.writing():
+            writing.set()
+            end.wait(10)
+
+    long_write = threading.Thread(target=write)
+    long_write.start()
+    writing.wait(10)
+    # What a save does that ended just before the long write began.
+    emptying = threading.Thread(target=index._empty_long_log)  # pylint: disable=protected-access
+    emptying.start()
+    time.sleep(0.05)
+    started = time.monotonic()
+    assert _count(index) == 1
+    assert time.monotonic() - started < 2
+    end.set()
+    long_write.join(10)
+    emptying.join(10)
+
+
+def test_the_log_is_tried_again_at_once_when_another_save_empties_it(
+    index: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(index_file, "LONG_LOG_BYTES", 1)
+    with index._emptying:  # pylint: disable=protected-access
+        index_sql(index, _ADD, ("a.md",))
+    assert index._log_again_at == 0  # pylint: disable=protected-access
+
+
+def test_a_save_is_kept_when_its_log_cannot_be_emptied(
+    index: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(index_file, "LONG_LOG_BYTES", 1)
+    writer = index._writer  # pylint: disable=protected-access
+    with index.writing() as conn:
+        conn.execute(_ADD, ("a.md",))
+        real = index._empty_log  # pylint: disable=protected-access
+
+        def denied() -> bool:
+            writer.set_authorizer(lambda *_: sqlite3.SQLITE_DENY)
+            try:
+                return real()
+            finally:
+                writer.set_authorizer(None)
+
+        monkeypatch.setattr(index, "_empty_log", denied)
+    assert _count(index) == 1
+
+
 def test_a_retired_index_keeps_no_connection_open(index: IndexFile) -> None:
+    together = threading.Barrier(2, timeout=10)
     given: list[sqlite3.Connection] = []
-    with index.reading() as before:
-        given.append(before)
+
+    def read() -> None:
+        with index.reading() as conn:
+            given.append(conn)
+            together.wait()
+
+    readers = [threading.Thread(target=read) for _ in range(2)]
+    for reader in readers:
+        reader.start()
+    for reader in readers:
+        reader.join()
     index.retire()
-    with index.reading() as after:
-        given.append(after)
-        assert after.execute(_COUNT).fetchone()[0] == 0
     for conn in given:
         with pytest.raises(sqlite3.ProgrammingError):
             conn.execute(_COUNT)
+    with index.reading() as later:
+        assert later.execute(_COUNT).fetchone()[0] == 0
+    with pytest.raises(sqlite3.ProgrammingError):
+        later.execute(_COUNT)
 
 
 def test_an_index_in_memory_is_read_and_written_too() -> None:

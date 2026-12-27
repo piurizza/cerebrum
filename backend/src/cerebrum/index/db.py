@@ -15,9 +15,13 @@ from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.search_query import (
     ParsedQuery,
     PropertyFilter,
+    QueryTerm,
+    fts_match,
     fts_query,
     parse_query,
+    query_terms,
 )
+from cerebrum.index.word_index import WordIndex
 from cerebrum.notes.models import NoteMeta, SearchHit
 
 logger = logging.getLogger(__name__)
@@ -50,7 +54,9 @@ def connect(db_path: Path) -> IndexFile:
     """The index in the file `db_path`, made when there is none."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     writer = sqlite3.connect(db_path, check_same_thread=False, isolation_level=None)
-    return IndexFile(_prepared(writer), db_path, _prepare_connection)
+    index = IndexFile(_prepared(writer), db_path, _prepare_connection)
+    index.words = WordIndex(db_path)
+    return index
 
 
 def connect_in_memory() -> IndexFile:
@@ -318,26 +324,24 @@ def search_notes(
     have every word and phrase (hybrid search's strong keyword list).
     """
     parsed = parse_for(index, query, scope)
-    words = fts_query(parsed.text, match_all=match_all)
-    if not words and not parsed.is_listing:
+    terms = query_terms(parsed.text, match_all=match_all)
+    if not terms and not parsed.is_listing:
         return []
 
-    where, params = scope.narrowed(parsed.filters).where()
-    # Without a tag filter the database can stop at `limit`; with one it
-    # cannot know how many rows will pass, so the cap is applied below.
-    params["limit"] = -1 if limit is None or parsed.has_tags else limit
-    if words:
-        sql = _RANKED_SEARCH.format(scope=where)
-        params["words"] = words
+    scope = scope.narrowed(parsed.filters)
+    if terms:
+        rows = _ranked(index, terms, parsed, limit, match_all=match_all, scope=scope)
     else:
+        where, params = scope.where()
         sql = (
             "SELECT path, title, tags, created, updated, description, "
             "NULL AS rank_score "
             f"FROM notes WHERE {where} "  # noqa: S608 -- fixed clauses
             "ORDER BY path LIMIT :limit"
         )
-    with index.reading() as conn:
-        rows = read_rows(conn, sql, params)
+        params["limit"] = _capped(parsed, limit)
+        with index.reading() as conn:
+            rows = read_rows(conn, sql, params)
     # Build a hit only for a row that passes the tag filter, and stop at the
     # limit, so a capped search over many matches builds at most `limit`.
     matching: list[SearchHit] = []
@@ -350,6 +354,39 @@ def search_notes(
                 hit.score = -row["rank_score"]
             matching.append(hit)
     return matching
+
+
+def _capped(parsed: ParsedQuery, limit: int | None) -> int:
+    """The LIMIT for SQLite. Without a tag filter it can stop at `limit`; with one
+    it cannot know how many rows will pass, so the cap is applied to those."""
+    return -1 if limit is None or parsed.has_tags else limit
+
+
+def _ranked(  # pylint: disable=too-many-arguments
+    index: IndexFile,
+    terms: list[list[QueryTerm]],
+    parsed: ParsedQuery,
+    limit: int | None,
+    *,
+    match_all: bool,
+    scope: NoteScope,
+) -> list[dict[str, Any]]:
+    """The rows of `_RANKED_SEARCH`, from the word index where the vault has one."""
+    where, params = scope.where()
+    with index.reading() as conn:
+        if index.words is not None and limit is not None:
+            keeps = parsed.matches if parsed.has_tags else None
+            rows = index.words.ranked(
+                conn, terms, limit, every=match_all, scope=scope, keeps=keeps
+            )
+            if rows is not None:
+                return rows
+        params = {
+            **params,
+            "words": fts_match(terms, match_all=match_all),
+            "limit": _capped(parsed, limit),
+        }
+        return read_rows(conn, _RANKED_SEARCH.format(scope=where), params)
 
 
 def paths_with_every_word(
@@ -365,8 +402,13 @@ def paths_with_every_word(
         JOIN notes n ON n.id = notes_fts.rowid
         WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    words = fts_query(parse_for(index, query, scope).text, match_all=True)
+    terms = query_terms(parse_for(index, query, scope).text, match_all=True)
     with index.reading() as conn:
+        if index.words is not None:
+            found = index.words.with_every_word(conn, terms, paths)
+            if found is not None:
+                return found
+        words = fts_match(terms, match_all=True)
         rows = read_rows(conn, sql, (json.dumps(paths), words))
     return {row["path"] for row in rows}
 

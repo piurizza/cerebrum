@@ -12,7 +12,10 @@ from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from cerebrum.index.word_index import WordIndex
 
 # How long a write waits for one of another process, in milliseconds.
 BUSY_TIMEOUT_MS = 5000
@@ -156,6 +159,8 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         self._path = path
         self._file_id = _file_id(path)
         self._prepare_reader = prepare_reader
+        # What ranks the notes of a large vault; see `word_index.py`.
+        self.words: WordIndex | None = None
         self._turns = _Turns(MOST_READERS)
         # Guards the two below, for no longer than it takes to touch them.
         self._state_lock = threading.Lock()
@@ -256,6 +261,11 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         with self._write_lock:
             self._writer.close()
 
+    def is_there(self) -> bool:
+        """Whether the file is still the one that was opened: not in memory, and not
+        deleted since."""
+        return self._path is not None and _file_id(self._path) == self._file_id
+
     def _take_reader(self) -> sqlite3.Connection | None:
         """None when only the writing connection has this index: one in memory,
         or a file deleted or replaced while the server runs."""
@@ -264,7 +274,7 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
                 raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
             if self._idle:
                 return self._idle.pop()
-        if self._path is None or _file_id(self._path) != self._file_id:
+        if self._path is None or not self.is_there():
             return None
         try:
             # `rw`: never makes a file.

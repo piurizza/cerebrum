@@ -22,9 +22,11 @@ class NoteScope:
     filters: tuple[PropertyFilter, ...] = ()
     keys: frozenset[str] = frozenset()
 
-    def where(self) -> tuple[str, dict[str, object]]:
+    def where(self, *, few: bool = False) -> tuple[str, dict[str, object]]:
         """An SQL condition on `notes`, whose other tables in the statement
-        have no `path` or `mtime`, and its named parameters."""
+        have no `path` or `mtime`, and its named parameters. With `few`, for a
+        statement that looks at few notes: it asks for the properties of each,
+        rather than first for every note that has the wanted one."""
         clauses = ["1"]
         params: dict[str, object] = {}
         folder = self.folder.strip().strip("/")
@@ -41,9 +43,11 @@ class NoteScope:
         for number, wanted in enumerate(self.filters):
             name = f"property_{number}"
             condition, values = _condition(wanted, name)
+            has = "EXISTS (SELECT 1" if few else "path IN (SELECT source_path"
+            of_note = "source_path = path AND " if few else ""
             clauses.append(
-                f"path {'NOT ' if wanted.excluded else ''}IN (SELECT source_path"
-                f" FROM properties WHERE key = :{name}_key AND {condition})"
+                f"{'NOT ' if wanted.excluded else ''}{has} FROM properties"
+                f" WHERE {of_note}key = :{name}_key AND {condition})"
             )
             params |= {f"{name}_key": wanted.key, **values}
         return " AND ".join(clauses), params

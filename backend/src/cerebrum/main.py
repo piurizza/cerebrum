@@ -42,6 +42,7 @@ from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.index.version import index_is_current
 from cerebrum.index.watcher import watch_vault
+from cerebrum.index.word_worker import WordWorker
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.direct import DirectCalls
 from cerebrum.mcp.server import create_mcp_server
@@ -53,6 +54,7 @@ from cerebrum.runtime_vaults import (
     startup_runtime_configs,
     stop_all_vault_tasks,
     stop_embedding_worker,
+    stop_word_worker,
 )
 from cerebrum.search.worker import start_embedding_worker
 from cerebrum.settings import Settings, VaultConfig, get_settings
@@ -532,6 +534,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # before the connections close.
         app.state.embedding_worker = start_embedding_worker()
         stack.push_async_callback(stop_embedding_worker, app)
+        app.state.word_worker = WordWorker()
+        app.state.word_worker.start()
+        stack.push_async_callback(stop_word_worker, app)
         # Registered before any scan starts, and after MCP, so on shutdown
         # every scan in flight stops first, then the watchers and backstops
         # -- before the index and accounts connections close (KTD2). Covers

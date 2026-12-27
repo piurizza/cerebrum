@@ -32,6 +32,7 @@ from cerebrum.accounts.vault_access import rule_key
 from cerebrum.auth_db import AccountsStore
 from cerebrum.database.pool import DatabaseError, Pool, open_pool
 from cerebrum.history.worker import old_history_file
+from cerebrum.index.word_index import words_folder
 from cerebrum.runtime_vaults import list_removed, live_runtime_names, runtime_config
 from cerebrum.settings import Settings, VaultConfig, get_settings
 
@@ -78,6 +79,7 @@ class Backup:
         for config in self._vaults:
             index = config.index_path.resolve()
             own |= {Path(f"{index}{end}") for end in _SIDE_FILES}
+            own.add(words_folder(index))
             history = old_history_file(config)
             folder = history.parent.resolve()
             own.add(folder)

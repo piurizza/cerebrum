@@ -97,3 +97,53 @@ CREATE TABLE IF NOT EXISTS note_vectors (
     model        TEXT NOT NULL,
     vector       BLOB
 );
+
+-- The word index of a large vault (word_index.py): which folder it is in, and how
+-- often that was written. No row without one.
+CREATE TABLE IF NOT EXISTS word_index (
+    name       TEXT NOT NULL,
+    version    INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    ready      INTEGER NOT NULL,
+    slack      REAL NOT NULL,
+    average    REAL NOT NULL
+);
+
+-- The notes it doesn't have yet as they are now. `number` tells one change of a
+-- note from the next. Two statements, as REPLACE in a trigger does what the
+-- statement that fired it says about conflicts.
+CREATE TABLE IF NOT EXISTS word_changes (
+    note_id INTEGER PRIMARY KEY,
+    number  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_word_changes_number ON word_changes(number);
+
+CREATE TRIGGER IF NOT EXISTS word_change_added AFTER INSERT ON notes
+WHEN EXISTS (SELECT 1 FROM word_index)
+BEGIN
+    UPDATE word_changes SET number = (SELECT max(number) + 1 FROM word_changes)
+    WHERE note_id = new.id;
+    INSERT INTO word_changes
+    SELECT new.id, (SELECT coalesce(max(number), 0) + 1 FROM word_changes)
+    WHERE NOT EXISTS (SELECT 1 FROM word_changes WHERE note_id = new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS word_change_updated AFTER UPDATE OF title ON notes
+WHEN EXISTS (SELECT 1 FROM word_index)
+BEGIN
+    UPDATE word_changes SET number = (SELECT max(number) + 1 FROM word_changes)
+    WHERE note_id = new.id;
+    INSERT INTO word_changes
+    SELECT new.id, (SELECT coalesce(max(number), 0) + 1 FROM word_changes)
+    WHERE NOT EXISTS (SELECT 1 FROM word_changes WHERE note_id = new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS word_change_removed AFTER DELETE ON notes
+WHEN EXISTS (SELECT 1 FROM word_index)
+BEGIN
+    UPDATE word_changes SET number = (SELECT max(number) + 1 FROM word_changes)
+    WHERE note_id = old.id;
+    INSERT INTO word_changes
+    SELECT old.id, (SELECT coalesce(max(number), 0) + 1 FROM word_changes)
+    WHERE NOT EXISTS (SELECT 1 FROM word_changes WHERE note_id = old.id);
+END;

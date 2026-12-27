@@ -514,6 +514,24 @@ fetch gives Python's lock away and queues for it. So a list comes as one piece o
 The embedding worker is told of a note after its block has ended: told
 earlier, it would look before the note is there to see, and go back to sleep.
 
+### Saving in several processes
+
+What one save must keep out, it keeps out in every process of the server, on one
+machine:
+
+- **One writer at a time for a note** (`notes/file_lock.py`): within a process a lock
+  for each path, and between processes one of the operating system. All share an empty
+  file, `notes.lock` beside the accounts database, and a path is one byte of it. The
+  system drops what a process held when it ends or is killed. It takes about 2
+  microseconds. These locks (`F_OFD_SETLKW`) are Linux's; elsewhere the server runs as
+  one process. PostgreSQL's advisory locks would hold a connection for each save.
+- **Deciding a proposal** takes such a lock for its vault, and the note's after it.
+- **The index never goes back to an older text.** A save writes the file, then its rows.
+  Of two saves the first can come to its rows last. So the file is looked at again
+  inside the write, and read again when it has changed since.
+- **Moves made here** are noted in the vault's index for ten minutes, for the process that
+  watches the folder. Where the index can't take one, this process remembers it.
+
 ### Ranking in a large vault
 
 FTS5 scores every note that has any word of a query, so the time grows with the
@@ -661,7 +679,7 @@ recreates its missing folder.
 | GET | `/api/tasks/done?since=YYYY-MM-DD` | Ticked tasks whose done marker is dated `since` or later, newest date first, then by path and line; same item shape. A task ticked without a marker isn't listed. Templates are left out |
 | POST | `/api/tasks` | `{ text, date, heading? }` → 201 `{ note, task }`: appends `- [ ] <text>` to the daily note for `date` (the client's today), creating it with `# <heading>` (the vault's `daily_heading`, or an English long date, when omitted) if missing. The rest of the file is left byte for byte. Text is put on one line; empty text is 422, and a note ending inside an open code block is 409 |
 | POST | `/api/tasks/done` | `{ path, line, text, done, date? }` → `{ note, task, changed }`: ticks the task on that file line with `✅ <date>` (`date` required to tick) or unticks it, removing the marker. Only that line changes; frontmatter and `updated` are left alone. 409 if the line no longer holds a task with that text (the task is never searched for elsewhere), 404 if the note is gone; either way nothing is written and the note's index rows are refreshed. A task already in the asked-for state is left as it is, with `changed` false and no activity recorded |
-| POST | `/api/folders/move` | `{ folder, new_folder, into_existing }` → `{ folder, moved, failed }`: moves a folder's notes one after another, each as `POST /notes/{path}/move` does, then its other files. 409 when anything is at the new path, or with `into_existing` when a note is where one of these would go, 404 when no note is in the folder. `failed` names the notes that stayed. The watcher leaves out moves made here (`notes/own_moves.py`), which are relinked already. One activity entry, `folder-move` |
+| POST | `/api/folders/move` | `{ folder, new_folder, into_existing }` → `{ folder, moved, failed }`: moves a folder's notes one after another, each as `POST /notes/{path}/move` does, then its other files. 409 when anything is at the new path, or with `into_existing` when a note is where one of these would go, 404 when no note is in the folder. `failed` names the notes that stayed. The watcher leaves out moves made here (`index/own_moves.py`), which are relinked already. One activity entry, `folder-move` |
 | POST | `/api/tags/rename` | `{ tag, new_tag }` → `{ tag, changed, failed }`: renames a tag and those under it in the front matter of every note the index lists with it. Only the changed entries are written anew; a tag that is there twice then is kept once. Like a relink no save: `updated` changes where a note has one. `failed` names the notes that could not be changed; 404 when no note has the tag. One activity entry, `tag-rename` |
 | GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, home_note, daily_heading, read_only }` -- the effective vault conventions (environment, then stored in the app, then inherited or default; see [Settings in the app](#settings-in-the-app)); the web app loads it on start and on login and keeps the last copy for offline use |
 | POST | `/api/attachments?note_path=...` | Upload an image or a document (raw bytes) into the note's `<stem>.attachments/` folder |

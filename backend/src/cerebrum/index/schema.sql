@@ -98,6 +98,14 @@ CREATE TABLE IF NOT EXISTS note_vectors (
     vector       BLOB
 );
 
+-- The moves of notes made here lately (own_moves.py).
+CREATE TABLE IF NOT EXISTS own_moves (
+    old TEXT NOT NULL,
+    new TEXT NOT NULL,
+    at  REAL NOT NULL,
+    PRIMARY KEY (old, new)
+) WITHOUT ROWID;
+
 -- The word index of a large vault (word_index.py): which folder it is in, and how
 -- often that was written. No row without one.
 CREATE TABLE IF NOT EXISTS word_index (

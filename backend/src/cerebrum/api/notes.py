@@ -36,8 +36,8 @@ from cerebrum.api.trash import (
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import move_in_index, sync_note_in_index
-from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
+from cerebrum.index.own_moves import noted_in
 from cerebrum.index.paging import list_notes_page
 from cerebrum.index.problems import list_note_problems
 from cerebrum.index.properties import PropertyKey, list_property_keys
@@ -305,12 +305,7 @@ def delete_note_endpoint(
             retention_days=get_settings().cerebrum_trash_retention_days,
         )
 
-    try:
-        remove_note_from_index(vault.index, path)
-    except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
-        logger.exception(
-            "Failed to update index for %s after a successful delete", path
-        )
+    sync_note_in_index(vault.index, vault.config.root, path)
     detail: dict[str, object] | None = {"trash": trashed} if trashed else None
     record_rest_activity(auth_db, caller, vault.config.name, "delete", path, detail)
     return Response(status_code=204)
@@ -354,6 +349,7 @@ def move_note_endpoint(
                 new_path,
                 title=body.title,
                 notes_to_read=notes_to_relink(vault.index),
+                note_the_move=noted_in(vault.index),
             )
 
     move_in_index(vault.index, vault.config.root, (path, new_path), retargeted_paths)

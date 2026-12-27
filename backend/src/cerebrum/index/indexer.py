@@ -11,13 +11,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cerebrum.history import recorder as history
+from cerebrum.index import own_moves
 from cerebrum.index.db import note_written
 from cerebrum.index.index_file import IndexFile
 from cerebrum.index.problems import record_problem
 from cerebrum.index.properties import write_properties
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.index.version import INDEX_VERSION
-from cerebrum.notes import own_moves
 from cerebrum.notes.models import ParsedLink, ParsedNote, ParsedWikilink
 from cerebrum.notes.parser import (
     InvalidNoteContentError,
@@ -123,6 +123,10 @@ def hash_content(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+# How often to read a note that is saved again each time.
+_READS_OF_A_NOTE = 5
+
+
 def _dedupe_links(links: list[ParsedLink]) -> list[ParsedLink]:
     seen: set[tuple[str, str | None]] = set()
     deduped: list[ParsedLink] = []
@@ -169,9 +173,23 @@ def upsert_note(
     if is_hidden_path(path):
         remove_note(index, path)
         return
-    note = _read_note(vault_root, path, raw_content)
-    with index.writing() as conn:
-        _write_note_rows(conn, note)
+    for tries_left in range(_READS_OF_A_NOTE - 1, -1, -1):
+        try:
+            note = _read_note(vault_root, path, raw_content)
+        except FileNotFoundError:
+            if tries_left == _READS_OF_A_NOTE - 1:
+                raise
+            # Deleted meanwhile.
+            return
+        with index.writing() as conn:
+            # Saved again meanwhile, and maybe indexed by that save already: these
+            # rows would put the older text back.
+            is_old = tries_left > 0 and _changed_since_read(vault_root, note)
+            if not is_old:
+                _write_note_rows(conn, note)
+        if not is_old:
+            break
+        raw_content = None
     note_written()
 
 
@@ -183,10 +201,11 @@ class _ReadNote:
     parsed: ParsedNote
     content_hash: str
     mtime: float
-    # The file's size when read: with the mtime, how a rescan tells the
+    # The file's size and number when read: with the mtime, how a rescan tells the
     # file changed since (`_stamp`), where a coarse clock gives a save the
     # same mtime.
     size: int
+    inode: int
     # Why the note could only be read in part, None when all of it was.
     problem: str | None = None
 
@@ -225,6 +244,7 @@ def _read_note(
         content_hash=hash_content(raw_content),
         mtime=stat.st_mtime,
         size=stat.st_size,
+        inode=stat.st_ino,
     )
 
 
@@ -342,7 +362,8 @@ def move_in_index(
     corrects (see SPEC.md)."""
     old_path, new_path = move
     try:
-        remove_note(index, old_path)
+        # Someone may have made another note where this one was.
+        sync_note_in_index(index, vault_root, old_path)
         for path in (new_path, *relinked):
             upsert_note(index, vault_root, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
@@ -362,6 +383,9 @@ def sync_note_in_index(index: IndexFile, vault_root: Path, path: str) -> None:
             upsert_note(index, vault_root, path)
         else:
             remove_note(index, path)
+            if (vault_root / path).is_file():
+                # Made again meanwhile, and maybe indexed before its rows were dropped.
+                upsert_note(index, vault_root, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index for %s after a write", path)
 
@@ -584,18 +608,19 @@ def _index_again(index: IndexFile, vault_root: Path, paths: list[str]) -> bool:
     return unmarked
 
 
-def _stamp(file: Path) -> tuple[float, int] | None:
-    """The file's mtime and size, or None when it is gone."""
+def _stamp(file: Path) -> tuple[float, int, int] | None:
+    """The file's mtime, size and number, or None when it is gone. A save makes a
+    new file, with a number of its own."""
     try:
         stat = file.stat()
     except OSError:
         return None
-    return stat.st_mtime, stat.st_size
+    return stat.st_mtime, stat.st_size, stat.st_ino
 
 
 def _changed_since_read(vault_root: Path, note: _ReadNote) -> bool:
     """Whether `note`'s file was saved, or removed, after it was read."""
-    return _stamp(vault_root / note.path) != (note.mtime, note.size)
+    return _stamp(vault_root / note.path) != (note.mtime, note.size, note.inode)
 
 
 def _match_unambiguous_pairs(
@@ -773,8 +798,7 @@ def _apply_pairs(
     caller can exclude them from independent handling.
     """
     applied: set[str] = set()
-    root = vault_root.resolve()
-    pairs = [pair for pair in pairs if not own_moves.is_own(*(root / p for p in pair))]
+    pairs = [pair for pair in pairs if not own_moves.is_own(index, pair)]
     for number, pair in enumerate(pairs, start=1):
         if not retarget:
             _relinking_declined(pair)

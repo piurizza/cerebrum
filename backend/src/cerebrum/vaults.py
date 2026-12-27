@@ -17,7 +17,7 @@ from cerebrum.accounts.vault_access import (
 )
 from cerebrum.accounts.vault_identity import vault_id_for_key
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.read_only import (
     VaultFolderMissingError,
@@ -146,15 +146,15 @@ class VaultNotFoundError(LookupError):
 
 
 def caller_role(
-    auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime
+    auth_db: AccountsStore, caller: Caller, runtime: VaultRuntime
 ) -> VaultRole | None:
     """What `caller` may do in `runtime`'s vault: the account's role
     (`vault_role`, the one access rule), capped at `read` for a read-only
     token (KTD3). `None` when the account may not use the vault at all, or the
     token is for others."""
     if caller.vaults is not None:
-        with auth_write_lock:
-            vault_id = vault_id_for_key(auth_db, rule_key(runtime.config))
+        with auth_db.reading() as conn:
+            vault_id = vault_id_for_key(conn, rule_key(runtime.config))
         if vault_id not in caller.vaults:
             return None
     role = vault_role(auth_db, caller.user_id, runtime.config)
@@ -164,7 +164,7 @@ def caller_role(
 
 
 def management_role(
-    auth_db: sqlite3.Connection, user_id: str, runtime: VaultRuntime
+    auth_db: AccountsStore, user_id: str, runtime: VaultRuntime
 ) -> AccessRole | None:
     """`user_id`'s level in `runtime`'s vault as a person who manages its
     access. A vault served read-only limits what is done to its notes, not
@@ -176,7 +176,7 @@ def management_role(
 
 def access_vault(
     state: State,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     name: str | None,
     need: AccessNeeded,

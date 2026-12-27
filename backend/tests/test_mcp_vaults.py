@@ -17,6 +17,7 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
 
+from cerebrum.auth_db import AccountsStore
 from cerebrum.read_only import VaultFolderMissingError
 from cerebrum.settings import get_settings
 from tests.mcp_test_support import (
@@ -49,7 +50,7 @@ def _forget_settings() -> Iterator[None]:
 def vaults(
     vault: Path,
     db: sqlite3.Connection,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[..., None],
 ) -> Iterator[_Vaults]:
@@ -214,7 +215,7 @@ def test_a_call_without_a_signed_in_account_is_refused(vaults: _Vaults) -> None:
 def test_vaults_with_different_link_formats_point_to_list_vaults(
     vault: Path,
     db: sqlite3.Connection,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("CEREBRUM_LINK_FORMAT", "wikilink")
@@ -242,7 +243,7 @@ def test_vaults_with_different_link_formats_point_to_list_vaults(
 def test_vaults_that_agree_on_a_link_format_still_point_to_list_vaults(
     vault: Path,
     db: sqlite3.Connection,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The format can change in the app after the tools are registered, so
@@ -282,7 +283,7 @@ def test_a_single_vault_offers_no_list_vaults(db: sqlite3.Connection) -> None:
 def test_a_multi_vault_server_with_only_read_only_vaults_offers_no_writes(
     vault: Path,
     db: sqlite3.Connection,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     extra_vaults_env(vault, monkeypatch, names=("archive",))

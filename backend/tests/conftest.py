@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from cerebrum.auth_db import AccountsStore
+
 # `cerebrum.main` builds a module-level `app = create_app()` at import time
 # (so uvicorn can resolve the "cerebrum.main:app" string target) -- so the
 # `from cerebrum.main import create_app` below already runs settings
@@ -115,7 +117,7 @@ def pending_renames() -> PendingRenameCache:
 
 
 @pytest.fixture
-def auth_db(vault: Path) -> Iterator[sqlite3.Connection]:
+def auth_db(vault: Path) -> Iterator[AccountsStore]:
     conn = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
     yield conn
     conn.close()

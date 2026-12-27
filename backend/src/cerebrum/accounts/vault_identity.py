@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 
 from cerebrum.accounts.service import NotFoundError
 from cerebrum.accounts.vault_access import rule_key
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore, Connection
 from cerebrum.settings import VaultConfig
 
 logger = logging.getLogger(__name__)
@@ -37,27 +37,23 @@ VAULT_ID_OF_KEY = (
 )
 
 
-def vault_id_for_key(auth_db: sqlite3.Connection, key: str) -> int | None:
-    """The id of the vault `key` names now, or `None` when it names none.
-    The caller holds `auth_write_lock`."""
-    row = auth_db.execute(f"SELECT {VAULT_ID_OF_KEY}", (key,)).fetchone()
+def vault_id_for_key(conn: Connection, key: str) -> int | None:
+    """The id of the vault `key` names now, or `None` when it names none."""
+    row = conn.execute(f"SELECT {VAULT_ID_OF_KEY}", (key,)).fetchone()
     return None if row[0] is None else int(row[0])
 
 
-def require_vault_id(auth_db: sqlite3.Connection, key: str) -> int:
+def require_vault_id(conn: Connection, key: str) -> int:
     """`vault_id_for_key`, or `NotFoundError` for a key no vault has. A vault
     the server serves always has a row (`reconcile_vaults`, runtime vault
-    creation), so this only fails for a caller that skipped them. The caller
-    holds `auth_write_lock`."""
-    vault_id = vault_id_for_key(auth_db, key)
+    creation), so this only fails for a caller that skipped them."""
+    vault_id = vault_id_for_key(conn, key)
     if vault_id is None:
         raise NotFoundError(f"no vault {key!r}")
     return vault_id
 
 
-def reconcile_vaults(
-    auth_db: sqlite3.Connection, configs: Sequence[VaultConfig]
-) -> None:
+def reconcile_vaults(auth_db: AccountsStore, configs: Sequence[VaultConfig]) -> None:
     """Bring the `vaults` rows of the main vault and the env vaults in line
     with what the settings serve now. `configs` is `Settings.vault_configs()`,
     the main vault first. Runs at startup, before anything reads a rule, and
@@ -89,31 +85,31 @@ def reconcile_vaults(
     vaults and runtime vaults in general are not touched here
     (`runtime_vaults.py`)."""
     now = datetime.now(UTC).isoformat()
-    with auth_write_lock, auth_db:
+    with auth_db.writing() as conn:
         rows = {
             row["key"]: row
-            for row in auth_db.execute(
+            for row in conn.execute(
                 "SELECT id, key, last_root, absent_since FROM vaults"
                 " WHERE removed_at IS NULL AND source != 'runtime'"
             )
         }
         for config in configs:
-            _reconcile_one(auth_db, config, rows.get(rule_key(config)), now)
+            _reconcile_one(conn, config, rows.get(rule_key(config)), now)
         configured = {rule_key(config) for config in configs}
         main_name = configs[0].name
         for key, row in rows.items():
             if key in configured:
                 continue
             if key == main_name:
-                _retire(auth_db, row["id"], now)
+                _retire(conn, row["id"], now)
             elif row["absent_since"] is None:
-                auth_db.execute(
+                conn.execute(
                     "UPDATE vaults SET absent_since = ? WHERE id = ?", (now, row["id"])
                 )
 
 
 def _reconcile_one(
-    auth_db: sqlite3.Connection,
+    conn: Connection,
     config: VaultConfig,
     row: sqlite3.Row | None,
     now: str,
@@ -128,16 +124,16 @@ def _reconcile_one(
             root,
             row["last_root"],
         )
-        _retire(auth_db, row["id"], now)
+        _retire(conn, row["id"], now)
         row = None
     if row is None:
-        auth_db.execute(
+        conn.execute(
             "INSERT INTO vaults (key, source, created_at, last_root, last_seen_at)"
             " VALUES (?, ?, ?, ?, ?)",
             (key, "main" if config.is_default else "env", now, root, now),
         )
         return
-    auth_db.execute(
+    conn.execute(
         "UPDATE vaults SET last_root = ?, last_seen_at = ?, absent_since = NULL"
         " WHERE id = ?",
         (root, now, row["id"]),
@@ -152,5 +148,5 @@ def _took_the_name_over(row: sqlite3.Row, root: str) -> bool:
     )
 
 
-def _retire(auth_db: sqlite3.Connection, vault_id: int, now: str) -> None:
-    auth_db.execute("UPDATE vaults SET removed_at = ? WHERE id = ?", (now, vault_id))
+def _retire(conn: Connection, vault_id: int, now: str) -> None:
+    conn.execute("UPDATE vaults SET removed_at = ? WHERE id = ?", (now, vault_id))

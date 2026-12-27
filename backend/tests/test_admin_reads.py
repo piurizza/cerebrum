@@ -4,13 +4,13 @@ one through a rule, or with emergency access."""
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
 from tests.test_vault_owner_access import (
     Person,
@@ -147,9 +147,9 @@ def test_emergency_access_reads_for_a_while_and_is_seen(
     assert admin.get(url, headers=owner.session).json() == []
 
 
-def _run_out(db: sqlite3.Connection, days: int = 1) -> None:
-    with db:
-        db.execute(
+def _run_out(db: AccountsStore, days: int = 1) -> None:
+    with db.writing() as conn:
+        conn.execute(
             "UPDATE emergency_access SET expires_at = ?",
             ((datetime.now(UTC) - timedelta(days=days)).isoformat(),),
         )
@@ -161,7 +161,7 @@ def test_an_owner_ends_it_and_it_ends_with_the_admin_flag(admin: TestClient) -> 
     body = {"reason": "x"}
     assert admin.post(url, json=body, headers=second.session).status_code == 200
     assert _reads(admin, second.session)
-    with _db(admin) as db:
+    with _db(admin).writing() as db:
         db.execute("UPDATE users SET is_admin = 0 WHERE id = ?", (second.id,))
     assert not _reads(admin, second.session)
     _promote(admin, second.id)

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -12,7 +11,7 @@ from cerebrum.accounts.vault_rules import set_vault_rule_locked
 from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import get_auth_db, get_caller, require_admin
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.history.recorder import history_of
 from cerebrum.index.problems import count_note_problems
 from cerebrum.proposals import count_open
@@ -92,7 +91,7 @@ def list_vaults(
         "with the role `none`.",
     ),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[VaultInfo]:
     """The vaults the caller may use, the main vault first. Vaults the
     caller may not use are left out, so their names never reach it."""
@@ -100,7 +99,7 @@ def list_vaults(
 
 
 def vaults_for(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     vaults: dict[str, VaultRuntime],
     *,
@@ -146,19 +145,19 @@ def vaults_for(
     return listed
 
 
-def _can_sign_in(auth_db: sqlite3.Connection, user_id: int) -> bool:
+def _can_sign_in(auth_db: AccountsStore, user_id: int) -> bool:
     # `can_sign_in` asks its caller to hold the lock; see `auth_db.py`.
-    with auth_write_lock:
-        return can_sign_in(auth_db, user_id)
+    with auth_db.reading() as conn:
+        return can_sign_in(conn, user_id)
 
 
-def _is_admin(auth_db: sqlite3.Connection, caller: Caller) -> bool:
+def _is_admin(auth_db: AccountsStore, caller: Caller) -> bool:
     """Whether `caller` is an admin and not a token only for notes, the two
     things `require_admin` checks."""
     if caller.notes_only:
         return False
-    with auth_write_lock:
-        row = auth_db.execute(
+    with auth_db.reading() as conn:
+        row = conn.execute(
             "SELECT is_admin FROM users WHERE id = ?", (caller.user_id,)
         ).fetchone()
     return row is not None and bool(row["is_admin"])
@@ -184,7 +183,7 @@ def _refusal(exc: RuntimeVaultError) -> HTTPException:
 
 
 def _created(
-    auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime, adopted: bool
+    auth_db: AccountsStore, caller: Caller, runtime: VaultRuntime, adopted: bool
 ) -> CreatedVault:
     listed = vaults_for(auth_db, caller, {runtime.config.name: runtime}, every=True)
     return CreatedVault(vault=listed[0], adopted=adopted)
@@ -196,7 +195,7 @@ async def create_vault_route(
     request: Request,
     caller: Caller = Depends(get_caller),
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> CreatedVault:
     """Create the vault `name` in `CEREBRUM_VAULTS_DIR`, adopting a folder
     that is already there. It lists as `indexing` at once."""
@@ -206,9 +205,9 @@ async def create_vault_route(
         raise _refusal(exc) from exc
     if not admins_use_every_vault() and _can_sign_in(auth_db, int(caller.user_id)):
         # Or nobody could use it until another admin gave somebody a rule.
-        with auth_write_lock, auth_db:
+        with auth_db.writing() as conn:
             set_vault_rule_locked(
-                auth_db, int(caller.user_id), rule_key(runtime.config), "owner"
+                conn, int(caller.user_id), rule_key(runtime.config), "owner"
             )
     record_admin_activity(
         auth_db,
@@ -223,7 +222,7 @@ async def create_vault_route(
 @router.get("/vaults/removed", response_model=list[RemovedVault])
 def list_removed_vaults(
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[RemovedVault]:
     """Removed runtime vaults, which an admin can restore."""
     return list_removed(auth_db)
@@ -235,7 +234,7 @@ async def remove_vault_route(
     request: Request,
     caller: Caller = Depends(get_caller),
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     """Remove a vault created in the app: access ends, the folder and the
     vault's rules stay, and the name stays taken until it is restored."""
@@ -255,7 +254,7 @@ async def restore_vault_route(
     request: Request,
     caller: Caller = Depends(get_caller),
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> CreatedVault:
     """Restore a removed vault with its folder and the access it had."""
     try:

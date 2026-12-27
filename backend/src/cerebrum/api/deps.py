@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-import sqlite3
 from datetime import datetime
 from typing import cast
 
@@ -19,7 +18,7 @@ from cerebrum.auth import (
     TokenRefusedError,
     verify_credential,
 )
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.scope import NoteScope
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.vaults import (
@@ -54,8 +53,8 @@ def get_scope(
     return NoteScope(folder, changed_since)
 
 
-def get_auth_db(request: Request) -> sqlite3.Connection:
-    return cast(sqlite3.Connection, request.app.state.auth_db)
+def get_auth_db(request: Request) -> AccountsStore:
+    return cast(AccountsStore, request.app.state.auth_db)
 
 
 def request_scheme(request: Request) -> str:
@@ -150,7 +149,7 @@ SCOPED_TOKEN_REFUSED = (
 
 async def get_caller(
     request: Request,
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Caller:
     """Who the request is made as (`verify_credential`'s `Caller`), or 401.
     `api_router`'s default dependencies (see `router.py`) run it, so every
@@ -226,7 +225,7 @@ async def require_full_caller(caller: Caller = Depends(get_caller)) -> str:
 def require_admin(
     request: Request,
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> str:
     """Layers on top of `get_caller` (which already ran and
     proved the caller is a currently-active account) to additionally
@@ -257,11 +256,8 @@ def require_admin(
     """
     refuse_notes_only(caller)
     refuse_expiring(request, caller)
-    # Locked even though it's a single read -- see `auth_db.py`'s
-    # `auth_write_lock` docstring: an unlocked read can race a concurrent
-    # thread's locked write against this same shared connection.
-    with auth_write_lock:
-        row = auth_db.execute(
+    with auth_db.reading() as conn:
+        row = conn.execute(
             "SELECT is_admin FROM users WHERE id = ?", (caller.user_id,)
         ).fetchone()
 
@@ -278,9 +274,7 @@ NOT_A_PERSON = (
 )
 
 
-def refuse_non_person(
-    request: Request, auth_db: sqlite3.Connection, caller: Caller
-) -> None:
+def refuse_non_person(request: Request, auth_db: AccountsStore, caller: Caller) -> None:
     """403 for a token only for notes and for an agent's token (KTD20). An agent
     is an account that cannot sign in; `require_admin`'s flag does not
     matter here, so an agent given an admin flag is refused too. Routes that
@@ -288,8 +282,8 @@ def refuse_non_person(
     refuse_notes_only(caller)
     refuse_expiring(request, caller)
     # `can_sign_in` asks its caller to hold the lock; see `auth_db.py`.
-    with auth_write_lock:
-        person = can_sign_in(auth_db, int(caller.user_id))
+    with auth_db.reading() as conn:
+        person = can_sign_in(conn, int(caller.user_id))
     if not person:
         raise Refusal(403, NOT_A_PERSON, "people_only")
 
@@ -297,7 +291,7 @@ def refuse_non_person(
 def require_person(
     request: Request,
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> None:
     """`refuse_non_person` as a route dependency. List it before
     `require_admin` so an agent with an admin flag is refused first."""
@@ -315,7 +309,7 @@ def vault_path_parameter(vault: str) -> None:
 def get_vault_access(
     request: Request,
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> VaultAccess:
     """Resolve the vault a vault-scoped route addresses and check the
     caller may use it (`access_vault`, which asks `vault_role`, the one

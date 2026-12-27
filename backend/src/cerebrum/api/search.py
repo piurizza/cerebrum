@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import replace
 from itertools import zip_longest
 from typing import Annotated, Any
@@ -24,6 +23,7 @@ from cerebrum.api.paging import (
     set_next_cursor,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.db import has_search_words, parse_for, snippets
 from cerebrum.index.paging import filtered_notes_page
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
@@ -204,7 +204,7 @@ def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arg
     ] = 50,
     scope: NoteScope = Depends(get_scope),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> VaultsAnswer:
     """Searches several vaults at once, as `/v/{vault}/search` searches one.
     The hits are the best of each vault, then the second best of each, and so
@@ -277,7 +277,7 @@ def in_vault(vault: VaultRuntime, hit: SearchHit) -> VaultHit:
 
 def searchable_vaults(
     state: State,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     names: list[str] | None,
 ) -> list[VaultRuntime]:

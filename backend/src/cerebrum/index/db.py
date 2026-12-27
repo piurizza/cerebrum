@@ -33,8 +33,7 @@ _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # other writer.
 #
 # This guards single-statement READS too, not just multi-statement writes
-# (same rationale as auth_db.py's auth_write_lock, which documents this
-# exact failure mode from direct reproduction): Python's sqlite3 driver
+# (seen in practice, on the accounts database): Python's sqlite3 driver
 # does not support true concurrent statement execution from multiple
 # threads against one Connection object, even when the SQL itself is
 # read-only and logically safe to interleave. An unlocked read racing a

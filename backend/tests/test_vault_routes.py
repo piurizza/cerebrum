@@ -21,6 +21,7 @@ from starlette.datastructures import State
 from cerebrum.api.deps import get_vault_access
 from cerebrum.api.router import vault_router
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 from cerebrum.settings import AccessLevel, VaultConfig
@@ -373,7 +374,7 @@ def _registry(tmp_path: Path, *, read_only: bool = False) -> State:
 
 
 def test_access_vault_resolves_a_name_or_the_main_vault(
-    auth_db: sqlite3.Connection, tmp_path: Path
+    auth_db: AccountsStore, tmp_path: Path
 ) -> None:
     state = _registry(tmp_path)
     (tmp_path / "work").mkdir()
@@ -387,7 +388,7 @@ def test_access_vault_resolves_a_name_or_the_main_vault(
 
 
 def test_access_vault_refuses_unknown_and_forbidden_vaults_alike(
-    auth_db: sqlite3.Connection, tmp_path: Path
+    auth_db: AccountsStore, tmp_path: Path
 ) -> None:
     state = _registry(tmp_path)
     _, member_id = add_accounts(auth_db)
@@ -399,7 +400,7 @@ def test_access_vault_refuses_unknown_and_forbidden_vaults_alike(
 
 
 def test_access_vault_refuses_a_write_to_a_read_only_vault(
-    auth_db: sqlite3.Connection, tmp_path: Path
+    auth_db: AccountsStore, tmp_path: Path
 ) -> None:
     state = _registry(tmp_path, read_only=True)
     (tmp_path / "work").mkdir()
@@ -414,7 +415,7 @@ def test_access_vault_refuses_a_write_to_a_read_only_vault(
 
 
 def test_access_vault_caps_a_read_only_token_at_read(
-    auth_db: sqlite3.Connection, tmp_path: Path
+    auth_db: AccountsStore, tmp_path: Path
 ) -> None:
     """KTD3: the account's role, capped for a read-only token. A vault the
     account cannot use stays unknown, not read-only."""
@@ -434,7 +435,7 @@ def test_access_vault_caps_a_read_only_token_at_read(
 
 
 def test_access_vault_refuses_a_write_only_to_a_missing_extra_vault_folder(
-    auth_db: sqlite3.Connection, tmp_path: Path
+    auth_db: AccountsStore, tmp_path: Path
 ) -> None:
     """The main vault's folder is recreated on write, as a single-vault
     install always has; an extra vault's never is."""
@@ -448,7 +449,7 @@ def test_access_vault_refuses_a_write_only_to_a_missing_extra_vault_folder(
 
 
 def test_access_vault_tells_a_vault_that_failed_to_start_from_a_missing_folder(
-    auth_db: sqlite3.Connection, tmp_path: Path
+    auth_db: AccountsStore, tmp_path: Path
 ) -> None:
     """An extra vault whose index failed to start has its folder: the
     folder-missing text would send the user looking in the wrong place.

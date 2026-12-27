@@ -68,8 +68,8 @@ def test_what_is_in_it(settings: Settings, tmp_path: Path) -> None:
     (tmp_path / "made" / "old").mkdir()
     write_note(tmp_path / "made" / "old", "o.md", "four")
     accounts = auth_db.connect(settings.auth_db_path)
-    with accounts:
-        accounts.executemany(
+    with accounts.writing() as conn:
+        conn.executemany(
             "INSERT INTO vaults (key, source, created_at, removed_at)"
             " VALUES (?, 'runtime', '2026', ?)",
             [("new", None), ("old", "2026-01-01"), ("gone", "2026-01-01")],

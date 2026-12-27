@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import posixpath
-import sqlite3
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -34,6 +33,7 @@ from cerebrum.api.trash import (
     save_conflicts_as_http_errors,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import move_in_index, sync_note_in_index
 from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
@@ -160,7 +160,7 @@ def get_note(  # pylint: disable=too-many-arguments
     ),
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Note:
     vault = access.runtime
     note = _read(access, path)
@@ -203,7 +203,7 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
     vault: VaultRuntime = Depends(get_vault),
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
     x_base_version: str | None = Header(
         default=None,
         alias="X-Base-Version",
@@ -283,7 +283,7 @@ def delete_note_endpoint(
     vault: VaultRuntime = Depends(get_vault),
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     if not at_least(access.role, "write"):
         proposed = propose_delete(auth_db, caller, vault, path)
@@ -321,7 +321,7 @@ def move_note_endpoint(
     body: MoveNoteRequest,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Note:
     # Links and the index know a note by one spelling of its path.
     path, new_path = posixpath.normpath(path), posixpath.normpath(body.new_path)

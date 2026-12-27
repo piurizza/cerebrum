@@ -14,7 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.settings import Settings
 from cerebrum.settings_store import (
@@ -28,6 +28,7 @@ from cerebrum.settings_store import (
     current_settings,
     read_stored_settings,
 )
+from tests.accounts_sql import raw, run
 from tests.settings_support import APP_EDITABLE_VARIABLES, settings_with
 
 
@@ -38,8 +39,8 @@ def _work(**keys: str) -> list[dict[str, object]]:
 # The tables.
 
 
-def _tables_and_indexes(conn: sqlite3.Connection) -> set[str]:
-    return {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+def _tables_and_indexes(conn: AccountsStore) -> set[str]:
+    return {row[0] for row in run(conn, "SELECT name FROM sqlite_master")}
 
 
 _NEW = {
@@ -55,7 +56,7 @@ def test_a_new_database_has_the_tables_and_the_activity_indexes(vault: Path) -> 
     try:
         assert _tables_and_indexes(conn) >= _NEW
         # The one instance row exists, with nothing set in it.
-        row = conn.execute("SELECT * FROM instance_settings").fetchall()
+        row = run(conn, "SELECT * FROM instance_settings").fetchall()
         assert [tuple(r)[:4] for r in row] == [(1, None, None, None)]
     finally:
         conn.close()
@@ -63,18 +64,18 @@ def test_a_new_database_has_the_tables_and_the_activity_indexes(vault: Path) -> 
 
 def test_a_database_from_before_the_tables_gets_them_on_connect(vault: Path) -> None:
     path = vault / ".cerebrum" / "auth.sqlite3"
-    conn = connect_auth_db(path)
-    with conn:
+    old = connect_auth_db(path)
+    with old.writing() as conn:
         conn.execute("DROP INDEX idx_activity_vault")
         conn.execute("DROP INDEX idx_activity_user")
         conn.execute("DROP TABLE instance_settings")
         conn.execute("DROP TABLE vault_preferences")
-    conn.close()
-    conn = connect_auth_db(path)
+    old.close()
+    upgraded = connect_auth_db(path)
     try:
-        assert _tables_and_indexes(conn) >= _NEW
+        assert _tables_and_indexes(upgraded) >= _NEW
     finally:
-        conn.close()
+        upgraded.close()
 
 
 def test_an_upgraded_database_resolves_to_the_defaults_and_the_environment(
@@ -84,21 +85,21 @@ def test_an_upgraded_database_resolves_to_the_defaults_and_the_environment(
     effective settings on it are what the environment and the defaults say."""
     path = vault / ".cerebrum" / "auth.sqlite3"
     old = connect_auth_db(path)
-    with old:
-        old.execute("DROP INDEX idx_activity_vault")
-        old.execute("DROP INDEX idx_activity_user")
-        old.execute("DROP TABLE instance_settings")
-        old.execute("DROP TABLE vault_preferences")
+    with old.writing() as conn:
+        conn.execute("DROP INDEX idx_activity_vault")
+        conn.execute("DROP INDEX idx_activity_user")
+        conn.execute("DROP TABLE instance_settings")
+        conn.execute("DROP TABLE vault_preferences")
         # The release before had run three of the steps.
-        old.execute("PRAGMA user_version = 3")
+        conn.execute("PRAGMA user_version = 3")
     assert not _tables_and_indexes(old) & _NEW
     old.close()
 
     upgraded = connect_auth_db(path)
     try:
         assert _tables_and_indexes(upgraded) >= _NEW
-        with auth_write_lock:
-            stored = read_stored_settings(upgraded)
+        with upgraded.reading() as conn:
+            stored = read_stored_settings(conn)
     finally:
         upgraded.close()
     assert stored.instance == StoredInstance()
@@ -129,7 +130,7 @@ def test_an_upgraded_database_resolves_to_the_defaults_and_the_environment(
 
 
 def test_the_tables_refuse_values_outside_their_checks(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     for sql in (
         "UPDATE instance_settings SET activity_log = 2",
@@ -137,28 +138,28 @@ def test_the_tables_refuse_values_outside_their_checks(
         "INSERT INTO vault_preferences (vault_id, link_format) VALUES (1, 'html')",
         "INSERT INTO instance_settings (id) VALUES (2)",
     ):
-        with pytest.raises(sqlite3.IntegrityError), auth_db:
-            auth_db.execute(sql)
+        with pytest.raises(sqlite3.IntegrityError), auth_db.writing() as conn:
+            conn.execute(sql)
 
 
 def test_stored_settings_are_read_back_by_vault_id(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
-    with auth_db:
-        auth_db.execute(
+    with auth_db.writing() as conn:
+        conn.execute(
             "UPDATE instance_settings SET activity_log = 1,"
             " activity_retention_days = 0, timezone = 'Europe/Rome'"
         )
-        cursor = auth_db.execute(
+        cursor = conn.execute(
             "INSERT INTO vaults (key, source, created_at) VALUES ('work', 'env', 'x')"
         )
-        auth_db.execute(
+        conn.execute(
             "INSERT INTO vault_preferences (vault_id, templates_folder, home_note)"
             " VALUES (?, 'tpl', 'start.md')",
             (cursor.lastrowid,),
         )
-    with auth_write_lock:
-        stored = read_stored_settings(auth_db)
+    with auth_db.reading() as conn:
+        stored = read_stored_settings(conn)
     assert stored.instance == StoredInstance(None, True, 0, "Europe/Rome")
     assert stored.vaults == {
         cursor.lastrowid: StoredVault(templates_folder="tpl", home_note="start.md")
@@ -506,7 +507,8 @@ def test_a_stored_value_that_breaks_the_folder_rules_is_ignored(
 
 def test_reading_the_settings_runs_no_query(client: TestClient) -> None:
     state = cast(FastAPI, client.app).state
-    connections = [state.auth_db, *(runtime.conn for runtime in state.vaults.values())]
+    vaults = [runtime.conn for runtime in state.vaults.values()]
+    connections = [raw(state.auth_db), *vaults]
     statements: list[str] = []
     for conn in connections:
         conn.set_trace_callback(statements.append)

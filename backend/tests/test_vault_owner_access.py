@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
+from tests.accounts_sql import run
 from tests.mcp_test_support import issue_test_access_token
 from tests.test_vault_routes import sign_up_member
 from tests.vault_rows import set_default
@@ -62,8 +63,8 @@ def admin(extra_vaults: list[str], client: TestClient) -> TestClient:
     return client
 
 
-def _db(admin: TestClient) -> sqlite3.Connection:
-    db: sqlite3.Connection = admin.app.state.auth_db
+def _db(admin: TestClient) -> AccountsStore:
+    db: AccountsStore = admin.app.state.auth_db
     return db
 
 
@@ -122,13 +123,12 @@ def _owner(admin: TestClient, username: str, vault: str = "hr") -> Person:
 
 def _activity(admin: TestClient, action: str) -> list[sqlite3.Row]:
     return list(
-        _db(admin)
-        .execute(
+        run(
+            _db(admin),
             "SELECT user_id, token_id, channel, vault, detail FROM activity"
             " WHERE action = ? ORDER BY id",
             (action,),
-        )
-        .fetchall()
+        ).fetchall()
     )
 
 
@@ -205,8 +205,8 @@ def test_an_owner_can_make_another_person_an_owner_who_can_then_manage_access(
 
 def _promote(admin: TestClient, user_id: int) -> None:
     accounts = admin.app.state.auth_db  # type: ignore[attr-defined]
-    with auth_write_lock, accounts:
-        accounts.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (user_id,))
+    with accounts.writing() as conn:
+        conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (user_id,))
 
 
 def test_an_owner_removes_a_rule(admin: TestClient) -> None:
@@ -278,14 +278,11 @@ def test_the_main_vault_is_addressed_by_its_name(admin: TestClient) -> None:
     listed = admin.get(f"/api/vaults/{_MAIN}/rules", headers=owner.session).json()
 
     assert {"user_id": colleague.id, "vault": _MAIN, "role": "none"} in listed
-    rows = (
-        _db(admin)
-        .execute(
-            "SELECT vaults.key FROM vault_rules"
-            " JOIN vaults ON vaults.id = vault_rules.vault_id"
-        )
-        .fetchall()
-    )
+    rows = run(
+        _db(admin),
+        "SELECT vaults.key FROM vault_rules"
+        " JOIN vaults ON vaults.id = vault_rules.vault_id",
+    ).fetchall()
     assert {row["key"] for row in rows} == {"@main"}
     assert _roles(admin, colleague) == {}
 
@@ -411,10 +408,8 @@ def test_an_agents_token_is_refused_on_every_access_route(
     flag (KTD20): access is changed by a person, and answered for by one."""
     agent_id, headers = _agent(admin, "bot", "hr")
     if flag == "admin-flag":
-        with _db(admin):
-            _db(admin).execute(
-                "UPDATE users SET is_admin = 1 WHERE id = ?", (agent_id,)
-            )
+        with _db(admin).writing() as conn:
+            conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (agent_id,))
     target = _person(admin, "colin")
     method, path, body = _access_requests("hr", target.id)[index]
 
@@ -422,14 +417,11 @@ def test_an_agents_token_is_refused_on_every_access_route(
 
     assert response.status_code == 403, response.text
     assert not _activity(admin, "access-rule-set")
-    rows = (
-        _db(admin)
-        .execute(
-            "SELECT user_id, role FROM vault_rules"
-            " WHERE vault_id = (SELECT id FROM vaults WHERE key = 'hr')"
-        )
-        .fetchall()
-    )
+    rows = run(
+        _db(admin),
+        "SELECT user_id, role FROM vault_rules"
+        " WHERE vault_id = (SELECT id FROM vaults WHERE key = 'hr')",
+    ).fetchall()
     assert [(row["user_id"], row["role"]) for row in rows] == [(agent_id, "write")]
 
 
@@ -799,8 +791,8 @@ def test_an_agent_and_a_read_only_token_manage_nothing(admin: TestClient) -> Non
     _, full = _api_token(admin, owner)
     agent_id, agent = _agent(admin, "bot", "hr")
     # Past the agent cap on purpose: the rule is inserted directly.
-    with _db(admin):
-        _db(admin).execute(
+    with _db(admin).writing() as conn:
+        conn.execute(
             "UPDATE vault_rules SET role = 'owner' WHERE user_id = ?"
             " AND vault_id = (SELECT id FROM vaults WHERE key = 'hr')",
             (agent_id,),

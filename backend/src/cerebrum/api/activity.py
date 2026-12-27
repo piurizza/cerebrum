@@ -23,7 +23,7 @@ from cerebrum.api.deps import (
     require_admin,
 )
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings_store import current_settings
 from cerebrum.vaults import VaultRuntime, caller_role
 
@@ -74,7 +74,7 @@ _WITHOUT_PATHS = (
 def readable_vaults(
     request: Request,
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[str] | None:
     """The vaults whose notes the admin may read, or `None` for every one."""
     if admins_use_every_vault():
@@ -176,7 +176,7 @@ _PATH_CLAUSE = (
 
 
 def _query_page(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     filters: ActivityFilters,
     cursor: int | None,
     limit: int,
@@ -210,8 +210,8 @@ def _query_page(
         # Many, so only for who asks for them.
         clauses.append("a.action <> 'read'")
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-    with auth_write_lock:
-        return auth_db.execute(
+    with auth_db.reading() as conn:
+        return conn.execute(
             f"{select}{where} ORDER BY a.id DESC LIMIT :limit",  # noqa: S608 -- fixed clauses
             params,
         ).fetchall()
@@ -259,7 +259,7 @@ def list_activity(
     ),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     readable: list[str] | None = Depends(readable_vaults),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> ActivityPage:
     rows = _query_page(auth_db, filters, cursor, limit + 1, readable)
     page = rows[:limit]
@@ -300,7 +300,7 @@ def _csv_cells(row: sqlite3.Row) -> list[str]:
 
 
 def _csv_chunks(
-    auth_db: sqlite3.Connection, filters: ActivityFilters, readable: list[str] | None
+    auth_db: AccountsStore, filters: ActivityFilters, readable: list[str] | None
 ) -> Iterator[str]:
     """The export as text, one chunk per page of rows, newest first. Each
     page is read under the accounts lock and the lock is let go before the
@@ -325,7 +325,7 @@ def _csv_chunks(
 def export_activity(
     filters: ActivityFilters = Depends(activity_filters),
     readable: list[str] | None = Depends(readable_vaults),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> StreamingResponse:
     return StreamingResponse(
         _csv_chunks(auth_db, filters, readable),

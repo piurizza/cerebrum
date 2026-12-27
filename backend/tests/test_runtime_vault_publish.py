@@ -16,13 +16,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cerebrum import runtime_vaults
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings_store import (
     apply_effective_settings,
     current_settings,
     resolve_effective_settings,
 )
 from cerebrum.vaults import VaultRuntime
+from tests.accounts_sql import in_use
 
 # The runtime-vault tests' own fixtures, imported so pytest finds them here too.
 from tests.test_runtime_vaults import (  # noqa: F401  # pylint: disable=unused-import
@@ -35,8 +36,8 @@ def _app(client: TestClient) -> FastAPI:
     return cast(FastAPI, client.app)
 
 
-def _db(client: TestClient) -> sqlite3.Connection:
-    db: sqlite3.Connection = _app(client).state.auth_db
+def _db(client: TestClient) -> AccountsStore:
+    db: AccountsStore = _app(client).state.auth_db
     return db
 
 
@@ -44,18 +45,17 @@ def _store_templates_folder(client: TestClient, name: str, folder: str) -> None:
     """A templates folder saved for the live vault `name`, then the settings
     rebuilt, as the settings route does."""
     app = _app(client)
-    with auth_write_lock:
-        with app.state.auth_db:
-            vault_id = app.state.auth_db.execute(
-                "SELECT id FROM vaults WHERE key = ? AND removed_at IS NULL", (name,)
-            ).fetchone()[0]
-            app.state.auth_db.execute(
-                "INSERT INTO vault_preferences (vault_id, templates_folder)"
-                " VALUES (?, ?)",
-                (vault_id, folder),
-            )
-            snapshot = resolve_effective_settings(app, app.state.auth_db)
-        apply_effective_settings(app, snapshot)
+    auth_db = app.state.auth_db
+    with auth_db.writing() as conn:
+        vault_id = conn.execute(
+            "SELECT id FROM vaults WHERE key = ? AND removed_at IS NULL", (name,)
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO vault_preferences (vault_id, templates_folder) VALUES (?, ?)",
+            (vault_id, folder),
+        )
+        snapshot = resolve_effective_settings(app, conn)
+        auth_db.after_commit(lambda: apply_effective_settings(app, snapshot))
 
 
 def _rebuild_when_the_lock_frees(app: FastAPI) -> threading.Thread:
@@ -63,8 +63,8 @@ def _rebuild_when_the_lock_frees(app: FastAPI) -> threading.Thread:
     resolves against whatever the registry holds by then."""
 
     def change() -> None:
-        with auth_write_lock:
-            snapshot = resolve_effective_settings(app, app.state.auth_db)
+        with app.state.auth_db.reading() as conn:
+            snapshot = resolve_effective_settings(app, conn)
             apply_effective_settings(app, snapshot)
 
     thread = threading.Thread(target=change)
@@ -99,7 +99,7 @@ def test_a_change_between_the_commit_and_the_publish_cannot_drop_a_restored_vaul
         threads.append(_rebuild_when_the_lock_frees(app))
 
     def publishing() -> None:
-        lock_held.append(auth_write_lock.locked())
+        lock_held.append(in_use(app.state.auth_db))
 
     # The change starts as the new snapshot is applied, so it queues on the
     # lock; the registry step then runs still holding it.
@@ -127,7 +127,7 @@ def test_a_created_vault_joins_the_registry_under_the_lock(
     app = _app(admin)
     lock_held: list[bool] = []
     _wrap_step(
-        monkeypatch, "_publish", lambda: lock_held.append(auth_write_lock.locked())
+        monkeypatch, "_publish", lambda: lock_held.append(in_use(app.state.auth_db))
     )
 
     assert admin.post("/api/vaults", json={"name": "support"}).status_code == 201
@@ -175,15 +175,13 @@ def test_a_restore_that_cannot_resolve_its_settings_changes_nothing(
     with pytest.raises(sqlite3.ProgrammingError):
         runtime.conn.execute("SELECT 1")
     assert "support" not in app.state.vaults
-    with auth_write_lock:
-        removed_at = (
-            _db(admin)
-            .execute("SELECT removed_at FROM vaults WHERE key = 'support'")
-            .fetchone()[0]
-        )
+    with _db(admin).reading() as conn:
+        removed_at = conn.execute(
+            "SELECT removed_at FROM vaults WHERE key = 'support'"
+        ).fetchone()[0]
     assert removed_at is not None
     assert current_settings() is before
-    assert not auth_write_lock.locked()
+    assert not in_use(_db(admin))
 
 
 def test_a_creation_that_cannot_resolve_its_settings_changes_nothing(
@@ -202,8 +200,8 @@ def test_a_creation_that_cannot_resolve_its_settings_changes_nothing(
     with pytest.raises(sqlite3.ProgrammingError):
         runtime.conn.execute("SELECT 1")
     assert "support" not in app.state.vaults
-    with auth_write_lock:
-        rows = _db(admin).execute("SELECT 1 FROM vaults WHERE key = 'support'")
+    with _db(admin).reading() as conn:
+        rows = conn.execute("SELECT 1 FROM vaults WHERE key = 'support'")
         assert rows.fetchall() == []
     assert current_settings() is before
 

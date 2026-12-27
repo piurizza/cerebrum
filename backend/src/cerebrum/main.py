@@ -29,7 +29,6 @@ from cerebrum.api.paging import NEXT_CURSOR_HEADER
 from cerebrum.api.router import api_router
 from cerebrum.api.search import CORRECTED_HEADER, MEANING_SKIPPED_HEADER, MODE_HEADER
 from cerebrum.api.status import metrics_router
-from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.background import run_to_end
 from cerebrum.database.migrate import migrate
@@ -434,8 +433,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # What admins changed in the app, laid over the environment: every
         # vault's config follows it from here on, and it is rebuilt at each
         # change (`settings_store.py`). Cleared at shutdown.
-        with auth_write_lock:
-            rebuild_effective_settings(app, app.state.auth_db)
+        with app.state.auth_db.reading() as conn:
+            rebuild_effective_settings(app, conn)
         stack.callback(clear_settings, app)
         # `vault_configs()` lists the main vault first.
         app.state.default_vault = configs[0].name

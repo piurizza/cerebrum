@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,7 +26,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.background import run_to_end
 from cerebrum.history.recorder import detach as detach_history
 from cerebrum.history.worker import start_history
@@ -35,6 +34,7 @@ from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.settings import Settings, VaultConfig, get_settings
 from cerebrum.settings_store import (
+    EffectiveSettings,
     apply_effective_settings,
     rebuild_effective_settings,
     resolve_effective_settings,
@@ -100,19 +100,19 @@ def runtime_config(settings: Settings, base: Path, name: str) -> VaultConfig:
     )
 
 
-def live_runtime_names(auth_db: sqlite3.Connection) -> list[str]:
+def live_runtime_names(auth_db: AccountsStore) -> list[str]:
     """The names of the runtime vaults that are not removed, oldest first."""
-    with auth_write_lock:
-        rows = auth_db.execute(
+    with auth_db.reading() as conn:
+        rows = conn.execute(
             "SELECT key FROM vaults WHERE source = 'runtime' AND removed_at IS NULL"
             " ORDER BY created_at, key"
         ).fetchall()
     return [row[0] for row in rows]
 
 
-def list_removed(auth_db: sqlite3.Connection) -> list[RemovedVault]:
-    with auth_write_lock:
-        rows = auth_db.execute(
+def list_removed(auth_db: AccountsStore) -> list[RemovedVault]:
+    with auth_db.reading() as conn:
+        rows = conn.execute(
             "SELECT key, removed_at FROM vaults"
             " WHERE source = 'runtime' AND removed_at IS NOT NULL"
             " ORDER BY removed_at DESC, key"
@@ -121,7 +121,7 @@ def list_removed(auth_db: sqlite3.Connection) -> list[RemovedVault]:
 
 
 def startup_runtime_configs(
-    settings: Settings, auth_db: sqlite3.Connection, env_configs: list[VaultConfig]
+    settings: Settings, auth_db: AccountsStore, env_configs: list[VaultConfig]
 ) -> list[tuple[VaultConfig, str | None]]:
     """Every live runtime vault's config with, when its folder fails the
     KTD16 check, the reason: that vault starts `unavailable` and the rest
@@ -297,7 +297,7 @@ def _prepare_folder(
 
 
 def _commit_creation(
-    app: FastAPI, auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime
+    app: FastAPI, auth_db: AccountsStore, caller: Caller, runtime: VaultRuntime
 ) -> None:
     """Record the new vault as a new identity (`vaults` row), so it starts
     with no rules and no policy, and publish it. A main or env vault row of
@@ -310,21 +310,24 @@ def _commit_creation(
     ahead of the database."""
     config = runtime.config
     now = datetime.now(UTC).isoformat()
-    with auth_write_lock:
-        with auth_db:
-            auth_db.execute(
-                "UPDATE vaults SET removed_at = ? WHERE key = ? AND removed_at IS NULL",
-                (now, config.name),
-            )
-            auth_db.execute(
-                "INSERT INTO vaults"
-                " (key, source, created_at, created_by, last_root, last_seen_at)"
-                " VALUES (?, 'runtime', ?, (SELECT id FROM users WHERE id = ?), ?, ?)",
-                (config.name, now, int(caller.user_id), str(config.root), now),
-            )
-            snapshot = resolve_effective_settings(app, auth_db, include=[runtime])
-        apply_effective_settings(app, snapshot, include=[runtime])
-        _publish(app, runtime)
+    with auth_db.writing() as conn:
+        conn.execute(
+            "UPDATE vaults SET removed_at = ? WHERE key = ? AND removed_at IS NULL",
+            (now, config.name),
+        )
+        conn.execute(
+            "INSERT INTO vaults"
+            " (key, source, created_at, created_by, last_root, last_seen_at)"
+            " VALUES (?, 'runtime', ?, (SELECT id FROM users WHERE id = ?), ?, ?)",
+            (config.name, now, int(caller.user_id), str(config.root), now),
+        )
+        snapshot = resolve_effective_settings(app, conn, include=[runtime])
+        auth_db.after_commit(lambda: _join(app, runtime, snapshot))
+
+
+def _join(app: FastAPI, runtime: VaultRuntime, snapshot: EffectiveSettings) -> None:
+    apply_effective_settings(app, snapshot, include=[runtime])
+    _publish(app, runtime)
 
 
 def _base_folder(settings: Settings) -> Path:
@@ -338,7 +341,7 @@ def _configs(app: FastAPI) -> list[VaultConfig]:
 
 
 async def create_vault(
-    app: FastAPI, auth_db: sqlite3.Connection, caller: Caller, name: str
+    app: FastAPI, auth_db: AccountsStore, caller: Caller, name: str
 ) -> tuple[VaultRuntime, bool]:
     """Create the runtime vault `name`, or adopt the folder already there.
     It lists as `indexing` at once. Returns it and whether a folder was
@@ -383,7 +386,7 @@ async def _prepare_or_refuse(
 
 
 async def restore_vault(
-    app: FastAPI, auth_db: sqlite3.Connection, name: str
+    app: FastAPI, auth_db: AccountsStore, name: str
 ) -> tuple[VaultRuntime, bool]:
     """Bring back the removed runtime vault `name`, with its folder (made
     empty when it is gone) and its rules: it is the same `vaults` row again,
@@ -393,8 +396,8 @@ async def restore_vault(
     settings = get_settings()
     base = _base_folder(settings)
     async with app.state.vaults_lock:
-        with auth_write_lock:
-            row = auth_db.execute(
+        with auth_db.reading() as conn:
+            row = conn.execute(
                 "SELECT id, removed_at FROM vaults WHERE source = 'runtime'"
                 " AND key = ? ORDER BY id DESC LIMIT 1",
                 (name,),
@@ -410,26 +413,21 @@ async def restore_vault(
             _open_runtime, runtime_config(settings, base, name), settings
         )
         try:
-            with auth_write_lock:
-                with auth_db:
-                    auth_db.execute(
-                        "UPDATE vaults SET removed_at = NULL WHERE id = ?",
-                        (row["id"],),
-                    )
-                    snapshot = resolve_effective_settings(
-                        app, auth_db, include=[runtime]
-                    )
-                # Committed: the vault joins the registry and the snapshot
-                # follows under the same lock (see `_commit_creation`).
-                apply_effective_settings(app, snapshot, include=[runtime])
-                _publish(app, runtime)
+            with auth_db.writing() as conn:
+                conn.execute(
+                    "UPDATE vaults SET removed_at = NULL WHERE id = ?",
+                    (row["id"],),
+                )
+                snapshot = resolve_effective_settings(app, conn, include=[runtime])
+                # As in `_commit_creation`.
+                auth_db.after_commit(lambda: _join(app, runtime, snapshot))
         except Exception:
             runtime.conn.close()
             raise
     return runtime, adopted
 
 
-async def remove_vault(app: FastAPI, auth_db: sqlite3.Connection, name: str) -> None:
+async def remove_vault(app: FastAPI, auth_db: AccountsStore, name: str) -> None:
     """Remove the runtime vault `name`: access ends, the folder and the
     vault's rules stay, and so does the name (restore brings it back).
     Raises `RuntimeVaultError`: 404 for an unknown vault, 400 for the main
@@ -442,15 +440,15 @@ async def remove_vault(app: FastAPI, auth_db: sqlite3.Connection, name: str) -> 
             raise RuntimeVaultError(
                 400, "Only vaults created in the app can be removed"
             )
-        with auth_write_lock, auth_db:
-            auth_db.execute(
+        with auth_db.writing() as conn:
+            conn.execute(
                 "UPDATE vaults SET removed_at = ? WHERE source = 'runtime'"
                 " AND key = ? AND removed_at IS NULL",
                 (datetime.now(UTC).isoformat(), name),
             )
         await stop_vault(app, runtime)
-        with auth_write_lock:
-            rebuild_effective_settings(app, auth_db)
+        with auth_db.reading() as conn:
+            rebuild_effective_settings(app, conn)
 
 
 async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:

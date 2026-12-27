@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,6 +16,7 @@ from cerebrum.api.deps import (
 )
 from cerebrum.api.trash import note_refusals_as_http_errors
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import move_in_index
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.notes.folder_move import (
@@ -55,7 +55,7 @@ class MovedFolder(BaseModel):
 
 def _move_each(
     vault: VaultRuntime,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     move: tuple[str, str],
     notes: list[str],
@@ -90,7 +90,7 @@ def move_folder_route(
     body: MoveFolderRequest,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> MovedFolder:
     """Move a folder with everything in it, folders in it included. Links
     follow, as in a move of a single note."""

@@ -18,9 +18,11 @@ from fastmcp import Client, FastMCP
 from cerebrum import proposals
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.history import recorder
 from cerebrum.proposals import VaultProposals
 from cerebrum.settings import get_settings
+from tests.accounts_sql import run
 from tests.mcp_test_support import (
     add_accounts,
     extra_vaults_env,
@@ -46,8 +48,8 @@ def _admin(client: TestClient, vault: Path) -> TestClient:
 
 
 def _give(admin: TestClient, username: str, role: str) -> None:
-    db: sqlite3.Connection = admin.app.state.auth_db  # type: ignore[attr-defined]
-    found = db.execute("SELECT id FROM users WHERE username = ?", (username,))
+    db: AccountsStore = admin.app.state.auth_db  # type: ignore[attr-defined]
+    found = run(db, "SELECT id FROM users WHERE username = ?", (username,))
     add_rule(db, int(found.fetchone()["id"]), MAIN_VAULT_KEY, role)
 
 
@@ -323,10 +325,10 @@ def test_the_vault_list_counts_what_waits(admin: TestClient, member: Headers) ->
 def _agent(
     vault: Path,
     db: sqlite3.Connection,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[..., None],
-) -> Iterator[tuple[FastMCP, sqlite3.Connection, Path]]:
+) -> Iterator[tuple[FastMCP, AccountsStore, Path]]:
     work = extra_vaults_env(vault, monkeypatch)["work"]
     _write_note(work, "a.md", _NOTE)
     with member_mcp(db, auth_db, monkeypatch) as (mcp, member_id):
@@ -343,7 +345,7 @@ def _tool(mcp: FastMCP, name: str, **args: object) -> Any:
 
 
 def test_an_assistants_second_edit_keeps_its_first(
-    agent: tuple[FastMCP, sqlite3.Connection, Path],
+    agent: tuple[FastMCP, AccountsStore, Path],
 ) -> None:
     mcp, _, work = agent
     before = (work / "a.md").read_bytes()
@@ -373,12 +375,12 @@ def test_an_assistants_second_edit_keeps_its_first(
 
 
 def test_edits_at_the_same_time_are_all_in_it(
-    auth_db: sqlite3.Connection, vault: Path
+    auth_db: AccountsStore, vault: Path
 ) -> None:
     _write_note(vault, "a.md", "start")
     config = replace(get_settings().vault_configs()[0], root=vault)
-    with auth_db:
-        auth_db.execute(
+    with auth_db.writing() as conn:
+        conn.execute(
             "INSERT OR IGNORE INTO vaults (key, source, created_at)"
             " VALUES ('@main', 'main', '')"
         )
@@ -397,7 +399,7 @@ def test_edits_at_the_same_time_are_all_in_it(
 
 
 def test_the_tools_are_listed_only_to_who_can_propose(
-    agent: tuple[FastMCP, sqlite3.Connection, Path],
+    agent: tuple[FastMCP, AccountsStore, Path],
 ) -> None:
     mcp, auth_db, _ = agent
 
@@ -406,6 +408,6 @@ def test_the_tools_are_listed_only_to_who_can_propose(
             return {tool.name for tool in await client.list_tools()}
 
     assert {"list-proposals", "withdraw-proposal"} <= asyncio.run(names())
-    with auth_db:
-        auth_db.execute("UPDATE vault_rules SET role = 'write'")
+    with auth_db.writing() as conn:
+        conn.execute("UPDATE vault_rules SET role = 'write'")
     assert not {"list-proposals", "withdraw-proposal"} & asyncio.run(names())

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import (
     AGENT_ROLE_CAP,
     DEFAULT_ACCESS_CAP,
@@ -107,7 +106,7 @@ def group_parameters() -> tuple[str, str]:
 
 
 def vault_role(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     user_id: str,
     vault: VaultConfig,
     *,
@@ -145,10 +144,8 @@ def vault_role(
     key = rule_key(vault)
     issuer, since = group_parameters()
     now = datetime.now(UTC).isoformat(timespec="seconds")
-    # Locked even though it's a single read -- see `auth_db.py`'s
-    # `auth_write_lock` docstring.
-    with auth_write_lock:
-        row = auth_db.execute(
+    with auth_db.reading() as conn:
+        row = conn.execute(
             "SELECT users.is_admin, vault_rules.role,"
             " vault_policy.access_without_rule AS vault_default,"
             " users.kind = 'agent' AS is_agent,"

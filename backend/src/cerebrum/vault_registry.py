@@ -13,12 +13,11 @@ from __future__ import annotations
 
 import logging
 import os
-import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.notes.service import vault_folder_ids
 from cerebrum.settings import _VAULT_NAME, _VAULT_NAME_RULE, Settings, VaultConfig
 
@@ -52,17 +51,17 @@ def validate_vault_name(name: str) -> str:
     return name
 
 
-def runtime_vault_names(auth_db: sqlite3.Connection) -> dict[str, bool]:
+def runtime_vault_names(auth_db: AccountsStore) -> dict[str, bool]:
     """Every runtime vault name, mapped to whether it is removed."""
-    with auth_write_lock:
-        rows = auth_db.execute(
+    with auth_db.reading() as conn:
+        rows = conn.execute(
             "SELECT key, removed_at FROM vaults WHERE source = 'runtime'"
         ).fetchall()
     return {row[0]: row[1] is not None for row in rows}
 
 
 def check_name_free(
-    name: str, auth_db: sqlite3.Connection, configs: Iterable[VaultConfig]
+    name: str, auth_db: AccountsStore, configs: Iterable[VaultConfig]
 ) -> str:
     """Validate a new vault's name and refuse one already used by the main
     vault, an env vault or any runtime vault, removed ones included (a
@@ -239,7 +238,7 @@ def check_vaults_dir_at_startup(settings: Settings) -> bool:
 
 
 def refuse_names_of_runtime_vaults(
-    auth_db: sqlite3.Connection, configs: Iterable[VaultConfig]
+    auth_db: AccountsStore, configs: Iterable[VaultConfig]
 ) -> None:
     """Stop startup when the main vault or an env vault has the name of a
     runtime vault (removed ones included), which would let two vaults

@@ -13,7 +13,8 @@ import pytest
 
 from cerebrum.accounts.tokens import api_token_hash
 from cerebrum.auth import verify_credential
-from cerebrum.auth_db import connect
+from cerebrum.auth_db import AccountsStore, connect
+from tests.accounts_sql import run
 from tests.test_auth_db import _V0_6_0_SCHEMA
 from tests.vault_rows import add_rule, vault_id
 
@@ -137,19 +138,20 @@ def _write_previous_release_db(db_path: Path) -> None:
     raw.close()
 
 
-def _responsible(conn: sqlite3.Connection) -> dict[str, int | None]:
-    rows = conn.execute("SELECT username, responsible_user_id FROM users")
+def _responsible(conn: AccountsStore) -> dict[str, int | None]:
+    rows = run(conn, "SELECT username, responsible_user_id FROM users")
     return {row["username"]: row["responsible_user_id"] for row in rows}
 
 
-def _user_version(conn: sqlite3.Connection) -> int:
-    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+def _user_version(conn: AccountsStore) -> int:
+    return int(run(conn, "PRAGMA user_version").fetchone()[0])
 
 
-def _rule_rows(conn: sqlite3.Connection) -> list[tuple[int, str, str]]:
-    rows = conn.execute(
+def _rule_rows(conn: AccountsStore) -> list[tuple[int, str, str]]:
+    rows = run(
+        conn,
         "SELECT vault_rules.user_id, vaults.key, vault_rules.role FROM vault_rules"
-        " JOIN vaults ON vaults.id = vault_rules.vault_id ORDER BY vault_rules.rowid"
+        " JOIN vaults ON vaults.id = vault_rules.vault_id ORDER BY vault_rules.rowid",
     )
     return [tuple(row) for row in rows]  # type: ignore[misc]
 
@@ -176,9 +178,10 @@ def test_every_name_the_old_database_knew_becomes_a_vault(vault: Path) -> None:
 
     conn = connect(_db_path(vault))
     try:
-        rows = conn.execute(
+        rows = run(
+            conn,
             "SELECT key, source, created_at, created_by, removed_at, last_root,"
-            " last_seen_at, absent_since FROM vaults ORDER BY key"
+            " last_seen_at, absent_since FROM vaults ORDER BY key",
         ).fetchall()
         by_key = {row["key"]: row for row in rows}
         assert sorted(by_key) == [
@@ -213,8 +216,8 @@ def test_every_name_the_old_database_knew_becomes_a_vault(vault: Path) -> None:
                 None,
             )
         assert (
-            conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE name = 'runtime_vaults'"
+            run(
+                conn, "SELECT 1 FROM sqlite_master WHERE name = 'runtime_vaults'"
             ).fetchone()
             is None
         )
@@ -232,7 +235,8 @@ def test_the_upgraded_rules_table_takes_the_whole_ladder(vault: Path) -> None:
             add_rule(conn, _ADMIN_2, f"vault-{index}", role)
         hr = vault_id(conn, "hr")
         with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
+            run(
+                conn,
                 "INSERT INTO vault_rules (vault_id, user_id, role)"
                 " VALUES (?, ?, 'superuser')",
                 (hr, _ADMIN_2),
@@ -240,19 +244,22 @@ def test_the_upgraded_rules_table_takes_the_whole_ladder(vault: Path) -> None:
         # The rebuilt table keeps one rule per account and vault, and the
         # references to the account and the vault.
         with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
+            run(
+                conn,
                 "INSERT INTO vault_rules (vault_id, user_id, role)"
                 " VALUES (?, ?, 'read')",
                 (hr, _MEMBER),
             )
         with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
+            run(
+                conn,
                 "INSERT INTO vault_rules (vault_id, user_id, role)"
                 " VALUES (?, 999, 'read')",
                 (hr,),
             )
         with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
+            run(
+                conn,
                 "INSERT INTO vault_rules (vault_id, user_id, role)"
                 " VALUES (999, ?, 'read')",
                 (_ADMIN_2,),
@@ -264,14 +271,15 @@ def test_the_upgraded_rules_table_takes_the_whole_ladder(vault: Path) -> None:
 def test_a_new_database_takes_the_whole_ladder_too(vault: Path) -> None:
     conn = connect(_db_path(vault))
     try:
-        conn.execute(
+        run(
+            conn,
             "INSERT INTO users (username, password_hash, created_at)"
             " VALUES ('alice', 'hash', ?)",
             (_THEN,),
         )
         add_rule(conn, 1, "hr", "owner")
         assert _user_version(conn) == _LATEST
-        assert conn.execute("SELECT COUNT(*) FROM vaults").fetchone()[0] == 1
+        assert run(conn, "SELECT COUNT(*) FROM vaults").fetchone()[0] == 1
     finally:
         conn.close()
 
@@ -330,13 +338,13 @@ def test_upgraded_database_reaches_the_latest_version_with_empty_vault_policy(
     conn = connect(_db_path(vault))
     try:
         assert _user_version(conn) == _LATEST
-        assert conn.execute("SELECT COUNT(*) FROM vault_policy").fetchone()[0] == 0
-        columns = [row["name"] for row in conn.execute("PRAGMA table_info(users)")]
+        assert run(conn, "SELECT COUNT(*) FROM vault_policy").fetchone()[0] == 0
+        columns = [row["name"] for row in run(conn, "PRAGMA table_info(users)")]
         assert "responsible_user_id" in columns
         assert "kind" in columns
         assert (
-            conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE name = 'vault_settings'"
+            run(
+                conn, "SELECT 1 FROM sqlite_master WHERE name = 'vault_settings'"
             ).fetchone()
             is None
         )
@@ -351,7 +359,7 @@ def test_every_account_gets_the_kind_the_old_derivation_gave_it(vault: Path) -> 
     try:
         kinds = {
             row["username"]: row["kind"]
-            for row in conn.execute("SELECT username, kind FROM users")
+            for row in run(conn, "SELECT username, kind FROM users")
         }
         assert kinds == {
             "admin-1": "person",
@@ -369,9 +377,10 @@ def test_every_account_gets_the_kind_the_old_derivation_gave_it(vault: Path) -> 
 
 
 def _insert_user(
-    conn: sqlite3.Connection, name: str, kind: str, responsible: int | None
+    conn: AccountsStore, name: str, kind: str, responsible: int | None
 ) -> None:
-    conn.execute(
+    run(
+        conn,
         "INSERT INTO users"
         " (username, password_hash, created_at, kind, responsible_user_id)"
         " VALUES (?, 'x', ?, ?, ?)",
@@ -389,9 +398,7 @@ def test_only_an_agent_has_a_responsible_person_and_kind_is_one_of_two(
     try:
         if not upgraded:
             _insert_user(conn, "first", "person", None)
-        person = conn.execute("SELECT id FROM users WHERE kind = 'person'").fetchone()[
-            0
-        ]
+        person = run(conn, "SELECT id FROM users WHERE kind = 'person'").fetchone()[0]
         _insert_user(conn, "bot-a", "agent", person)
         # An agent may lack one (no admin was active to take it over).
         _insert_user(conn, "bot-b", "agent", None)
@@ -400,24 +407,24 @@ def test_only_an_agent_has_a_responsible_person_and_kind_is_one_of_two(
         with pytest.raises(sqlite3.IntegrityError):
             _insert_user(conn, "robot", "robot", None)
         with pytest.raises(sqlite3.IntegrityError):
-            conn.execute("UPDATE users SET kind = 'person' WHERE username = 'bot-a'")
+            run(conn, "UPDATE users SET kind = 'person' WHERE username = 'bot-a'")
         with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
+            run(
+                conn,
                 "UPDATE users SET responsible_user_id = ? WHERE id = ?",
                 (person, person),
             )
         with pytest.raises(sqlite3.IntegrityError):
-            conn.execute("UPDATE users SET kind = NULL WHERE id = ?", (person,))
+            run(conn, "UPDATE users SET kind = NULL WHERE id = ?", (person,))
         # Every account made without naming a kind is a person.
-        conn.execute(
+        run(
+            conn,
             "INSERT INTO users (username, password_hash, created_at)"
             " VALUES ('plain', 'x', ?)",
             (_THEN,),
         )
         assert (
-            conn.execute("SELECT kind FROM users WHERE username = 'plain'").fetchone()[
-                0
-            ]
+            run(conn, "SELECT kind FROM users WHERE username = 'plain'").fetchone()[0]
             == "person"
         )
     finally:
@@ -441,9 +448,9 @@ def test_a_database_from_a_development_build_is_refused_with_a_message(
         connect(db_path)
 
 
-def _snapshot(conn: sqlite3.Connection) -> dict[str, list[tuple[object, ...]]]:
+def _snapshot(conn: AccountsStore) -> dict[str, list[tuple[object, ...]]]:
     return {
-        table: [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")]
+        table: [tuple(row) for row in run(conn, f"SELECT * FROM {table}")]
         for table in ("users", "api_tokens", "vaults", "vault_rules", "vault_policy")
     }
 
@@ -452,14 +459,14 @@ def test_migrating_twice_is_a_no_op(vault: Path) -> None:
     _write_previous_release_db(_db_path(vault))
     conn = connect(_db_path(vault))
     # An admin's later choices must survive a reopen untouched.
-    conn.execute(
+    run(
+        conn,
         "UPDATE users SET responsible_user_id = ? WHERE id = ?",
         (_ADMIN_2, _AGENT_NO_CREATOR),
     )
-    conn.commit()
     before = _snapshot(conn)
-    sql_before = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE name = 'vault_rules'"
+    sql_before = run(
+        conn, "SELECT sql FROM sqlite_master WHERE name = 'vault_rules'"
     ).fetchone()[0]
     conn.close()
 
@@ -468,8 +475,8 @@ def test_migrating_twice_is_a_no_op(vault: Path) -> None:
         assert _snapshot(conn) == before
         assert _user_version(conn) == _LATEST
         assert (
-            conn.execute(
-                "SELECT sql FROM sqlite_master WHERE name = 'vault_rules'"
+            run(
+                conn, "SELECT sql FROM sqlite_master WHERE name = 'vault_rules'"
             ).fetchone()[0]
             == sql_before
         )

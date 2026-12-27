@@ -290,8 +290,8 @@ def _csv_chunks(
     auth_db: AccountsStore, filters: ActivityFilters, readable: list[str] | None
 ) -> Iterator[str]:
     """The export as text, one chunk per page of rows, newest first. Each
-    page is read under the accounts lock and the lock is let go before the
-    chunk is sent, so a slow client never holds it."""
+    page's connection goes back to the pool before the chunk is sent, so a slow
+    client never holds one."""
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(CSV_HEADER)

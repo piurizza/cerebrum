@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import secrets
+import threading
 from pathlib import Path
 from typing import Any, cast
 
@@ -140,6 +142,12 @@ def test_what_the_database_cannot_hold_is_refused(
     made = client.post("/api/auth/login", json=who)
     assert _code(made, 422) == "invalid_request"
 
+    # Too long for the index on it. Random, as it is compressed first.
+    name = secrets.token_urlsafe(9000)
+    new = {"username": name, "token_name": "t", "vault": "default"}
+    made = client.post("/api/accounts/agents", json=new)
+    assert _code(made, 422) == "invalid_request"
+
 
 def test_a_database_that_is_gone_is_a_503(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
@@ -152,6 +160,27 @@ def test_a_database_that_is_gone_is_a_503(
     answer = client.get("/api/notes")
     assert _code(answer, 503) == "unavailable"
     assert "30.00" not in answer.text
+
+
+def test_a_database_that_does_not_answer_holds_up_nobody_else(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called_in: list[int] = []
+
+    def gone() -> None:
+        called_in.append(threading.get_ident())
+        raise PoolTimeout("couldn't get a connection")
+
+    database = client.app.state.database  # type: ignore[attr-defined]
+    assert database.timeout <= 5
+    monkeypatch.setattr(database, "connection", gone)
+
+    async def loop_thread() -> int:
+        return threading.get_ident()
+
+    assert client.get("/api/notes").status_code == 503
+    assert client.portal is not None
+    assert client.portal.call(loop_thread) not in called_in
 
 
 def test_an_unexpected_error_says_nothing_of_itself(

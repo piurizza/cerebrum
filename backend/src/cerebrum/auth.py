@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import jwt
+from fastapi.concurrency import run_in_threadpool
 
 from cerebrum.accounts.tokens import api_token_hash, has_expired
 from cerebrum.auth_db import AccountsStore
@@ -92,10 +93,10 @@ async def verify_session_credential(
     if not credential:
         raise AuthenticationError("no credential presented")
     try:
-        return await _verify_access_token(credential, auth_db)
+        return await run_in_threadpool(_verify_access_token, credential, auth_db)
     except jwt.PyJWTError:
         pass
-    _verify_api_token(credential, auth_db)
+    await run_in_threadpool(_verify_api_token, credential, auth_db)
     raise NotASessionError("a personal API token, not a session")
 
 
@@ -149,8 +150,14 @@ async def verify_credential(credential: str | None, auth_db: AccountsStore) -> C
     if not credential:
         raise AuthenticationError("no credential presented")
 
+    # In a thread: every request waits for this, and a database that doesn't
+    # answer would otherwise stop them all.
+    return await run_in_threadpool(_verify, credential, auth_db)
+
+
+def _verify(credential: str, auth_db: AccountsStore) -> Caller:
     try:
-        return Caller(user_id=await _verify_access_token(credential, auth_db))
+        return Caller(user_id=_verify_access_token(credential, auth_db))
     except jwt.PyJWTError:
         # Not a valid/current/correctly-signed access-token JWT -- fall
         # through to the personal-API-token path instead of rejecting
@@ -160,7 +167,7 @@ async def verify_credential(credential: str | None, auth_db: AccountsStore) -> C
         return _verify_api_token(credential, auth_db)
 
 
-async def _verify_access_token(credential: str, auth_db: AccountsStore) -> str:
+def _verify_access_token(credential: str, auth_db: AccountsStore) -> str:
     """The session-access-token half of `verify_credential()`. Raises
     `jwt.PyJWTError` for anything that isn't a valid access-token JWT (so
     the caller can try it as a personal API token), and

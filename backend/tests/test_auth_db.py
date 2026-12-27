@@ -86,6 +86,24 @@ def test_a_rule_is_one_role_for_an_account_that_is_there(
         add_rule(auth_db, 999, "team", "read")
 
 
+@pytest.mark.parametrize(
+    ("kind", "responsible"), [("person", True), ("robot", False), ("robot", True)]
+)
+def test_only_an_agent_has_a_responsible_person_and_kind_is_one_of_two(
+    auth_db: AccountsStore, kind: str, responsible: bool
+) -> None:
+    admin = _user(auth_db, "admin")
+    values = (kind, admin if responsible else None)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        run(
+            auth_db,
+            "INSERT INTO users"
+            " (username, password_hash, created_at, kind, responsible_user_id)"
+            " VALUES ('bot', 'x', now(), %s, %s)",
+            values,
+        )
+
+
 # The accounts of 0.10, which must not be left behind without a word.
 
 

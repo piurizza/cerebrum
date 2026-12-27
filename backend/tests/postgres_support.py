@@ -24,7 +24,7 @@ def server_url() -> str:
     if not url:
         pytest.fail(
             "The tests need a PostgreSQL server in CEREBRUM_TEST_DATABASE_URL: see"
-            " website/docs/develop/testing.md"
+            " website/docs/development/testing.md"
         )
     return url
 

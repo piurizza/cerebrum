@@ -24,6 +24,9 @@ _MOST_CONNECTIONS = 10
 # How long to wait at startup for a database that is starting too.
 _STARTUP_SECONDS = 30.0
 _CONNECT_SECONDS = 10
+# How long a request waits for a connection, when all are in use or the database
+# is gone.
+_REQUEST_SECONDS = 5.0
 
 
 class DatabaseError(RuntimeError):
@@ -40,6 +43,7 @@ def open_pool(url: str, *, wait_seconds: float = _STARTUP_SECONDS) -> Pool:
         url,
         min_size=1,
         max_size=_MOST_CONNECTIONS,
+        timeout=_REQUEST_SECONDS,
         open=False,
         name="cerebrum",
         check=_check,
@@ -75,7 +79,10 @@ def _check(conn: Connection) -> None:
     """Raises for a connection that a restart of the database cut, which the pool
     then replaces instead of failing the request that gets it. The database sends
     nothing on an idle one until it ends it, so only then is it asked."""
-    if select.select([conn], [], [], 0)[0]:
+    # Not `select`: it refuses to look at the 1025th file that is open.
+    waiting = select.poll()
+    waiting.register(conn, select.POLLIN)
+    if waiting.poll(0):
         ConnectionPool.check_connection(conn)
 
 

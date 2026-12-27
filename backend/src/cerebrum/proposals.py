@@ -212,6 +212,10 @@ class VaultProposals:
         """`text` is None to delete the note."""
         if text is not None:
             _check_text(path, text)
+        if "\0" in f"{text or ''}{base.text or ''}":
+            raise ProposalError(
+                "This note has a NUL character in it, which a proposal can't hold"
+            )
         now = datetime.now(UTC)
         user_id = int(caller.user_id)
         with _deciding, self._db.writing() as conn:

@@ -108,8 +108,9 @@ async def _half_a_character(_request: Request, exc: Exception) -> JSONResponse:
 
 
 async def _not_storable(_request: Request, exc: Exception) -> JSONResponse:
-    """A character that PostgreSQL has no room for (NUL), or an id beyond its
-    numbers. Logged, as it can come from a request that was carried out in part."""
+    """A character that PostgreSQL has no room for (NUL), an id beyond its
+    numbers or a name too long for an index. Logged, as it can come from a request
+    that was carried out in part."""
     logger.warning("The database refused a value", exc_info=exc)
     return _answer(422, "The database can't hold a value in this", "invalid_request")
 
@@ -153,6 +154,7 @@ def add_error_answers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, _invalid)
     app.add_exception_handler(UnicodeEncodeError, _half_a_character)
     app.add_exception_handler(psycopg.DataError, _not_storable)
+    app.add_exception_handler(psycopg.errors.ProgramLimitExceeded, _not_storable)
     app.add_exception_handler(psycopg.OperationalError, _no_database)
     app.add_exception_handler(InvalidCursorError, _invalid_cursor)
     app.add_exception_handler(VaultFolderMissingError, _vault_folder_missing)

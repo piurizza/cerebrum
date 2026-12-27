@@ -91,7 +91,7 @@ def test_a_request_after_the_database_cut_the_connections_works(
 ) -> None:
     with psycopg.connect(database_url, autocommit=True) as conn:
         cut = conn.execute(
-            "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity"
+            "SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity"
             " WHERE application_name = 'cerebrum' AND datname = current_database()"
         ).fetchone()
     assert cut is not None

@@ -411,3 +411,12 @@ def test_the_tools_are_listed_only_to_who_can_propose(
     with auth_db.writing() as conn:
         conn.execute("UPDATE vault_rules SET role = 'write'")
     assert not {"list-proposals", "withdraw-proposal"} & asyncio.run(names())
+
+
+def test_a_note_with_a_character_the_database_cannot_hold(
+    admin: TestClient, member: Headers, vault: Path
+) -> None:
+    _write_note(vault, "a.md", "one\0two")
+    answer = admin.put("/api/notes/a.md", content="clean", headers=member)
+    assert answer.status_code == 422, answer.text
+    assert "NUL" in answer.json()["detail"]

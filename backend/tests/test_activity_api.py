@@ -14,7 +14,6 @@ from psycopg.types.json import Jsonb
 
 from cerebrum.api.activity import CSV_PAGE_SIZE, ActivityFilters, _csv_chunks
 from cerebrum.auth_db import AccountsStore
-from tests.accounts_sql import in_use
 from tests.mcp_test_support import _PASSWORD, issue_test_access_token
 from tests.test_vault_routes import sign_up_member
 
@@ -383,7 +382,7 @@ def test_the_csv_filters_apply_past_its_first_page(admin: TestClient) -> None:
     assert len(_csv_rows(admin, "?action=delete&path=x/")) == 601
 
 
-def test_the_csv_lets_go_of_the_accounts_lock_between_pages(
+def test_the_csv_holds_no_connection_between_pages(
     admin: TestClient,
 ) -> None:
     _seed(admin, 1301)
@@ -391,9 +390,9 @@ def test_the_csv_lets_go_of_the_accounts_lock_between_pages(
 
     first = next(chunks)
 
-    # The download is part-way through, yet the lock is free and a sign-in
-    # goes straight through.
-    assert not in_use(_auth_db(admin))
+    # The download is part-way through.
+    stats = admin.app.state.database.get_stats()  # type: ignore[attr-defined]
+    assert stats["pool_available"] == stats["pool_size"]
     login = admin.post(
         "/api/auth/login", json={"username": "mcp-test-user", "password": _PASSWORD}
     )

@@ -214,6 +214,7 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
             runtime.config.index_path,
             exc,
         )
+        runtime.index.retire()
         app.state.retired_indexes.append(runtime.index)
         runtime.index = connect_in_memory()
         runtime.available = False
@@ -473,6 +474,7 @@ async def stop_vault(app: FastAPI, runtime: VaultRuntime) -> None:
     if runtime.reason is None:
         _delete_index_files(runtime.config.index_path)
     detach_history(runtime.config.root)
+    runtime.index.retire()
     app.state.retired_indexes.append(runtime.index)
 
 

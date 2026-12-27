@@ -498,8 +498,8 @@ Every use of an index goes through two blocks (`index/index_file.py`):
 
 - **`index.reading()`** gives a connection of its own, so reads run beside each
   other and beside a write, in one server process or several. What is read in the
-  block is from one moment. As many run at once as the machine has cores (at least
-  4); the others wait in the order they came.
+  block is from one moment. For each index a process runs as many at once as the
+  machine has cores (at least 4); the others wait in the order they came.
 - **`index.writing()`** is one transaction. One runs at a time, over all
   processes; it waits up to 5 seconds for one of another process.
 

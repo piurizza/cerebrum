@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -64,6 +65,15 @@ def _names_of(
     return names
 
 
+# The write-ahead log grows to about 4 MB on its own and to 12 MB in a full rescan.
+LONG_LOG_BYTES = 32 * 1024 * 1024
+# How long to wait then for the running reads, here and in other processes, and when
+# to try again if one took longer.
+_LOG_WAIT_SECONDS = 0.5
+_LOG_BUSY_MS = 200
+_LOG_AGAIN_SECONDS = 30
+
+
 class _Turns:
     """At most `most` threads at once, the others in the order they came: with a
     semaphore, one that has just ended often comes in again before them."""
@@ -71,13 +81,16 @@ class _Turns:
     def __init__(self, most: int) -> None:
         self._lock = threading.Lock()
         self._free = most
+        self._most = most
         self._waiting: deque[threading.Lock] = deque()
+        self._held_back = False
+        self._nobody = threading.Event()
 
     @contextmanager
     def turn(self) -> Iterator[None]:
         gate = None
         with self._lock:
-            if self._free:
+            if self._free and not self._held_back:
                 self._free -= 1
             else:
                 gate = threading.Lock()
@@ -90,10 +103,35 @@ class _Turns:
             yield
         finally:
             with self._lock:
-                if self._waiting:
-                    self._waiting.popleft().release()
-                else:
-                    self._free += 1
+                self._free += 1
+                self._let_in()
+
+    @contextmanager
+    def nobody(self, seconds: float) -> Iterator[bool]:
+        """Lets nobody in during the block. False when those who were in took
+        longer than `seconds` to end, or when another thread is doing this."""
+        with self._lock:
+            mine = not self._held_back
+            if mine:
+                self._held_back = True
+                self._nobody.clear()
+                self._let_in()
+        try:
+            yield mine and self._nobody.wait(seconds)
+        finally:
+            if mine:
+                with self._lock:
+                    self._held_back = False
+                    self._let_in()
+
+    def _let_in(self) -> None:
+        if self._held_back:
+            if self._free == self._most:
+                self._nobody.set()
+            return
+        while self._free and self._waiting:
+            self._free -= 1
+            self._waiting.popleft().release()
 
 
 class IndexFile:  # pylint: disable=too-many-instance-attributes
@@ -125,12 +163,16 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         # Guards the two below, for no longer than it takes to touch them.
         self._state_lock = threading.Lock()
         self._idle: list[sqlite3.Connection] = []
+        self._keep_idle = True
         self._closed = False
+        self._log_again_at = 0.0
 
     @contextmanager
     def reading(self) -> Iterator[sqlite3.Connection]:
         """A connection to read with. Everything read in the block is from the
-        same moment. Not to be used inside another block of this index."""
+        same moment. Fetch every row of a query (`fetchall`, or one that has only
+        one): a query still open keeps the connection at this moment for whoever
+        reads with it next. Not to be used inside another block of this index."""
         with self._turns.turn():
             conn = self._take_reader()
             if conn is None:
@@ -151,6 +193,48 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         another block of this index."""
         with self._write_lock, transaction(self._writer, "BEGIN IMMEDIATE"):
             yield self._writer
+        self._empty_long_log()
+
+    def _empty_long_log(self) -> None:
+        """SQLite starts the write-ahead log over only when it finds nobody
+        reading from it, which under constant searches may never happen. So new
+        reads are held back until the running ones have ended."""
+        if self._path is None or time.monotonic() < self._log_again_at:
+            return
+        try:
+            if os.path.getsize(f"{self._path}-wal") < LONG_LOG_BYTES:
+                return
+        except OSError:
+            return
+        with self._turns.nobody(_LOG_WAIT_SECONDS) as alone:
+            done = alone and self._empty_log()
+        if not done:
+            self._log_again_at = time.monotonic() + _LOG_AGAIN_SECONDS
+
+    def _empty_log(self) -> bool:
+        """False when a read of another process was in the way."""
+        with self._write_lock:
+            try:
+                self._writer.execute(f"PRAGMA busy_timeout = {_LOG_BUSY_MS}")
+                try:
+                    [busy, *_] = self._writer.execute(
+                        "PRAGMA wal_checkpoint(TRUNCATE)"
+                    ).fetchone()
+                finally:
+                    self._writer.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+            except sqlite3.Error:
+                # What was written is kept all the same.
+                return False
+        return not busy
+
+    def retire(self) -> None:
+        """For an index hardly used any more: closes its idle connections, and
+        from now on each one after its block."""
+        with self._state_lock:
+            self._keep_idle = False
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            conn.close()
 
     def close(self) -> None:
         """Waits for a write that is running. A read that is running ends as it
@@ -195,7 +279,7 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
 
     def _give_back(self, conn: sqlite3.Connection) -> None:
         with self._state_lock:
-            if not self._closed:
+            if self._keep_idle and not self._closed:
                 self._idle.append(conn)
                 return
         conn.close()

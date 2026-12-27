@@ -279,8 +279,10 @@ def parse_for(
         if key in scope.keys:
             return True
         with index.reading() as conn:
-            found = conn.execute("SELECT 1 FROM properties WHERE key = ?", (key,))
-            return found.fetchone() is not None
+            [found] = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM properties WHERE key = ?)", (key,)
+            ).fetchone()
+            return bool(found)
 
     # A half character is no text to SQLite.
     return parse_query(query.encode(errors="replace").decode(), is_key)

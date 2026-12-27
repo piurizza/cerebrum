@@ -527,7 +527,8 @@ places: 3 and 4 ms for the same.
   FTS5's own tokenizer, until none that is left can still come before those found.
   Tantivy's scores must not be too low for that. Its average length counts replaced
   and deleted notes for a while, so a search reads the average it uses and allows for
-  the difference. (A search during which an update ends can see a note as it is a
+  the difference. A short note with a long title counts as longer than it is; such
+  notes are searched for on their own. (A search during which an update ends can see a note as it is a
   moment later.)
 - **It lives in `<index file>-words/<id>/`.** The table `word_index` says which folder
   is in use, and how often it was written.
@@ -541,7 +542,7 @@ places: 3 and 4 ms for the same.
   over once more.
 - **Anything else is left to FTS5**: phrases and ids (`"red door"`, `ABC-123`), words of
   more than 32 letters, a search for more than 200 notes, one whose filters keep few of
-  the first 5,000. So is every search for a minute after an error in the folder, which
+  the first 5,000, one where so many notes come close that FTS5 is as fast. So is every search for a minute after an error in the folder, which
   is then made again, whether a search or an update ran into it.
 
 ### PostgreSQL (1.0, in progress on the `v1` branch)

@@ -519,12 +519,81 @@ def test_a_short_note_with_a_very_long_word_still_comes_first(
         # A word in the title counts as five.
         body = ("meeting " if number < 60 else "about ") * 5 + "more " * (number % 30)
         (vault / f"n{number}.md").write_text(f"{body}\n", encoding="utf-8")
-    title = f"meeting {'long' * 8}"
+    title = f"meeting {'long' * 8} {'very' * 8} {'many' * 8}"
     (vault / "first.md").write_text(f"---\ntitle: {title}\n---\n", encoding="utf-8")
     with closing(connect(tmp_path / "index.sqlite3")) as index:
         rebuild_index(index, vault)
         _update(index)
         assert [hit.path for hit in search(index, "meeting", 1)] == ["first.md"]
+
+
+@pytest.mark.parametrize("often", [1, 50])
+def test_notes_with_long_titles_do_not_slow_the_others_down(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch, often: int
+) -> None:
+    """They are searched for on their own, and still found."""
+    for number in range(often):
+        words = " ".join([_RARE[number], *_WORDS[:9]] * 4)
+        text = f"---\ntitle: {words} {'long' * 7}\n---\n"
+        (vault / f"titled{number}.md").write_text(text, encoding="utf-8")
+        upsert_note(index, vault, f"titled{number}.md")
+    _update(index)
+    assert index_sql(index, "SELECT slack FROM word_index").fetchone()[0] > 1.1
+    scored = 0
+    searches = word_index._Search  # pylint: disable=protected-access
+    note_at = searches._note_at  # pylint: disable=protected-access
+
+    def counted(*args: Any) -> Any:
+        nonlocal scored
+        scored += 1
+        return note_at(*args)
+
+    monkeypatch.setattr(searches, "_note_at", counted)
+    search(index, f"{_RARE[0]} {_RARE[1]} {_RARE[2]}", 10)
+    assert 10 <= scored < 60 + often
+    assert _is_as_sqlite(index, monkeypatch) > 150
+
+
+def test_a_search_that_would_score_too_many_is_left_to_sqlite(
+    index: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(word_index, "_MOST_SPENT", 200)
+    assert 20 < _is_as_sqlite(index, monkeypatch) < 300
+
+
+def test_a_folder_that_counts_too_many_deleted_notes_is_made_again(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(word_index, "_MOST_BEHIND", 1.1)
+    stubs = [_write(vault, number, "cat") for number in range(1000, 1900)]
+    for path in stubs:
+        upsert_note(index, vault, path)
+    _update(index)
+    [folder] = _words(index).folder.iterdir()
+    for path in stubs:
+        remove_note(index, path)
+    _update(index)
+    assert folder.is_dir()
+    assert _is_as_sqlite(index, monkeypatch) > 150
+    _update(index)
+    assert not folder.exists()
+    assert _is_as_sqlite(index, monkeypatch) > 150
+
+
+def test_a_vault_without_notes_has_no_folder(
+    index: IndexFile, vault: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with index.reading() as conn:
+        paths = [row["path"] for row in conn.execute("SELECT path FROM notes")]
+    for path in paths:
+        remove_note(index, path)
+    _update(index)
+    assert not search(index, "cat", 5)
+    assert not _words(index).folder.exists()
+    upsert_note(index, vault, _write(vault, 5, "cat"))
+    _update(index)
+    assert search(index, "cat", 5)
+    assert not caplog.text
 
 
 def test_removing_a_vault_removes_its_word_index(

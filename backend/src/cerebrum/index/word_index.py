@@ -50,6 +50,9 @@ _WRITER_BYTES = 30_000_000
 _LONGEST_START = 32
 # How many proposed notes to go through at most, when a filter drops many.
 _MOST_PROPOSED = 5_000
+# And how much to spend on scoring them before SQLite is as fast: for each note one for
+# each word of the query, and four to read it.
+_MOST_SPENT = 8_000
 # Of the first of them, as many more than asked for.
 _SPARE = 25
 _MOST_WANTED = 200
@@ -70,13 +73,19 @@ _LEAST_IDF = 1e-6
 # Tantivy's score of a note times `_Search._highest` must never be under the real one:
 # - It keeps the length of a note rounded down, which only makes scores higher.
 # - A note must not count as longer than it is, as one of long words would, with more
-#   beginnings. So each gets this many entries for each of its words. `slack` in
-#   `word_index` is by how much the score of one with more can be too low.
+#   beginnings. So each gets this many entries for each of its words. Few have more:
+#   a short one with a long title. With a score that can be too low by more than
+#   `_FIRM`, it gets the entry `_LOOSE` and is searched for on its own, so that it
+#   doesn't slow down every search. `slack` in `word_index` is that of the worst.
 # - Its average length counts replaced and deleted notes until it drops them, so the
 #   average it has is read from it (`_average_in`).
 _ENTRIES_A_WORD = 16
+_LOOSE = "!"
+_FIRM = 1.05
 # It has only 7 digits.
 _ROUNDING = 1.001
+# Its average length may be this much too short before the folder is made again.
+_MOST_BEHIND = 1.3
 
 _COUNTS = f"""
     SELECT doc, sum(times) AS length,
@@ -253,7 +262,7 @@ class WordIndex:
         self._lock = threading.Lock()
         self._opened: _Opened | None = None
         self._rest_until = 0.0
-        # The folder a search failed in, to be made again.
+        # The folder a search failed in, or was slowed down by, to be made again.
         self._damaged: str | None = None
         self._changed: dict[tuple[str, int, int, int], _Note] = {}
 
@@ -289,7 +298,10 @@ class WordIndex:
                 return None
             opened = self._open(state["name"], state["generation"])
             search = _Search(conn, opened, words, every, changed, state)
-            return search.rows(limit, scope, keeps)
+            rows = search.rows(limit, scope, keeps)
+            if search.is_behind:
+                self._damaged = state["name"]
+            return rows
         except sqlite3.Error:
             raise
         except BaseException as exc:
@@ -429,6 +441,11 @@ class WordIndex:
             ).fetchone()
         if state is None and notes < FEWEST_NOTES:
             return False
+        if not notes:
+            with index.writing() as conn:
+                conn.execute("DELETE FROM word_index")
+            shutil.rmtree(self.folder, ignore_errors=True)
+            return False
         if state is None or not self._is_good(state, average):
             self._begin(index)
             return True
@@ -501,7 +518,10 @@ class WordIndex:
         slack = 1.0
         for number, note in _splitter.notes(texts).items():
             entries = _entries(note)
-            slack = max(slack, _slack(note, len(entries), average))
+            own = _slack(note, len(entries) + 1, average)
+            slack = max(slack, own)
+            if own > _FIRM:
+                entries.append(_LOOSE)
             writer.add_document(
                 tantivy.Document(
                     id=number,
@@ -547,6 +567,41 @@ def _mark_ready(index: IndexFile, name: str) -> None:
         conn.execute("UPDATE word_index SET ready = 1 WHERE name = ?", (name,))
 
 
+class _Pool:
+    """The notes scored so far, of those a search is about."""
+
+    def __init__(self, limit: int, words: int, replaced: dict[int, int]) -> None:
+        self.scores: dict[int, float] = {}
+        self._limit = limit
+        self._words = words
+        # Those the search is about, with whether another note replaced them. Such
+        # come after all others.
+        self.replaced = replaced
+        # The best `limit` of the others, with the lowest first.
+        self._best: list[float] = []
+
+    @property
+    def is_full(self) -> bool:
+        """Whether some may have been left out: SQLite has to be asked."""
+        return len(self.scores) * (self._words + 4) >= _MOST_SPENT
+
+    def wants(self, number: int) -> bool:
+        return number in self.replaced and number not in self.scores
+
+    def add(self, number: int, score: float) -> None:
+        if not self.wants(number):
+            return
+        self.scores[number] = score
+        if not self.replaced[number]:
+            heapq.heappush(self._best, score)
+            if len(self._best) > self._limit:
+                heapq.heappop(self._best)
+
+    def is_above(self, score: float) -> bool:
+        """Whether a note with at most this score can't be among the best."""
+        return len(self._best) == self._limit and self._best[0] > score
+
+
 class _Search:  # pylint: disable=too-many-instance-attributes
     """One search of the folder."""
 
@@ -564,6 +619,8 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         self._opened = opened
         self._searcher = opened.searcher
         self._state = state
+        # Whether Tantivy counts so many short notes that are gone that it is slow.
+        self.is_behind = False
         self._groups = groups
         self._every = every
         self._changed = changed
@@ -617,31 +674,51 @@ class _Search:  # pylint: disable=too-many-instance-attributes
             for number, note in self._changed.items()
             if note is not None and self._matches(note)
         }
+        in_scope = functools.partial(self._in_scope, scope=scope, keeps=keeps)
         most = limit + _SPARE + len(self._changed)
         while most <= _MOST_PROPOSED:
-            hits = self._searcher.search(self._query(), most, count=False).hits
-            found = self._numbers_of(hits)
-            replaced = self._in_scope([*fresh, *found], scope, keeps)
-            scores = {
-                number: self._score(note)
-                for number, note in fresh.items()
-                if number in replaced
-            }
-            highest = self._highest(hits[0][1]) if hits else 1.0
-            if highest is None:
+            pool = _Pool(limit, len(self._idf), in_scope(list(fresh)))
+            for number, note in fresh.items():
+                pool.add(number, self._score(note))
+            done = self._add_best(pool, most, in_scope)
+            if done is None or pool.is_full:
                 return None
-            done = self._score_all(found, replaced, scores, limit, highest)
-            if done or len(hits) < most:
-                return self._rows_of(scores)[:limit]
+            if done:
+                return self._rows_of(pool.scores)[:limit]
             # A filter dropped many, or many score the same. As many more as that
             # calls for.
-            kept = sum(replaced.get(number) == 0 for number in found)
+            kept = sum(not replaced for replaced in pool.replaced.values())
             most = max(most * limit * 2 // max(kept, 1), most * 3)
         return None
 
+    def _add_best(
+        self, pool: _Pool, most: int, in_scope: Callable[[list[int]], dict[int, int]]
+    ) -> bool | None:
+        """Adds what the folder has to `pool`, from the first `most` notes it
+        proposes. Whether the best are all there; None when it can't say."""
+        hits = self._searcher.search(self._query(), most, count=False).hits
+        if not hits:
+            return True
+        highest = self._highest(hits[0][1])
+        if highest is None:
+            return None
+        slack: float = self._state["slack"]
+        for only, too_low in ((None, min(slack, _FIRM)), (_LOOSE, slack)):
+            if only is not None:
+                if len(hits) < most or slack <= _FIRM:
+                    return True
+                query = self._query(only)
+                hits = self._searcher.search(query, most, count=False).hits
+            found = self._numbers_of(hits)
+            pool.replaced |= in_scope(list(found))
+            settled = self._score_all(found, pool, highest * too_low)
+            if not settled and len(hits) == most:
+                return False
+        return True
+
     def _highest(self, address: tantivy.DocAddress) -> float | None:
-        """How many times Tantivy's score the real one can be. `address` is of a note
-        that was found."""
+        """How many times Tantivy's score the real one of a note with the right
+        length can be. `address` is of a note that was found."""
         if not self._opened.averages:
             explanation = self._query().explain(self._searcher, address).to_json()
             average = _average_in(json.loads(explanation))
@@ -649,36 +726,26 @@ class _Search:  # pylint: disable=too-many-instance-attributes
                 return None
             self._opened.averages.append(average)
         average = self._opened.averages[0]
+        self.is_behind = self._state["average"] > average * _MOST_BEHIND
         if _lost_slack(self._state, average):
             return None
-        slack: float = self._state["slack"]
-        return slack * max(1.0, self._average / average) * _ROUNDING
+        return max(1.0, self._average / average) * _ROUNDING
 
-    def _score_all(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def _score_all(
         self,
         found: Mapping[int, tuple[float, tantivy.DocAddress]],
-        replaced: Mapping[int, int],
-        scores: dict[int, float],
-        limit: int,
+        pool: _Pool,
         highest: float,
     ) -> bool:
-        """Adds the scores of those `found`, until none can be among the first
-        `limit` any more. Whether it came to that."""
-        # The best of those no other note replaced, with the lowest first.
-        best = heapq.nlargest(
-            limit, (score for number, score in scores.items() if not replaced[number])
-        )
-        heapq.heapify(best)
+        """Adds those `found` to `pool`, until none can be among its best any more.
+        Whether it came to that."""
         for number, (score, address) in found.items():
-            if number not in replaced:
-                continue
-            if len(best) == limit and best[0] > score * highest:
+            if pool.is_above(score * highest):
                 return True
-            scores[number] = self._score(self._note_at(address))
-            if not replaced[number]:
-                heapq.heappush(best, scores[number])
-                if len(best) > limit:
-                    heapq.heappop(best)
+            if pool.is_full:
+                return False
+            if pool.wants(number):
+                pool.add(number, self._score(self._note_at(address)))
         return False
 
     def _numbers_of(
@@ -700,8 +767,9 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         start = text.index("\n")
         return _Note(int(text[:start]), text[start:])
 
-    def _query(self) -> tantivy.Query:
-        """The groups, each word weighted so that Tantivy's score is SQLite's."""
+    def _query(self, only: str | None = None) -> tantivy.Query:
+        """The groups, each word weighted so that Tantivy's score is SQLite's. With
+        `only`, for the notes that have this entry."""
         every = tantivy.Occur.Must if self._every else tantivy.Occur.Should
         parts = []
         for group in self._groups:
@@ -710,7 +778,16 @@ class _Search:  # pylint: disable=too-many-instance-attributes
                 parts.append((every, tantivy.Query.boolean_query(words)))
             else:
                 parts += words
-        return tantivy.Query.boolean_query(parts)
+        query = tantivy.Query.boolean_query(parts)
+        if only is None:
+            return query
+        has = tantivy.Query.term_query(_SCHEMA, "words", only, "basic")
+        return tantivy.Query.boolean_query(
+            [
+                (tantivy.Occur.Must, query),
+                (tantivy.Occur.Must, tantivy.Query.const_score_query(has, 0.0)),
+            ]
+        )
 
     def _weighted(self, word: _Word) -> tantivy.Query:
         having = self._searcher.doc_freq("words", word.entry)

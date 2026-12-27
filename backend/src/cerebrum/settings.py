@@ -273,6 +273,9 @@ class Settings(BaseSettings):
     # e.g. when the vault is a checkout some other tool owns.
     cerebrum_index_path: Path | None = None
     cerebrum_auth_db_path: Path | None = None
+    # The PostgreSQL database, as `postgresql://user:password@host:5432/name`.
+    # Blank means none, while nothing is kept in it yet (`database/`).
+    cerebrum_database_url: SecretStr | None = None
     # Serve the vault without ever writing to it: note and attachment
     # writes are refused, MCP write tools aren't offered, and an external
     # rename is indexed without relinking. Requires both paths above to be

@@ -485,6 +485,29 @@ matter answers its text with the error in `problem`, so it can be repaired; a
 write whose result can't be parsed is still refused, and so is reading a file
 that isn't UTF-8.
 
+### PostgreSQL (1.0, in progress on the `v1` branch)
+
+1.0 keeps everything but the notes and attachments in PostgreSQL: accounts,
+settings, history and the index. It lets several server processes share the
+work, which one SQLite connection behind a lock can't. It replaces SQLite;
+there is no choice between the two, as each query would have to be written
+and tested twice. Until each part has moved, it stays as described above.
+
+- **Connections** (`database/pool.py`): psycopg 3 with its pool, at most 10 for
+  each process, checked before use, so a restart of the database fails no
+  later request. `with pool.connection()` is one transaction. The session's
+  time zone is UTC. PostgreSQL 16 or newer, in UTF-8; anything else stops
+  the start, with the reason and without the password. An address in which
+  part of the password would be read as the host, port or name is refused
+  before anything can log it.
+- **Changes to the tables** (`database/migrate.py`): numbered SQL files, each run
+  once and listed in `schema_migrations`. All that are due run in one
+  transaction under an advisory lock, so a failure changes nothing and
+  processes that start together don't run them twice. A database that a
+  newer release has changed is refused.
+- **psycopg** is under the LGPL, used as a library and unchanged, which
+  Cerebrum's MIT license allows.
+
 ## 5. API surface
 
 All endpoints under `/api`.

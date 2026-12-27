@@ -32,6 +32,8 @@ from cerebrum.api.status import metrics_router
 from cerebrum.auth_db import auth_write_lock
 from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.background import run_to_end
+from cerebrum.database.migrate import migrate
+from cerebrum.database.pool import Pool, open_pool
 from cerebrum.history.worker import run_history, stop_history
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
@@ -378,11 +380,23 @@ def _start_indexing_every_vault(app: FastAPI, vaults: dict[str, VaultRuntime]) -
             start_indexing(app, runtime)
 
 
+def _open_database(settings: Settings, stack: AsyncExitStack) -> Pool | None:
+    """The PostgreSQL database with its tables up to date, if one is set."""
+    url = settings.cerebrum_database_url
+    if url is None or not url.get_secret_value().strip():
+        return None
+    pool = open_pool(url.get_secret_value().strip())
+    stack.callback(pool.close)
+    migrate(pool)
+    return pool
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     _check_settings_at_startup(app, settings)
     async with AsyncExitStack() as stack:
+        app.state.database = _open_database(settings, stack)
         # The accounts database opens before the vaults, which load the
         # runtime vaults recorded in it (KTD12). A separate database and
         # connection, same open/close shape as the index connections --

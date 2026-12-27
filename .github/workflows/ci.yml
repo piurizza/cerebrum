@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v1]
   pull_request:
-    branches: [main]
+    branches: [main, v1]
 
 permissions:
   contents: read
@@ -18,6 +18,18 @@ jobs:
     name: Backend
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg18-trixie
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     defaults:
       run:
         working-directory: backend
@@ -48,6 +60,8 @@ jobs:
       - name: Test
         env:
           CEREBRUM_REQUIRE_SQLITE_VEC: "1"
+          CEREBRUM_REQUIRE_POSTGRES: "1"
+          CEREBRUM_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
         run: uv run pytest
 
   # The oldest Python the backend supports (`requires-python`). The job above
@@ -57,6 +71,19 @@ jobs:
     name: Backend (Python 3.12)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # And the oldest PostgreSQL (`database/pool.py`).
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg16-trixie
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     defaults:
       run:
         working-directory: backend
@@ -78,6 +105,8 @@ jobs:
       - name: Test
         env:
           CEREBRUM_REQUIRE_SQLITE_VEC: "1"
+          CEREBRUM_REQUIRE_POSTGRES: "1"
+          CEREBRUM_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
         run: uv run pytest
 
   embedder:

@@ -4,7 +4,6 @@ that sets one locks it, and every change is recorded."""
 
 from __future__ import annotations
 
-import json
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -36,7 +35,7 @@ def _changes(client: TestClient) -> list[dict[str, object]]:
             "SELECT user_id, token_id, channel, vault, detail FROM activity"
             " WHERE action = 'settings.changed' ORDER BY id"
         ).fetchall()
-    return [{**dict(row), "detail": json.loads(row["detail"])} for row in rows]
+    return [{**dict(row), "detail": row["detail"]} for row in rows]
 
 
 def _details(client: TestClient) -> list[object]:
@@ -54,18 +53,18 @@ def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _count(client: TestClient, where: str = "1") -> int:
+def _count(client: TestClient, where: str = "true") -> int:
     with _db(client).reading() as conn:
-        row = conn.execute(f"SELECT COUNT(*) FROM activity WHERE {where}")  # noqa: S608
-        return int(row.fetchone()[0])
+        row = conn.execute(f"SELECT COUNT(*) AS n FROM activity WHERE {where}")  # noqa: S608
+        return int(row.fetchone()["n"])
 
 
 def _insert_old_rows(client: TestClient, ages_days: list[int]) -> None:
     now = datetime.now(UTC)
     with _db(client).writing() as conn:
-        conn.executemany(
+        conn.cursor().executemany(
             "INSERT INTO activity (at, user_id, channel, action)"
-            " VALUES (?, 1, 'web', 'edit')",
+            " VALUES (%s, 1, 'web', 'edit')",
             [((now - timedelta(days=age)).isoformat(),) for age in ages_days],
         )
 
@@ -388,7 +387,7 @@ def _store_under_the_lock(client: TestClient, days: int) -> None:
     """A retention saved in the app earlier, as an older run would have."""
     with _db(client).writing() as conn:
         conn.execute(
-            "UPDATE instance_settings SET activity_retention_days = ?", (days,)
+            "UPDATE instance_settings SET activity_retention_days = %s", (days,)
         )
         rebuild_effective_settings(client.app, conn)  # type: ignore[arg-type]
 

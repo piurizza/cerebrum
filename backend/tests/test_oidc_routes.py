@@ -57,7 +57,7 @@ def _create_invite(client: TestClient, admin_token: str) -> str:
 
 def _user_id(client: TestClient, username: str) -> int:
     row = run(
-        _auth_db(client), "SELECT id FROM users WHERE username = ?", (username,)
+        _auth_db(client), "SELECT id FROM users WHERE username = %s", (username,)
     ).fetchone()
     assert row is not None, f"no user {username!r}"
     return int(row["id"])
@@ -73,7 +73,7 @@ def _link(client: TestClient, user_id: int, subject: str, issuer: str = ISSUER) 
         conn.execute(
             """
             INSERT INTO oidc_identities (issuer, subject, user_id, created_at)
-            VALUES (?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s)
             """,
             (issuer, subject, user_id, datetime.now(UTC).isoformat()),
         )
@@ -82,7 +82,7 @@ def _link(client: TestClient, user_id: int, subject: str, issuer: str = ISSUER) 
 def _invite_consumed_by(client: TestClient, invite_token: str) -> Any:
     row = run(
         _auth_db(client),
-        "SELECT consumed_by FROM invites WHERE token_hash = ?",
+        "SELECT consumed_by FROM invites WHERE token_hash = %s",
         (hash_token(invite_token),),
     ).fetchone()
     assert row is not None
@@ -236,7 +236,7 @@ def test_login_with_a_deactivated_account_is_refused(
     _assert_failure(response, "/login?oidc_error=inactive")
     sessions = run(
         _auth_db(client),
-        "SELECT COUNT(*) AS n FROM refresh_tokens WHERE user_id = ?",
+        "SELECT COUNT(*) AS n FROM refresh_tokens WHERE user_id = %s",
         (bob_id,),
     ).fetchone()
     assert sessions["n"] == 0
@@ -688,7 +688,7 @@ _ADMIN_GROUP = "cerebrum-admins"
 
 def _is_admin(client: TestClient, username: str) -> bool:
     row = run(
-        _auth_db(client), "SELECT is_admin FROM users WHERE username = ?", (username,)
+        _auth_db(client), "SELECT is_admin FROM users WHERE username = %s", (username,)
     ).fetchone()
     assert row is not None, f"no user {username!r}"
     return bool(row["is_admin"])
@@ -697,8 +697,8 @@ def _is_admin(client: TestClient, username: str) -> bool:
 def _set_admin(client: TestClient, username: str, is_admin: bool = True) -> None:
     with _auth_db(client).writing() as conn:
         conn.execute(
-            "UPDATE users SET is_admin = ? WHERE username = ?",
-            (int(is_admin), username),
+            "UPDATE users SET is_admin = %s WHERE username = %s",
+            (is_admin, username),
         )
 
 
@@ -776,7 +776,7 @@ def test_demoting_the_only_active_admin_is_skipped_and_logged(
     # The bootstrap admin's password no longer counts: the account is
     # deactivated.
     with _auth_db(client).writing() as conn:
-        conn.execute("UPDATE users SET is_active = 0 WHERE username = 'admin'")
+        conn.execute("UPDATE users SET is_active = false WHERE username = 'admin'")
     configure_oidc_env(monkeypatch, OIDC_ADMIN_GROUP=_ADMIN_GROUP)
 
     with caplog.at_level(logging.WARNING, logger="cerebrum.accounts.oidc_accounts"):

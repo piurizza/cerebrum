@@ -40,7 +40,7 @@ def _read_locked(conn: Connection, key: str) -> VaultPolicy:
     vault_id = vault_id_for_key(conn, key)
     row = conn.execute(
         "SELECT access_without_rule, review_period_days FROM vault_policy"
-        " WHERE vault_id = ?",
+        " WHERE vault_id = %s",
         (vault_id,),
     ).fetchone()
     if row is None:
@@ -58,7 +58,7 @@ def _store_locked(conn: Connection, key: str, policy: VaultPolicy) -> None:
     conn.execute(
         "INSERT INTO vault_policy"
         " (vault_id, access_without_rule, review_period_days)"
-        " VALUES (?, ?, ?)"
+        " VALUES (%s, %s, %s)"
         " ON CONFLICT (vault_id) DO UPDATE SET"
         " access_without_rule = excluded.access_without_rule,"
         " review_period_days = excluded.review_period_days",

@@ -392,11 +392,10 @@ def _usernames(
     auth_db: AccountsStore, ids: Iterable[str | None]
 ) -> dict[str | None, str]:
     accounts = {account for account in ids if account is not None}
-    marks = ", ".join("?" * len(accounts))
     with auth_db.reading() as conn:
         rows = conn.execute(
-            f"SELECT id, username FROM users WHERE id IN ({marks})",  # noqa: S608
-            [int(account) for account in accounts],
+            "SELECT id, username FROM users WHERE id = ANY(%s)",
+            ([int(account) for account in accounts],),
         ).fetchall()
     return {str(row["id"]): row["username"] for row in rows}
 

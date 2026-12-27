@@ -10,10 +10,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from cerebrum.api.activity import CSV_PAGE_SIZE, ActivityFilters, _csv_chunks
 from cerebrum.auth_db import AccountsStore
-from tests.accounts_sql import in_use
 from tests.mcp_test_support import _PASSWORD, issue_test_access_token
 from tests.test_vault_routes import sign_up_member
 
@@ -48,10 +48,10 @@ def _seed(  # pylint: disable=too-many-arguments
     """`count` rows one minute apart from `start`, oldest first."""
     auth_db = _auth_db(client)
     with auth_db.writing() as conn:
-        conn.executemany(
+        conn.cursor().executemany(
             "INSERT INTO activity"
             " (at, user_id, token_id, channel, vault, action, path, detail)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
             [
                 (
                     (start + timedelta(minutes=i)).isoformat(),
@@ -61,7 +61,7 @@ def _seed(  # pylint: disable=too-many-arguments
                     vault,
                     action,
                     path,
-                    detail,
+                    detail and Jsonb(json.loads(detail)),
                 )
                 for i in range(count)
             ],
@@ -113,13 +113,13 @@ def test_entries_come_newest_first_with_account_and_token_names(
 
     entries = admin.get("/api/activity").json()["entries"]
 
-    assert [e["at"] for e in entries] == [
-        (_BASE + timedelta(minutes=1)).isoformat(),
-        _BASE.isoformat(),
+    assert [datetime.fromisoformat(e["at"]) for e in entries] == [
+        _BASE + timedelta(minutes=1),
+        _BASE,
     ]
     assert entries[0] | {"id": 0} == {
         "id": 0,
-        "at": (_BASE + timedelta(minutes=1)).isoformat(),
+        "at": "2026-03-01T12:01:00Z",
         "user_id": 1,
         "username": "mcp-test-user",
         "user_active": True,
@@ -156,7 +156,7 @@ def test_a_change_made_in_settings_shows_what_changed(admin: TestClient) -> None
     ]
 
 
-@pytest.mark.parametrize("stored", ["not json", "[1, 2]", "7", '"text"', ""])
+@pytest.mark.parametrize("stored", ["[1, 2]", "7", '"text"', "null"])
 def test_a_detail_that_is_not_an_object_reads_as_none(
     admin: TestClient, stored: str
 ) -> None:
@@ -203,7 +203,7 @@ def test_filters_by_action_and_path_prefix(admin: TestClient) -> None:
     _seed(admin, 1, action="delete", path="Old_a/x.md")
     _seed(admin, 1, action="move", path="new/x.md", detail='{"from": "old_a/x.md"}')
     _seed(admin, 1, action="move", path="new/y.md", detail='{"from": "z.md"}')
-    _seed(admin, 1, action="move", path="new/z.md", detail="not json")
+    _seed(admin, 1, action="move", path="new/z.md", detail="[7]")
     _seed(admin, 1, action="settings", path=None, detail='{"from": "old_a/"}')
 
     def rows(query: str) -> list[tuple[str, str]]:
@@ -382,7 +382,7 @@ def test_the_csv_filters_apply_past_its_first_page(admin: TestClient) -> None:
     assert len(_csv_rows(admin, "?action=delete&path=x/")) == 601
 
 
-def test_the_csv_lets_go_of_the_accounts_lock_between_pages(
+def test_the_csv_holds_no_connection_between_pages(
     admin: TestClient,
 ) -> None:
     _seed(admin, 1301)
@@ -390,9 +390,9 @@ def test_the_csv_lets_go_of_the_accounts_lock_between_pages(
 
     first = next(chunks)
 
-    # The download is part-way through, yet the lock is free and a sign-in
-    # goes straight through.
-    assert not in_use(_auth_db(admin))
+    # The download is part-way through.
+    stats = admin.app.state.database.get_stats()  # type: ignore[attr-defined]
+    assert stats["pool_available"] == stats["pool_size"]
     login = admin.post(
         "/api/auth/login", json={"username": "mcp-test-user", "password": _PASSWORD}
     )

@@ -20,12 +20,14 @@ from cerebrum.accounts.vault_access import MAIN_VAULT_KEY, rule_key, vault_role
 from cerebrum.auth_db import AccountsStore
 from cerebrum.main import create_app
 from cerebrum.settings import AccessLevel, VaultConfig, get_settings
+from tests.accounts_sql import run
 from tests.mcp_test_support import (
     add_accounts,
     extra_vaults_env,
     issue_test_access_token,
     multi_vault_mcp,
 )
+from tests.postgres_support import connect_accounts
 from tests.test_mcp_tools import _call, _write_note
 from tests.test_settings import _vault_settings
 from tests.test_vault_routes import sign_up_member, vault_config
@@ -43,10 +45,10 @@ def accounts(auth_db: AccountsStore) -> AccountsStore:
     """`auth_db` holding the admin `1` and the plain member `2`."""
     created = datetime.now(UTC).isoformat()
     with auth_db.writing() as conn:
-        conn.executemany(
+        conn.cursor().executemany(
             "INSERT INTO users (id, username, password_hash, is_admin, created_at)"
-            " VALUES (?, ?, 'x', ?, ?)",
-            [(1, "admin", 1, created), (2, "member", 0, created)],
+            " VALUES (%s, %s, 'x', %s, %s)",
+            [(1, "admin", True, created), (2, "member", False, created)],
         )
     return auth_db
 
@@ -203,21 +205,17 @@ def test_a_missing_account_gets_nothing(accounts: AccountsStore) -> None:
 # `vault_role` reads them fresh on every request.
 
 
-def _rest_rule(vault: Path, username: str, vault_name: str, role: str) -> None:
+def _rest_rule(username: str, vault_name: str, role: str) -> None:
     """Give `username` the rule `role` on the vault with the key
     `vault_name` (`@main` for the main vault), a vault the app knows."""
-    auth_db = sqlite3.connect(vault / ".cerebrum" / "auth.sqlite3")
-    try:
-        with auth_db:
-            auth_db.execute(
-                "INSERT INTO vault_rules (vault_id, user_id, role)"
-                " SELECT vaults.id, users.id, ? FROM users, vaults"
-                " WHERE users.username = ? AND vaults.key = ?"
-                " AND vaults.removed_at IS NULL",
-                (role, username, vault_name),
-            )
-    finally:
-        auth_db.close()
+    run(
+        connect_accounts(),
+        "INSERT INTO vault_rules (vault_id, user_id, role)"
+        " SELECT vaults.id, users.id, %s FROM users, vaults"
+        " WHERE users.username = %s AND vaults.key = %s"
+        " AND vaults.removed_at IS NULL",
+        (role, username, vault_name),
+    )
 
 
 @pytest.fixture
@@ -240,10 +238,10 @@ def _refused(response: httpx2.Response) -> None:
 
 
 def test_a_none_rule_on_main_hides_the_main_vault_from_a_member(
-    admin: TestClient, vault: Path
+    admin: TestClient,
 ) -> None:
     member = sign_up_member(admin)
-    _rest_rule(vault, "member", MAIN_VAULT_KEY, "none")
+    _rest_rule("member", MAIN_VAULT_KEY, "none")
 
     _refused(admin.get("/api/notes", headers=member))
     _refused(admin.get("/api/v/default/notes", headers=member))
@@ -252,10 +250,10 @@ def test_a_none_rule_on_main_hides_the_main_vault_from_a_member(
 
 
 def test_a_main_vault_rule_survives_renaming_the_main_vault(
-    admin: TestClient, vault: Path, monkeypatch: pytest.MonkeyPatch
+    admin: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     member = sign_up_member(admin)
-    _rest_rule(vault, "member", MAIN_VAULT_KEY, "none")
+    _rest_rule("member", MAIN_VAULT_KEY, "none")
     _refused(admin.get("/api/notes", headers=member))
 
     monkeypatch.setenv("CEREBRUM_VAULT_NAME", "personal")
@@ -286,7 +284,7 @@ def test_with_no_main_access_a_read_rule_on_main_gives_read(
 ) -> None:
     del no_main_access
     member = sign_up_member(admin)
-    _rest_rule(vault, "member", MAIN_VAULT_KEY, "read")
+    _rest_rule("member", MAIN_VAULT_KEY, "read")
 
     read = admin.get("/api/notes", headers=member)
     write = admin.put("/api/notes/new.md", json={"content": "x"}, headers=member)

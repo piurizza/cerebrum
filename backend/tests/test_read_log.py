@@ -184,11 +184,11 @@ def test_reads_are_kept_90_days_at_most(admin: TestClient) -> None:
         for action in ("read", "edit"):
             conn.execute(
                 "INSERT INTO activity (at, user_id, channel, action)"
-                " VALUES (?, 1, 'web', ?)",
+                " VALUES (%s, 1, 'web', %s)",
                 (old, action),
             )
     assert prune_to_current_retention(db) == 1
-    left = run(db, "SELECT action FROM activity WHERE at = ?", (old,)).fetchall()
+    left = run(db, "SELECT action FROM activity WHERE at = %s", (old,)).fetchall()
     assert [row["action"] for row in left] == ["edit"]
 
 

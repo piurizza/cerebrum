@@ -73,14 +73,14 @@ def accounts(auth_db: AccountsStore) -> AccountsStore:
     """`auth_db` holding the admin `1`, the person `2` and the agent `3`."""
     created = datetime.now(UTC).isoformat()
     with auth_db.writing() as conn:
-        conn.executemany(
+        conn.cursor().executemany(
             "INSERT INTO users"
             " (id, username, password_hash, is_admin, created_at, kind)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
+            " VALUES (%s, %s, %s, %s, %s, %s)",
             [
-                (1, "admin", "x", 1, created, "person"),
-                (2, "member", "x", 0, created, "person"),
-                (3, "bot", NO_PASSWORD_HASH, 0, created, "agent"),
+                (1, "admin", "x", True, created, "person"),
+                (2, "member", "x", False, created, "person"),
+                (3, "bot", NO_PASSWORD_HASH, False, created, "agent"),
             ],
         )
     return auth_db
@@ -176,7 +176,7 @@ def test_an_agent_that_is_also_an_admin_is_still_capped_at_write(
     """An admin flag is not a rule: it acts as owner, and the agent cap
     brings that down to write on every vault."""
     with accounts.writing() as conn:
-        conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (_AGENT,))
+        conn.execute("UPDATE users SET is_admin = true WHERE id = %s", (_AGENT,))
 
     assert vault_role(accounts, _AGENT, _WORK) == "write"
     assert vault_role(accounts, _AGENT, _MAIN) == "write"
@@ -188,10 +188,10 @@ def test_a_provider_account_without_a_password_is_a_person_not_an_agent(
     with accounts.writing() as conn:
         conn.execute(
             "INSERT INTO oidc_identities (issuer, subject, user_id, created_at)"
-            " VALUES ('https://idp.example', 'sub-1', ?, ?)",
+            " VALUES ('https://idp.example', 'sub-1', %s, %s)",
             (_AGENT, datetime.now(UTC).isoformat()),
         )
-        conn.execute("UPDATE users SET kind = 'person' WHERE id = ?", (_AGENT,))
+        conn.execute("UPDATE users SET kind = 'person' WHERE id = %s", (_AGENT,))
     _rule(accounts, _AGENT, _WORK, "owner")
 
     assert vault_role(accounts, _AGENT, _WORK) == "owner"
@@ -319,9 +319,12 @@ def test_a_vault_default_gives_an_extra_vault_access_to_accounts_without_a_rule(
 def test_a_vault_default_never_exceeds_write(accounts: AccountsStore) -> None:
     """The table refuses a higher default; were one stored anyway, it would
     still give write at most."""
-    run(accounts, "PRAGMA ignore_check_constraints = ON")
+    run(
+        accounts,
+        "ALTER TABLE vault_policy"
+        " DROP CONSTRAINT vault_policy_access_without_rule_check",
+    )
     _default(accounts, _WORK, "owner")
-    run(accounts, "PRAGMA ignore_check_constraints = OFF")
 
     assert vault_role(accounts, _MEMBER, _WORK) == "write"
 
@@ -336,7 +339,7 @@ def _auth_db(client: TestClient) -> AccountsStore:
 
 def _rest_rule(client: TestClient, username: str, key: str, role: str) -> None:
     db = _auth_db(client)
-    user_id = run(db, "SELECT id FROM users WHERE username = ?", (username,))
+    user_id = run(db, "SELECT id FROM users WHERE username = %s", (username,))
     add_rule(db, int(user_id.fetchone()["id"]), key, role)
 
 

@@ -172,7 +172,7 @@ def _passwordless_user(client: TestClient, admin_token: str) -> str:
     token = _invited_user(client, admin_token, "carol")
     with _auth_db(client).writing() as conn:
         conn.execute(
-            "UPDATE users SET password_hash = ? WHERE username = 'carol'",
+            "UPDATE users SET password_hash = %s WHERE username = 'carol'",
             (NO_PASSWORD_HASH,),
         )
     return token
@@ -195,7 +195,7 @@ def _link(
             """
             INSERT INTO oidc_identities
                 (issuer, subject, user_id, display_name, created_at)
-            SELECT ?, ?, id, ?, ? FROM users WHERE username = ?
+            SELECT %s, %s, id, %s, %s FROM users WHERE username = %s
             """,
             (issuer, subject, display_name, datetime.now(UTC).isoformat(), username),
         )

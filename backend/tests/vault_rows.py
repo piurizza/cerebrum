@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
-from cerebrum.auth_db import AccountsStore
+from cerebrum.auth_db import AccountsStore, one
 from tests.accounts_sql import run
 
 
@@ -17,19 +17,20 @@ def vault_id(auth_db: AccountsStore, key: str) -> int:
     vault -- or the main vault for `@main` -- when there is none yet. Commits."""
     with auth_db.writing() as conn:
         row = conn.execute(
-            "SELECT id FROM vaults WHERE key = ? AND removed_at IS NULL", (key,)
+            "SELECT id FROM vaults WHERE key = %s AND removed_at IS NULL", (key,)
         ).fetchone()
         if row is not None:
             return int(row["id"])
         cursor = conn.execute(
-            "INSERT INTO vaults (key, source, created_at) VALUES (?, ?, ?)",
+            "INSERT INTO vaults (key, source, created_at) VALUES (%s, %s, %s)"
+            " RETURNING id",
             (
                 key,
                 "main" if key == MAIN_VAULT_KEY else "env",
                 datetime.now(UTC).isoformat(),
             ),
         )
-        return int(cursor.lastrowid or 0)
+        return int(one(cursor)["id"])
 
 
 def add_rule(auth_db: AccountsStore, user_id: int, key: str, role: str) -> None:
@@ -38,7 +39,7 @@ def add_rule(auth_db: AccountsStore, user_id: int, key: str, role: str) -> None:
     vault = vault_id(auth_db, key)
     with auth_db.writing() as conn:
         conn.execute(
-            "INSERT INTO vault_rules (vault_id, user_id, role) VALUES (?, ?, ?)"
+            "INSERT INTO vault_rules (vault_id, user_id, role) VALUES (%s, %s, %s)"
             " ON CONFLICT (vault_id, user_id) DO UPDATE SET role = excluded.role",
             (vault, user_id, role),
         )
@@ -50,7 +51,7 @@ def set_default(auth_db: AccountsStore, key: str, level: str) -> None:
     vault = vault_id(auth_db, key)
     with auth_db.writing() as conn:
         conn.execute(
-            "INSERT INTO vault_policy (vault_id, access_without_rule) VALUES (?, ?)"
+            "INSERT INTO vault_policy (vault_id, access_without_rule) VALUES (%s, %s)"
             " ON CONFLICT (vault_id) DO UPDATE SET"
             " access_without_rule = excluded.access_without_rule",
             (vault, level),
@@ -63,7 +64,7 @@ def rules_on(auth_db: AccountsStore, key: str) -> list[tuple[int, str]]:
         auth_db,
         "SELECT vault_rules.user_id, vault_rules.role FROM vault_rules"
         " JOIN vaults ON vaults.id = vault_rules.vault_id"
-        " WHERE vaults.key = ? AND vaults.removed_at IS NULL"
+        " WHERE vaults.key = %s AND vaults.removed_at IS NULL"
         " ORDER BY vault_rules.user_id",
         (key,),
     ).fetchall()

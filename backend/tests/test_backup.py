@@ -16,11 +16,14 @@ from typing import BinaryIO
 
 import pytest
 
-from cerebrum import auth_db, backup
+from cerebrum import backup
+from cerebrum.database.pool import DatabaseError, Pool
 from cerebrum.history import recorder
 from cerebrum.history.worker import history_folder
 from cerebrum.notes.service import write_note
 from cerebrum.settings import Settings
+from tests.accounts_sql import run
+from tests.postgres_support import connect_accounts
 
 
 @pytest.fixture(name="settings")
@@ -67,23 +70,25 @@ def test_what_is_in_it(settings: Settings, tmp_path: Path) -> None:
     # Removed in the app, which keeps its notes.
     (tmp_path / "made" / "old").mkdir()
     write_note(tmp_path / "made" / "old", "o.md", "four")
-    accounts = auth_db.connect(settings.auth_db_path)
+    accounts = connect_accounts()
     with accounts.writing() as conn:
-        conn.executemany(
+        conn.cursor().executemany(
             "INSERT INTO vaults (key, source, created_at, removed_at)"
-            " VALUES (?, 'runtime', '2026', ?)",
+            " VALUES (%s, 'runtime', '2026-01-01', %s)",
             [("new", None), ("old", "2026-01-01"), ("gone", "2026-01-01")],
         )
 
-    # The server still has the database open, with this only in its `-wal`.
     out, problems = _unpacked(settings, tmp_path / "out")
-    accounts.close()
 
     assert not problems
     found = sorted(file.relative_to(out).as_posix() for file in out.rglob("*"))
-    assert [name for name in found if not name.startswith("vault/")] == [
+    tables = "data/database/"
+    assert {f"{tables}{one}.copy" for one in ("users", "vaults", "activity")} <= {
+        *found
+    }
+    assert [name for name in found if not name.startswith(("vault/", tables))] == [
         "data",
-        "data/auth.sqlite3",
+        "data/database",
         "vault",
         "vaults",
         "vaults/new",
@@ -98,15 +103,17 @@ def test_what_is_in_it(settings: Settings, tmp_path: Path) -> None:
     assert (out / "vault/empty").is_dir()
     assert (out / "vault/link.md").readlink() == Path("a/b.md")
     assert (out / "vault/twin.md").read_text() == (root / "a/b.md").read_text()
-    copy = out / "data/auth.sqlite3"
+    copy = out / "data/database/vaults.copy"
     assert copy.stat().st_mode & 0o777 == 0o600
-    with closing(sqlite3.connect(copy)) as db:
-        assert db.execute("SELECT count(*) FROM vaults").fetchone() == (3,)
-        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    # It can be read back.
+    again = connect_accounts(another=True)
+    with again.writing() as conn, conn.cursor().copy("COPY vaults FROM STDIN") as rows:
+        rows.write(copy.read_bytes())
+    ids = "SELECT id, key FROM vaults ORDER BY id"
+    assert run(again, ids).fetchall() == run(accounts, ids).fetchall()
 
 
 def test_the_history_works_after_a_restore(settings: Settings, tmp_path: Path) -> None:
-    auth_db.connect(settings.auth_db_path).close()
     root = settings.cerebrum_vault_path
     recorder.attach(root, history_folder(settings.vault_configs()[0]))
     history = recorder.history_of(root)
@@ -127,13 +134,19 @@ def test_the_history_works_after_a_restore(settings: Settings, tmp_path: Path) -
     assert [b"second" in (text or b"") for text in texts] == [True, False]
 
 
-def test_what_is_missing_is_said(settings: Settings, tmp_path: Path) -> None:
+def test_what_is_missing_is_said(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_answer(_url: str) -> Pool:
+        raise DatabaseError("No connection")
+
+    monkeypatch.setattr(backup, "open_pool", no_answer)
     write_note(settings.cerebrum_vault_path, "a.md", "one")
     (tmp_path / "work").rmdir()
     out, problems = _unpacked(settings, tmp_path / "out")
     assert (out / "vault/a.md").is_file()
     assert len(problems) == 2
-    assert "auth.sqlite3" in problems[0]
+    assert "accounts and settings: No connection" in problems[0]
     assert "work is not there" in problems[1]
 
 
@@ -157,7 +170,6 @@ def _meanwhile(
 def test_a_file_that_changes_while_it_is_read_is_copied_whole(
     settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    auth_db.connect(settings.auth_db_path).close()
     root = settings.cerebrum_vault_path
     for name in ("a.md", "b.md", "c.md"):
         (root / name).write_text("long " * 5000)
@@ -181,7 +193,6 @@ def test_a_file_that_changes_while_it_is_read_is_copied_whole(
 def test_a_note_moved_during_the_copy_is_in_it(
     settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    auth_db.connect(settings.auth_db_path).close()
     root = settings.cerebrum_vault_path
     for folder in ("one", "two"):
         (root / folder).mkdir()
@@ -205,7 +216,6 @@ def test_a_note_moved_during_the_copy_is_in_it(
 def test_histories_with_the_same_file_name_are_kept_apart(
     settings: Settings, tmp_path: Path
 ) -> None:
-    auth_db.connect(settings.auth_db_path).close()
     index = tmp_path / "state/work/index.sqlite3"
     work = settings.cerebrum_vaults[0].model_copy(update={"index_path": index})
     settings.cerebrum_vaults = [work]
@@ -221,7 +231,6 @@ def test_histories_with_the_same_file_name_are_kept_apart(
 
 
 def test_a_history_without_its_file_is_said(settings: Settings, tmp_path: Path) -> None:
-    auth_db.connect(settings.auth_db_path).close()
     folder = history_folder(settings.vault_configs()[0])
     folder.mkdir(parents=True)
     _, problems = _unpacked(settings, tmp_path / "off")
@@ -234,7 +243,6 @@ def test_a_history_without_its_file_is_said(settings: Settings, tmp_path: Path) 
 def test_a_large_history_is_copied_through_a_file(
     settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    auth_db.connect(settings.auth_db_path).close()
     root = settings.cerebrum_vault_path
     recorder.attach(root, history_folder(settings.vault_configs()[0]))
     write_note(root, "a.md", "one")
@@ -254,4 +262,5 @@ def test_a_large_history_is_copied_through_a_file(
     out, problems = _unpacked(settings, tmp_path / "full")
     recorder.detach(root)
     assert (out / "vault/a.md").is_file()
-    assert len(problems) == 2 and all("No space" in problem for problem in problems)
+    (problem,) = problems
+    assert "No space" in problem

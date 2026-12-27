@@ -30,7 +30,7 @@ def agent_headers(
         db = accounts_db(admin)
         with db.writing() as conn:
             conn.execute(
-                "UPDATE users SET is_admin = 1 WHERE id = ?",
+                "UPDATE users SET is_admin = true WHERE id = %s",
                 (response.json()["account"]["id"],),
             )
     return {"Authorization": f"Bearer {response.json()['token']}"}

@@ -32,7 +32,7 @@ def accounts(auth_db: AccountsStore) -> AccountsStore:
     with auth_db.writing() as conn:
         conn.execute(
             "INSERT INTO users (id, username, password_hash, created_at)"
-            " VALUES (?, 'member', 'x', '2026-01-01T00:00:00')",
+            " VALUES (%s, 'member', 'x', '2026-01-01T00:00:00')",
             (_MEMBER,),
         )
     return auth_db
@@ -49,14 +49,14 @@ def _env(name: str, root: str) -> VaultConfig:
 def _row(db: AccountsStore, key: str) -> sqlite3.Row:
     """The row that is not removed under `key`."""
     row = run(
-        db, "SELECT * FROM vaults WHERE key = ? AND removed_at IS NULL", (key,)
+        db, "SELECT * FROM vaults WHERE key = %s AND removed_at IS NULL", (key,)
     ).fetchone()
     assert row is not None, key
     return row  # type: ignore[no-any-return]
 
 
 def _rows(db: AccountsStore, key: str) -> list[sqlite3.Row]:
-    return run(db, "SELECT * FROM vaults WHERE key = ? ORDER BY id", (key,)).fetchall()
+    return run(db, "SELECT * FROM vaults WHERE key = %s ORDER BY id", (key,)).fetchall()
 
 
 def test_every_configured_vault_gets_a_row_with_its_folder(
@@ -174,7 +174,7 @@ def test_a_name_reused_for_another_folder_after_an_absence_starts_clean(
     assert new["id"] != old["id"]
     assert (new["source"], new["last_root"]) == ("env", "/vaults/other-hr")
     retired = run(
-        accounts, "SELECT removed_at FROM vaults WHERE id = ?", (old["id"],)
+        accounts, "SELECT removed_at FROM vaults WHERE id = %s", (old["id"],)
     ).fetchone()
     assert retired["removed_at"] is not None
     # Nothing set for the old vault reaches the new one.
@@ -267,8 +267,9 @@ def _restart(
         db: AccountsStore = client.app.state.auth_db
         with db.writing() as conn:
             conn.execute(
-                "INSERT OR IGNORE INTO users (id, username, password_hash, created_at)"
-                " VALUES (?, 'member', 'x', '2026-01-01T00:00:00')",
+                "INSERT INTO users (id, username, password_hash, created_at)"
+                " VALUES (%s, 'member', 'x', '2026-01-01T00:00:00')"
+                " ON CONFLICT DO NOTHING",
                 (_MEMBER,),
             )
         return rules_on(db, check)
@@ -286,7 +287,7 @@ def test_a_name_listed_again_for_another_folder_inherits_nothing_at_startup(
         with db.writing() as conn:
             conn.execute(
                 "INSERT INTO users (id, username, password_hash, created_at)"
-                " VALUES (?, 'member', 'x', '2026-01-01T00:00:00')",
+                " VALUES (%s, 'member', 'x', '2026-01-01T00:00:00')",
                 (_MEMBER,),
             )
         add_rule(db, _MEMBER, "hr", "write")

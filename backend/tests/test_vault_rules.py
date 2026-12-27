@@ -150,7 +150,7 @@ def test_a_vault_the_main_vault_took_the_name_of_is_not_listed(
     with auth_db.writing() as conn:
         conn.execute(
             "INSERT INTO users (id, username, password_hash, created_at)"
-            " VALUES (2, 'member', 'x', 'now')"
+            " VALUES (2, 'member', 'x', now())"
         )
     old = replace(vault_config("personal"), root=Path("/was/an/extra"))
     reconcile_vaults(auth_db, [vault_config(is_default=True), old])

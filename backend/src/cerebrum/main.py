@@ -8,6 +8,7 @@ import sqlite3
 import threading
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import uvicorn
@@ -29,10 +30,11 @@ from cerebrum.api.paging import NEXT_CURSOR_HEADER
 from cerebrum.api.router import api_router
 from cerebrum.api.search import CORRECTED_HEADER, MEANING_SKIPPED_HEADER, MODE_HEADER
 from cerebrum.api.status import metrics_router
-from cerebrum.auth_db import connect as connect_auth_db
+from cerebrum.auth_db import AccountsStore
 from cerebrum.background import run_to_end
+from cerebrum.database.copy_accounts import copy_accounts, is_copy_of
 from cerebrum.database.migrate import migrate
-from cerebrum.database.pool import Pool, open_pool
+from cerebrum.database.pool import DatabaseError, Pool, open_pool
 from cerebrum.history.worker import run_history, stop_history
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
@@ -120,36 +122,80 @@ def _is_there(path: Path) -> bool:
     return True
 
 
-def _refuse_unmoved_accounts_db(settings: Settings) -> None:
-    """Stop startup when CEREBRUM_AUTH_DB_PATH points at a file that doesn't
-    exist yet while the accounts database is still at its default place in
-    the vault -- the variable was set before the file was moved. Starting
-    anyway would create an empty accounts database and make
-    AUTH_SETUP_TOKEN usable again by anyone who has it."""
-    if settings.cerebrum_auth_db_path is None:
+def _take_over_old_accounts(settings: Settings, auth_db: AccountsStore) -> None:
+    """Copy the accounts of 0.10 into a database that has none. Never start
+    without them: it would look as if they were lost, and make AUTH_SETUP_TOKEN
+    usable again by anyone who has it."""
+    in_vault = settings.cerebrum_vault_path / ".cerebrum" / "auth.sqlite3"
+    old = settings.cerebrum_auth_db_path or in_vault
+    has_accounts = _has_accounts(auth_db)
+    if not _is_there(old):
+        if has_accounts:
+            return
+        if old == in_vault or not _is_there(in_vault):
+            logger.info("no accounts yet, and none of an older version in %s", old)
+            return
+        raise RuntimeError(
+            f"CEREBRUM_AUTH_DB_PATH names {old}, which isn't there, and the vault has"
+            f" the accounts of an older Cerebrum in {in_vault}. If they are this"
+            " server's, remove CEREBRUM_AUTH_DB_PATH and start again: they are copied"
+            f" to the database. If they are another server's, make {old} an empty"
+            " file."
+        )
+    # Empty: those in the vault are another server's.
+    if old.stat().st_size == 0:
         return
-    default = settings.cerebrum_vault_path / ".cerebrum" / "auth.sqlite3"
-    configured = settings.cerebrum_auth_db_path
-    if _is_there(configured) or not _is_there(default):
+    note = old.with_name(f"{old.name}.copied")
+    if has_accounts:
+        _check_copied_accounts(old, note, auth_db)
         return
-    if configured.resolve() == default.resolve():
-        return
-    raise RuntimeError(
-        f"CEREBRUM_AUTH_DB_PATH points at {configured}, which doesn't exist, "
-        f"but the accounts database is still at {default}. Stop Cerebrum, move "
-        "auth.sqlite3 (with its -wal and -shm files) there, then start again "
-        "-- see https://piurizza.github.io/cerebrum/running/"
-        "read-only-and-second-instance/ . If that database "
-        "belongs to another Cerebrum serving the same vault, leave it where it "
-        f"is and create an empty file at {configured} instead, so this "
-        "instance starts with accounts of its own."
-    )
+    if _is_there(note):
+        raise RuntimeError(
+            f"The accounts in {old} were already copied to a database, and the one in"
+            " use has none. If that database was lost, restore a backup of it. To"
+            f" copy the old accounts again, as they were then, delete {note}. To start"
+            f" without any, move {old} away and make an empty file there."
+        )
+    if copy_accounts(old, auth_db):
+        _note_the_copy(note)
+
+
+def _has_accounts(auth_db: AccountsStore) -> bool:
+    with auth_db.reading() as conn:
+        return conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+
+
+def _note_the_copy(note: Path) -> None:
+    try:
+        note.write_text(f"{datetime.now(UTC).isoformat()}\n", encoding="utf-8")
+    except OSError as exc:
+        logger.warning("could not note in %s that it was copied: %s", note, exc)
+
+
+def _check_copied_accounts(old: Path, note: Path, auth_db: AccountsStore) -> None:
+    """Never stops the start: the file is no longer needed."""
+    try:
+        if not note.exists():
+            # The server was stopped between the two.
+            if is_copy_of(old, auth_db):
+                _note_the_copy(note)
+            return
+        files = (old, old.with_name(f"{old.name}-wal"))
+        used = max(file.stat().st_mtime for file in files if file.exists())
+        if used > note.stat().st_mtime:
+            logger.warning(
+                "%s was used after its accounts were copied, as by going back to an"
+                " older version. What changed there, such as a revoked token, is not"
+                " in the database.",
+                old,
+            )
+    except (OSError, sqlite3.Error) as exc:
+        logger.info("could not look at the old accounts in %s: %s", old, exc)
 
 
 def _check_settings_at_startup(app: FastAPI, settings: Settings) -> None:
     """Refuse the settings that would start the server on the wrong state,
     and record whether `CEREBRUM_VAULTS_DIR` is missing its mount."""
-    _refuse_unmoved_accounts_db(settings)
     app.state.vaults_dir_not_mounted = check_vaults_dir_at_startup(settings)
 
 
@@ -379,11 +425,15 @@ def _start_indexing_every_vault(app: FastAPI, vaults: dict[str, VaultRuntime]) -
             start_indexing(app, runtime)
 
 
-def _open_database(settings: Settings, stack: AsyncExitStack) -> Pool | None:
-    """The PostgreSQL database with its tables up to date, if one is set."""
+def _open_database(settings: Settings, stack: AsyncExitStack) -> Pool:
+    """The PostgreSQL database with its tables up to date."""
     url = settings.cerebrum_database_url
     if url is None or not url.get_secret_value().strip():
-        return None
+        raise DatabaseError(
+            "Cerebrum needs a PostgreSQL database (16 or newer). Set"
+            " CEREBRUM_DATABASE_URL to its address, such as"
+            " postgresql://user:password@host:5432/cerebrum."
+        )
     pool = open_pool(url.get_secret_value().strip())
     stack.callback(pool.close)
     migrate(pool)
@@ -396,14 +446,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _check_settings_at_startup(app, settings)
     async with AsyncExitStack() as stack:
         app.state.database = _open_database(settings, stack)
-        # The accounts database opens before the vaults, which load the
-        # runtime vaults recorded in it (KTD12). A separate database and
-        # connection, same open/close shape as the index connections --
-        # see auth_db.py for why this can't just be another table in an
-        # index db (that one is a disposable cache; this one is the sole
-        # record of accounts/sessions/tokens).
-        app.state.auth_db = connect_auth_db(settings.auth_db_path)
-        stack.callback(app.state.auth_db.close)
+        # Before the vaults: the runtime vaults are recorded in it (KTD12).
+        app.state.auth_db = AccountsStore(app.state.database)
+        _take_over_old_accounts(settings, app.state.auth_db)
         configs = settings.vault_configs()
         refuse_names_of_runtime_vaults(app.state.auth_db, configs)
         # Each configured vault's identity, before anything reads a rule or
@@ -433,7 +478,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # What admins changed in the app, laid over the environment: every
         # vault's config follows it from here on, and it is rebuilt at each
         # change (`settings_store.py`). Cleared at shutdown.
-        with app.state.auth_db.reading() as conn:
+        with app.state.auth_db.writing() as conn:
             rebuild_effective_settings(app, conn)
         stack.callback(clear_settings, app)
         # `vault_configs()` lists the main vault first.

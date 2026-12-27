@@ -31,11 +31,13 @@ from cerebrum.vaults import (
     VaultRuntime,
     access_vault,
 )
+from tests.accounts_sql import run
 from tests.mcp_test_support import (
     add_accounts,
     call_tool_over_http,
     issue_test_access_token,
 )
+from tests.postgres_support import connect_accounts
 from tests.route_test_support import iter_routes
 
 _PASSWORD = "correct horse battery staple"
@@ -261,7 +263,7 @@ def test_the_router_level_check_refuses_a_route_that_never_asks_for_its_vault(
 
 
 def test_a_demoted_admin_loses_other_vaults_on_the_next_call(
-    admin: TestClient, vault_dirs: dict[str, Path]
+    admin: TestClient,
 ) -> None:
     """`vault_role` reads `is_admin` fresh on every call, never from the
     token: the same token loses `work` as soon as the account is demoted."""
@@ -271,12 +273,7 @@ def test_a_demoted_admin_loses_other_vaults_on_the_next_call(
         "isError"
     ]
 
-    auth_db = sqlite3.connect(vault_dirs["default"] / ".cerebrum" / "auth.sqlite3")
-    try:
-        with auth_db:
-            auth_db.execute("UPDATE users SET is_admin = 0")
-    finally:
-        auth_db.close()
+    run(connect_accounts(), "UPDATE users SET is_admin = false")
 
     rest = admin.get("/api/v/work/notes")
     mcp = call_tool_over_http(admin, token, "list-notes", {"vault": "work"})

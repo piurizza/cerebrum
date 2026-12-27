@@ -33,7 +33,7 @@ class ChangePasswordRequest(BaseModel):
 
 
 @router.post("/account/password", response_model=LoginResponse)
-async def change_own_password(
+def change_own_password(
     body: ChangePasswordRequest,
     request: Request,
     response: Response,
@@ -63,7 +63,7 @@ async def change_own_password(
             detail="Your password does not sign you in, so it cannot be changed",
         )
     try:
-        user = await change_password(
+        user = change_password(
             int(identity), body.current_password, body.new_password, auth_db
         )
     except WeakPasswordError as exc:
@@ -92,7 +92,7 @@ class AccountIdentityResponse(BaseModel):
 
 
 @router.get("/account/identity", response_model=AccountIdentityResponse)
-async def get_own_identity(
+def get_own_identity(
     identity: str = Depends(require_full_caller),
     auth_db: AccountsStore = Depends(get_auth_db),
 ) -> AccountIdentityResponse:
@@ -110,7 +110,7 @@ async def get_own_identity(
 
 
 @router.delete("/account/identity", status_code=204)
-async def unlink_own_identity(
+def unlink_own_identity(
     identity: str = Depends(require_full_caller),
     auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:

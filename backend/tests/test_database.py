@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import resource
 import secrets
 import socket
 import threading
@@ -19,10 +21,11 @@ from cerebrum.database.migrate import Migration, load_migrations, migrate
 from cerebrum.database.pool import DatabaseError, Pool, open_pool
 from cerebrum.main import create_app
 from cerebrum.settings import get_settings
-from tests.postgres_support import new_database
+from tests.postgres_support import TestDatabases, new_database
 
 ONE = Migration(1, "one", "CREATE TABLE one (n int); INSERT INTO one VALUES (1);")
 TWO = Migration(2, "two", "ALTER TABLE one ADD COLUMN text text DEFAULT '100%';")
+_WAITS = ("lock_timeout", "idle_in_transaction_session_timeout")
 BROKEN = Migration(3, "broken", "CREATE TABLE three (n int); SELECT nothing_here;")
 
 
@@ -50,11 +53,18 @@ def _tables(pool: Pool) -> set[str]:
 # --- connections ---------------------------------------------------------
 
 
-def test_a_block_is_one_transaction(pool: Pool) -> None:
+def test_a_transaction_is_undone_and_nothing_is_written_outside_one(pool: Pool) -> None:
     migrate(pool, [ONE])
-    with pytest.raises(ZeroDivisionError), pool.connection() as conn:
+    with (
+        pytest.raises(ZeroDivisionError),
+        pool.connection() as conn,
+        conn.transaction(),
+    ):
         conn.execute("DELETE FROM one")
         _ = 1 / 0
+    refused = psycopg.errors.ReadOnlySqlTransaction
+    with pytest.raises(refused), pool.connection() as conn:
+        conn.execute("DELETE FROM one")
     with pool.connection() as conn:
         assert conn.execute("SELECT count(*) AS n FROM one").fetchone() == {"n": 1}
 
@@ -84,13 +94,39 @@ def test_a_request_after_the_database_cut_the_connections_works(
 ) -> None:
     with psycopg.connect(database_url, autocommit=True) as conn:
         cut = conn.execute(
-            "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity"
+            "SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity"
             " WHERE application_name = 'cerebrum' AND datname = current_database()"
         ).fetchone()
     assert cut is not None
     assert cut[0] >= 1
     with pool.connection() as conn:
         assert conn.execute("SELECT 1 AS n").fetchone() == {"n": 1}
+
+
+def test_a_database_that_is_back_is_used_soon(pool: Pool) -> None:
+    # The pool tries again ever more slowly, until it gives up.
+    assert pool.reconnect_timeout <= 5
+
+
+def test_a_connection_works_with_a_thousand_open_files(database_url: str) -> None:
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 4096), hard))
+    opened: list[int] = []
+    try:
+        while not opened or opened[-1] < 1100:
+            opened.append(os.open(os.devnull, os.O_RDONLY))
+        with open_pool(database_url, wait_seconds=5) as pool, pool.connection() as conn:
+            assert conn.fileno() > 1023
+    finally:
+        for file in opened:
+            os.close(file)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def test_nobody_waits_for_ever_for_a_lock(pool: Pool) -> None:
+    with pool.connection() as conn:
+        waits = [conn.execute(f"SHOW {name}").fetchone() for name in _WAITS]
+    assert waits == [{name: "30s"} for name in _WAITS]
 
 
 @pytest.mark.parametrize(
@@ -145,9 +181,8 @@ def test_no_answer_names_the_server_and_not_the_password() -> None:
 
 def test_a_database_that_is_not_utf8_is_refused() -> None:
     options = "TEMPLATE template0 ENCODING 'LATIN1' LOCALE 'C'"
-    for url in new_database(options):
-        with pytest.raises(DatabaseError, match="LATIN1"):
-            open_pool(url)
+    with new_database(options) as url, pytest.raises(DatabaseError, match="LATIN1"):
+        open_pool(url)
 
 
 def test_an_old_postgresql_is_refused(
@@ -268,22 +303,21 @@ def start(
         app = create_app()
         with TestClient(app) as client:
             assert client.get("/api/health").status_code == 200
-            if url.strip():
-                assert _versions(app.state.database) is not None
-            else:
-                assert app.state.database is None
-        if url.strip():
-            assert app.state.database.closed
+            assert _versions(app.state.database)
+        assert app.state.database.closed
 
     yield run
     get_settings.cache_clear()
 
 
 def test_the_server_opens_the_database_and_closes_it(
-    start: Callable[[str], None], database_url: str
+    start: Callable[[str], None], databases: TestDatabases
 ) -> None:
-    start(database_url)
+    start(databases.main)
 
 
-def test_a_blank_address_means_no_database(start: Callable[[str], None]) -> None:
-    start(" ")
+def test_without_an_address_the_server_says_what_to_set(
+    start: Callable[[str], None],
+) -> None:
+    with pytest.raises(DatabaseError, match="CEREBRUM_DATABASE_URL"):
+        start(" ")

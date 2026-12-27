@@ -34,10 +34,10 @@ for _oidc_key in OIDC_ENV_KEYS:
 os.environ["OIDC_ALLOW_INSECURE_ISSUER"] = "false"
 os.environ["AUTH_PASSWORD_LOGIN"] = "true"
 
+from cerebrum import backup, main  # noqa: E402
 from cerebrum.accounts import throttle  # noqa: E402
 from cerebrum.accounts.oidc import use_transport  # noqa: E402
 from cerebrum.auth import Caller  # noqa: E402
-from cerebrum.auth_db import connect as connect_auth_db  # noqa: E402
 from cerebrum.history import recorder  # noqa: E402
 from cerebrum.history.versions import VaultHistory  # noqa: E402
 from cerebrum.index.db import connect  # noqa: E402
@@ -53,7 +53,12 @@ from tests.oidc_fake import (  # noqa: E402
     configure_oidc_env,
     pin_oidc_env_off,
 )
-from tests.postgres_support import new_database  # noqa: E402
+from tests.postgres_support import (  # noqa: E402
+    TestDatabases,
+    connect_accounts,
+    databases_of_a_test,
+    new_database,
+)
 from tests.settings_support import APP_EDITABLE_VARIABLES  # noqa: E402
 
 # pylint: enable=wrong-import-position,ungrouped-imports
@@ -62,6 +67,16 @@ from tests.settings_support import APP_EDITABLE_VARIABLES  # noqa: E402
 @pytest.fixture(autouse=True)
 def _no_wrong_passwords_yet() -> None:
     throttle.forget_all()
+
+
+@pytest.fixture(autouse=True)
+def databases(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestDatabases]:
+    """Every server a test starts uses a database of the test's own."""
+    with databases_of_a_test() as own:
+        monkeypatch.setenv("CEREBRUM_DATABASE_URL", own.main)
+        for module in (main, backup):
+            monkeypatch.setattr(module, "open_pool", own.open_pool)
+        yield own
 
 
 @pytest.fixture(autouse=True)
@@ -79,7 +94,6 @@ def _state_paths_inside_test_vault(monkeypatch: pytest.MonkeyPatch) -> None:
     `read_only_env` and `fake_provider` turn them back on."""
     monkeypatch.setenv("CEREBRUM_INDEX_PATH", "")
     monkeypatch.setenv("CEREBRUM_AUTH_DB_PATH", "")
-    monkeypatch.setenv("CEREBRUM_DATABASE_URL", "")
     monkeypatch.setenv("CEREBRUM_VAULT_READ_ONLY", "false")
     monkeypatch.setenv("CEREBRUM_VAULTS", "")
     monkeypatch.setenv("CEREBRUM_VAULT_NAME", "")
@@ -117,16 +131,15 @@ def pending_renames() -> PendingRenameCache:
 
 
 @pytest.fixture
-def auth_db(vault: Path) -> Iterator[AccountsStore]:
-    conn = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
-    yield conn
-    conn.close()
+def auth_db() -> AccountsStore:
+    return connect_accounts()
 
 
 @pytest.fixture
 def database_url() -> Iterator[str]:
     """An empty PostgreSQL database of this test's own."""
-    yield from new_database()
+    with new_database() as url:
+        yield url
 
 
 @pytest.fixture

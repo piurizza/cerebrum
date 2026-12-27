@@ -57,10 +57,9 @@ def migrate(pool: Pool, migrations: list[Migration] | None = None) -> None:
     failure leaves it as it was. Of several processes that start together, one
     runs them and the others wait for it."""
     known = load_migrations() if migrations is None else migrations
-    with pool.connection() as conn:
-        # So that a process sees what the one it waited for has done, whatever
-        # the database's own default is.
-        conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+    with pool.connection() as conn, conn.transaction():
+        # However long the other process takes.
+        conn.execute("SET LOCAL lock_timeout = 0")
         # Held until the transaction ends. Before the table is made: two
         # `CREATE TABLE IF NOT EXISTS` at once can fail.
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK,))

@@ -7,15 +7,15 @@ in `~/cerebrum-server`.
 | What | Where | Why |
 |---|---|---|
 | Your notes and images | `vault/` | They are the notes. |
-| The accounts database | `data/auth.sqlite3`, or `vault/.cerebrum/auth.sqlite3` | Accounts, password hashes, sessions, API tokens and invites. It can't be rebuilt. |
+| The accounts database | PostgreSQL, in the Docker volume `cerebrum_database` | Accounts, password hashes, sessions, API tokens and invites. It can't be rebuilt. |
 | Settings and secrets | `.env` | Holds `AUTH_JWT_SECRET`, `AUTH_SETUP_TOKEN` and, if you use one, `OIDC_CLIENT_SECRET`. |
-| The search index | Next to it, `index.sqlite3` | Optional: Cerebrum rebuilds it from the notes on every start. |
+| The search index | `data/index.sqlite3`, or `vault/.cerebrum/index.sqlite3` | Optional: Cerebrum rebuilds it from the notes on every start. |
 
 With [note history](note-history.md) on, the folder `index.sqlite3-history` next to the
 search index holds the older versions. It can't be rebuilt either. It is no backup by itself, as it
 is on the same disk as the notes.
 
-Which place it is depends on `CEREBRUM_AUTH_DB_PATH` in `.env`. The install script sets
+Which place it is depends on `CEREBRUM_INDEX_PATH` in `.env`. The install script sets
 it to `data/` since 0.9.0. Older installs and those made by hand have everything in
 `vault/.cerebrum/`, unless you
 [moved it](read-only-and-second-instance.md#move-cerebrums-state-out-of-the-vault).
@@ -51,7 +51,8 @@ and the new one. A link to a place outside the vault is copied as a link, withou
 it points to.
 
 In the archive the main vault is `vault/`, any other `vaults/<name>/`, and what is kept
-outside the vaults is `data/`: the folders the install script makes. A history kept
+outside the vaults is `data/`: the folders the install script makes. The accounts
+database is in `data/database/`, a file for each table. A history kept
 neither in its vault nor beside the accounts database is in `other/<name>/`.
 
 The notes are plain files, so any other backup tool works on them too. Only the accounts

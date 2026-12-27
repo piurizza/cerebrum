@@ -88,7 +88,7 @@ _GROUP_ROLE = f"""
   JOIN group_rules ON group_rules.group_name = group_members.group_name
   WHERE group_members.user_id = users.id AND users.kind = 'person'
     AND group_rules.vault_id = vaults.id
-    AND group_members.issuer = ? AND group_members.signed_in_at > ?
+    AND group_members.issuer = %s AND group_members.signed_in_at > %s
     AND {STILL_LINKED}
   ORDER BY CASE group_rules.role
     WHEN 'write' THEN 3 WHEN 'propose' THEN 2 ELSE 1 END DESC
@@ -96,13 +96,13 @@ _GROUP_ROLE = f"""
 """
 
 
-def group_parameters() -> tuple[str, str]:
+def group_parameters() -> tuple[str, datetime]:
     """The values of `_GROUP_ROLE`: the configured provider, so that a list from
     a former one counts for nothing, and the oldest sign-in that still counts."""
     settings = get_settings()
     issuer = settings.oidc_issuer if settings.oidc_enabled else None
     since = datetime.now(UTC) - timedelta(days=settings.oidc_group_access_days)
-    return issuer or "", since.isoformat(timespec="seconds")
+    return issuer or "", since
 
 
 def vault_role(
@@ -143,7 +143,7 @@ def vault_role(
     account gets nothing."""
     key = rule_key(vault)
     issuer, since = group_parameters()
-    now = datetime.now(UTC).isoformat(timespec="seconds")
+    now = datetime.now(UTC)
     with auth_db.reading() as conn:
         row = conn.execute(
             "SELECT users.is_admin, vault_rules.role,"
@@ -151,14 +151,14 @@ def vault_role(
             " users.kind = 'agent' AS is_agent,"
             " users.is_admin AND EXISTS (SELECT 1 FROM emergency_access AS e"
             "  WHERE e.vault_id = vaults.id AND e.user_id = users.id"
-            "  AND e.expires_at > ?) AS in_emergency,"
+            "  AND e.expires_at > %s) AS in_emergency,"
             f" {_GROUP_ROLE} AS group_role"
             " FROM users"
-            " LEFT JOIN vaults ON vaults.key = ? AND vaults.removed_at IS NULL"
+            " LEFT JOIN vaults ON vaults.key = %s AND vaults.removed_at IS NULL"
             " LEFT JOIN vault_rules ON vault_rules.user_id = users.id"
             " AND vault_rules.vault_id = vaults.id"
             " LEFT JOIN vault_policy ON vault_policy.vault_id = vaults.id"
-            " WHERE users.id = ?",
+            " WHERE users.id = %s",
             (now, issuer, since, key, user_id),
         ).fetchone()
     if row is None:

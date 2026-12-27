@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.main import create_app
 from cerebrum.settings import get_settings
+from tests.postgres_support import connect_accounts
 from tests.vault_rows import set_default
 
 
@@ -26,10 +26,9 @@ def _start(
 ) -> list[str]:
     """The warnings startup logs for the main vault's access, with `stored`
     saved as its default before the server starts."""
-    seed = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
+    seed = connect_accounts()
     if stored is not None:
         set_default(seed, "@main", stored)
-    seed.close()
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     monkeypatch.setenv("CEREBRUM_MAIN_VAULT_ACCESS", variable)
     get_settings.cache_clear()

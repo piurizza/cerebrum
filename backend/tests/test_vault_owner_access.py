@@ -126,7 +126,7 @@ def _activity(admin: TestClient, action: str) -> list[sqlite3.Row]:
         run(
             _db(admin),
             "SELECT user_id, token_id, channel, vault, detail FROM activity"
-            " WHERE action = ? ORDER BY id",
+            " WHERE action = %s ORDER BY id",
             (action,),
         ).fetchall()
     )
@@ -206,7 +206,7 @@ def test_an_owner_can_make_another_person_an_owner_who_can_then_manage_access(
 def _promote(admin: TestClient, user_id: int) -> None:
     accounts = admin.app.state.auth_db  # type: ignore[attr-defined]
     with accounts.writing() as conn:
-        conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (user_id,))
+        conn.execute("UPDATE users SET is_admin = true WHERE id = %s", (user_id,))
 
 
 def test_an_owner_removes_a_rule(admin: TestClient) -> None:
@@ -409,7 +409,7 @@ def test_an_agents_token_is_refused_on_every_access_route(
     agent_id, headers = _agent(admin, "bot", "hr")
     if flag == "admin-flag":
         with _db(admin).writing() as conn:
-            conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (agent_id,))
+            conn.execute("UPDATE users SET is_admin = true WHERE id = %s", (agent_id,))
     target = _person(admin, "colin")
     method, path, body = _access_requests("hr", target.id)[index]
 
@@ -463,7 +463,7 @@ def test_an_access_change_with_a_persons_token_is_logged_with_the_token(
         "api",
     )
     assert first["vault"] == "hr"
-    assert json.loads(first["detail"]) == {"account_id": colleague.id, "role": "read"}
+    assert first["detail"] == {"account_id": colleague.id, "role": "read"}
     # A browser session names no token.
     assert (second["user_id"], second["token_id"], second["channel"]) == (
         owner.id,
@@ -474,7 +474,7 @@ def test_an_access_change_with_a_persons_token_is_logged_with_the_token(
     assert gone["token_id"] == token_id
     [changed] = _activity(admin, "vault-default-access-set")
     assert changed["token_id"] == token_id
-    assert json.loads(changed["detail"]) == {"access_without_rule": "read"}
+    assert changed["detail"] == {"access_without_rule": "read"}
 
 
 def test_a_read_only_token_is_refused_every_access_route(admin: TestClient) -> None:
@@ -573,7 +573,7 @@ def test_a_maintainer_sets_the_review_period_and_nothing_else(
     assert default.status_code == 403
     [entry] = _activity(admin, "vault-review-period-set")
     assert entry["user_id"] == maintainer.id
-    assert json.loads(entry["detail"]) == {"review_period_days": 30}
+    assert entry["detail"] == {"review_period_days": 30}
 
 
 def test_a_writer_can_neither_read_the_policy_nor_set_the_review_period(
@@ -793,7 +793,7 @@ def test_an_agent_and_a_read_only_token_manage_nothing(admin: TestClient) -> Non
     # Past the agent cap on purpose: the rule is inserted directly.
     with _db(admin).writing() as conn:
         conn.execute(
-            "UPDATE vault_rules SET role = 'owner' WHERE user_id = ?"
+            "UPDATE vault_rules SET role = 'owner' WHERE user_id = %s"
             " AND vault_id = (SELECT id FROM vaults WHERE key = 'hr')",
             (agent_id,),
         )

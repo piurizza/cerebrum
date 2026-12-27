@@ -73,7 +73,7 @@ class RuntimeVaultError(Exception):
 @dataclass(frozen=True)
 class RemovedVault:
     name: str
-    removed_at: str
+    removed_at: datetime
 
 
 def runtime_config(settings: Settings, base: Path, name: str) -> VaultConfig:
@@ -107,7 +107,7 @@ def live_runtime_names(auth_db: AccountsStore) -> list[str]:
             "SELECT key FROM vaults WHERE source = 'runtime' AND removed_at IS NULL"
             " ORDER BY created_at, key"
         ).fetchall()
-    return [row[0] for row in rows]
+    return [row["key"] for row in rows]
 
 
 def list_removed(auth_db: AccountsStore) -> list[RemovedVault]:
@@ -117,7 +117,7 @@ def list_removed(auth_db: AccountsStore) -> list[RemovedVault]:
             " WHERE source = 'runtime' AND removed_at IS NOT NULL"
             " ORDER BY removed_at DESC, key"
         ).fetchall()
-    return [RemovedVault(name=row[0], removed_at=row[1]) for row in rows]
+    return [RemovedVault(name=row["key"], removed_at=row["removed_at"]) for row in rows]
 
 
 def startup_runtime_configs(
@@ -309,16 +309,16 @@ def _commit_creation(
     lock, so it is live with its own preferences and the snapshot is never
     ahead of the database."""
     config = runtime.config
-    now = datetime.now(UTC).isoformat()
+    now = datetime.now(UTC)
     with auth_db.writing() as conn:
         conn.execute(
-            "UPDATE vaults SET removed_at = ? WHERE key = ? AND removed_at IS NULL",
+            "UPDATE vaults SET removed_at = %s WHERE key = %s AND removed_at IS NULL",
             (now, config.name),
         )
         conn.execute(
             "INSERT INTO vaults"
             " (key, source, created_at, created_by, last_root, last_seen_at)"
-            " VALUES (?, 'runtime', ?, (SELECT id FROM users WHERE id = ?), ?, ?)",
+            " VALUES (%s, 'runtime', %s, (SELECT id FROM users WHERE id = %s), %s, %s)",
             (config.name, now, int(caller.user_id), str(config.root), now),
         )
         snapshot = resolve_effective_settings(app, conn, include=[runtime])
@@ -399,7 +399,7 @@ async def restore_vault(
         with auth_db.reading() as conn:
             row = conn.execute(
                 "SELECT id, removed_at FROM vaults WHERE source = 'runtime'"
-                " AND key = ? ORDER BY id DESC LIMIT 1",
+                " AND key = %s ORDER BY id DESC LIMIT 1",
                 (name,),
             ).fetchone()
         if row is None:
@@ -415,7 +415,7 @@ async def restore_vault(
         try:
             with auth_db.writing() as conn:
                 conn.execute(
-                    "UPDATE vaults SET removed_at = NULL WHERE id = ?",
+                    "UPDATE vaults SET removed_at = NULL WHERE id = %s",
                     (row["id"],),
                 )
                 snapshot = resolve_effective_settings(app, conn, include=[runtime])
@@ -442,12 +442,12 @@ async def remove_vault(app: FastAPI, auth_db: AccountsStore, name: str) -> None:
             )
         with auth_db.writing() as conn:
             conn.execute(
-                "UPDATE vaults SET removed_at = ? WHERE source = 'runtime'"
-                " AND key = ? AND removed_at IS NULL",
-                (datetime.now(UTC).isoformat(), name),
+                "UPDATE vaults SET removed_at = %s WHERE source = 'runtime'"
+                " AND key = %s AND removed_at IS NULL",
+                (datetime.now(UTC), name),
             )
         await stop_vault(app, runtime)
-        with auth_db.reading() as conn:
+        with auth_db.writing() as conn:
             rebuild_effective_settings(app, conn)
 
 

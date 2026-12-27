@@ -6,7 +6,6 @@ more (decision 3; no agent loses what it had)."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,9 +19,9 @@ from cerebrum.accounts.vault_rules import (
     list_vault_rules,
 )
 from cerebrum.auth_db import AccountsStore
-from cerebrum.auth_db import connect as connect_auth_db
 from cerebrum.settings import VaultConfig
 from tests.accounts_sql import run
+from tests.postgres_support import connect_accounts
 from tests.test_vault_routes import vault_config
 from tests.vault_rows import add_rule, vault_id
 
@@ -39,15 +38,15 @@ _WORK = vault_config("work")
 @pytest.fixture
 def accounts(auth_db: AccountsStore) -> AccountsStore:
     for user_id, username, password_hash, is_admin in [
-        (_ADMIN, "admin", "x", 1),
-        (_PERSON, "member", "x", 0),
-        (_AGENT, "bot", NO_PASSWORD_HASH, 0),
-        (_OTHER_AGENT, "bot-2", NO_PASSWORD_HASH, 0),
+        (_ADMIN, "admin", "x", True),
+        (_PERSON, "member", "x", False),
+        (_AGENT, "bot", NO_PASSWORD_HASH, False),
+        (_OTHER_AGENT, "bot-2", NO_PASSWORD_HASH, False),
     ]:
         with auth_db.writing() as conn:
             conn.execute(
                 "INSERT INTO users (id, username, password_hash, is_admin, created_at,"
-                " kind) VALUES (?, ?, ?, ?, ?, ?)",
+                " kind) VALUES (%s, %s, %s, %s, %s, %s)",
                 (
                     user_id,
                     username,
@@ -78,7 +77,7 @@ def _before(auth_db: AccountsStore, vault: VaultConfig) -> str | None:
     stored = run(
         auth_db,
         "SELECT access_without_rule FROM vault_policy"
-        " JOIN vaults ON vaults.id = vault_policy.vault_id WHERE vaults.key = ?",
+        " JOIN vaults ON vaults.id = vault_policy.vault_id WHERE vaults.key = %s",
         (rule_key(vault),),
     ).fetchone()
     level = (stored[0] if stored else None) or vault.access_without_rule
@@ -110,7 +109,7 @@ def test_the_rule_equals_the_default_the_agent_had(
     with accounts.writing() as conn:
         conn.execute(
             "INSERT INTO vault_policy (vault_id, access_without_rule)"
-            " VALUES (?, 'propose')",
+            " VALUES (%s, 'propose')",
             (work,),
         )
 
@@ -144,11 +143,11 @@ def test_people_and_admins_get_no_rule(accounts: AccountsStore) -> None:
     with accounts.writing() as conn:
         conn.execute(
             "INSERT INTO oidc_identities (issuer, subject, user_id, created_at)"
-            " VALUES ('https://idp.example', 's', ?, ?)",
+            " VALUES ('https://idp.example', 's', %s, %s)",
             (_OTHER_AGENT, "2026-01-01T00:00:00"),
         )
-        conn.execute("UPDATE users SET kind = 'person' WHERE id = ?", (_OTHER_AGENT,))
-        conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (_AGENT,))
+        conn.execute("UPDATE users SET kind = 'person' WHERE id = %s", (_OTHER_AGENT,))
+        conn.execute("UPDATE users SET is_admin = true WHERE id = %s", (_AGENT,))
 
     backfill_agent_rules(accounts, [_MAIN])
 
@@ -160,7 +159,7 @@ def test_people_and_admins_get_no_rule(accounts: AccountsStore) -> None:
 def test_it_runs_once(accounts: AccountsStore) -> None:
     assert backfill_agent_rules(accounts, [_MAIN]) == 2
     with accounts.writing() as conn:
-        conn.execute("DELETE FROM vault_rules WHERE user_id = ?", (_AGENT,))
+        conn.execute("DELETE FROM vault_rules WHERE user_id = %s", (_AGENT,))
 
     # An admin removing an agent's rule later means what it says.
     assert backfill_agent_rules(accounts, [_MAIN]) == 0
@@ -180,18 +179,17 @@ def test_a_database_without_agents_is_marked_done_too(
 
 
 @pytest.fixture
-def agent_before_the_upgrade(vault: Path) -> None:
+def agent_before_the_upgrade() -> None:
     """An accounts database holding an agent with no rule at all, as an
     admin removing its main-vault rule leaves it. Request it before
     `client`, so it exists when the server starts."""
-    conn = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
+    conn = connect_accounts()
     run(
         conn,
         "INSERT INTO users (id, username, password_hash, created_at, kind)"
-        " VALUES (?, 'old-bot', ?, ?, 'agent')",
+        " VALUES (%s, 'old-bot', %s, %s, 'agent')",
         (_AGENT, NO_PASSWORD_HASH, datetime.now(UTC).isoformat()),
     )
-    conn.close()
 
 
 def test_server_startup_gives_an_existing_agent_its_rule_once(

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import threading
 from datetime import UTC, datetime, timedelta
@@ -24,13 +23,11 @@ VALID_PASSWORD = "correct horse battery staple"
 
 
 def _bootstrap_admin(auth_db: AccountsStore, username: str = "admin") -> User:
-    return asyncio.run(
-        register_account(
-            username,
-            VALID_PASSWORD,
-            get_settings().auth_setup_token.get_secret_value(),
-            auth_db,
-        )
+    return register_account(
+        username,
+        VALID_PASSWORD,
+        get_settings().auth_setup_token.get_secret_value(),
+        auth_db,
     )
 
 
@@ -106,7 +103,7 @@ def test_issue_session_refresh_token_expiry_matches_setting(
 
     row = run(auth_db, "SELECT expires_at FROM refresh_tokens").fetchone()
     settings = get_settings()
-    expires_at = datetime.fromisoformat(row["expires_at"])
+    expires_at = row["expires_at"]
     expected = datetime.now(UTC) + timedelta(days=settings.auth_refresh_token_ttl_days)
     assert abs((expires_at - expected).total_seconds()) < 5
 
@@ -134,7 +131,7 @@ def _insert_expired_refresh_token(
         conn.execute(
             """
             INSERT INTO refresh_tokens (user_id, token_hash, family_id, expires_at)
-            VALUES (?, ?, 'family-1', ?)
+            VALUES (%s, %s, 'family-1', %s)
             """,
             (user_id, token_hash, expires_at.isoformat()),
         )
@@ -173,7 +170,7 @@ def test_refresh_session_rotation_persists_new_token_under_same_family(
         auth_db,
         """
         SELECT user_id, family_id, revoked_at FROM refresh_tokens
-        WHERE token_hash = ?
+        WHERE token_hash = %s
         """,
         (new_token_hash,),
     ).fetchone()

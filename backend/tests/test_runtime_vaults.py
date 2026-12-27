@@ -22,7 +22,7 @@ from cerebrum import runtime_vaults
 from cerebrum.accounts.vault_policy import VaultPolicy, get_vault_policy
 from cerebrum.api.vaults import vaults_for
 from cerebrum.auth import Caller
-from cerebrum.index import indexer, word_index
+from cerebrum.index import indexer
 from cerebrum.index.db import connect_in_memory, list_notes
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.main import _refuse_vaults_nested_on_the_host, create_app
@@ -383,27 +383,6 @@ def test_a_rule_left_under_a_name_is_gone_after_creating_it(
         (False, "runtime"),
     ]
     assert rows[0]["removed_at"] is not None and rows[1]["removed_at"] is None
-
-
-def test_removing_a_vault_removes_its_word_index(
-    admin: TestClient, vaults_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(word_index, "FEWEST_NOTES", 1)
-    _write_note(vaults_dir / "support", "guide.md")
-    _create_ready(admin, "support")
-    state = vaults_dir / "support" / ".cerebrum"
-    words = state / "index.sqlite3-words"
-    until = time.monotonic() + 10
-    while not list(words.glob("*/meta.json")) and time.monotonic() < until:
-        time.sleep(0.05)
-    assert list(words.glob("*/meta.json"))
-    assert _search(admin, "support", "supportword") == ["guide.md"]
-
-    assert admin.delete("/api/vaults/support").status_code == 204
-
-    assert not words.exists()
-    assert not (state / "index.sqlite3").exists()
-    assert (vaults_dir / "support" / "guide.md").is_file()
 
 
 def test_removing_and_restoring_keeps_the_same_identity(

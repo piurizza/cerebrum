@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 from cerebrum.index import word_index
 from cerebrum.index.db import connect, connect_in_memory, paths_with_every_word
@@ -25,6 +26,15 @@ from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.word_index import WordIndex
 from cerebrum.index.word_worker import THREAD_NAME, WordWorker
 from tests.index_support import index_sql
+
+# `admin` and `vaults_dir` are fixtures.
+from tests.test_runtime_vaults import (  # noqa: F401  # pylint: disable=unused-import
+    _create_ready,
+    _search,
+    _write_note,
+    admin,
+    vaults_dir,
+)
 
 _WORDS = [
     "deploy",
@@ -232,7 +242,7 @@ def _die_after_writing(file: Path) -> None:
     def die() -> Any:
         os._exit(1)
 
-    index.writing = die  # type: ignore[method-assign]
+    setattr(index, "writing", die)  # noqa: B010 -- a type checker's view of it stays
     _words(index).update(index)
 
 
@@ -406,3 +416,24 @@ def test_notes_with_only_a_long_title_and_ties_are_ranked_as_sqlite_does(
         rebuild_index(index, vault)
         _update(index)
         assert _is_as_sqlite(index, monkeypatch) > 50
+
+
+def test_removing_a_vault_removes_its_word_index(
+    admin: TestClient,  # noqa: F811
+    vaults_dir: Path,  # noqa: F811
+) -> None:
+    _write_note(vaults_dir / "support", "guide.md")
+    _create_ready(admin, "support")
+    state = vaults_dir / "support" / ".cerebrum"
+    words = state / "index.sqlite3-words"
+    until = time.monotonic() + 10
+    while not list(words.glob("*/meta.json")) and time.monotonic() < until:
+        time.sleep(0.05)
+    assert list(words.glob("*/meta.json"))
+    assert _search(admin, "support", "supportword") == ["guide.md"]
+
+    assert admin.delete("/api/vaults/support").status_code == 204
+
+    assert not words.exists()
+    assert not (state / "index.sqlite3").exists()
+    assert (vaults_dir / "support" / "guide.md").is_file()

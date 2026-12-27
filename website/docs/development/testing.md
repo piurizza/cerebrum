@@ -20,6 +20,16 @@ CI runs the same checks on every pull request, plus a few more listed below.
 | Desktop | `make test-desktop` | vitest for the desktop app's own screen. |
 | Documentation | `make test-website` | The site's scripts, and that every release has an upgrade page. |
 
+The backend tests that need PostgreSQL run when `CEREBRUM_TEST_DATABASE_URL` names a
+server, and are skipped without it. Each makes a database of its own and drops it. In CI
+they always run, on the newest and the oldest version Cerebrum supports.
+
+```sh
+docker run -d --name cerebrum-test-db -p 127.0.0.1:5433:5432 \
+  -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector:1.0.0-pg18-trixie
+export CEREBRUM_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5433/postgres
+```
+
 Generated files have their own checks, which fail when the file no longer
 matches its source:
 

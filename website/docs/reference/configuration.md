@@ -91,6 +91,7 @@ as one worker, as in the shipped image.
 |---|---|---|---|
 | `CEREBRUM_INDEX_PATH` | `<vault>/.cerebrum/index.sqlite3` | yes | Where the search and link index lives. Blank means the default. Required outside the vault for a read-only vault. |
 | `CEREBRUM_AUTH_DB_PATH` | `<vault>/.cerebrum/auth.sqlite3` | yes | Where the accounts database (accounts, sessions, API tokens) lives. Blank means the default. Move the existing file before changing it, or Cerebrum starts with an empty one. |
+| `CEREBRUM_DATABASE_URL` | none | no | The PostgreSQL database (16 or newer, with UTF-8 text), as `postgresql://user:password@host:5432/name`. In the password, write characters such as `@`, `:`, `/` and `%` percent-encoded (`@` is `%40`). Cerebrum 1.0 will keep its accounts, history and search index there; for now it only connects and prepares the database. |
 | `CEREBRUM_DATA_HOST_PATH` | `./data` | yes | Host folder for the optional `/data/cerebrum` mount that holds the two files above when they live outside the vault. |
 
 ## Accounts and sign-in

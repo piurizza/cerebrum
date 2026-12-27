@@ -51,6 +51,7 @@ from tests.oidc_fake import (  # noqa: E402
     configure_oidc_env,
     pin_oidc_env_off,
 )
+from tests.postgres_support import new_database  # noqa: E402
 from tests.settings_support import APP_EDITABLE_VARIABLES  # noqa: E402
 
 # pylint: enable=wrong-import-position,ungrouped-imports
@@ -76,6 +77,7 @@ def _state_paths_inside_test_vault(monkeypatch: pytest.MonkeyPatch) -> None:
     `read_only_env` and `fake_provider` turn them back on."""
     monkeypatch.setenv("CEREBRUM_INDEX_PATH", "")
     monkeypatch.setenv("CEREBRUM_AUTH_DB_PATH", "")
+    monkeypatch.setenv("CEREBRUM_DATABASE_URL", "")
     monkeypatch.setenv("CEREBRUM_VAULT_READ_ONLY", "false")
     monkeypatch.setenv("CEREBRUM_VAULTS", "")
     monkeypatch.setenv("CEREBRUM_VAULT_NAME", "")
@@ -117,6 +119,12 @@ def auth_db(vault: Path) -> Iterator[sqlite3.Connection]:
     conn = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
     yield conn
     conn.close()
+
+
+@pytest.fixture
+def database_url() -> Iterator[str]:
+    """An empty PostgreSQL database of this test's own."""
+    yield from new_database()
 
 
 @pytest.fixture

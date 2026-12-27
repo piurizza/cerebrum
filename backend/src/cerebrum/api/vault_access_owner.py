@@ -342,7 +342,7 @@ def set_read_log_route(
     change itself is always in the activity log."""
     name = runtime.config.name
     if set_logs_reads(auth_db, rule_key(runtime.config), body.logs_reads):
-        forget_reads()
+        forget_reads(auth_db)
         record_activity(
             auth_db,
             caller,

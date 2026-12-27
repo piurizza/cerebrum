@@ -159,7 +159,7 @@ def reset_password_route(
         ) from exc
     except WeakPasswordError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    forget_account(sign_in_origin(request), username)
+    forget_account(auth_db, sign_in_origin(request), username)
     caller = Caller(str(user_id))
     record_admin_activity(auth_db, caller, "password-reset")
     return ResetPasswordResponse(username=username)

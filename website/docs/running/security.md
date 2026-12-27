@@ -46,7 +46,8 @@ Past a limit the answer is 429, with the seconds to wait in `Retry-After`.
 | Everything else, per token or session | 500 a second, and 1,000 at once | `CEREBRUM_API_LIMIT` |
 
 Wrong passwords for one account are forgotten an hour after the last one, the
-others after 15 minutes, and all when the server restarts. `0` turns either of the last two limits off.
+others after 15 minutes. A restart of the server doesn't clear them. `0` turns either of
+the last two limits off.
 
 **Behind a proxy of your own** (Caddy, Traefik, Tailscale serve), every request
 comes from the proxy's address, so everybody shares one. Whoever can reach the

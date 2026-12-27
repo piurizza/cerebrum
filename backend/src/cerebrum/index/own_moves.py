@@ -78,6 +78,11 @@ def noted_in(index: IndexFile) -> NoteTheMove:
 
 def is_own(index: IndexFile, move: Move) -> bool:
     old, new = move
+    if (index, (new, old)) in _unwritten:
+        # Moved back here, which the index doesn't know: it may still have the first.
+        _forget(index, (new, old))
+        _forget(index, move)
+        return False
     if _unwritten.get((index, move), 0) >= time.time() - _REMEMBERED:
         return True
     with index.reading() as conn:
@@ -92,7 +97,7 @@ def is_own(index: IndexFile, move: Move) -> bool:
         return True
     # Another program's. When it only took a move of ours back, a later one like
     # ours isn't ours.
-    if back or (index, (new, old)) in _unwritten:
+    if back:
         _forget(index, (new, old))
     return False
 

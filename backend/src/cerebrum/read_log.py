@@ -3,18 +3,15 @@ entries are in the activity log, whether or not that records changes."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import posixpath
-import threading
-import time
-from collections import OrderedDict
-from datetime import UTC, datetime
-
-import psycopg
+from datetime import UTC, datetime, timedelta
 
 from cerebrum.accounts.vault_access import rule_key
 from cerebrum.accounts.vault_identity import VAULT_ID_OF_KEY, require_vault_id
-from cerebrum.activity import Channel, record_activity
+from cerebrum.activity import Channel, add_activity_entry
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
 from cerebrum.vaults import VaultRuntime
@@ -23,11 +20,7 @@ logger = logging.getLogger(__name__)
 
 # The same note read again by the same account and token within this time is one
 # read: the web app loads a note again when its window comes back.
-_ONE_READ_SECONDS = 10 * 60
-_MOST_KEPT = 10_000
-
-_lately: OrderedDict[tuple[object, ...], float] = OrderedDict()
-_lock = threading.Lock()
+_ONE_READ = timedelta(minutes=10)
 
 
 def logs_reads(auth_db: AccountsStore, key: str) -> bool:
@@ -66,41 +59,38 @@ def record_read(  # pylint: disable=too-many-arguments,too-many-positional-argum
 ) -> None:
     """Log that `caller` was given the text at `path`, where the vault logs
     reads. Without a path: that of any note. Never raises."""
-    try:
-        if not logs_reads(auth_db, rule_key(runtime.config)):
-            return
-    except psycopg.Error:
-        logger.warning("could not tell whether the vault logs reads", exc_info=True)
-        return
     name = runtime.config.name
     if path is not None:
         # `x/../a.md` is the note `a.md`.
         path = posixpath.normpath(path)
     read = (caller.user_id, caller.token_id, name, path, *(detail or {}).values())
-    if _was_read_lately(read):
-        return
-    if not record_activity(
-        auth_db, caller, channel, name, "read", path=path, detail=detail, always=True
-    ):
-        with _lock:
-            _lately.pop(read, None)
+    key = hashlib.sha256(json.dumps(read).encode()).digest()
+    try:
+        with auth_db.reading() as conn:
+            is_new = conn.execute(
+                f"SELECT 1 FROM read_logs WHERE vault_id = {VAULT_ID_OF_KEY}"
+                " AND NOT EXISTS"
+                " (SELECT 1 FROM lately_read WHERE key = %s AND at > %s)",
+                (rule_key(runtime.config), key, datetime.now(UTC) - _ONE_READ),
+            ).fetchone()
+        if is_new is None:
+            return
+        now = datetime.now(UTC)
+        with auth_db.writing() as conn:
+            conn.execute("DELETE FROM lately_read WHERE at <= %s", (now - _ONE_READ,))
+            noted = conn.execute(
+                "INSERT INTO lately_read (key, at) VALUES (%s, %s)"
+                " ON CONFLICT DO NOTHING",
+                (key, now),
+            )
+            # Unless another request just did.
+            if noted.rowcount > 0:
+                add_activity_entry(conn, caller, channel, name, "read", path, detail)
+    except Exception:  # noqa: BLE001 -- the text was given; logging must not fail it
+        logger.warning("could not log a read", exc_info=True)
 
 
-def _was_read_lately(read: tuple[object, ...]) -> bool:
-    now = time.monotonic()
-    with _lock:
-        while _lately and (
-            len(_lately) >= _MOST_KEPT
-            or now - next(iter(_lately.values())) > _ONE_READ_SECONDS
-        ):
-            _lately.popitem(last=False)
-        if read in _lately:
-            return True
-        _lately[read] = now
-        return False
-
-
-def forget_reads() -> None:
-    """For a test, and when a vault's log is switched on."""
-    with _lock:
-        _lately.clear()
+def forget_reads(auth_db: AccountsStore) -> None:
+    """When a vault's log is switched on."""
+    with auth_db.writing() as conn:
+        conn.execute("DELETE FROM lately_read")

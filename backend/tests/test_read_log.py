@@ -79,7 +79,7 @@ def test_a_read_is_logged_only_where_switched_on(admin: TestClient) -> None:
     assert [one["channel"] for one in _reads(admin)] == ["api", "web"]
 
     assert _switch(admin, False) == 204
-    read_log.forget_reads(_db(admin))
+    run(_db(admin), "DELETE FROM lately_read")
     admin.get("/api/v/hr/notes/pay.md", headers=bob.session)
     assert len(_reads(admin)) == 2
 
@@ -228,7 +228,7 @@ def test_a_write_that_gives_the_note_back_is_a_read_too(admin: TestClient) -> No
 def test_several_servers_log_a_read_once(admin: TestClient) -> None:
     _switch(admin, True)
     admin.put("/api/v/hr/notes/a.md", json={"content": "x"})
-    read_log.forget_reads(_db(admin))
+    run(_db(admin), "DELETE FROM lately_read")
     before = len(_reads(admin))
     servers = [_db(admin), connect_accounts()]
     app = admin.app
@@ -242,3 +242,13 @@ def test_several_servers_log_a_read_once(admin: TestClient) -> None:
     with ThreadPoolExecutor(8) as threads:
         list(threads.map(read, range(24)))
     assert len(_reads(admin)) == before + 1
+
+
+def test_a_clock_put_back_does_not_stop_the_log(admin: TestClient) -> None:
+    admin.put("/api/v/hr/notes/a.md", json={"content": "x"})
+    _switch(admin, True)
+    admin.get("/api/v/hr/notes/a.md")
+    run(_db(admin), "UPDATE lately_read SET at = at + interval '1 hour'")
+    for _ in range(2):
+        admin.get("/api/v/hr/notes/a.md")
+    assert len(_reads(admin)) == 2

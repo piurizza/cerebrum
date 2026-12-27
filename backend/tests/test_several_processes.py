@@ -315,6 +315,26 @@ def test_a_move_back_the_index_could_not_take_ends_the_first(
     assert not is_own(db, ("a.md", "b.md"))
 
 
+def test_a_move_after_one_the_index_could_not_take_is_known(
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_note(vault, "b.md", "text")
+    with monkeypatch.context() as patched:
+
+        def full() -> None:
+            raise sqlite3.OperationalError("database or disk is full")
+
+        patched.setattr(db, "writing", full)
+        move_note(vault, "b.md", "a.md", note_the_move=noted_in(db))
+    # Then back, by another process, which knows nothing of the first.
+    with db.writing() as conn:
+        conn.execute(
+            "INSERT INTO own_moves (old, new, at) VALUES (?, ?, ?)",
+            ("a.md", "b.md", time.time()),
+        )
+    assert is_own(db, ("a.md", "b.md"))
+
+
 def test_a_new_note_where_one_was_moved_away_stays_in_the_index(
     vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -8,10 +8,17 @@ database, for every server process together, and a restart is no way in."""
 from __future__ import annotations
 
 import hashlib
+import logging
+import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import psycopg
+
 from cerebrum.auth_db import AccountsStore, Connection
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -44,8 +51,8 @@ class TooManyAttemptsError(Exception):
 
 @dataclass(frozen=True)
 class Throttle:
-    """The wrong passwords of one person, address or account, in a `writing()` block
-    of the accounts database: what is counted there, nobody else counts meanwhile."""
+    """The wrong passwords of one person, address or account. Counted in a `writing()`
+    block of the accounts database, nobody else counts any meanwhile."""
 
     conn: Connection
     who: tuple[str, ...]
@@ -64,12 +71,13 @@ class Throttle:
             " WHERE key = %s AND forgotten_at > %s",
             (self._key, now),
         ).fetchone()
-        if known is None:
+        # Made later than now: the clock was put back, and the wait would last until
+        # it is there again. `begin` gives it the present time.
+        if known is None or known["last"] > now:
             return 0
         wait = self.allowance.wait_after(known["count"])
-        left = (known["last"] - now).total_seconds() + wait
-        # Never more, should the clock have been put back.
-        return int(min(left, wait - 1)) + 1 if left > 0 else 0
+        since = (now - known["last"]).total_seconds()
+        return max(0, math.ceil(wait - since))
 
     def begin(self) -> None:
         """Count an attempt as wrong until `forgive` says otherwise, so that
@@ -141,20 +149,36 @@ def _confirming(conn: Connection, user_id: int) -> Throttle:
     return Throttle(conn, ("confirming", str(user_id)), _CONFIRMING)
 
 
+def _begin(
+    auth_db: AccountsStore, counted: Callable[[Connection], list[Throttle]]
+) -> None:
+    """Count an attempt at each of `counted`, or at none while one has to wait."""
+
+    def check(conn: Connection) -> list[Throttle]:
+        throttles = counted(conn)
+        if left := max(throttle.left() for throttle in throttles):
+            raise TooManyAttemptsError(left)
+        return throttles
+
+    # First where nobody waits for anybody: a flood of refused attempts, or a
+    # database that is gone, must not hold up those who write.
+    with auth_db.reading() as conn:
+        check(conn)
+    with auth_db.writing() as conn:
+        for throttle in check(conn):
+            throttle.begin()
+
+
 def begin_sign_in(auth_db: AccountsStore, origin: Origin, username: str) -> None:
     """Before a password is checked. See `Throttle.begin`. A shared address
     doesn't wait for guesses at any account: one stranger would keep everybody
     out."""
-    with auth_db.writing() as conn:
+
+    def counted(conn: Connection) -> list[Throttle]:
         by_account = _by_account(conn, origin, username)
-        by_address = None if origin.is_shared else _by_address(conn, origin)
-        # Both asked before either counts: a refusal must not lengthen the
-        # other's wait.
-        if left := max(by_account.left(), by_address.left() if by_address else 0):
-            raise TooManyAttemptsError(left)
-        by_account.begin()
-        if by_address:
-            by_address.begin()
+        return [by_account, *([] if origin.is_shared else [_by_address(conn, origin)])]
+
+    _begin(auth_db, counted)
 
 
 def end_sign_in(auth_db: AccountsStore, origin: Origin, username: str) -> None:
@@ -168,13 +192,16 @@ def end_sign_in(auth_db: AccountsStore, origin: Origin, username: str) -> None:
 
 def forget_account(auth_db: AccountsStore, origin: Origin, username: str) -> None:
     """The account has a new password: the wrong ones from here were of the old."""
-    with auth_db.writing() as conn:
-        _by_account(conn, origin, username).forgive(everything=True)
+    try:
+        with auth_db.writing() as conn:
+            _by_account(conn, origin, username).forgive(everything=True)
+    except psycopg.Error:
+        # The password is changed already.
+        logger.warning("could not forget the wrong passwords", exc_info=True)
 
 
 def begin_confirming(auth_db: AccountsStore, user_id: int) -> None:
-    with auth_db.writing() as conn:
-        _confirming(conn, user_id).begin()
+    _begin(auth_db, lambda conn: [_confirming(conn, user_id)])
 
 
 def end_confirming(auth_db: AccountsStore, user_id: int) -> None:

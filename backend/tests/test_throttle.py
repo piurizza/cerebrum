@@ -6,6 +6,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 import pytest
 from fastapi import Request
 
@@ -125,7 +126,11 @@ def test_a_clock_put_back_does_not_make_the_wait_longer(
     tested = Tested(auth_db, free=1, longest_wait=100, remembered=900)
     tested.begin()
     clock.wait(-3600)
-    assert tested.wait() == 5
+    # One goes through, and the wait is what it always is.
+    tested.begin()
+    assert tested.wait() == 10
+    clock.wait(10)
+    tested.begin()
 
 
 def test_a_refusal_for_the_address_does_not_count_for_the_account(
@@ -143,6 +148,34 @@ def test_a_refusal_for_the_address_does_not_count_for_the_account(
     assert raised.value.wait == 5
     clock.wait(5)
     throttle.begin_sign_in(auth_db, here, "own")
+
+
+def test_confirming_counts_together_too(auth_db: AccountsStore) -> None:
+    servers = [auth_db, connect_accounts()]
+    for number in range(5):
+        throttle.begin_confirming(servers[number % 2], 1)
+    for server in servers:
+        with pytest.raises(TooManyAttemptsError):
+            throttle.begin_confirming(server, 1)
+    throttle.begin_confirming(auth_db, 2)
+
+
+def test_who_has_to_wait_waits_for_no_writer(auth_db: AccountsStore) -> None:
+    here = Origin("192.0.2.1")
+    for _ in range(5):
+        throttle.begin_sign_in(auth_db, here, "own")
+    with connect_accounts().writing(), pytest.raises(TooManyAttemptsError):
+        throttle.begin_sign_in(auth_db, here, "own")
+
+
+def test_a_reset_password_stays_when_the_wrong_ones_cannot_be_forgotten(
+    auth_db: AccountsStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def gone() -> None:
+        raise psycopg.OperationalError("the database is gone")
+
+    monkeypatch.setattr(auth_db, "writing", gone)
+    throttle.forget_account(auth_db, Origin("192.0.2.1"), "own")
 
 
 def test_several_servers_count_together(

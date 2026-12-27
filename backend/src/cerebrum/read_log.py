@@ -42,6 +42,8 @@ def set_logs_reads(auth_db: AccountsStore, key: str, logs: bool) -> bool:
                 " ON CONFLICT DO NOTHING",
                 (vault_id, datetime.now(UTC)),
             )
+            # What was read just before it was switched off counts again.
+            conn.execute("DELETE FROM lately_read")
         else:
             done = conn.execute(
                 "DELETE FROM read_logs WHERE vault_id = %s", (vault_id,)
@@ -66,18 +68,23 @@ def record_read(  # pylint: disable=too-many-arguments,too-many-positional-argum
     read = (caller.user_id, caller.token_id, name, path, *(detail or {}).values())
     key = hashlib.sha256(json.dumps(read).encode()).digest()
     try:
+        now = datetime.now(UTC)
         with auth_db.reading() as conn:
             is_new = conn.execute(
                 f"SELECT 1 FROM read_logs WHERE vault_id = {VAULT_ID_OF_KEY}"
                 " AND NOT EXISTS"
-                " (SELECT 1 FROM lately_read WHERE key = %s AND at > %s)",
-                (rule_key(runtime.config), key, datetime.now(UTC) - _ONE_READ),
+                " (SELECT 1 FROM lately_read WHERE key = %s AND at > %s AND at <= %s)",
+                (rule_key(runtime.config), key, now - _ONE_READ, now),
             ).fetchone()
         if is_new is None:
             return
-        now = datetime.now(UTC)
         with auth_db.writing() as conn:
-            conn.execute("DELETE FROM lately_read WHERE at <= %s", (now - _ONE_READ,))
+            now = datetime.now(UTC)
+            # Also those from later than now: the clock was put back.
+            conn.execute(
+                "DELETE FROM lately_read WHERE at <= %s OR at > %s",
+                (now - _ONE_READ, now),
+            )
             noted = conn.execute(
                 "INSERT INTO lately_read (key, at) VALUES (%s, %s)"
                 " ON CONFLICT DO NOTHING",
@@ -88,9 +95,3 @@ def record_read(  # pylint: disable=too-many-arguments,too-many-positional-argum
                 add_activity_entry(conn, caller, channel, name, "read", path, detail)
     except Exception:  # noqa: BLE001 -- the text was given; logging must not fail it
         logger.warning("could not log a read", exc_info=True)
-
-
-def forget_reads(auth_db: AccountsStore) -> None:
-    """When a vault's log is switched on."""
-    with auth_db.writing() as conn:
-        conn.execute("DELETE FROM lately_read")

@@ -121,6 +121,16 @@ def _prepare(conn: Connection) -> None:
     conn.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
 
 
+def allow_long(conn: Connection) -> None:
+    """This transaction may take hours, whatever the server's own limits are."""
+    conn.execute(
+        "SET LOCAL statement_timeout = 0;"
+        " SET LOCAL idle_in_transaction_session_timeout = 0"
+    )
+    if conn.info.server_version >= 170000:
+        conn.execute("SET LOCAL transaction_timeout = 0")
+
+
 def _require_usable(conn: Connection, where: str) -> None:
     version = conn.info.server_version // 10000
     if version < _OLDEST_VERSION:

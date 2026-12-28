@@ -1,25 +1,21 @@
 # Backups
 
-Back up the **vault folder**, the **`.env` file** and, where there is one, the
-**`data` folder** with its `compose.override.yaml`. With the install script, all are
-in `~/cerebrum-server`.
+The [backup command](#taking-a-backup) puts your notes and the database in one archive.
+Keep the **`.env` file** and, if you have one, the **override file** with it. With the
+install script, all are in `~/cerebrum-server`.
 
 | What | Where | Why |
 |---|---|---|
 | Your notes and images | `vault/` | They are the notes. |
 | The database | PostgreSQL, in the Docker volume `cerebrum_database` | Accounts, password hashes, sessions, API tokens, invites and the [note history](note-history.md). It can't be rebuilt. |
-| Settings and secrets | `.env` | Holds `AUTH_JWT_SECRET`, `AUTH_SETUP_TOKEN` and, if you use one, `OIDC_CLIENT_SECRET`. |
-| The search index | `data/index.sqlite3`, or `vault/.cerebrum/index.sqlite3` | Optional: Cerebrum rebuilds it from the notes on every start. The same goes for the folder `index.sqlite3-words` beside it. |
+| Settings and secrets | `.env` | Holds `AUTH_JWT_SECRET`, `AUTH_SETUP_TOKEN`, the database's password and, if you use one, `OIDC_CLIENT_SECRET`. |
+| The search index | `data/index.sqlite3`, or `vault/.cerebrum/index.sqlite3` | Not needed: Cerebrum rebuilds it from the notes. The same goes for the folder `index.sqlite3-words` beside it. |
 
-The note history is no backup by itself, as it is on the same disk as the notes.
-
-Which place it is depends on `CEREBRUM_INDEX_PATH` in `.env`. The install script sets
-it to `data/` since 0.9.0. Older installs and those made by hand have everything in
-`vault/.cerebrum/`, unless you
-[moved it](read-only-and-second-instance.md#move-cerebrums-state-out-of-the-vault).
+The note history is no backup by itself, as it is on the same disk as the notes. A copy
+of the folders alone has no accounts and no history.
 
 !!! warning "Keep backups private"
-    The accounts database and `.env` hold login secrets. Store copies where
+    The archive and `.env` hold login secrets. Store copies where
     only you can read them.
 
 ## Taking a backup
@@ -54,10 +50,8 @@ database is in `data/database/`, a file for each table. A history that 0.10 kept
 isn't in the database yet is where it was, or in `other/<name>/`.
 
 The notes are plain files, so any other backup tool works on them too. Only the
-database needs the command.
-
-Copying while Cerebrum runs is usually fine for the notes, but the accounts
-database may be caught mid-write.
+database needs the command. Don't copy the files of its Docker volume while it runs:
+they may be caught mid-write.
 
 ## Older versions with git
 
@@ -87,40 +81,92 @@ git repository already needs only a line `.cerebrum/` in its `.gitignore`.
 
 ## Restoring
 
-1. Stop Cerebrum: `docker compose down`.
-2. Put `.env`, the vault folder, and the data folder and override file back, whichever
-   of them you have. Move what is there aside first: an `auth.sqlite3-wal` of the
-   newer database must not stay next to the older one. An archive of the backup
-   command unpacks with `tar -xzf`. One of them holds `auth.sqlite3`: `data/` or `vault/.cerebrum/`.
-3. Start Cerebrum: `docker compose up -d`. It rebuilds the search index from
-   the notes.
+This puts an archive of the backup command back, on the same server or on a new one.
+The archive can be of the version you install or an older one, from 1.0 on; for one of
+0.10, see [below](#a-backup-of-010).
 
-Restore the accounts database **before** starting. If Cerebrum starts with no
-accounts database, it creates an empty one, and the setup token in `.env`
-works again for whoever has it.
+1. **On the same server,** stop Cerebrum in the install folder, and move the notes that
+   are there aside:
 
-### With the state in a Docker volume
+    ```sh
+    docker compose stop backend
+    mv vault vault.before
+    ```
 
-With `data/` in [a volume](read-only-and-second-instance.md#keep-the-state-in-a-docker-volume-on-macos-and-windows),
-nothing reads the unpacked folder `data/`. Between steps 2 and 3, empty the volume and
-copy the folder into it, with your own `CEREBRUM_UID` and `CEREBRUM_GID` where they
-aren't 1000. This deletes the accounts and the history now in the volume:
+    Do the same with `vaults/`, if there is one.
+
+    **On a new server,** don't run the install script yet. Make the folder, put `.env` and
+    the override file in it, and download the Compose file. In a hand install, clone
+    the repository instead.
+
+    ```sh
+    mkdir ~/cerebrum-server && cd ~/cerebrum-server
+    cp ~/cerebrum-backup-2026-12-28.env .env
+    mkdir data
+    curl -fsSLO https://github.com/piurizza/cerebrum/releases/latest/download/compose.yaml
+    ```
+
+2. Unpack the notes. The files of the database are left out, as the next step reads them
+   from the archive:
+
+    ```sh
+    tar -xzf ~/cerebrum-backup-2026-12-28.tar.gz --exclude=data/database
+    ```
+
+3. Put the database back:
+
+    ```sh
+    docker compose run --rm -T backend python -m cerebrum.restore \
+      < ~/cerebrum-backup-2026-12-28.tar.gz
+    ```
+
+    It fills the database completely or changes nothing, and says which. If there are
+    accounts in it already, it refuses. To delete them, with the settings and the note
+    history that are there now, add `--replace` after `cerebrum.restore`.
+
+4. Start Cerebrum: `docker compose up -d`. It rebuilds the search index from the notes.
+
+Do step 3 **before** the first start on a new server. A Cerebrum without accounts lets
+whoever has the setup token in `.env` make the first one.
+
+The database of the backup takes as much free space in the container's `/tmp` meanwhile
+as it has in the archive when unpacked. A token or an account you removed after the
+backup is there again: remove it once more.
+
+With a [PostgreSQL server of your own](../reference/configuration.md#state-outside-the-vault),
+the steps are the same: `CEREBRUM_DATABASE_URL` in `.env` says where the database goes. You
+can also use its own tools, such as `pg_dump`, for the database. Take the notes at about
+the same time, or the history has changes the notes don't.
+
+### After going back to an older version
+
+A newer Cerebrum may have changed the tables, and then an older one says so and doesn't
+start. It can't replace that database either, so take a backup with the newer version,
+empty the database, and restore the backup from before the update. This deletes
+everything in the database that Compose runs:
 
 ```sh
-docker compose run --rm --no-deps --user 0 -v "$PWD/data:/old:ro" backend \
-  sh -c 'test -f /old/auth.sqlite3 && find /data/cerebrum -mindepth 1 -delete &&
-    cp -a /old/. /data/cerebrum/ && chown -R 1000:1000 /data/cerebrum'
+docker compose stop backend
+docker compose exec database psql -U cerebrum \
+  -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
 ```
+
+### A backup of 0.10
+
+It has the accounts in a file, `auth.sqlite3`, and `cerebrum.restore` refuses it. Do
+steps 1 and 2 and skip step 3. Then run the
+[install command](../install/upgrade.md#upgrade-an-install-script-install), which adds
+the password of the database to the old `.env`. In a hand install, add it
+[yourself](../upgrade/1.0.0.md#upgrade), then start Cerebrum. It copies the accounts of that file into
+the empty database, as in [the upgrade to 1.0](../upgrade/1.0.0.md). On the same server the
+database isn't empty, so restore it with 0.10 or on a new server.
 
 ## Moving to another server
 
-Install Cerebrum on the new server, stop it, copy the vault folder, `.env`, and the data
-folder and override file over the new ones, and start it. If the old server has no data
-folder, delete the new one's `data` and `compose.override.yaml`: the copied `.env` says
-that the accounts are in the vault folder.
+1. On the old server, stop the web server, so that nobody changes a note any more, and
+   [take a backup](#taking-a-backup): `docker compose stop frontend`.
+2. Follow the steps for a new server under [Restoring](#restoring).
+3. If your user id differs there, update `CEREBRUM_UID` and `CEREBRUM_GID` in `.env`
+   before step 3 (`id -u` and `id -g` print them), so Cerebrum can write to the vault.
 
-- If your user id differs on the new server, update `CEREBRUM_UID` and
-  `CEREBRUM_GID` in `.env` (`id -u` and `id -g` print them), so Cerebrum can
-  write to the vault.
-- Keep the same HTTPS address if you can: the phone app belongs to its
-  address.
+Keep the same HTTPS address if you can: the phone app belongs to its address.

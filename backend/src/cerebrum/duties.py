@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import multiprocessing
+import os
+import signal
+import threading
 import time
 from collections.abc import Callable
 
@@ -29,6 +33,20 @@ LOOK_SECONDS = 1.0
 ASK_SECONDS = 30.0
 
 _NO_EMBEDDINGS = "the embeddings endpoint is down"
+
+
+def end_with_main_process() -> None:
+    """Stops this process, one of several, once the one that started it is gone:
+    killed, it can't stop them, and they would go on and keep the port."""
+    main = multiprocessing.parent_process()
+    if main is None:
+        return
+
+    def wait() -> None:
+        main.join()
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=wait, name="cerebrum-main-gone", daemon=True).start()
 
 
 class Duties:

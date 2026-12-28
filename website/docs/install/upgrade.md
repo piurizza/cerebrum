@@ -83,6 +83,10 @@ docker compose up -d
 
 To upgrade again later, run `git checkout main` before the usual steps.
 
+!!! warning "Going back from 1.0 to 0.10"
+    0.10 starts with the accounts, settings and note history as they were at the
+    upgrade. See [1.0.0](../upgrade/1.0.0.md#go-back).
+
 A release that moved where Cerebrum keeps its state needs that step undone too.
 
 !!! warning "Going back to 0.4.0 or older"

@@ -10,7 +10,7 @@ it never fails on changes Cerebrum made.
 ## Move Cerebrum's state out of the vault
 
 The install script has done this since 0.9.0: if your install folder has
-`data/auth.sqlite3`, go on to [read-only mode](#turn-on-read-only-mode).
+`data/index.sqlite3`, go on to [read-only mode](#turn-on-read-only-mode).
 
 Otherwise Cerebrum keeps its search index in `vault/.cerebrum/`. Read-only mode needs
 it outside the vault, and you may want that anyway, for example when the vault is a git

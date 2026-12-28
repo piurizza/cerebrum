@@ -8,10 +8,12 @@ All of it or nothing. The notes and files in the archive are only unpacked, with
 from __future__ import annotations
 
 import argparse
+import gzip
 import re
 import sys
 import tarfile
 import tempfile
+import zlib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
@@ -21,7 +23,7 @@ from psycopg import sql
 
 from cerebrum.backup import DATABASE_FOLDER, SEQUENCES
 from cerebrum.database.migrate import Migration, load_migrations, migrate_in
-from cerebrum.database.pool import Connection, DatabaseError, open_pool
+from cerebrum.database.pool import Connection, DatabaseError, allow_long, open_pool
 from cerebrum.settings import Settings, get_settings
 
 _CREATED = re.compile(r"^CREATE (?:UNLOGGED )?TABLE (\w+)", re.MULTILINE)
@@ -42,17 +44,24 @@ def restore(settings: Settings, archive: BinaryIO, *, replace: bool = False) -> 
         _unpack(archive, Path(folder))
         try:
             with pool.connection() as conn, conn.transaction():
+                allow_long(conn)
                 _refuse_when_running(conn)
                 _make_room(conn, replace)
                 _fill(conn, Path(folder))
         except psycopg.Error as exc:
             raise RestoreError(f"The database refused the backup: {exc}") from exc
+        except ValueError as exc:
+            raise RestoreError(f"The archive is damaged: {exc}") from exc
 
 
 def _unpack(archive: BinaryIO, to: Path) -> None:
     """Only the files of the database, by their own names."""
     try:
-        with tarfile.open(fileobj=archive, mode="r|*") as opened:
+        # Not left to `tarfile`, which doesn't look at the checksum at the end.
+        with (
+            gzip.open(archive) as content_of,
+            tarfile.open(fileobj=content_of, mode="r|") as opened,
+        ):
             for member in opened:
                 name = Path(member.name)
                 if name.parent != Path(DATABASE_FOLDER) or not member.isfile():
@@ -62,8 +71,13 @@ def _unpack(archive: BinaryIO, to: Path) -> None:
                 with (to / name.name).open("wb") as file:
                     while part := content.read(_CHUNK):
                         file.write(part)
-    except (tarfile.TarError, EOFError, OSError) as exc:
-        raise RestoreError(f"The archive can't be read to its end: {exc}") from exc
+            while content_of.read(_CHUNK):
+                pass
+    except (tarfile.TarError, zlib.error, EOFError, OSError, ValueError) as exc:
+        if isinstance(exc, OSError) and exc.errno is not None:
+            # Such as no space, which is not the archive's fault.
+            raise RestoreError(f"The archive can't be unpacked: {exc}") from exc
+        raise RestoreError(f"The archive is damaged: {exc}") from exc
     if not (to / "schema_migrations.copy").exists():
         raise RestoreError(
             "The archive has no PostgreSQL database in it. One of 0.10 or older has"
@@ -91,6 +105,8 @@ def _make_room(conn: Connection, replace: bool) -> None:
             "SELECT tablename FROM pg_tables WHERE schemaname = current_schema()"
         )
     }
+    if "schema_migrations" in there:
+        _refuse_newer(conn)
     ours = there & {*_CREATED.findall(text), "schema_migrations"}
     in_use = any(
         conn.execute(
@@ -109,6 +125,18 @@ def _make_room(conn: Connection, replace: bool) -> None:
     for function in _FUNCTION.findall(text):
         conn.execute(
             sql.SQL("DROP FUNCTION IF EXISTS {}").format(sql.Identifier(function))
+        )
+
+
+def _refuse_newer(conn: Connection) -> None:
+    """Its tables that this release doesn't know would stay, and be in the way of
+    the next update."""
+    row = conn.execute("SELECT max(version) AS version FROM schema_migrations")
+    [version] = [one["version"] or 0 for one in row]
+    if version > len(load_migrations()):
+        raise RestoreError(
+            "A newer Cerebrum has used this database. Restore the backup with that"
+            " version, or into a new, empty database."
         )
 
 
@@ -147,7 +175,7 @@ def _fill(conn: Connection, folder: Path) -> None:
             for part in _parts(folder / f"{table}.copy"):
                 rows.write(part)
         conn.execute(sql.SQL("ALTER TABLE {} ENABLE TRIGGER USER").format(name))
-    _set_sequences(conn, folder / SEQUENCES)
+    _set_sequences(conn, tables, folder / SEQUENCES)
 
 
 def _names(known: list[Migration]) -> set[str]:
@@ -160,16 +188,31 @@ def _parts(file: Path) -> Iterator[bytes]:
             yield part
 
 
-def _set_sequences(conn: Connection, file: Path) -> None:
-    """So that a new row doesn't get the number of one there is, or was."""
+def _set_sequences(conn: Connection, tables: list[str], file: Path) -> None:
+    """So that a new row doesn't get the number of one there is, or was. Only those
+    made just now, as `setval` can't be undone."""
     if not file.exists():
         raise RestoreError(f"The archive is not complete: {SEQUENCES} is missing.")
-    for row in file.read_text(encoding="utf-8").splitlines():
-        name, last = row.split("\t")
+    lasts = dict(row.split("\t") for row in file.read_text("utf-8").splitlines())
+    ours = conn.execute(
+        "SELECT s.relname AS name, s.oid::regclass AS sequence FROM pg_class s"
+        " JOIN pg_depend d ON d.objid = s.oid AND d.deptype IN ('a', 'i')"
+        "  AND d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass"
+        " JOIN pg_class t ON t.oid = d.refobjid"
+        " WHERE s.relkind = 'S' AND t.relname = ANY(%s)"
+        "  AND t.relnamespace = current_schema()::regnamespace",
+        (tables,),
+    ).fetchall()
+    for row in ours:
+        last = lasts.get(row["name"])
+        if last is None:
+            raise RestoreError(
+                f"The archive is not complete: {row['name']} is missing."
+            )
         # None yet.
         if last != "\\N":
             conn.execute(
-                "SELECT setval(quote_ident(%s)::regclass, %s)", (name, int(last))
+                "SELECT setval(%s::regclass, %s)", (row["sequence"], int(last))
             )
 
 

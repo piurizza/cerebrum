@@ -30,7 +30,13 @@ from psycopg import sql
 
 from cerebrum.accounts.vault_access import rule_key
 from cerebrum.auth_db import AccountsStore
-from cerebrum.database.pool import Connection, DatabaseError, Pool, open_pool
+from cerebrum.database.pool import (
+    Connection,
+    DatabaseError,
+    Pool,
+    allow_long,
+    open_pool,
+)
 from cerebrum.history.worker import old_history_file
 from cerebrum.index.word_index import words_folder
 from cerebrum.runtime_vaults import list_removed, live_runtime_vaults, runtime_config
@@ -166,7 +172,7 @@ class Backup:
                 conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
                 with conn.transaction():
                     # What reads the archive may be slow, and the connection waits.
-                    conn.execute("SET LOCAL idle_in_transaction_session_timeout = 0")
+                    allow_long(conn)
                     tables = conn.execute(
                         "SELECT tablename FROM pg_tables"
                         " WHERE schemaname = current_schema() ORDER BY tablename"

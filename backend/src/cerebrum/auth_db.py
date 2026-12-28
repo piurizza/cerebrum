@@ -11,7 +11,7 @@ from typing import Any
 
 import psycopg
 
-from cerebrum.database.pool import Connection, Pool
+from cerebrum.database.pool import Connection, Pool, allow_long
 
 __all__ = ["AccountsStore", "Connection", "Row", "UniqueViolation", "one"]
 
@@ -64,6 +64,7 @@ class AccountsStore:
             with self._pool.connection() as conn, conn.transaction():
                 if however_long:
                     conn.execute("SET LOCAL lock_timeout = 0")
+                    allow_long(conn)
                 # Other processes; `_writing` is for this one, and held on
                 # through `after_commit`.
                 conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK,))

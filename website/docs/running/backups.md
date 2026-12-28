@@ -138,10 +138,26 @@ the steps are the same: `CEREBRUM_DATABASE_URL` in `.env` says where the databas
 can also use its own tools, such as `pg_dump`, for the database. Take the notes at about
 the same time, or the history has changes the notes don't.
 
+### After going back to an older version
+
+A newer Cerebrum may have changed the tables, and then an older one says so and doesn't
+start. It can't replace that database either, so take a backup with the newer version,
+empty the database, and restore the backup from before the update. This deletes
+everything in the database that Compose runs:
+
+```sh
+docker compose stop backend
+docker compose exec database psql -U cerebrum \
+  -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
+```
+
 ### A backup of 0.10
 
 It has the accounts in a file, `auth.sqlite3`, and `cerebrum.restore` refuses it. Do
-steps 1 and 2, skip step 3, and start Cerebrum: it copies the accounts of that file into
+steps 1 and 2 and skip step 3. Then run the
+[install command](../install/upgrade.md#upgrade-an-install-script-install), which adds
+the password of the database to the old `.env`. In a hand install, add it
+[yourself](../upgrade/1.0.0.md#upgrade), then start Cerebrum. It copies the accounts of that file into
 the empty database, as in [the upgrade to 1.0](../upgrade/1.0.0.md). On the same server the
 database isn't empty, so restore it with 0.10 or on a new server.
 

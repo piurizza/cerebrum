@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import io
 import os
@@ -162,7 +163,13 @@ def test_a_bad_archive_changes_nothing(empty: Settings, archive: bytes) -> None:
     before = _tables(_backup(empty))
     raw = gzip.decompress(archive)
     broken = {
-        "can't be read": archive[: len(archive) // 2],
+        "is damaged": archive[: len(archive) // 2],
+        # The checksum at the end.
+        "CRC check failed": archive[:-6] + bytes([archive[-6] ^ 1]) + archive[-5:],
+        "invalid literal": gzip.compress(raw.replace(b"\n4\tchanges", b"\nx\tchanges")),
+        "users_id_seq is missing": gzip.compress(
+            raw.replace(b"users_id_seq\t", b"other_id_seq\t")
+        ),
         "no PostgreSQL": _without(archive, "schema_migrations.copy"),
         "proposals is missing": _without(archive, "proposals.copy"),
         "sequences.txt is missing": _without(archive, "sequences.txt"),
@@ -173,6 +180,50 @@ def test_a_bad_archive_changes_nothing(empty: Settings, archive: bytes) -> None:
         with pytest.raises(RestoreError, match=message):
             _restore(empty, one, replace=True)
         assert _tables(_backup(empty)) == before, message
+
+
+def test_what_a_newer_version_used_stays(empty: Settings, archive: bytes) -> None:
+    _restore(empty, archive)
+    with psycopg.connect(_url(empty)) as conn:
+        conn.execute("INSERT INTO schema_migrations (version, name) VALUES (5, 'new')")
+    with pytest.raises(RestoreError, match="newer Cerebrum has used"):
+        _restore(empty, archive, replace=True)
+
+
+def test_a_full_disk_is_not_the_archives_fault(
+    empty: Settings, archive: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object, **__: object) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(Path, "open", full)
+    with pytest.raises(RestoreError, match="can't be unpacked.*No space left"):
+        _restore(empty, archive)
+
+
+def test_other_tables_and_limits_of_the_database(empty: Settings) -> None:
+    with open_pool(_url(empty)) as pool:
+        migrate(pool)
+    with psycopg.connect(_url(empty)) as conn:
+        conn.execute("CREATE TABLE other (id serial, x int)")
+        conn.execute("INSERT INTO other (x) VALUES (1)")
+        name = conn.info.dbname
+        conn.execute(f'ALTER DATABASE "{name}" SET statement_timeout = 1'.encode())
+    archive = _backup(empty)
+    with psycopg.connect(_url(empty)) as conn:
+        conn.execute("SET statement_timeout = 0")
+        conn.execute("INSERT INTO other (x) VALUES (2)")
+    _restore(empty, archive)
+    with psycopg.connect(_url(empty)) as conn:
+        conn.execute("SET statement_timeout = 0")
+        conn.execute("INSERT INTO other (x) VALUES (3)")
+        ids = conn.execute("SELECT id FROM other ORDER BY id").fetchall()
+        assert ids == [(1,), (2,), (3,)]
+    # Into one without them.
+    with new_database() as url:
+        _restore(
+            empty.model_copy(update={"cerebrum_database_url": SecretStr(url)}), archive
+        )
 
 
 def test_a_backup_of_an_older_version(empty: Settings) -> None:

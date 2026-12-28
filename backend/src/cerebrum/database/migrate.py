@@ -86,7 +86,7 @@ def _apply(conn: Connection, known: list[Migration]) -> None:
         raise DatabaseError(
             f"A newer Cerebrum has used this database (its tables are at version"
             f" {current}, this release knows {len(known)}). Start that version"
-            " again, or restore a backup from before the update."
+            " again, or empty the database and restore a backup from before the update."
         )
     for migration in known[current:]:
         logger.info("database change %04d %s", migration.version, migration.name)

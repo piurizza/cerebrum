@@ -18,15 +18,17 @@ docker compose up -d
 sh "$here/check_database.sh" .
 
 # Not while Cerebrum uses it, and not over accounts by mistake.
-if docker compose run --rm -T backend python -m cerebrum.restore <"$archive"; then
-	echo "restored under a running server" >&2
-	exit 1
-fi
+refuses() {
+	if said=$(docker compose run --rm -T backend python -m cerebrum.restore <"$archive" 2>&1); then
+		echo "restored, but should have said: $1" >&2
+		exit 1
+	fi
+	echo "$said"
+	echo "$said" | grep -q -e "$1"
+}
+refuses "Stop it first"
 docker compose stop backend
-if docker compose run --rm -T backend python -m cerebrum.restore <"$archive"; then
-	echo "restored over the accounts without --replace" >&2
-	exit 1
-fi
+refuses "add --replace"
 docker compose run --rm -T backend python -m cerebrum.restore --replace <"$archive"
 docker compose up -d
 sh "$here/check_database.sh" .

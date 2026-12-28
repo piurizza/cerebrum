@@ -201,6 +201,7 @@ def test_following_waits_for_no_scan(
 ) -> None:
     """The scans share asyncio's own threads, and can fill them for minutes."""
     app = cast(FastAPI, admin.app)
+    assert admin.post("/api/vaults", json={"name": "support"}).status_code == 201
     go_on = threading.Event()
 
     async def fill() -> list[asyncio.Future[bool]]:
@@ -214,6 +215,12 @@ def test_following_waits_for_no_scan(
         with ThreadPoolExecutor(1) as threads:
             asked = threads.submit(admin.get, "/api/instance-settings")
             assert asked.result(timeout=10).status_code == 200
+            threads.submit(admin.delete, "/api/vaults/support")
+            deadline = time.monotonic() + 10
+            while "support" in app.state.vaults:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            go_on.set()
         assert current_settings().instance.token_max_days.value == 5
     finally:
         go_on.set()
@@ -265,3 +272,17 @@ def test_a_database_put_back_is_followed_too(
         time.sleep(0.1)
     assert admin.post("/api/vaults", json={"name": "support"}).status_code == 201
     assert admin.get("/api/v/support/notes").status_code == 200
+
+
+def test_a_change_that_was_seen_and_then_lost_is_not_waited_for(
+    admin: TestClient,  # noqa: F811
+) -> None:
+    app = cast(FastAPI, admin.app)
+    app.state.auth_db.saw(app.state.auth_db.changes_seen + 5)
+    with ThreadPoolExecutor(1) as threads:
+        asked = threads.submit(admin.get, "/api/notes")
+        try:
+            assert asked.result(timeout=10).status_code == 200
+        finally:
+            # Lets a request that waits for ever go.
+            run(app.state.auth_db, "UPDATE instance SET changes = changes + 10")

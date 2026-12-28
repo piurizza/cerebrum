@@ -152,7 +152,8 @@ def test_the_lists_follow_the_review_period(client: TestClient) -> None:
         "ten.md": f"reviewed: {_day(10)}",
         "forty.md": f"reviewed: {_day(40)}",
         "by.md": f"review_by: {_day(1)}",
-        "later.md": f"review_by: {_day(-1)}",
+        # Not tomorrow, which comes when this runs at midnight.
+        "later.md": f"review_by: {_day(-9)}",
         "again.md": f"review_by: {_day(20)}\nreviewed: {_day(5)}",
         "old.md": f"reviewed: {_day(90)}\nsuperseded_by: new.md",
     }.items():

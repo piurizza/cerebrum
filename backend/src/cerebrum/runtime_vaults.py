@@ -353,7 +353,9 @@ async def _alone(app: FastAPI) -> AsyncIterator[None]:
     knows of all before."""
     others = named_lock("the list of vaults")
     # Before `vaults_lock`, which a request may need: another process can take long.
-    entering = asyncio.get_running_loop().run_in_executor(None, others.__enter__)
+    entering = asyncio.get_running_loop().run_in_executor(
+        app.state.follower.waiting, others.__enter__
+    )
     try:
         await asyncio.shield(entering)
         async with app.state.vaults_lock:
@@ -485,8 +487,10 @@ async def remove_vault(app: FastAPI, auth_db: AccountsStore, name: str) -> None:
                 " AND key = %s AND removed_at IS NULL",
                 (datetime.now(UTC), name),
             )
-        await _withdraw(app, runtime)
-        finishing = app.state.follower.finish(_finish_removal(app, runtime))
+        try:
+            await _withdraw(app, runtime)
+        finally:
+            finishing = app.state.follower.finish(_finish_removal(app, runtime))
         with auth_db.writing() as conn:
             rebuild_effective_settings(app, conn)
     # Not with the lock held, or every request would wait for it.

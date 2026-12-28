@@ -77,6 +77,13 @@ class AccountsStore:
         with self._seeing:
             self.changes_seen = max(self.changes_seen, changes)
 
+    def saw_less(self, changes: int, than: int) -> None:
+        """The database was put back under the running server, to `changes`, after
+        `than` had been seen."""
+        with self._seeing:
+            if self.changes_seen == than:
+                self.changes_seen = changes
+
     def read_changes(self) -> int:
         with self.reading() as conn:
             changes = int(one(conn.execute("SELECT changes FROM instance"))["changes"])

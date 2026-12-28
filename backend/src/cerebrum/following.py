@@ -47,14 +47,19 @@ class Follower:
         # Of its own: every request may wait for this, and in the pool that all share
         # it would wait for the scans of the folders. `vaults_lock` lets one in.
         self._threads = ThreadPoolExecutor(1, "cerebrum-follow")
+        # Another, to wait for the other processes (`runtime_vaults.py`).
+        self.waiting = ThreadPoolExecutor(1, "cerebrum-wait")
 
     async def catch_up(self) -> None:
         """Until this process has all that its requests have seen of the database."""
         while self._followed < self._auth_db.changes_seen:
-            if self._running is None:
-                self._running = asyncio.create_task(self._follow())
-            # The others wait for it too, so it goes on when this request is dropped.
-            await asyncio.shield(self._running)
+            await self._follow_once()
+
+    async def _follow_once(self) -> None:
+        if self._running is None:
+            self._running = asyncio.create_task(self._follow())
+        # The others wait for it too, so it goes on when this request is dropped.
+        await asyncio.shield(self._running)
 
     async def _follow(self) -> None:
         try:
@@ -65,13 +70,14 @@ class Follower:
 
     async def follow_locked(self) -> None:
         """`catch_up` for whoever holds `vaults_lock`, whatever was seen."""
+        seen = self._auth_db.changes_seen
         known = await self.in_thread(self._read)
+        if known.changes < seen:
+            # Or `catch_up` would wait for the rest for ever.
+            self._auth_db.saw_less(known.changes, seen)
         if known.changes == self._followed:
             return
         await follow_vaults(self._app, self._auth_db, known.vaults)
-        if known.changes < self._followed:
-            # The database was put back under the running server.
-            self._auth_db.changes_seen = known.changes
         self._followed = known.changes
 
     async def in_thread[T](self, work: Callable[[], T]) -> T:
@@ -98,7 +104,7 @@ class Follower:
                 changes = await self.in_thread(self._auth_db.read_changes)
                 await self.catch_up()
                 if changes < self._followed:
-                    await self._follow()
+                    await self._follow_once()
             except psycopg.Error as exc:
                 logger.warning("could not look for changed settings: %s", exc)
             except Exception:  # noqa: BLE001 -- the next look may do
@@ -110,3 +116,4 @@ class Follower:
             await asyncio.gather(self._running, return_exceptions=True)
         await asyncio.gather(*self._stopping, return_exceptions=True)
         self._threads.shutdown()
+        self.waiting.shutdown()

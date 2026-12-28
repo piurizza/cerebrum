@@ -36,6 +36,7 @@ from cerebrum.background import run_to_end
 from cerebrum.database.copy_accounts import copy_accounts, is_copy_of
 from cerebrum.database.migrate import migrate
 from cerebrum.database.pool import DatabaseError, Pool, open_pool
+from cerebrum.following import Follower
 from cerebrum.history.worker import run_history, stop_history
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.index_file import IndexFile
@@ -51,6 +52,7 @@ from cerebrum.notes.service import vault_folder_ids
 from cerebrum.request_log import RememberClient, log_clients
 from cerebrum.runtime_vaults import (
     close_vault_indexes,
+    live_runtime_vaults,
     start_indexing,
     startup_runtime_configs,
     stop_all_vault_tasks,
@@ -420,6 +422,27 @@ def _build_runtime(
     )
 
 
+def _build_vaults(
+    settings: Settings,
+    auth_db: AccountsStore,
+    configs: list[VaultConfig],
+    stack: AsyncExitStack,
+) -> dict[str, VaultRuntime]:
+    """The vaults of the settings, `configs`, then those created in the app."""
+    vaults = {
+        config.name: _build_runtime(config, settings, stack, source="env")
+        for config in configs
+    }
+    live = live_runtime_vaults(auth_db)
+    for config, reason in startup_runtime_configs(settings, list(live), configs):
+        runtime = _build_runtime(
+            config, settings, stack, source="runtime", reason=reason
+        )
+        runtime.opened_as = live[config.name]
+        vaults[config.name] = runtime
+    return vaults
+
+
 def _start_indexing_every_vault(app: FastAPI, vaults: dict[str, VaultRuntime]) -> None:
     """Index every available vault in the background (KTD9), its watcher
     and backstop starting when its scan ends. A vault whose index is
@@ -466,21 +489,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Each configured vault's identity, before anything reads a rule or
         # a runtime vault is loaded.
         reconcile_vaults(app.state.auth_db, configs)
+        # Before the first read of what it follows.
+        app.state.follower = Follower(app, app.state.auth_db)
         # A variable wider than a saved default widens access on upgrade.
         warn_if_variable_shadows_main_default(app.state.auth_db, configs[0])
 
         # One runtime per served vault (KTD3), each with its own index:
         # the settings' vaults, then the runtime vaults.
-        vaults = {
-            config.name: _build_runtime(config, settings, stack, source="env")
-            for config in configs
-        }
-        for config, reason in startup_runtime_configs(
-            settings, app.state.auth_db, configs
-        ):
-            vaults[config.name] = _build_runtime(
-                config, settings, stack, source="runtime", reason=reason
-            )
+        vaults = _build_vaults(settings, app.state.auth_db, configs, stack)
         # A vault's default access applies to people only; an agent that
         # reached a vault through one gets the same level as a rule (once).
         backfill_agent_rules(
@@ -546,6 +562,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # -- before the index and accounts connections close (KTD2). Covers
         # the vaults created while running too.
         stack.push_async_callback(stop_all_vault_tasks, app)
+        stack.push_async_callback(app.state.follower.stop)
         # Each vault's watcher and backstop start when its scan ends: they
         # assume the index already reflects an initial full scan. An
         # unavailable vault gets neither and stays empty until a restart.
@@ -557,6 +574,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         purge = asyncio.create_task(run_trash_purge(app))
         app.state.trash_purge_task = purge
         stack.push_async_callback(_stop_task, purge)
+        following = asyncio.create_task(app.state.follower.run())
+        stack.push_async_callback(_stop_task, following)
         keeping_history = asyncio.create_task(run_history(app))
         stack.push_async_callback(_stop_task, keeping_history)
 

@@ -58,6 +58,9 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
     # Where the vault comes from: the settings (`env`, the main vault
     # included) or an admin creating it in the app (`runtime`, KTD11).
     source: VaultSource = "env"
+    # The `vaults` row of a runtime vault and how often it was restored: another
+    # process that removed and restored it changed this (`following.py`).
+    opened_as: tuple[int, int] | None = None
     # Why a runtime vault was marked unavailable at startup (its folder
     # failed the KTD16 check, or sits inside another vault on the host).
     reason: str | None = None

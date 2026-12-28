@@ -11,6 +11,7 @@ from cerebrum.accounts.oidc import flow_cookie_audience
 from cerebrum.accounts.tokens import TokenLimits, create_api_token
 from cerebrum.auth import AuthenticationError, Caller, verify_credential
 from cerebrum.auth_db import AccountsStore, one
+from cerebrum.following import Follower
 from cerebrum.mcp.auth import SharedFunctionTokenVerifier
 from cerebrum.settings import get_settings
 from tests.accounts_sql import run, token_audience
@@ -19,11 +20,11 @@ from tests.postgres_support import connect_accounts
 
 @pytest.fixture
 def app(auth_db: AccountsStore) -> FastAPI:
-    # `SharedFunctionTokenVerifier` only ever reads `app.state.auth_db`
-    # (via `mcp/context.py`'s `get_auth_db()`) -- a bare `FastAPI()` with
-    # that one attribute set is enough, no need for the full `create_app()`.
+    # `SharedFunctionTokenVerifier` only ever reads these two -- a bare `FastAPI()`
+    # with them is enough, no need for the full `create_app()`.
     fastapi_app = FastAPI()
     fastapi_app.state.auth_db = auth_db
+    fastapi_app.state.follower = Follower(fastapi_app, auth_db)
     return fastapi_app
 
 

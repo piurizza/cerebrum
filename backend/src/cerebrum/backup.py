@@ -33,7 +33,7 @@ from cerebrum.auth_db import AccountsStore
 from cerebrum.database.pool import DatabaseError, Pool, open_pool
 from cerebrum.history.worker import old_history_file
 from cerebrum.index.word_index import words_folder
-from cerebrum.runtime_vaults import list_removed, live_runtime_names, runtime_config
+from cerebrum.runtime_vaults import list_removed, live_runtime_vaults, runtime_config
 from cerebrum.settings import Settings, VaultConfig, get_settings
 
 _SIDE_FILES = ("", "-wal", "-shm", "-journal")
@@ -229,7 +229,7 @@ def _vaults(settings: Settings, pool: Pool, problems: list[str]) -> list[VaultCo
     configs = settings.vault_configs()
     accounts = AccountsStore(pool)
     try:
-        names = live_runtime_names(accounts)
+        names = list(live_runtime_vaults(accounts))
         removed = [vault.name for vault in list_removed(accounts)]
     except psycopg.Error as exc:
         problems.append(f"the vaults made in the app: {exc}")

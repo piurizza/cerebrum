@@ -252,6 +252,8 @@ def test_a_failure_resolving_the_snapshot_rolls_the_change_back(
     authenticated_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     admin = authenticated_client
+    # The next request looks whether another process changed something too.
+    admin.get("/api/vaults")
     before = current_settings()
 
     def boom(*_args: object, **_kwargs: object) -> None:

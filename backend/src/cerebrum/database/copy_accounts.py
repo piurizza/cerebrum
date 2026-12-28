@@ -51,6 +51,9 @@ _TABLES = (
     "activity",
 )
 
+# What this version added to them.
+_NEW = {("vaults", "times_restored"), ("instance", "changes")}
+
 
 class CopyError(RuntimeError):
     """The accounts can't be copied. The message is for whoever runs the server."""
@@ -118,7 +121,11 @@ def _refuse_other_versions(source: sqlite3.Connection) -> None:
 
 def _copy_table(source: sqlite3.Connection, conn: Connection, table: str) -> int:
     name = sql.Identifier(table)
-    types = _column_types(conn, table)
+    types = {
+        column: kind
+        for column, kind in _column_types(conn, table).items()
+        if (table, column) not in _NEW
+    }
     readers = [_READERS.get(kind, _as_it_is) for kind in types.values()]
     # By name: a file that was updated over the years has its columns in another
     # order, and some that nothing uses any more.

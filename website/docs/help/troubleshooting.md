@@ -44,7 +44,7 @@ nothing and says why:
   back to it. If the message says that a version before 0.9 was the last to use
   them, update to 0.10, start it once, then update again.
 - **"were already copied to a database, and the one in use has none"**: the
-  database is new or was lost. Restore a backup of it, or check
+  database is new or was lost. [Restore a backup](../running/backups.md#restoring) of it, or check
   `CEREBRUM_DATABASE_URL`. The old file only has the accounts as they were at the
   update, with every token you have revoked since.
 - **A warning that the file "was used after its accounts were copied"**: you went back
@@ -55,7 +55,7 @@ nothing and says why:
 
 ### It refuses to start in read-only mode
 
-Read-only mode needs the index and the accounts database outside the vault.
+Read-only mode needs the index, and the accounts file of 0.10, outside the vault.
 Set `CEREBRUM_INDEX_PATH` and `CEREBRUM_AUTH_DB_PATH` as described in
 [Read-only vault](../running/read-only-and-second-instance.md#turn-on-read-only-mode).
 

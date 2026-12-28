@@ -484,6 +484,13 @@ nothing in them is new, so that a note moved during the copy is there. Without t
 index and `.env`. It ends with 1 and says
 what is missing when something can't be read.
 
+**Restore:** `python -m cerebrum.restore` reads such an archive from standard input and
+fills the database in one transaction: it makes the tables at the version the backup has,
+copies the rows with the triggers off, and sets the sequences, whose last values are in
+`sequences.txt`, so that no number is given out twice. The next start brings an older
+backup up to date. It refuses while a server is connected, and over accounts or histories
+unless `--replace` is given. Notes are only unpacked, by whoever restores them.
+
 **Notes that need repair:** a note whose front matter can't be parsed, or
 whose bytes aren't UTF-8, is indexed from what can be read of it (body text,
 file name as title, no tags or dates) and gets a row in `note_problems` with

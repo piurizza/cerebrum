@@ -12,19 +12,21 @@ it never fails on changes Cerebrum made.
 The install script has done this since 0.9.0: if your install folder has
 `data/auth.sqlite3`, go on to [read-only mode](#turn-on-read-only-mode).
 
-Otherwise Cerebrum keeps its search index and accounts database in
-`vault/.cerebrum/`. Read-only mode needs both outside the vault, and you may
-want that anyway, for example when the vault is a git repository.
-
-On an **existing** install, move the accounts database first, or Cerebrum
-starts with an empty one. It refuses to start when the setting points at a
-missing file while the old one is still in the vault. In the install folder:
+Otherwise Cerebrum keeps its search index in `vault/.cerebrum/`. Read-only mode needs
+it outside the vault, and you may want that anyway, for example when the vault is a git
+repository. In the install folder:
 
 ```sh
 docker compose down
 mkdir -p data                               # as yourself, so Cerebrum can write
-mv vault/.cerebrum/auth.sqlite3* data/      # with its -wal and -shm files
-mv vault/.cerebrum/index.sqlite3-history data/   # note history, if there is any
+```
+
+If this install was once on 0.10, its old accounts and [note history](note-history.md) are
+in `vault/.cerebrum/` too. Move them along:
+
+```sh
+mv vault/.cerebrum/auth.sqlite3* data/
+mv vault/.cerebrum/index.sqlite3-history data/   # if it is there
 ```
 
 Then:
@@ -52,15 +54,13 @@ Then:
 
 3. `docker compose up -d`.
 
-Only the accounts and the [note history](note-history.md) move: the index is
-rebuilt from the notes, but its new path still has to be set in step 2. Back up `data/` from now on; see
-[Backups](backups.md).
+The index is rebuilt from the notes at its new path.
 
-## Keep the state in a Docker volume on macOS and Windows
+## Keep the search index in a Docker volume on macOS and Windows
 
 Docker Desktop shares your folders with the container through a layer that databases
-don't get on with as well as with a disk. The notes are fine there. To be on the safe
-side, keep the search index, the accounts and the history in a volume of Docker's own.
+don't get on with as well as with a disk. The notes are fine there, and the accounts and
+the history are in a volume of Docker's own already. The search index can be in one too.
 
 1. Move the state out of the vault, as above, so that it is in `data/`.
 2. In the override file, use a volume in place of the folder:
@@ -74,7 +74,7 @@ side, keep the search index, the accounts and the history in a volume of Docker'
       cerebrum-data:
     ```
 
-3. Copy the state into it. Use your own `CEREBRUM_UID` and `CEREBRUM_GID` from `.env`
+3. Give it to Cerebrum's user, with the old accounts of 0.10 where there are any. Use your own `CEREBRUM_UID` and `CEREBRUM_GID` from `.env`
    where they aren't 1000:
 
     ```sh
@@ -86,9 +86,7 @@ side, keep the search index, the accounts and the history in a volume of Docker'
 
 4. Check that you can sign in, then move the folder `data/` somewhere else.
 
-From then on the accounts are no longer in a folder you can see: back them up with the
-[backup command](backups.md#taking-a-backup). `docker compose down -v` deletes the
-volume, and the accounts with it.
+`docker compose down -v` deletes every volume, also that of the database with the accounts.
 
 ## Turn on read-only mode
 
@@ -148,8 +146,7 @@ the other, as whichever account has the same number there.
     The script generates new secrets for it. Never copy the main instance's
     `.env`.
 
-2. Stop it: `docker compose down` in `~/cerebrum-readonly`. Its accounts database is in
-   its own `data/` already.
+2. Stop it: `docker compose down` in `~/cerebrum-readonly`. It has a database of its own.
 
 3. In `~/cerebrum-readonly/.env`, point it at the main vault and turn on
    read-only mode:

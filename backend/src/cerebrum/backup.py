@@ -30,11 +30,15 @@ from psycopg import sql
 
 from cerebrum.accounts.vault_access import rule_key
 from cerebrum.auth_db import AccountsStore
-from cerebrum.database.pool import DatabaseError, Pool, open_pool
+from cerebrum.database.pool import Connection, DatabaseError, Pool, open_pool
 from cerebrum.history.worker import old_history_file
 from cerebrum.index.word_index import words_folder
 from cerebrum.runtime_vaults import list_removed, live_runtime_vaults, runtime_config
 from cerebrum.settings import Settings, VaultConfig, get_settings
+
+DATABASE_FOLDER = "data/database"
+# The last number given out in each table.
+SEQUENCES = "sequences.txt"
 
 _SIDE_FILES = ("", "-wal", "-shm", "-journal")
 # How often to try what changes during the copy.
@@ -161,20 +165,39 @@ class Backup:
             with pool.connection() as conn:
                 conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
                 with conn.transaction():
+                    # What reads the archive may be slow, and the connection waits.
+                    conn.execute("SET LOCAL idle_in_transaction_session_timeout = 0")
                     tables = conn.execute(
                         "SELECT tablename FROM pg_tables"
                         " WHERE schemaname = current_schema() ORDER BY tablename"
                     ).fetchall()
                     for table in (row["tablename"] for row in tables):
-                        with tempfile.SpooledTemporaryFile(_IN_MEMORY) as content:
-                            command = sql.SQL("COPY {} TO STDOUT")
-                            name = sql.Identifier(table)
-                            with conn.cursor().copy(command.format(name)) as rows:
-                                for part in rows:
-                                    content.write(part)
-                            self._add_own(content, f"data/database/{table}.copy")
+                        command = sql.SQL("COPY {} TO STDOUT")
+                        self._add_rows(
+                            conn,
+                            command.format(sql.Identifier(table)),
+                            f"{table}.copy",
+                        )
+                    # After the tables: a number given out meanwhile is higher.
+                    self._add_rows(
+                        conn,
+                        sql.SQL(
+                            "COPY (SELECT sequencename, last_value FROM pg_sequences"
+                            " WHERE schemaname = current_schema()) TO STDOUT"
+                        ),
+                        SEQUENCES,
+                    )
         except (psycopg.Error, OSError) as exc:
             self.problems.append(f"the database: {exc}")
+
+    def _add_rows(
+        self, conn: Connection, command: sql.SQL | sql.Composed, name: str
+    ) -> None:
+        with tempfile.SpooledTemporaryFile(_IN_MEMORY) as content:
+            with conn.cursor().copy(command) as rows:
+                for part in rows:
+                    content.write(part)
+            self._add_own(content, f"{DATABASE_FOLDER}/{name}")
 
     def _add_database(self, file: Path, name: str) -> None:
         """A copy as of one moment, whatever is being written."""

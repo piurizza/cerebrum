@@ -351,9 +351,9 @@ main one:
    account that can use the vault, such as an
    [agent account](agents-and-access.md#agents) made for it, and have them
    pass `vault` with the vault's name.
-4. Remove the old container, its accounts database
-   (`auth.sqlite3` and its `-wal` and `-shm` files, in `data/` or
-   `vault/.cerebrum/`) and its phone-app install.
+4. Remove the old containers with their database, which can't be undone:
+   `docker compose down --volumes` in its install folder. Remove its phone-app install
+   too.
 
 People you invited to the second instance have no account on the main one.
 Invite them there, then give them the vault under **Vault access (admin)**.

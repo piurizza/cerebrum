@@ -453,6 +453,9 @@ jobs:
           sh deploy/install.sh
           sh deploy/check_database.sh "$CEREBRUM_INSTALL_DIR"
 
+      - name: A backup can be put back
+        run: sh deploy/check_restore.sh "$CEREBRUM_INSTALL_DIR"
+
       - name: Install with a PostgreSQL server of one's own
         env:
           CEREBRUM_INSTALL_DIR: ${{ github.workspace }}/../cerebrum-own-database

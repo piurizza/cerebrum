@@ -102,7 +102,8 @@ describe("VaultProvider on a bare address", () => {
     renderWithVault(<Probe />, { path: "/" });
 
     expect(await screen.findByText("vault: main, shown: default")).toBeInTheDocument();
-    expect(document.title).toBe("default - Cerebrum");
+    // An effect sets it, after the page shows the name.
+    await waitFor(() => expect(document.title).toBe("default - Cerebrum"));
   });
 });
 

@@ -80,9 +80,37 @@ def tags_match(note_tag: str, query_tag: str) -> bool:
     return note_tag == query_tag or note_tag.startswith(query_tag + "/")
 
 
+@dataclass(frozen=True)
+class QueryTerm:
+    """Words that stand together, or, with `starts`, one word and every longer
+    word it starts."""
+
+    text: str
+    starts: bool = False
+
+    def __str__(self) -> str:
+        # Quoted, so a word like OR, AND or NOT is a plain word, not an FTS5
+        # operator.
+        return f'"{self.text}"{"*" if self.starts else ""}'
+
+
 def fts_query(text: str, *, match_all: bool = False) -> str:
-    """The FTS5 query for the text of a parsed query, empty when it has no
-    words: a note matches with any of the terms, or with `match_all` all of
+    """The FTS5 query for the text of a parsed query, empty when it has no words."""
+    return fts_match(query_terms(text, match_all=match_all), match_all=match_all)
+
+
+def fts_match(terms: list[list[QueryTerm]], *, match_all: bool) -> str:
+    """`query_terms` as FTS5 takes them."""
+    groups = [
+        f"({' OR '.join(map(str, group))})" if len(group) > 1 else str(group[0])
+        for group in terms
+    ]
+    return (" AND " if match_all else " OR ").join(groups)
+
+
+def query_terms(text: str, *, match_all: bool = False) -> list[list[QueryTerm]]:
+    """What to look for, for the text of a parsed query: a note matches with
+    a term of any of the groups, or with `match_all` of each of
     them. A word also matches longer words it starts. Words in quotes must
     stand together, in that order.
 
@@ -103,13 +131,11 @@ def fts_query(text: str, *, match_all: bool = False) -> str:
     rest = _QUOTED.sub(take, text)
     if not match_all:
         phrases += [token for token in ids_in(rest) for _ in range(ID_WEIGHT)]
-    # Each term is quoted so a word like OR, AND or NOT is a plain word, not
-    # an FTS5 operator.
     words = re.findall(r"\w+", rest)
     very = _very_words(words, ids_in(rest))
-    terms = [_term(word, word in very) for word in words]
-    terms += [f'"{phrase}"' for phrase in phrases if re.search(r"\w", phrase)]
-    return (" AND " if match_all else " OR ").join(terms)
+    terms = [_forms(word, word in very) for word in words]
+    terms += [[QueryTerm(phrase)] for phrase in phrases if re.search(r"\w", phrase)]
+    return terms
 
 
 def _has_digit(word: str) -> bool:
@@ -130,22 +156,22 @@ def _very_words(words: list[str], ids: list[str]) -> set[str]:
     return set(very[:_MOST_IDS])
 
 
-def _term(word: str, very: bool) -> str:
-    """The term for a word, longer words it starts included, and with `very`
+def _forms(word: str, very: bool) -> list[QueryTerm]:
+    """The terms for a word, longer words it starts included, and with `very`
     the word itself once more.
 
     The index has "deploy" as `deploi`, as it writes a last `y`, but
     "deployment" as `deploy`: neither starts with the other. So a word such as
     "deploying" is also looked up with its `y` kept, which `deploye` does (the
     index drops that `e`), and "deployment" also as "deploy"."""
-    forms = [f'"{word}"*']
+    forms = [QueryTerm(word, starts=True)]
     if form := _KEEPS_Y.fullmatch(word):
-        forms.append(f'"{form[1]}e"*')
+        forms.append(QueryTerm(f"{form[1]}e", starts=True))
     elif form := _HAS_Y.fullmatch(word):
-        forms.append(f'"{form[1]}"')
+        forms.append(QueryTerm(form[1]))
     if very:
-        forms.append(f'"{word}"')
-    return f"({' OR '.join(forms)})" if len(forms) > 1 else forms[0]
+        forms.append(QueryTerm(word))
+    return forms
 
 
 def ids_in(text: str) -> list[str]:

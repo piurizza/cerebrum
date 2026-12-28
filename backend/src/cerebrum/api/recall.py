@@ -4,7 +4,6 @@ writes keywords and has `search-notes`, so no MCP tool offers this."""
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -13,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from cerebrum.api.deps import get_auth_db, get_caller
 from cerebrum.api.search import VaultHit, in_turn, in_vault, searchable_vaults
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.search.recall import recall
 
 router = APIRouter()
@@ -47,13 +47,13 @@ def recall_notes(
     body: RecallRequest,
     request: Request,
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> RecallAnswer:
     """The notes that answer the prompt, best first; often none. Several vaults
     take turns, and are refused, as in `GET /api/search-vaults`."""
     state = request.app.state
     found = [
-        [(vault, hit) for hit in recall(vault.conn, body.prompt, body.k)]
+        [(vault, hit) for hit in recall(vault.index, body.prompt, body.k)]
         for vault in searchable_vaults(state, auth_db, caller, body.vaults)
     ]
     return RecallAnswer(

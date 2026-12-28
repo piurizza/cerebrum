@@ -63,8 +63,7 @@ TLS, sign-in and OIDC, the limits on requests, CORS, `CEREBRUM_ALLOW_REMOTE_IMAG
 In the app, a retention of `0` means keep every entry. The variable still
 rejects `0`: leave it blank to keep everything.
 
-Changes apply at once and need no restart, but they assume the backend runs
-as one worker, as in the shipped image.
+Changes apply at once and need no restart.
 
 ## Vault and notes
 
@@ -89,8 +88,10 @@ as one worker, as in the shipped image.
 
 | Variable | Default | Docker `.env` | What it does |
 |---|---|---|---|
-| `CEREBRUM_INDEX_PATH` | `<vault>/.cerebrum/index.sqlite3` | yes | Where the search and link index lives. Blank means the default. Required outside the vault for a read-only vault. |
-| `CEREBRUM_AUTH_DB_PATH` | `<vault>/.cerebrum/auth.sqlite3` | yes | Where the accounts database (accounts, sessions, API tokens) lives. Blank means the default. Move the existing file before changing it, or Cerebrum starts with an empty one. |
+| `CEREBRUM_INDEX_PATH` | `<vault>/.cerebrum/index.sqlite3` | yes | Where the search and link index lives. A large vault also gets a folder beside it, with `-words` after its name. Blank means the default. Use a disk of this machine, not a network folder. Required outside the vault for a read-only vault. |
+| `CEREBRUM_AUTH_DB_PATH` | `<vault>/.cerebrum/auth.sqlite3` | yes | Where 0.10 kept the accounts. They are now in PostgreSQL: the first start copies them from this file and leaves it as it is. |
+| `CEREBRUM_DATABASE_PASSWORD` | none | yes | The password of the PostgreSQL database that Compose runs beside Cerebrum. Letters and digits only. The install script makes one up. It is read when the database is made, so changing it later needs the same change in the database. |
+| `CEREBRUM_DATABASE_URL` | the one Compose runs | yes | Required outside Compose. The PostgreSQL database (16 or newer, with UTF-8 text) with the accounts and settings. Set it to use a server of your own, and Compose starts none, as `postgresql://user:password@host:5432/name`. In the password, write characters such as `@`, `:`, `/` and `%` percent-encoded (`@` is `%40`). In `.env`, put it in single quotes if it has a `$`. PgBouncer works in session mode only. |
 | `CEREBRUM_DATA_HOST_PATH` | `./data` | yes | Host folder for the optional `/data/cerebrum` mount that holds the two files above when they live outside the vault. |
 
 ## Accounts and sign-in
@@ -108,8 +109,9 @@ as one worker, as in the shipped image.
 | `CEREBRUM_ACTIVITY_RETENTION_DAYS` | *(unset)* | yes | **In the app.** Days an activity entry is kept; older ones are deleted once a day, and at startup. Blank keeps every entry, and is the only way to keep everything from the variable (`0` is refused). Applies whether or not the log is on. **Server** tab, where `0` means keep forever. |
 | `CEREBRUM_TOKEN_MAX_DAYS` | `0` | yes | **In the app.** The most days a new [API token](../running/agents-and-access.md#tokens-that-end-or-are-for-some-vaults) may last; `0` or blank sets no limit. Tokens made before keep the end they have, or none. **Server** tab. |
 | `CEREBRUM_TRASH_RETENTION_DAYS` | `30` | yes | Days a [deleted note](../features/notes-and-templates.md#deleting-a-note) stays in the vault's `.trash/` before it is removed for good, at startup and then once a day. `0` deletes notes for good at once and leaves what is in the trash. |
-| `CEREBRUM_HISTORY` | `false` | yes | `true` keeps [every version of every note](../running/note-history.md), with the account that saved it, next to the vault's index. A vault's own `history` key in `CEREBRUM_VAULTS` wins over it. A read-only vault never has a history. |
+| `CEREBRUM_HISTORY` | `false` | yes | `true` keeps [every version of every note](../running/note-history.md), with the account that saved it, in the database. A vault's own `history` key in `CEREBRUM_VAULTS` wins over it. A read-only vault never has a history. |
 | `CEREBRUM_HISTORY_RETENTION_DAYS` | `365` | yes | Days a replaced version stays in the history. `0` keeps every version. |
+| `CEREBRUM_PROCESSES` | *(unset)* | yes | How many processes answer requests, 1 to 32. More let more agents search at once; each takes about 170 MB of memory. Unset means one for each core and GB of memory, 4 at most. Only on Linux, Docker included; elsewhere there is always one. Each opens up to 10 connections to PostgreSQL, 80 together. |
 | `CEREBRUM_VAULTS_DIR` | *(unset)* | yes | A folder where admins can create vaults from the app: a vault named `support` is the folder `support` inside it, and an existing folder of that name is adopted. In Docker this is a folder inside the container, so mount a host folder there, or created vaults vanish with the container (Settings warns when it is not mounted). The folder must not be inside, or contain, the main vault, an extra vault, an index or the accounts database, or Cerebrum refuses to start. Unset means vaults can't be created in the app. |
 | `AUTH_PASSWORD_LOGIN` | `true` | yes | `false` turns off password registration, and password sign-in for non-admins who have linked a provider. Admins always keep their password. Needs a provider configured. |
 | `OIDC_ISSUER` | *(unset)* | yes | Issuer URL of an OpenID Connect provider. Set it with `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` to turn on sign-in with the provider. |

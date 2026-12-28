@@ -100,8 +100,7 @@ for that vault. See [Change settings in the app](settings-in-the-app.md).
 
 The main vault keeps its own settings: `CEREBRUM_VAULT_PATH`,
 `CEREBRUM_INDEX_PATH`, `CEREBRUM_VAULT_READ_ONLY` and the others in the
-[configuration reference](../reference/configuration.md). The accounts
-database stays where it was, by default in the main vault.
+[configuration reference](../reference/configuration.md).
 
 Adding or removing a vault in `CEREBRUM_VAULTS` needs a restart: change
 `.env` and run `docker compose up -d` again. To add vaults without a restart,
@@ -206,8 +205,8 @@ An admin removes an app vault with **Remove** in **Vaults (admin)**
 
 - ends access at once, for people and for assistants. The vault is gone from
   the switcher, and its address answers "Vault not found".
-- keeps the folder and every note in it. Cerebrum deletes only the vault's
-  search index, which it rebuilds on restore.
+- keeps the folder and every note in it, and the search index in its `.cerebrum`
+  folder.
 - keeps the vault's access rules. They give nothing while the vault is
   removed.
 - keeps the name taken. You can't create a new vault with that name, because
@@ -217,7 +216,7 @@ An admin removes an app vault with **Remove** in **Vaults (admin)**
 Removed vaults are listed under **Removed**, with **Restore**
 (`POST /api/vaults/{name}/restore`, and `GET /api/vaults/removed` lists them).
 Restoring brings back the folder, the notes and the access the vault had, and
-indexes it again. If someone deleted the folder in the meantime, the vault
+looks for notes that changed in the meantime. If someone deleted the folder in the meantime, the vault
 comes back empty.
 
 To get rid of the notes, delete the folder yourself on the host. A removed
@@ -227,7 +226,7 @@ vault's name stays taken.
 
 An app vault is a plain folder in the base folder. Back up the base folder
 as you back up any vault folder; see [Backups](backups.md). The access rules,
-and which vaults exist, are in the accounts database, which you back up too.
+and which vaults exist, are in the database, which the backup command copies too.
 Restoring only needs the folder that removal keeps.
 
 ## What you see
@@ -295,9 +294,9 @@ vault's folder turns out to be inside another's on disk.
 | A name breaks the rule above, or two vaults share one. The main vault counts, under `CEREBRUM_VAULT_NAME`. | Pick another name. |
 | Two vault folders are the same, or one is inside another, such as `/data/vault/work`. | Mount each vault in its own folder, under `/data/vaults/<name>`. |
 | Two vaults are the same folder, or one is inside another, on the host, such as mounts of `~/notes` and `~/notes/work`. | Mount each vault from a host folder of its own. |
-| Two vaults use the same `index_path`, or an index is the accounts database. | Give each vault its own index file. |
+| Two vaults use the same `index_path`, or an index is the accounts file of 0.10. | Give each vault its own index file. |
 | An extra vault's `index_path`, or the main vault's `CEREBRUM_INDEX_PATH`, is inside another vault's folder. | Put the index in the vault's own folder (the default) or outside every vault, such as in `/data/cerebrum`. |
-| A read-only vault would hold its own index, another vault's index or the accounts database. | Set `index_path` to a file outside the vault, as for `archive` above. |
+| A read-only vault would hold its own index, another vault's index or the accounts file of 0.10. | Set `index_path` to a file outside the vault, as for `archive` above. |
 | `CEREBRUM_VAULTS` isn't valid JSON, or an entry has an unknown key such as `readonly`. | Fix the line in `.env`. |
 
 ## When a vault folder is missing
@@ -316,9 +315,8 @@ It answers with a 503 only when the main vault's folder is missing, so one
 missing extra vault doesn't stop the web app or the desktop app from
 connecting. It doesn't say which vault; the log does.
 
-Once the folder is back, its notes show up at the next full rescan, within
-five minutes by default (`WATCHER_BACKSTOP_INTERVAL_SECONDS`). Restart
-Cerebrum to see changes made outside it at once again.
+Once the folder is back, Cerebrum notices within a few seconds, reads its notes
+and watches it for changes again. No restart is needed.
 
 ## When an extra vault can't start
 
@@ -352,9 +350,9 @@ main one:
    account that can use the vault, such as an
    [agent account](agents-and-access.md#agents) made for it, and have them
    pass `vault` with the vault's name.
-4. Remove the old container, its accounts database
-   (`auth.sqlite3` and its `-wal` and `-shm` files, in `data/` or
-   `vault/.cerebrum/`) and its phone-app install.
+4. Remove the old containers with their database, which can't be undone:
+   `docker compose down --volumes` in its install folder. Remove its phone-app install
+   too.
 
 People you invited to the second instance have no account on the main one.
 Invite them there, then give them the vault under **Vault access (admin)**.

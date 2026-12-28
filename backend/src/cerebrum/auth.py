@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import json
-import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import jwt
+from fastapi.concurrency import run_in_threadpool
 
 from cerebrum.accounts.tokens import api_token_hash, has_expired
-from cerebrum.auth_db import auth_write_lock, token_audience
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
 
 # `_verify_api_token()` records `last_used_at` on every successful use, but
@@ -80,9 +79,7 @@ class NotASessionError(Exception):
     access token."""
 
 
-async def verify_session_credential(
-    credential: str | None, auth_db: sqlite3.Connection
-) -> str:
+def verify_session_credential(credential: str | None, auth_db: AccountsStore) -> str:
     """`verify_credential()`, accepting only a browser session's access
     token, for the few actions a personal API token must never take --
     linking a sign-in provider, which would turn a leaked API token into a
@@ -94,16 +91,14 @@ async def verify_session_credential(
     if not credential:
         raise AuthenticationError("no credential presented")
     try:
-        return await _verify_access_token(credential, auth_db)
+        return _verify_access_token(credential, auth_db)
     except jwt.PyJWTError:
         pass
     _verify_api_token(credential, auth_db)
     raise NotASessionError("a personal API token, not a session")
 
 
-async def verify_credential(
-    credential: str | None, auth_db: sqlite3.Connection
-) -> Caller:
+async def verify_credential(credential: str | None, auth_db: AccountsStore) -> Caller:
     """Verify a bearer-token-style credential and return the `Caller` it
     authenticates, or raise `AuthenticationError`.
 
@@ -137,8 +132,8 @@ async def verify_credential(
     Design note on the `auth_db` parameter (added in U3): this function
     previously took only `credential`, when it was a fixed-sentinel stub
     with no state to check. Real verification needs a live connection, so
-    an explicit `auth_db: sqlite3.Connection` parameter was added -- the
-    same explicit-connection-argument convention every other DB-touching
+    an explicit `auth_db: AccountsStore` parameter was added -- the
+    same explicit-argument convention every other DB-touching
     function in this codebase already follows (`register_account()`,
     `authenticate()`, `issue_session()`), rather than reaching for a
     module-level global or a request-scoped contextvar this codebase has
@@ -153,8 +148,14 @@ async def verify_credential(
     if not credential:
         raise AuthenticationError("no credential presented")
 
+    # In a thread: every request waits for this, and a database that doesn't
+    # answer would otherwise stop them all.
+    return await run_in_threadpool(_verify, credential, auth_db)
+
+
+def _verify(credential: str, auth_db: AccountsStore) -> Caller:
     try:
-        return Caller(user_id=await _verify_access_token(credential, auth_db))
+        return Caller(user_id=_verify_access_token(credential, auth_db))
     except jwt.PyJWTError:
         # Not a valid/current/correctly-signed access-token JWT -- fall
         # through to the personal-API-token path instead of rejecting
@@ -164,15 +165,14 @@ async def verify_credential(
         return _verify_api_token(credential, auth_db)
 
 
-async def _verify_access_token(credential: str, auth_db: sqlite3.Connection) -> str:
+def _verify_access_token(credential: str, auth_db: AccountsStore) -> str:
     """The session-access-token half of `verify_credential()`. Raises
     `jwt.PyJWTError` for anything that isn't a valid access-token JWT (so
     the caller can try it as a personal API token), and
     `AuthenticationError` for a valid one whose account is gone or
     inactive."""
     settings = get_settings()
-    with auth_write_lock:
-        audience = token_audience(auth_db)
+    audience = auth_db.audience()
     # Expiry, audience and issue time are all required: a token without an
     # expiry would never expire, and one without this instance's audience
     # was issued by another Cerebrum.
@@ -185,23 +185,21 @@ async def _verify_access_token(credential: str, auth_db: sqlite3.Connection) -> 
     )
 
     user_id = payload.get("sub")
-    # Locked even though it's a single read: sqlite3's Connection object is
-    # not safe for concurrent statement execution from multiple threads --
-    # see `auth_db.py`'s `auth_write_lock` docstring and
-    # `accounts/service.py`'s `_is_first_account` for where this was
-    # actually reproduced (a raw `sqlite3.InterfaceError`, not a clean
-    # application-level exception).
-    with auth_write_lock:
-        row = auth_db.execute(
-            "SELECT is_active FROM users WHERE id = ?", (user_id,)
+    with auth_db.reading() as conn:
+        row = conn.execute(
+            "SELECT is_active, (SELECT changes FROM instance) AS changes"
+            " FROM users WHERE id = %s",
+            (user_id,),
         ).fetchone()
+    if row is not None:
+        auth_db.saw(row["changes"])
     if row is None or not row["is_active"]:
         raise AuthenticationError("invalid credential")
 
     return str(user_id)
 
 
-def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
+def _verify_api_token(credential: str, auth_db: AccountsStore) -> Caller:
     """The personal-API-token half of `verify_credential()` (U6): hash
     `credential` and look it up against `api_tokens`, joined to `users` so
     a deactivated account's tokens stop working immediately (R4). A token
@@ -227,8 +225,8 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
     and any later credential path inherit it.
     """
     token_hash = api_token_hash(credential)
-    with auth_write_lock:
-        row = auth_db.execute(
+    with auth_db.reading() as conn:
+        row = conn.execute(
             """
             SELECT api_tokens.id AS token_id, api_tokens.user_id AS user_id,
                    api_tokens.last_used_at AS last_used_at,
@@ -238,18 +236,20 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
                    users.is_active AS is_active,
                    users.responsible_user_id AS responsible_user_id,
                    responsible.is_active AS responsible_is_active,
-                   users.kind = 'agent' AS is_agent
+                   users.kind = 'agent' AS is_agent,
+                   (SELECT changes FROM instance) AS changes
             FROM api_tokens
             JOIN users ON users.id = api_tokens.user_id
             LEFT JOIN users AS responsible
                 ON responsible.id = users.responsible_user_id
-            WHERE api_tokens.token_hash = ? AND api_tokens.revoked_at IS NULL
+            WHERE api_tokens.token_hash = %s AND api_tokens.revoked_at IS NULL
             """,
             (token_hash,),
         ).fetchone()
 
     if row is None or not row["is_active"]:
         raise AuthenticationError("invalid credential")
+    auth_db.saw(row["changes"])
     if row["is_agent"]:
         # An agent works only while a person answers for it (R27, KTD8).
         if row["responsible_user_id"] is None:
@@ -261,21 +261,18 @@ def _verify_api_token(credential: str, auth_db: sqlite3.Connection) -> Caller:
     if has_expired(row["expires_at"], now):
         raise TokenRefusedError(TOKEN_EXPIRED)
     last_used_at = row["last_used_at"]
-    stale = (
-        last_used_at is None
-        or now - datetime.fromisoformat(last_used_at) >= _LAST_USED_AT_UPDATE_INTERVAL
-    )
+    stale = last_used_at is None or now - last_used_at >= _LAST_USED_AT_UPDATE_INTERVAL
     if stale:
-        with auth_write_lock, auth_db:
-            auth_db.execute(
-                "UPDATE api_tokens SET last_used_at = ? WHERE id = ?",
-                (now.isoformat(), row["token_id"]),
+        with auth_db.writing() as conn:
+            conn.execute(
+                "UPDATE api_tokens SET last_used_at = %s WHERE id = %s",
+                (now, row["token_id"]),
             )
 
     return Caller(
         user_id=str(row["user_id"]),
         token_id=int(row["token_id"]),
         read_only=bool(row["read_only"]),
-        vaults=None if row["vaults"] is None else frozenset(json.loads(row["vaults"])),
+        vaults=None if row["vaults"] is None else frozenset(row["vaults"]),
         expires=row["expires_at"] is not None,
     )

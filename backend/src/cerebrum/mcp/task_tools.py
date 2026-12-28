@@ -137,9 +137,9 @@ def _register_task_read_tools(mcp: FastMCP, app: FastAPI) -> None:
         if status == "done":
             today = _day(None)
             since = today - timedelta(days=days - 1)
-            tasks = list_done_tasks(runtime.conn, since, templates_folder)
+            tasks = list_done_tasks(runtime.index, since, templates_folder)
         else:
-            tasks = list_open_tasks(runtime.conn, templates_folder)
+            tasks = list_open_tasks(runtime.index, templates_folder)
         matching = _filter(tasks, tags or [], folder, text)
         return TaskList(
             tasks=matching[:limit],
@@ -278,4 +278,4 @@ def _sync_index(runtime: VaultRuntime, path: str) -> None:
     """Re-read `path` into the vault's index, or drop it when the file is
     gone; an index failure is logged, not reported (see
     `sync_note_in_index`)."""
-    sync_note_in_index(runtime.conn, runtime.config.root, path)
+    sync_note_in_index(runtime.index, runtime.config.root, path)

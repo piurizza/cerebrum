@@ -17,8 +17,10 @@ from cerebrum.accounts.vault_access import MAIN_VAULT_KEY, rule_key, vault_role
 from cerebrum.accounts.vault_identity import reconcile_vaults
 from cerebrum.accounts.vault_policy import VaultPolicy, get_vault_policy
 from cerebrum.accounts.vault_rules import list_vault_rules, list_vault_rules_on
+from cerebrum.auth_db import AccountsStore
 from cerebrum.main import create_app
 from cerebrum.settings import VaultConfig, get_settings
+from tests.accounts_sql import run
 from tests.test_vault_routes import vault_config
 from tests.vault_rows import add_rule, rules_on, set_default
 
@@ -26,11 +28,11 @@ _MEMBER = 2
 
 
 @pytest.fixture
-def accounts(auth_db: sqlite3.Connection) -> sqlite3.Connection:
-    with auth_db:
-        auth_db.execute(
+def accounts(auth_db: AccountsStore) -> AccountsStore:
+    with auth_db.writing() as conn:
+        conn.execute(
             "INSERT INTO users (id, username, password_hash, created_at)"
-            " VALUES (?, 'member', 'x', '2026-01-01T00:00:00')",
+            " VALUES (%s, 'member', 'x', '2026-01-01T00:00:00')",
             (_MEMBER,),
         )
     return auth_db
@@ -44,23 +46,21 @@ def _env(name: str, root: str) -> VaultConfig:
     return replace(vault_config(name), root=Path(root))
 
 
-def _row(db: sqlite3.Connection, key: str) -> sqlite3.Row:
+def _row(db: AccountsStore, key: str) -> sqlite3.Row:
     """The row that is not removed under `key`."""
-    row = db.execute(
-        "SELECT * FROM vaults WHERE key = ? AND removed_at IS NULL", (key,)
+    row = run(
+        db, "SELECT * FROM vaults WHERE key = %s AND removed_at IS NULL", (key,)
     ).fetchone()
     assert row is not None, key
     return row  # type: ignore[no-any-return]
 
 
-def _rows(db: sqlite3.Connection, key: str) -> list[sqlite3.Row]:
-    return db.execute(
-        "SELECT * FROM vaults WHERE key = ? ORDER BY id", (key,)
-    ).fetchall()
+def _rows(db: AccountsStore, key: str) -> list[sqlite3.Row]:
+    return run(db, "SELECT * FROM vaults WHERE key = %s ORDER BY id", (key,)).fetchall()
 
 
 def test_every_configured_vault_gets_a_row_with_its_folder(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     reconcile_vaults(accounts, [_main(), _env("hr", "/vaults/hr")])
 
@@ -73,7 +73,7 @@ def test_every_configured_vault_gets_a_row_with_its_folder(
 
 
 def test_reconciling_again_keeps_every_id_and_every_rule(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     configs = [_main(), _env("hr", "/vaults/hr")]
     reconcile_vaults(accounts, configs)
@@ -87,7 +87,7 @@ def test_reconciling_again_keeps_every_id_and_every_rule(
 
 
 def test_the_main_vault_keeps_its_rules_when_it_moves_or_is_renamed(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     reconcile_vaults(accounts, [_main()])
     add_rule(accounts, _MEMBER, MAIN_VAULT_KEY, "none")
@@ -106,7 +106,7 @@ def test_the_main_vault_keeps_its_rules_when_it_moves_or_is_renamed(
 
 
 def test_an_env_vault_that_moves_while_present_keeps_its_rules(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     reconcile_vaults(accounts, [_main(), _env("hr", "/vaults/hr")])
     add_rule(accounts, _MEMBER, "hr", "read")
@@ -118,7 +118,7 @@ def test_an_env_vault_that_moves_while_present_keeps_its_rules(
 
 
 def test_an_env_vault_taken_out_is_kept_and_marked_absent(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     reconcile_vaults(accounts, [_main(), _env("hr", "/vaults/hr")])
     add_rule(accounts, _MEMBER, "hr", "read")
@@ -143,7 +143,7 @@ def test_an_env_vault_taken_out_is_kept_and_marked_absent(
 
 
 def test_an_env_vault_listed_again_at_the_same_folder_gets_its_rules_back(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     reconcile_vaults(accounts, [_main(), _env("hr", "/vaults/hr")])
     add_rule(accounts, _MEMBER, "hr", "read")
@@ -160,7 +160,7 @@ def test_an_env_vault_listed_again_at_the_same_folder_gets_its_rules_back(
 
 
 def test_a_name_reused_for_another_folder_after_an_absence_starts_clean(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     reconcile_vaults(accounts, [_main(), _env("hr", "/vaults/hr")])
     add_rule(accounts, _MEMBER, "hr", "write")
@@ -173,8 +173,8 @@ def test_a_name_reused_for_another_folder_after_an_absence_starts_clean(
     new = _row(accounts, "hr")
     assert new["id"] != old["id"]
     assert (new["source"], new["last_root"]) == ("env", "/vaults/other-hr")
-    retired = accounts.execute(
-        "SELECT removed_at FROM vaults WHERE id = ?", (old["id"],)
+    retired = run(
+        accounts, "SELECT removed_at FROM vaults WHERE id = %s", (old["id"],)
     ).fetchone()
     assert retired["removed_at"] is not None
     # Nothing set for the old vault reaches the new one.
@@ -188,7 +188,7 @@ def test_a_name_reused_for_another_folder_after_an_absence_starts_clean(
 
 
 def test_a_name_reused_for_another_folder_stays_new_through_later_starts(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     reconcile_vaults(accounts, [_main(), _env("hr", "/vaults/hr")])
     reconcile_vaults(accounts, [_main()])
@@ -204,12 +204,12 @@ def test_a_name_reused_for_another_folder_stays_new_through_later_starts(
 
 
 def test_a_row_that_never_knew_its_folder_is_kept_when_it_comes_back_elsewhere(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     """A database upgraded from 0.7.x has main and env rows with no folder
     until a first start: nothing says the vault changed."""
-    with accounts:
-        accounts.execute(
+    with accounts.writing() as conn:
+        conn.execute(
             "INSERT INTO vaults (key, source, created_at)"
             " VALUES ('hr', 'env', '2026-01-01T00:00:00')"
         )
@@ -224,7 +224,7 @@ def test_a_row_that_never_knew_its_folder_is_kept_when_it_comes_back_elsewhere(
 
 
 def test_an_extra_vault_named_like_the_renamed_main_vault_is_retired(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     """The name `hr` now belongs to the main vault, so an extra vault that
     had it before cannot keep its rules under it."""
@@ -264,11 +264,12 @@ def _restart(
     """Start the server over `main` and `extras`, and return the rules the
     vault `check` has; `_MEMBER` has an account from the first start."""
     with _start(monkeypatch, main, extras) as client:
-        db: sqlite3.Connection = client.app.state.auth_db
-        with db:
-            db.execute(
-                "INSERT OR IGNORE INTO users (id, username, password_hash, created_at)"
-                " VALUES (?, 'member', 'x', '2026-01-01T00:00:00')",
+        db: AccountsStore = client.app.state.auth_db
+        with db.writing() as conn:
+            conn.execute(
+                "INSERT INTO users (id, username, password_hash, created_at)"
+                " VALUES (%s, 'member', 'x', '2026-01-01T00:00:00')"
+                " ON CONFLICT DO NOTHING",
                 (_MEMBER,),
             )
         return rules_on(db, check)
@@ -282,11 +283,11 @@ def test_a_name_listed_again_for_another_folder_inherits_nothing_at_startup(
     hr_b.mkdir()
 
     with _start(monkeypatch, vault, [{"name": "hr", "path": str(hr_a)}]) as client:
-        db: sqlite3.Connection = client.app.state.auth_db
-        with db:
-            db.execute(
+        db: AccountsStore = client.app.state.auth_db
+        with db.writing() as conn:
+            conn.execute(
                 "INSERT INTO users (id, username, password_hash, created_at)"
-                " VALUES (?, 'member', 'x', '2026-01-01T00:00:00')",
+                " VALUES (%s, 'member', 'x', '2026-01-01T00:00:00')",
                 (_MEMBER,),
             )
         add_rule(db, _MEMBER, "hr", "write")

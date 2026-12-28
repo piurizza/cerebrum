@@ -17,10 +17,14 @@ from pydantic import ValidationError
 
 from cerebrum import activity, runtime_vaults
 from cerebrum import main as main_module
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index import watcher
 from cerebrum.index.db import connect, list_notes
+from cerebrum.index.index_file import IndexFile
 from cerebrum.main import _run_backstop_rescan, create_app
 from cerebrum.settings import Settings, get_settings
+from tests.accounts_sql import run
+from tests.index_support import index_sql
 from tests.mcp_test_support import (
     issue_test_access_token,
     mcp_test_client,
@@ -160,7 +164,7 @@ def test_watcher_disabled_does_not_index_externally_written_file(
 
 
 def test_backstop_rescan_indexes_externally_written_file(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     """Backstop rescan (R4): calling `_run_backstop_rescan` directly with a
     short interval (rather than sleeping the real 300s default) picks up a
@@ -211,13 +215,13 @@ def test_watcher_task_creation_failure_still_starts_app(
         # The main vault's index still functions -- proves the failure was
         # contained to watcher-task startup, not the whole lifespan.
         app_state = client.app.state
-        app_state.vaults[app_state.default_vault].conn.execute("SELECT 1")
+        index_sql(app_state.vaults[app_state.default_vault].index, "SELECT 1")
     assert "watcher task creation boom" in caplog.text
 
 
 def test_backstop_rescan_survives_iteration_failure(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -229,7 +233,7 @@ def test_backstop_rescan_survives_iteration_failure(
     real_rebuild_index = main_module.rebuild_index
 
     def flaky_rebuild_index(
-        conn: sqlite3.Connection,
+        conn: IndexFile,
         vault_root: Path,
         pending_renames: object = None,
         **_kwargs: object,
@@ -289,7 +293,7 @@ def test_shutdown_cancels_and_awaits_both_tasks(
         task
         for task in created_tasks
         if task.get_coro().__qualname__  # type: ignore[union-attr]
-        in ("watch_vault", "_run_backstop_rescan")
+        in ("_watch", "_run_backstop_rescan")
     ]
     assert len(watcher_tasks) == 2
     for task in watcher_tasks:
@@ -543,7 +547,7 @@ def test_missing_writable_extra_vault_is_not_created_and_still_starts(
 
         work.mkdir()
         (work / "plan.md").write_text("---\ntitle: Plan\n---\nbody", encoding="utf-8")
-        _wait_until(lambda: [n.path for n in list_notes(runtime.conn)] == ["plan.md"])
+        _wait_until(lambda: [n.path for n in list_notes(runtime.index)] == ["plan.md"])
     assert sum("'work'" in record.getMessage() for record in caplog.records) == 1
 
 
@@ -658,11 +662,16 @@ def test_shutdown_waits_for_background_work_before_closing_the_databases(
     started = threading.Event()
     finished: list[object] = []
 
-    def slow(conn: sqlite3.Connection, *_args: Any, **_kwargs: Any) -> int:
+    def slow(db: IndexFile | AccountsStore, *_a: Any, **_kw: Any) -> int:
         if not started.is_set():
             started.set()
             time.sleep(0.5)
-            finished.append(conn.execute("SELECT 1").fetchone()[0])
+            done = (
+                run(db, "SELECT 1")
+                if isinstance(db, AccountsStore)
+                else index_sql(db, "SELECT 1")
+            )
+            finished.append(done.fetchone()[0])
         return 0
 
     monkeypatch.setattr(module, work, slow)

@@ -61,4 +61,7 @@ server doesn't forward it, so only a container on the same Docker network reache
 it, at `http://backend:8000/metrics`. It holds the names of your vaults and how many
 notes they have, and nothing from the notes.
 
+With several server processes, each answers with its own `cerebrum_start_time_seconds`, so
+that number can go back and forth.
+
 Alerts worth having: `cerebrum_vault_up == 0`, `cerebrum_history_up == 0`.

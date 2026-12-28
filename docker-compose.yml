@@ -22,6 +22,9 @@ services:
       # instead of silently starting with an empty/missing secret.
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?}
       AUTH_SETUP_TOKEN: ${AUTH_SETUP_TOKEN:?}
+      # The PostgreSQL database with the accounts and settings: the `database`
+      # service below, or a server of your own (then that one isn't started).
+      CEREBRUM_DATABASE_URL: ${CEREBRUM_DATABASE_URL:-postgresql://cerebrum:${CEREBRUM_DATABASE_PASSWORD:-}@database:5432/cerebrum}
       # Opt-in for bind-mount/network filesystems where inotify events are
       # unreliable (Docker Desktop on macOS/Windows, NFS) -- left empty by
       # default so the operator decides, not an auto-detect guess.
@@ -52,11 +55,11 @@ services:
       # IANA time zone (e.g. Europe/Rome) whose today the MCP task tools use
       # when an agent gives no date. Empty means the container's zone, UTC.
       CEREBRUM_TIMEZONE: ${CEREBRUM_TIMEZONE:-}
-      # Where the index and the accounts database live. Empty means inside
-      # the vault (`<vault>/.cerebrum/`). To keep them out of the vault, set
-      # both to paths under /data/cerebrum and enable the data mount below
-      # -- see "Read-only vault and a second instance" in the docs before moving an
-      # existing accounts database.
+      # Where the search index is, and where 0.10 kept the accounts, which the
+      # first start of 1.0 copies to the database. Empty means inside the vault
+      # (`<vault>/.cerebrum/`). To keep them out of the vault, set both to paths
+      # under /data/cerebrum and enable the data mount below -- see "Read-only
+      # vault and a second instance" in the docs.
       CEREBRUM_INDEX_PATH: ${CEREBRUM_INDEX_PATH:-}
       CEREBRUM_AUTH_DB_PATH: ${CEREBRUM_AUTH_DB_PATH:-}
       # `true` serves the vault without ever writing to it (for a folder
@@ -76,7 +79,7 @@ services:
       CEREBRUM_MAIN_VAULT_ACCESS: ${CEREBRUM_MAIN_VAULT_ACCESS:-}
       # false: an admin reads a vault only with a rule (see the docs).
       CEREBRUM_ADMINS_USE_EVERY_VAULT: ${CEREBRUM_ADMINS_USE_EVERY_VAULT:-true}
-      # Record note changes and admin actions in the accounts database
+      # Record note changes and admin actions in the database
       # (`true` or `false`; empty leaves it off, editable in Settings), and
       # how many days to keep them (empty keeps everything).
       CEREBRUM_ACTIVITY_LOG: ${CEREBRUM_ACTIVITY_LOG:-}
@@ -86,11 +89,14 @@ services:
       # Days a deleted note stays in the vault's `.trash/`. Empty means 30;
       # 0 deletes notes for good at once.
       CEREBRUM_TRASH_RETENTION_DAYS: ${CEREBRUM_TRASH_RETENTION_DAYS:-}
-      # `true` keeps every version of every note, next to the index. Empty
+      # `true` keeps every version of every note, in the database. Empty
       # means off. A replaced version is dropped after the days below: empty
       # means 365, 0 keeps them all.
       CEREBRUM_HISTORY: ${CEREBRUM_HISTORY:-}
       CEREBRUM_HISTORY_RETENTION_DAYS: ${CEREBRUM_HISTORY_RETENTION_DAYS:-}
+      # How many processes answer requests. Empty means one for each core and
+      # GB of memory, 4 at most. Each takes about 170 MB.
+      CEREBRUM_PROCESSES: ${CEREBRUM_PROCESSES:-}
       # A folder inside the container where admins can create vaults from
       # the app. Mount a host folder there under volumes below, or the
       # vaults vanish with the container. Empty means off.
@@ -164,6 +170,35 @@ services:
       # minutes. Failed checks in this window don't count, so the frontend
       # (which waits for a healthy backend) is not given up on meanwhile.
       start_period: 10m
+    depends_on:
+      database:
+        condition: service_healthy
+        # Not started with a server of your own.
+        required: false
+
+  # The accounts and settings. pgvector is PostgreSQL with one extension more.
+  database:
+    image: pgvector/pgvector:1.0.0-pg18-trixie
+    # In no profile, so always started, unless CEREBRUM_DATABASE_URL names a
+    # server of your own.
+    profiles: ["${CEREBRUM_DATABASE_URL:+not-used}"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cerebrum
+      # Read once, when the database is made. Without one it doesn't start and
+      # its log says why. Not `:?` here or above: Compose before 5 then asks for
+      # it also when CEREBRUM_DATABASE_URL is set.
+      POSTGRES_PASSWORD: ${CEREBRUM_DATABASE_PASSWORD:-}
+    volumes:
+      - cerebrum_database:/var/lib/postgresql
+    healthcheck:
+      # Over the network: while it is being made, it answers only inside.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "cerebrum"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 1m
+    # No `ports`: only the backend, over the compose network, talks to it.
 
   frontend:
     # Same as the backend's `image:` above.
@@ -223,4 +258,5 @@ services:
     # No `ports`: only the backend, over the compose network, talks to it.
 
 volumes:
+  cerebrum_database:
   cerebrum_tls_certs:

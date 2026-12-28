@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-import sqlite3
 from collections import Counter
 
-from cerebrum.index.db import ranked_notes, write_lock
+from cerebrum.index.db import ranked_notes
+from cerebrum.index.index_file import IndexFile, read_rows
+from cerebrum.index.search_query import QueryTerm
 
 # The part of all their words that two notes share when they say nearly the
 # same. Two filled in from one template mostly stay under it.
@@ -21,9 +22,7 @@ _COMPARED = 5
 _DATED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
-def similar_note(
-    conn: sqlite3.Connection, path: str, templates_folder: str = ""
-) -> str | None:
+def similar_note(index: IndexFile, path: str, templates_folder: str = "") -> str | None:
     """The indexed note most like the one at `path`, None when none is nearly
     the same. Dated notes and templates are not compared."""
     templates = templates_folder.strip("/") + "/"
@@ -33,14 +32,14 @@ def similar_note(
 
     if is_meant_to_repeat(path):
         return None
-    words = _words_of(conn, [path]).get(path)
+    words = _words_of(index, [path]).get(path)
     if words is None or words.total() < FEWEST_WORDS:
         return None
     longest = sorted(words, key=lambda word: (-len(word), word))[:_SEARCHED]
-    match = " OR ".join(f'"{word}"' for word in longest)
-    found = [hit.path for hit in ranked_notes(conn, match, _CANDIDATES)]
+    terms = [[QueryTerm(word)] for word in longest]
+    found = [hit.path for hit in ranked_notes(index, terms, _CANDIDATES)]
     others = _words_of(
-        conn,
+        index,
         [other for other in found if other != path and not is_meant_to_repeat(other)][
             :_COMPARED
         ],
@@ -50,16 +49,17 @@ def similar_note(
     return best if best is not None and likeness[best] >= ALIKE else None
 
 
-def _words_of(conn: sqlite3.Connection, paths: list[str]) -> dict[str, Counter[str]]:
+def _words_of(index: IndexFile, paths: list[str]) -> dict[str, Counter[str]]:
     """The words of the notes at `paths`, title and description included."""
     marks = ",".join("?" * len(paths))
-    with write_lock:
-        rows = conn.execute(
+    with index.reading() as conn:
+        rows = read_rows(
+            conn,
             "SELECT n.path, f.title, f.body FROM notes AS n"
             " JOIN notes_fts AS f ON f.rowid = n.id"
             f" WHERE n.path IN ({marks})",  # noqa: S608 -- placeholders
             paths,
-        ).fetchall()
+        )
     return {
         row["path"]: Counter(
             re.findall(r"\w+", f"{row['title']}\n{row['body']}".lower())

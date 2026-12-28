@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import logging
 import posixpath
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Literal
@@ -28,6 +27,7 @@ from cerebrum.api.trash import (
     save_conflicts_as_http_errors,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.models import Note
 from cerebrum.notes.parser import InvalidNoteContentError
@@ -109,7 +109,7 @@ def proposal_refusals_as_http_errors() -> Iterator[None]:
 
 
 def propose_save(  # pylint: disable=too-many-arguments
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     vault: VaultRuntime,
     path: str,
@@ -134,7 +134,7 @@ def propose_save(  # pylint: disable=too-many-arguments
 
 
 def propose_delete(
-    auth_db: sqlite3.Connection, caller: Caller, vault: VaultRuntime, path: str
+    auth_db: AccountsStore, caller: Caller, vault: VaultRuntime, path: str
 ) -> Proposal:
     with proposal_refusals_as_http_errors():
         made = VaultProposals(auth_db, vault.config).delete(
@@ -145,7 +145,7 @@ def propose_delete(
 
 
 def _record(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     vault: VaultRuntime,
     action: str,
@@ -161,7 +161,7 @@ def _record(
 
 def _store(
     access: VaultAccess = Depends(get_vault_access),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> VaultProposals:
     return VaultProposals(auth_db, access.runtime.config)
 
@@ -206,7 +206,7 @@ def get_proposal(
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
     store: VaultProposals = Depends(_store),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> ProposalToReview:
     """One proposal with its text, the text it was made from and the note as it
     is now, for whoever proposed it or may write."""
@@ -246,7 +246,7 @@ def revise_proposal(  # pylint: disable=too-many-arguments,too-many-positional-a
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
     store: VaultProposals = Depends(_store),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Proposal:
     """Change the text you proposed. 409 when it is decided, or `revision` is not
     its newest, 412 when the note is no longer at `version`."""
@@ -268,7 +268,7 @@ def withdraw_proposal(
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
     store: VaultProposals = Depends(_store),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Proposal:
     """Take back what you proposed."""
     _own(_seen(proposal_id, access, caller, store), caller)
@@ -289,7 +289,7 @@ def accept_proposal(  # pylint: disable=too-many-arguments,too-many-positional-a
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
     store: VaultProposals = Depends(_store),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Proposal:
     """Save what was proposed, or delete the note where that was proposed. The
     history names its author. 412 when the note is no longer at `version`, 409 when
@@ -305,7 +305,7 @@ def accept_proposal(  # pylint: disable=too-many-arguments,too-many-positional-a
             trash_days=get_settings().cerebrum_trash_retention_days,
         )
     try:
-        sync_note_in_index(runtime.conn, runtime.config.root, accepted.path)
+        sync_note_in_index(runtime.index, runtime.config.root, accepted.path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index for %s", accepted.path)
     detail: dict[str, object] = {
@@ -332,7 +332,7 @@ def reject_proposal(  # pylint: disable=too-many-arguments,too-many-positional-a
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
     store: VaultProposals = Depends(_store),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Proposal:
     """Refuse a proposal, with a reason its author reads."""
     with proposal_refusals_as_http_errors():

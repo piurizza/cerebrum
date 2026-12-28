@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Any
 from urllib.parse import unquote
 
@@ -10,6 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.api.search import CORRECTED_HEADER
+from cerebrum.index.index_file import IndexFile
+from tests.index_support import index_sql
 
 
 @pytest.fixture(name="client")
@@ -100,9 +101,9 @@ def test_vaults_correct_only_when_none_has_the_word(client: TestClient) -> None:
 
 def test_the_list_of_words_leaves_the_index_as_it_is(client: TestClient) -> None:
     _put(client, "a.md", "one")
-    conn: sqlite3.Connection = client.app.state.vaults[  # type: ignore[attr-defined]
+    conn: IndexFile = client.app.state.vaults[  # type: ignore[attr-defined]
         client.app.state.default_vault  # type: ignore[attr-defined]
-    ].conn
+    ].index
     _search(client, "ohter")
-    names = {row[0] for row in conn.execute("SELECT name FROM main.sqlite_master")}
+    names = {row[0] for row in index_sql(conn, "SELECT name FROM main.sqlite_master")}
     assert "note_words" not in names

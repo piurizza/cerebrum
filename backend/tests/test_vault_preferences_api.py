@@ -13,8 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.api import vault_preferences
-from cerebrum.auth_db import auth_write_lock
 from cerebrum.settings_store import current_settings, rebuild_effective_settings
+from tests.accounts_sql import in_transaction
 from tests.mcp_test_support import call_tool_over_http, issue_test_access_token
 from tests.settings_api_support import accounts_db, agent_headers, person_with_role
 
@@ -93,17 +93,13 @@ def _field(admin: TestClient, vault: str, name: str) -> dict[str, object]:
 
 def _changes(admin: TestClient, vault: str | None = None) -> list[dict[str, object]]:
     """The `vault.preferences_changed` entries, oldest first, details decoded."""
-    with auth_write_lock:
-        rows = (
-            accounts_db(admin)
-            .execute(
-                "SELECT user_id, token_id, channel, vault, detail FROM activity"
-                " WHERE action = 'vault.preferences_changed' ORDER BY id"
-            )
-            .fetchall()
-        )
+    with accounts_db(admin).reading() as conn:
+        rows = conn.execute(
+            "SELECT user_id, token_id, channel, vault, detail FROM activity"
+            " WHERE action = 'vault.preferences_changed' ORDER BY id"
+        ).fetchall()
     return [
-        {**dict(row), "detail": json.loads(row["detail"])}
+        {**dict(row), "detail": row["detail"]}
         for row in rows
         if vault is None or row["vault"] == vault
     ]
@@ -113,21 +109,17 @@ def _store(admin: TestClient, sql: str, *params: object) -> None:
     """A write straight into the accounts database followed by a rebuild, as
     a change made while the variable was not set would leave it."""
     app = admin.app
-    with auth_write_lock, app.state.auth_db:  # type: ignore[attr-defined]
-        app.state.auth_db.execute(sql, params)  # type: ignore[attr-defined]
-        rebuild_effective_settings(app, app.state.auth_db)  # type: ignore[arg-type,attr-defined]
+    with app.state.auth_db.writing() as conn:  # type: ignore[attr-defined]
+        conn.execute(sql, params)  # type: ignore[attr-defined]
+        rebuild_effective_settings(app, conn)  # type: ignore[arg-type,attr-defined]
 
 
 def _vault_id(admin: TestClient, key: str) -> int:
-    with auth_write_lock:
-        row = (
-            accounts_db(admin)
-            .execute(
-                "SELECT id FROM vaults WHERE key = ? AND removed_at IS NULL", (key,)
-            )
-            .fetchone()
-        )
-    return int(row[0])
+    with accounts_db(admin).reading() as conn:
+        row = conn.execute(
+            "SELECT id FROM vaults WHERE key = %s AND removed_at IS NULL", (key,)
+        ).fetchone()
+    return int(row["id"])
 
 
 # Reading.
@@ -422,6 +414,8 @@ def test_a_bad_path_is_a_422_and_nothing_is_written(
 def test_a_failure_resolving_the_snapshot_rolls_the_change_back(
     admin: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The next request looks whether another process changed something too.
+    admin.get("/api/vaults")
     before = current_settings()
 
     def boom(*_args: object, **_kwargs: object) -> None:
@@ -446,7 +440,7 @@ def test_the_snapshot_is_published_only_after_the_commit(
     real = vault_preferences.apply_effective_settings
 
     def checking(*args: object, **kwargs: object) -> None:
-        seen.append(db.in_transaction)
+        seen.append(in_transaction(db))
         real(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(vault_preferences, "apply_effective_settings", checking)
@@ -498,7 +492,7 @@ def test_a_field_the_main_vaults_variable_sets_is_locked_there(
 def test_null_clears_the_value_stored_under_a_lock(admin: TestClient) -> None:
     _store(
         admin,
-        "INSERT INTO vault_preferences (vault_id, link_format) VALUES (?, 'markdown')",
+        "INSERT INTO vault_preferences (vault_id, link_format) VALUES (%s, 'markdown')",
         _vault_id(admin, "@main"),
     )
     locked = _field(admin, "default", "link_format")

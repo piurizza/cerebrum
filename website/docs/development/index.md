@@ -7,7 +7,7 @@ How to work on Cerebrum itself. To contribute, also read
 
 | Folder | What it is |
 |---|---|
-| `backend/` | The API server: FastAPI with SQLite, Python 3.15 (3.12 or newer works), managed with uv. |
+| `backend/` | The API server: FastAPI with PostgreSQL and SQLite, Python 3.15 (3.12 or newer works), managed with uv. |
 | `frontend/` | The web app: React, Vite and TypeScript. Served by nginx in Docker. |
 | `desktop/` | The desktop app: a Tauri v2 window onto a running server. |
 | `website/` | This documentation site, built with Zensical. |
@@ -23,7 +23,8 @@ changing how something works.
 
 - Python 3.12 or newer, with [uv](https://docs.astral.sh/uv/).
 - Node 22. Newer versions break some frontend tests.
-- Docker, for `make up` and the documentation screenshots.
+- Docker, for `make up`, the documentation screenshots and the PostgreSQL server that
+  the backend needs.
 - For the desktop app: Rust, plus on Linux the `webkit2gtk4.1-devel` and
   `librsvg2-devel` packages (names vary by distribution).
 
@@ -38,11 +39,13 @@ desktop app, installs dependencies, and installs the pre-commit hooks.
 
 Then set `AUTH_JWT_SECRET` and `AUTH_SETUP_TOKEN` in `backend/.env` to long
 random strings (`openssl rand -hex 32` makes one). For `make up`, also copy the
-root `.env.example` to `.env` and set the same two values there.
+root `.env.example` to `.env`, and set the same two values and
+`CEREBRUM_DATABASE_PASSWORD` there.
 
 ## Run it
 
-Without Docker, in two terminals:
+From the checkout, in two terminals, with the PostgreSQL server of
+[Tests](testing.md) running:
 
 ```sh
 cd backend && uv run cerebrum      # API at http://localhost:8000

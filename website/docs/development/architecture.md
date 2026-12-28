@@ -12,7 +12,7 @@ flowchart TB
   backend["backend container:<br/>FastAPI and the file watcher"]
   backend <--> vault[("vault/<br/>the .md files")]
   backend <--> index[("index.sqlite3<br/>rebuilt from the vault")]
-  backend <--> auth[("auth.sqlite3<br/>accounts, sessions, tokens")]
+  backend <--> auth[("PostgreSQL<br/>accounts, sessions, tokens")]
 ```
 
 ## The vault is the source of truth
@@ -22,9 +22,12 @@ them, except accounts:
 
 - **The index** (`index.sqlite3`) holds note metadata, links, wikilinks,
   tasks and a full-text search table. It's rebuilt from the vault on every
-  start and can be deleted at any time.
-- **The accounts database** (`auth.sqlite3`) holds accounts, sessions, API
-  tokens, invites and identity-provider links. It's the one thing that can't be
+  start and can be deleted at any time. Many searches read it at once, also
+  while a note is being saved. A vault of 2,000 notes or more also has a folder
+  `index.sqlite3-words` beside it, which makes searches fast in a large vault.
+- **The accounts database** (PostgreSQL) holds accounts, sessions, API
+  tokens, invites, identity-provider links, access rules, the settings made in the app,
+  proposals, the activity log and the note history. It's the one thing that can't be
   rebuilt.
 
 Every write saves the file first, then updates the index. A file watcher

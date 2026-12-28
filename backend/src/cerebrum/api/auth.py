@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -26,6 +24,7 @@ from cerebrum.activity import record_admin_activity
 from cerebrum.api.deps import get_auth_db, request_scheme, sign_in_origin
 from cerebrum.api.errors import Refusal
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
 
 # No auth dependency on this router by design -- registration, login,
@@ -111,11 +110,11 @@ class RegisterRequest(BaseModel):
 
 
 @unauthenticated_router.post("/register", response_model=User, status_code=201)
-async def register(
-    body: RegisterRequest, auth_db: sqlite3.Connection = Depends(get_auth_db)
+def register(
+    body: RegisterRequest, auth_db: AccountsStore = Depends(get_auth_db)
 ) -> User:
     try:
-        return await register_account(body.username, body.password, body.token, auth_db)
+        return register_account(body.username, body.password, body.token, auth_db)
     except InvalidTokenError as exc:
         raise HTTPException(
             status_code=400, detail="Invalid registration token"
@@ -144,15 +143,15 @@ class ResetPasswordResponse(BaseModel):
 
 
 @unauthenticated_router.post("/reset-password", response_model=ResetPasswordResponse)
-async def reset_password_route(
+def reset_password_route(
     body: ResetPasswordRequest,
     request: Request,
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> ResetPasswordResponse:
     """Set a new password with a link from an admin. It works once, and ends
     every session of the account."""
     try:
-        user_id, username = await reset_password(body.token, body.password, auth_db)
+        user_id, username = reset_password(body.token, body.password, auth_db)
     except InvalidTokenError as exc:
         raise HTTPException(
             status_code=400,
@@ -160,7 +159,7 @@ async def reset_password_route(
         ) from exc
     except WeakPasswordError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    forget_account(sign_in_origin(request), username)
+    forget_account(auth_db, sign_in_origin(request), username)
     caller = Caller(str(user_id))
     record_admin_activity(auth_db, caller, "password-reset")
     return ResetPasswordResponse(username=username)
@@ -176,16 +175,16 @@ class LoginResponse(BaseModel):
 
 
 @unauthenticated_router.post("/login", response_model=LoginResponse)
-async def login(
+def login(
     body: LoginRequest,
     request: Request,
     response: Response,
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> LoginResponse:
     try:
         # With `AUTH_PASSWORD_LOGIN` off, a linked non-admin's right
         # password is refused exactly like a wrong one (KTD11).
-        user = await authenticate(
+        user = authenticate(
             body.username,
             body.password,
             auth_db,
@@ -201,10 +200,10 @@ async def login(
 
 
 @unauthenticated_router.post("/refresh", response_model=LoginResponse)
-async def refresh(
+def refresh(
     request: Request,
     response: Response,
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> LoginResponse | JSONResponse:
     sent = _sent_cookies(request)
     if not sent:
@@ -236,7 +235,7 @@ async def refresh(
 def logout(
     request: Request,
     response: Response,
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> None:
     """Ends the session this browser's refresh cookie belongs to and clears
     the cookie. 204 whatever the cookie holds, none at all included: either
@@ -265,8 +264,8 @@ class AuthMethodsResponse(BaseModel):
 
 
 @unauthenticated_router.get("/methods", response_model=AuthMethodsResponse)
-async def auth_methods(
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+def auth_methods(
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> AuthMethodsResponse:
     """Which ways to sign in the login and register pages should offer.
     Unauthenticated, so it carries only what those pages show -- the

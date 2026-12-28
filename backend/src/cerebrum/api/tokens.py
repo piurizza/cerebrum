@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -27,7 +26,7 @@ from cerebrum.api.deps import (
 )
 from cerebrum.api.errors import Refusal
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings_store import MAX_TOKEN_DAYS, current_settings
 from cerebrum.vaults import VaultRuntime, caller_role, management_role
 
@@ -77,7 +76,7 @@ def limits_of(
     body: CreateApiTokenRequest,
     state: State,
     caller: Caller,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     *,
     for_agent: bool = False,
 ) -> TokenLimits:
@@ -100,8 +99,8 @@ def limits_of(
             if runtime is None or role is None:
                 raise Refusal(404, f"Vault not found: {name}", "vault_not_found")
             keys.append(rule_key(runtime.config))
-        with auth_write_lock:
-            vaults = tuple(require_vault_id(auth_db, key) for key in keys)
+        with auth_db.reading() as conn:
+            vaults = tuple(require_vault_id(conn, key) for key in keys)
     return TokenLimits(body.read_only, body.expires_at(), vaults)
 
 
@@ -115,7 +114,7 @@ def create_token(
     request: Request,
     identity: str = Depends(require_full_caller),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> CreateApiTokenResponse:
     try:
         token, meta = create_api_token(
@@ -139,7 +138,7 @@ def create_token(
 @router.get("/tokens", response_model=list[ApiTokenMeta])
 def list_tokens(
     identity: str = Depends(require_full_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[ApiTokenMeta]:
     return list_api_tokens(int(identity), auth_db)
 
@@ -149,7 +148,7 @@ def delete_token(
     token_id: int,
     identity: str = Depends(require_full_caller),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     try:
         revoke_api_token(int(identity), token_id, auth_db)

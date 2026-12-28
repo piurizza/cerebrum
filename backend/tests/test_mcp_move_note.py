@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastmcp import FastMCP
 
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import rebuild_index
+from cerebrum.index.own_moves import is_own
 from cerebrum.settings import get_settings
 from tests.test_mcp_tools import _call, _mcp_server, _write_note
 
@@ -18,7 +19,7 @@ pytestmark = pytest.mark.usefixtures("mcp_caller")
 
 @pytest.fixture
 def garden(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[FastMCP]:
     _write_note(vault, "shed.md", "---\ntitle: Shed\n---\n[Plan](plan.md)\n")
     _write_note(vault, "plan.md", "See [the shed](shed.md)\n")
@@ -46,7 +47,9 @@ def _error(mcp: FastMCP, path: str, new_path: str) -> str:
     return str(result.content[0].text)
 
 
-def test_move_note_relinks_and_says_how_many(vault: Path, garden: FastMCP) -> None:
+def test_move_note_relinks_and_says_how_many(
+    vault: Path, db: IndexFile, garden: FastMCP
+) -> None:
     result = _call(
         garden, "move-note", {"path": "shed.md", "new_path": "projects/Garden shed.md"}
     )
@@ -58,6 +61,8 @@ def test_move_note_relinks_and_says_how_many(vault: Path, garden: FastMCP) -> No
     assert (vault / "projects" / "Garden shed.attachments" / "a.png").exists()
     assert "(../plan.md)" in _text(vault, "projects/Garden shed.md")
     assert "projects/Garden" in _text(vault, "plan.md")
+    # So the watcher doesn't do it again.
+    assert is_own(db, ("shed.md", "projects/Garden shed.md"))
     assert "[[Garden shed]]" in _text(vault, "log.md")
     # The index follows, for every note the move changed.
     backlinks = _call(garden, "get-backlinks", {"path": "projects/Garden shed.md"})
@@ -139,7 +144,7 @@ def test_a_deleted_note_is_restored_by_moving_it_back(
 
 
 def test_without_a_trash_a_delete_is_final_and_says_so(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_TRASH_RETENTION_DAYS", "0")
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))

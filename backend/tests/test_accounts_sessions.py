@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
-import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from typing import cast
@@ -16,25 +14,29 @@ from cerebrum.accounts.service import (
     User,
     register_account,
 )
-from cerebrum.accounts.sessions import issue_session, refresh_session
+from cerebrum.accounts.sessions import (
+    forget_expired_sessions,
+    issue_session,
+    refresh_session,
+)
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
+from tests.accounts_sql import run
 
 VALID_PASSWORD = "correct horse battery staple"
 
 
-def _bootstrap_admin(auth_db: sqlite3.Connection, username: str = "admin") -> User:
-    return asyncio.run(
-        register_account(
-            username,
-            VALID_PASSWORD,
-            get_settings().auth_setup_token.get_secret_value(),
-            auth_db,
-        )
+def _bootstrap_admin(auth_db: AccountsStore, username: str = "admin") -> User:
+    return register_account(
+        username,
+        VALID_PASSWORD,
+        get_settings().auth_setup_token.get_secret_value(),
+        auth_db,
     )
 
 
 def test_issue_session_returns_a_decodable_access_token_with_no_is_admin_claim(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
 
@@ -54,7 +56,7 @@ def test_issue_session_returns_a_decodable_access_token_with_no_is_admin_claim(
 
 
 def test_issue_session_access_token_expires_at_configured_ttl(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
 
@@ -75,17 +77,18 @@ def test_issue_session_access_token_expires_at_configured_ttl(
 
 
 def test_issue_session_stores_only_the_refresh_token_hash(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
 
     _, refresh_token = issue_session(user, auth_db)
 
-    row = auth_db.execute(
+    row = run(
+        auth_db,
         """
         SELECT token_hash, user_id, family_id, expires_at, revoked_at
         FROM refresh_tokens
-        """
+        """,
     ).fetchone()
     assert row is not None
     expected_hash = hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
@@ -96,21 +99,21 @@ def test_issue_session_stores_only_the_refresh_token_hash(
 
 
 def test_issue_session_refresh_token_expiry_matches_setting(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
 
     issue_session(user, auth_db)
 
-    row = auth_db.execute("SELECT expires_at FROM refresh_tokens").fetchone()
+    row = run(auth_db, "SELECT expires_at FROM refresh_tokens").fetchone()
     settings = get_settings()
-    expires_at = datetime.fromisoformat(row["expires_at"])
+    expires_at = row["expires_at"]
     expected = datetime.now(UTC) + timedelta(days=settings.auth_refresh_token_ttl_days)
     assert abs((expires_at - expected).total_seconds()) < 5
 
 
 def test_issue_session_generates_distinct_refresh_tokens_and_families(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
 
@@ -119,27 +122,27 @@ def test_issue_session_generates_distinct_refresh_tokens_and_families(
 
     assert refresh_token_1 != refresh_token_2
 
-    rows = auth_db.execute("SELECT family_id FROM refresh_tokens").fetchall()
+    rows = run(auth_db, "SELECT family_id FROM refresh_tokens").fetchall()
     assert len({row["family_id"] for row in rows}) == 2
 
 
 def _insert_expired_refresh_token(
-    auth_db: sqlite3.Connection, user_id: int, token: str
+    auth_db: AccountsStore, user_id: int, token: str
 ) -> None:
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     expires_at = datetime.now(UTC) - timedelta(days=1)
-    with auth_db:
-        auth_db.execute(
+    with auth_db.writing() as conn:
+        conn.execute(
             """
             INSERT INTO refresh_tokens (user_id, token_hash, family_id, expires_at)
-            VALUES (?, ?, 'family-1', ?)
+            VALUES (%s, %s, 'family-1', %s)
             """,
             (user_id, token_hash, expires_at.isoformat()),
         )
 
 
 def test_refresh_session_with_valid_token_returns_new_access_and_refresh_tokens(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
     _, refresh_token = issue_session(user, auth_db)
@@ -158,19 +161,20 @@ def test_refresh_session_with_valid_token_returns_new_access_and_refresh_tokens(
 
 
 def test_refresh_session_rotation_persists_new_token_under_same_family(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
     _, refresh_token = issue_session(user, auth_db)
-    original_row = auth_db.execute("SELECT family_id FROM refresh_tokens").fetchone()
+    original_row = run(auth_db, "SELECT family_id FROM refresh_tokens").fetchone()
 
     _, new_refresh_token = refresh_session(refresh_token, auth_db)
 
     new_token_hash = hashlib.sha256(new_refresh_token.encode("utf-8")).hexdigest()
-    new_row = auth_db.execute(
+    new_row = run(
+        auth_db,
         """
         SELECT user_id, family_id, revoked_at FROM refresh_tokens
-        WHERE token_hash = ?
+        WHERE token_hash = %s
         """,
         (new_token_hash,),
     ).fetchone()
@@ -181,7 +185,7 @@ def test_refresh_session_rotation_persists_new_token_under_same_family(
 
 
 def test_refresh_session_reusing_the_old_token_after_rotation_fails(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
     _, refresh_token = issue_session(user, auth_db)
@@ -193,7 +197,7 @@ def test_refresh_session_reusing_the_old_token_after_rotation_fails(
 
 
 def test_refresh_session_reuse_revokes_the_entire_family_including_the_rotated_token(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
     _, refresh_token = issue_session(user, auth_db)
@@ -211,7 +215,7 @@ def test_refresh_session_reuse_revokes_the_entire_family_including_the_rotated_t
 
 
 def test_concurrent_refresh_with_the_same_token_only_one_succeeds(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
     _, refresh_token = issue_session(user, auth_db)
@@ -249,13 +253,13 @@ def test_concurrent_refresh_with_the_same_token_only_one_succeeds(
         refresh_session(winner_refresh_token, auth_db)
 
 
-def _refresh_token_count(auth_db: sqlite3.Connection) -> int:
-    row = auth_db.execute("SELECT COUNT(*) AS n FROM refresh_tokens").fetchone()
+def _refresh_token_count(auth_db: AccountsStore) -> int:
+    row = run(auth_db, "SELECT COUNT(*) AS n FROM refresh_tokens").fetchone()
     return cast(int, row["n"])
 
 
 def test_refresh_session_with_expired_token_fails_and_issues_nothing(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
     _insert_expired_refresh_token(auth_db, user.id, "expired-token")
@@ -268,9 +272,23 @@ def test_refresh_session_with_expired_token_fails_and_issues_nothing(
 
 
 def test_refresh_session_with_unknown_token_fails(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     _bootstrap_admin(auth_db)
 
     with pytest.raises(InvalidTokenError):
         refresh_session("no-such-token-ever-issued", auth_db)
+
+
+def test_only_expired_refresh_tokens_are_forgotten(auth_db: AccountsStore) -> None:
+    user = _bootstrap_admin(auth_db)
+    _, old = issue_session(user, auth_db)
+    run(auth_db, "UPDATE refresh_tokens SET expires_at = now() - interval '1 day'")
+    _, live = issue_session(user, auth_db)
+
+    forget_expired_sessions(auth_db)
+
+    assert len(run(auth_db, "SELECT 1 FROM refresh_tokens").fetchall()) == 1
+    assert refresh_session(live, auth_db)
+    with pytest.raises(InvalidTokenError):
+        refresh_session(old, auth_db)

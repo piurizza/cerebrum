@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -11,7 +10,9 @@ from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
 from cerebrum.accounts.service import NO_PASSWORD_HASH
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
+from tests.accounts_sql import run
 from tests.mcp_test_support import issue_test_access_token
 
 # Matches conftest.py's `client` fixture, which sets AUTH_SETUP_TOKEN to
@@ -30,17 +31,17 @@ _password_hasher = PasswordHasher()
 def _insert_user(
     client: TestClient, username: str, password: str, *, is_active: bool = True
 ) -> None:
-    auth_db: sqlite3.Connection = client.app.state.auth_db
-    with auth_db:
-        auth_db.execute(
+    auth_db: AccountsStore = client.app.state.auth_db
+    with auth_db.writing() as conn:
+        conn.execute(
             """
             INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
-            VALUES (?, ?, 0, ?, ?)
+            VALUES (%s, %s, false, %s, %s)
             """,
             (
                 username,
                 _password_hasher.hash(password),
-                int(is_active),
+                is_active,
                 datetime.now(UTC).isoformat(),
             ),
         )
@@ -51,12 +52,12 @@ def _insert_user_with_hash(
 ) -> None:
     """Insert an account whose `password_hash` is stored verbatim -- for the
     password-less sentinel and for a corrupt value no hasher would produce."""
-    auth_db: sqlite3.Connection = client.app.state.auth_db
-    with auth_db:
-        auth_db.execute(
+    auth_db: AccountsStore = client.app.state.auth_db
+    with auth_db.writing() as conn:
+        conn.execute(
             """
             INSERT INTO users (username, password_hash, is_admin, is_active, created_at)
-            VALUES (?, ?, 0, 1, ?)
+            VALUES (%s, %s, false, true, %s)
             """,
             (username, password_hash, datetime.now(UTC).isoformat()),
         )
@@ -490,12 +491,12 @@ def _switch_password_login_off(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _link(client: TestClient, username: str, subject: str) -> None:
-    auth_db: sqlite3.Connection = client.app.state.auth_db
-    with auth_db:
-        auth_db.execute(
+    auth_db: AccountsStore = client.app.state.auth_db
+    with auth_db.writing() as conn:
+        conn.execute(
             """
             INSERT INTO oidc_identities (issuer, subject, user_id, created_at)
-            SELECT ?, ?, id, ? FROM users WHERE username = ?
+            SELECT %s, %s, id, %s FROM users WHERE username = %s
             """,
             (_OIDC_ISSUER, subject, datetime.now(UTC).isoformat(), username),
         )
@@ -558,12 +559,12 @@ def test_password_switch_off_ignores_a_link_from_another_issuer(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _insert_user(client, "nico", _PASSWORD)
-    auth_db: sqlite3.Connection = client.app.state.auth_db
-    with auth_db:
-        auth_db.execute(
+    auth_db: AccountsStore = client.app.state.auth_db
+    with auth_db.writing() as conn:
+        conn.execute(
             """
             INSERT INTO oidc_identities (issuer, subject, user_id, created_at)
-            SELECT 'https://old-idp.test', 'nico-subject', id, ? FROM users
+            SELECT 'https://old-idp.test', 'nico-subject', id, %s FROM users
             WHERE username = 'nico'
             """,
             (datetime.now(UTC).isoformat(),),
@@ -598,10 +599,9 @@ def test_password_switch_off_refuses_invite_registration(
     assert response.json()["detail"] == (
         "Password registration is turned off; sign up with Authentik"
     )
-    auth_db: sqlite3.Connection = client.app.state.auth_db
+    auth_db: AccountsStore = client.app.state.auth_db
     assert (
-        auth_db.execute("SELECT 1 FROM users WHERE username = 'omar'").fetchone()
-        is None
+        run(auth_db, "SELECT 1 FROM users WHERE username = 'omar'").fetchone() is None
     )
 
 

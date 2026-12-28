@@ -1,17 +1,16 @@
 from __future__ import annotations
 
 import secrets
-import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import jwt
 
 from cerebrum.accounts.service import InvalidTokenError, TokenReuseDetectedError, User
-from cerebrum.auth_db import auth_write_lock, hash_token, token_audience
+from cerebrum.auth_db import AccountsStore, Connection, hash_token, token_audience
 from cerebrum.settings import get_settings
 
 
-def _mint_access_token(auth_db: sqlite3.Connection, user_id: int, now: datetime) -> str:
+def _mint_access_token(conn: Connection, user_id: int, now: datetime) -> str:
     """Shared by `issue_session()` and `refresh_session()` -- both need
     the exact same "JWT for this user id, expiring at the configured TTL"
     logic, and only the caller's notion of `user_id`/`now` differs.
@@ -23,13 +22,12 @@ def _mint_access_token(auth_db: sqlite3.Connection, user_id: int, now: datetime)
 
     The audience is this instance's own (`token_audience`), so another
     Cerebrum's tokens are refused even if it shares `AUTH_JWT_SECRET`.
-    Callers hold `auth_write_lock`.
     """
     settings = get_settings()
     return jwt.encode(
         {
             "sub": str(user_id),
-            "aud": token_audience(auth_db),
+            "aud": token_audience(conn),
             "iat": now,
             "exp": now + timedelta(minutes=settings.auth_access_token_ttl_minutes),
         },
@@ -38,7 +36,7 @@ def _mint_access_token(auth_db: sqlite3.Connection, user_id: int, now: datetime)
     )
 
 
-def issue_session(user: User, auth_db: sqlite3.Connection) -> tuple[str, str]:
+def issue_session(user: User, auth_db: AccountsStore) -> tuple[str, str]:
     """Mint a new browser session for `user`: a short-lived JWT access
     token plus a DB-backed, single-use-until-rotated opaque refresh token
     (KTD3). Split from `service.py` into its own sibling module -- session
@@ -53,50 +51,50 @@ def issue_session(user: User, auth_db: sqlite3.Connection) -> tuple[str, str]:
     value, so slow/memory-hard hashing would add latency with no security
     benefit.
     """
-    # Single-row insert, but still taken under `auth_write_lock` per this
-    # codebase's established idiom for any write against `auth_db` (see
-    # `index/indexer.py`), not just multi-statement ones.
-    with auth_write_lock, auth_db:
-        return insert_session(auth_db, user.id)
+    with auth_db.writing() as conn:
+        return insert_session(conn, user.id)
 
 
-def insert_session(auth_db: sqlite3.Connection, user_id: int) -> tuple[str, str]:
-    """`issue_session()`'s work without its lock: the caller must already
-    hold `auth_write_lock` inside a `with auth_write_lock, auth_db:` block.
-    For a session that has to land in the same transaction as other writes
-    -- the OpenID Connect callback creates an account, links it and signs
-    it in as one unit (`accounts/oidc_accounts.py`). `auth_write_lock` is a
-    plain, non-reentrant `threading.Lock`, so calling `issue_session()`
-    from inside such a block would deadlock.
+def insert_session(conn: Connection, user_id: int) -> tuple[str, str]:
+    """`issue_session()`'s work, for a session that has to land in the same
+    transaction as other writes: the OpenID Connect callback creates an account,
+    links it and signs it in as one unit (`accounts/oidc_accounts.py`).
 
     Returns `(access_token, refresh_token)`, like `issue_session()`."""
     now = datetime.now(UTC)
-    refresh_token = _insert_refresh_token(auth_db, user_id, secrets.token_hex(16), now)
-    return _mint_access_token(auth_db, user_id, now), refresh_token
+    refresh_token = _insert_refresh_token(conn, user_id, secrets.token_hex(16), now)
+    return _mint_access_token(conn, user_id, now), refresh_token
 
 
 def _insert_refresh_token(
-    auth_db: sqlite3.Connection, user_id: int, family_id: str, now: datetime
+    conn: Connection, user_id: int, family_id: str, now: datetime
 ) -> str:
     """Insert one refresh-token row and return the token's plaintext (only
     its hash is persisted). A new session passes a fresh `family_id`; a
     rotation carries over the `family_id` of the token being rotated,
-    which is what makes it a rotation instead of a brand-new login. The
-    caller holds `auth_write_lock` and the transaction."""
+    which is what makes it a rotation instead of a brand-new login."""
     settings = get_settings()
     refresh_token = secrets.token_urlsafe(32)
     expires_at = now + timedelta(days=settings.auth_refresh_token_ttl_days)
-    auth_db.execute(
+    conn.execute(
         """
         INSERT INTO refresh_tokens (user_id, token_hash, family_id, expires_at)
-        VALUES (?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s)
         """,
-        (user_id, hash_token(refresh_token), family_id, expires_at.isoformat()),
+        (user_id, hash_token(refresh_token), family_id, expires_at),
     )
     return refresh_token
 
 
-def refresh_session(refresh_token: str, auth_db: sqlite3.Connection) -> tuple[str, str]:
+def forget_expired_sessions(auth_db: AccountsStore) -> None:
+    """Drop the refresh tokens that expired: each refresh leaves one."""
+    with auth_db.writing(however_long=True) as conn:
+        conn.execute(
+            "DELETE FROM refresh_tokens WHERE expires_at < %s", (datetime.now(UTC),)
+        )
+
+
+def refresh_session(refresh_token: str, auth_db: AccountsStore) -> tuple[str, str]:
     """Rotate a refresh token: consume `refresh_token`, mint and persist
     its replacement (same `family_id`, new value), and issue a fresh JWT
     access token for the token's owner.
@@ -118,51 +116,45 @@ def refresh_session(refresh_token: str, auth_db: sqlite3.Connection) -> tuple[st
     legitimate).
     """
     now = datetime.now(UTC)
-    now_iso = now.isoformat()
     token_hash = hash_token(refresh_token)
 
-    # One locked block spans the atomic UPDATE attempt and, when it misses,
-    # the diagnostic follow-up SELECT/UPDATE that distinguishes reuse from
-    # an unknown/expired token -- per `auth_db.py`'s `auth_write_lock`
-    # docstring, this whole sequence must run as one uninterrupted unit
-    # against the shared connection, not as separate locked/unlocked steps
-    # a second thread could interleave between.
+    # One block spans the UPDATE attempt and, when it misses, the follow-up
+    # SELECT/UPDATE that distinguishes reuse from an unknown/expired token, so
+    # nothing comes between them.
     #
-    # Deliberately never `raise` from inside `with auth_write_lock, auth_db:`
-    # below: `sqlite3.Connection`'s context manager rolls the transaction
-    # back, not commits it, when an exception propagates out of the block --
-    # so the reuse branch's family-revocation `UPDATE` records its outcome
+    # Deliberately never `raise` inside it: that would undo what it wrote, so
+    # the reuse branch's family-revocation `UPDATE` records its outcome
     # in a local flag and raises only after the block has exited (and
     # committed) normally.
     reuse_detected = False
-    with auth_write_lock, auth_db:
+    with auth_db.writing() as conn:
         # RETURNING avoids a separate follow-up SELECT for the row this
         # same statement just updated -- both the update and the read of
         # its result happen in one round trip against the connection.
-        rotate_cursor = auth_db.execute(
+        rotate_cursor = conn.execute(
             """
-            UPDATE refresh_tokens SET revoked_at = ?
-            WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
+            UPDATE refresh_tokens SET revoked_at = %s
+            WHERE token_hash = %s AND revoked_at IS NULL AND expires_at > %s
             RETURNING user_id, family_id
             """,
-            (now_iso, token_hash, now_iso),
+            (now, token_hash, now),
         )
         owner_row = rotate_cursor.fetchone()
 
         if owner_row is not None:
             new_refresh_token = _insert_refresh_token(
-                auth_db, owner_row["user_id"], owner_row["family_id"], now
+                conn, owner_row["user_id"], owner_row["family_id"], now
             )
             return (
-                _mint_access_token(auth_db, owner_row["user_id"], now),
+                _mint_access_token(conn, owner_row["user_id"], now),
                 new_refresh_token,
             )
 
         # The atomic UPDATE didn't touch a row -- either this token_hash
         # doesn't exist, is expired, or was already rotated away. One more
         # SELECT (no WHERE on revoked_at/expires_at) tells which.
-        existing_row = auth_db.execute(
-            "SELECT family_id, revoked_at FROM refresh_tokens WHERE token_hash = ?",
+        existing_row = conn.execute(
+            "SELECT family_id, revoked_at FROM refresh_tokens WHERE token_hash = %s",
             (token_hash,),
         ).fetchone()
 
@@ -171,12 +163,12 @@ def refresh_session(refresh_token: str, auth_db: sqlite3.Connection) -> tuple[st
             # is a reuse of a dead token. Burn the whole family: every
             # token descended from the same original login, not just this
             # one.
-            auth_db.execute(
+            conn.execute(
                 """
-                UPDATE refresh_tokens SET revoked_at = ?
-                WHERE family_id = ? AND revoked_at IS NULL
+                UPDATE refresh_tokens SET revoked_at = %s
+                WHERE family_id = %s AND revoked_at IS NULL
                 """,
-                (now_iso, existing_row["family_id"]),
+                (now, existing_row["family_id"]),
             )
             reuse_detected = True
 
@@ -186,17 +178,17 @@ def refresh_session(refresh_token: str, auth_db: sqlite3.Connection) -> tuple[st
     raise InvalidTokenError("unknown or expired refresh token")
 
 
-def end_session(refresh_token: str, auth_db: sqlite3.Connection) -> None:
+def end_session(refresh_token: str, auth_db: AccountsStore) -> None:
     """Revokes every token of `refresh_token`'s family, the session a login
     started. A token already rotated away counts too: the browser may log out
     with one while a refresh is in flight. An unknown token changes nothing."""
-    with auth_write_lock, auth_db:
-        auth_db.execute(
+    with auth_db.writing() as conn:
+        conn.execute(
             """
-            UPDATE refresh_tokens SET revoked_at = ?
+            UPDATE refresh_tokens SET revoked_at = %s
             WHERE revoked_at IS NULL AND family_id = (
-                SELECT family_id FROM refresh_tokens WHERE token_hash = ?
+                SELECT family_id FROM refresh_tokens WHERE token_hash = %s
             )
             """,
-            (datetime.now(UTC).isoformat(), hash_token(refresh_token)),
+            (datetime.now(UTC), hash_token(refresh_token)),
         )

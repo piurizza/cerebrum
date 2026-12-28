@@ -11,10 +11,12 @@ dependencies = [
     "fastapi>=0.111.0",
     "fastmcp-slim[server]==4.2.9",
     "httpx2>=2.18.1",
+    "psycopg[binary,pool]>=3.3.11",
     "pydantic-settings>=2.3.0",
     "pyjwt[crypto]>=2.15.0",
     "python-frontmatter>=1.1.0",
     "sqlite-vec==0.1.9",
+    "tantivy>=0.27.0",
     "tzdata>=2026.5",
     "uvicorn[standard]>=0.30.0",
     "watchfiles>=1.2.0",
@@ -26,6 +28,7 @@ dev = [
     "pre-commit>=3.7.1",
     "pylint>=3.2.0",
     "pytest>=8.2.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.4.8",
     "types-PyYAML>=6.0.0",
 ]
@@ -110,6 +113,8 @@ recursive = true
 # One process: `dill`, which pylint needs for more, fails on Python 3.15
 # (0.4.1 reads the removed `co_lnotab`). Back to 0 once a newer one is out.
 jobs = 1
+# Compiled, so pylint has to load it to know what is in it.
+extension-pkg-allow-list = ["tantivy"]
 
 [tool.pylint.messages_control]
 disable = [

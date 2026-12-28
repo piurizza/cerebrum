@@ -11,12 +11,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cerebrum.history import recorder as history
-from cerebrum.index.db import note_written, write_lock
+from cerebrum.index import own_moves
+from cerebrum.index.db import note_written
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.problems import record_problem
 from cerebrum.index.properties import write_properties
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.index.version import INDEX_VERSION
-from cerebrum.notes import own_moves
+from cerebrum.notes.late_move import finish_move
 from cerebrum.notes.models import ParsedLink, ParsedNote, ParsedWikilink
 from cerebrum.notes.parser import (
     InvalidNoteContentError,
@@ -31,6 +33,7 @@ from cerebrum.notes.service import (
     retarget_note_links,
 )
 from cerebrum.notes.wikilinks import is_hidden_path, target_name_key
+from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 
 logger = logging.getLogger(__name__)
 
@@ -57,10 +60,8 @@ class PendingRenameCache:
     `main.py`'s `lifespan`), each dispatching its own `asyncio.to_thread`
     call -- meaning `apply_watch_batch` and `rebuild_index` genuinely CAN
     execute on separate OS threads at the same wall-clock moment; nothing
-    serializes the two tasks against each other. This is the same dual-
-    caller-thread topology `index/db.py`'s `write_lock` already guards
-    the shared `sqlite3.Connection` against (see its module comment) --
-    an initial version of this class wrongly assumed the two callers were
+    serializes the two tasks against each other. An initial
+    version of this class wrongly assumed the two callers were
     mutually exclusive and shipped without a lock; code review caught the
     race before it reached production. All five methods below acquire
     `self._lock` for their full body, since `prune`/`pop_unambiguous_match`
@@ -124,6 +125,10 @@ def hash_content(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+# How often to read a note that is saved again each time.
+_READS_OF_A_NOTE = 5
+
+
 def _dedupe_links(links: list[ParsedLink]) -> list[ParsedLink]:
     seen: set[tuple[str, str | None]] = set()
     deduped: list[ParsedLink] = []
@@ -147,7 +152,7 @@ def _dedupe_wikilinks(wikilinks: list[ParsedWikilink]) -> list[ParsedWikilink]:
 
 
 def upsert_note(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     path: str,
     raw_content: str | None = None,
@@ -168,11 +173,26 @@ def upsert_note(
     `InvalidNotePathError` instead of being read.
     """
     if is_hidden_path(path):
-        remove_note(conn, path)
+        remove_note(index, path)
         return
-    note = _read_note(vault_root, path, raw_content)
-    with write_lock, conn:
-        _write_note_rows(conn, note)
+    for tries_left in range(_READS_OF_A_NOTE - 1, -1, -1):
+        try:
+            note = _read_note(vault_root, path, raw_content)
+        except FileNotFoundError:
+            if tries_left == _READS_OF_A_NOTE - 1:
+                raise
+            # Deleted meanwhile.
+            return
+        with index.writing() as conn:
+            # Saved again meanwhile, and maybe indexed by that save already: these
+            # rows would put the older text back.
+            is_old = tries_left > 0 and _changed_since_read(vault_root, note)
+            if not is_old:
+                _write_note_rows(conn, note)
+        if not is_old:
+            break
+        raw_content = None
+    note_written()
 
 
 @dataclass(frozen=True)
@@ -183,10 +203,11 @@ class _ReadNote:
     parsed: ParsedNote
     content_hash: str
     mtime: float
-    # The file's size when read: with the mtime, how a rescan tells the
+    # The file's size and number when read: with the mtime, how a rescan tells the
     # file changed since (`_stamp`), where a coarse clock gives a save the
     # same mtime.
     size: int
+    inode: int
     # Why the note could only be read in part, None when all of it was.
     problem: str | None = None
 
@@ -225,12 +246,13 @@ def _read_note(
         content_hash=hash_content(raw_content),
         mtime=stat.st_mtime,
         size=stat.st_size,
+        inode=stat.st_ino,
     )
 
 
 def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
-    """The SQL of indexing a note. The caller holds `write_lock` and the
-    transaction. The search row's rowid is the note's `id` (KTD8), so it is
+    """The SQL of indexing a note. The caller is in a `writing`
+    block. The search row's rowid is the note's `id` (KTD8), so it is
     replaced by rowid: FTS5 can only find a path by scanning every row.
     `RETURNING` gives the id on the update path too, where
     `cursor.lastrowid` is not set."""
@@ -304,9 +326,6 @@ def _write_note_rows(conn: sqlite3.Connection, note: _ReadNote) -> None:
         conn.execute("DELETE FROM note_problems WHERE path = ?", (path,))
     else:
         record_problem(conn, path, note.problem)
-    # The note's vector, if any, is now stale (its hash may differ): tell
-    # the embedding worker, which makes the new one outside this lock.
-    note_written()
 
 
 def _searchable_title(title: str, description: str | None) -> str:
@@ -315,10 +334,10 @@ def _searchable_title(title: str, description: str | None) -> str:
     return f"{title}\n{description}" if description else title
 
 
-def remove_note(conn: sqlite3.Connection, path: str) -> None:
+def remove_note(index: IndexFile, path: str) -> None:
     """Drops every row of `path`: its note, links, search row (by the
     note's id), tasks and vector."""
-    with write_lock, conn:
+    with index.writing() as conn:
         ids = conn.execute(
             "DELETE FROM notes WHERE path = ? RETURNING id", (path,)
         ).fetchall()
@@ -334,7 +353,7 @@ def remove_note(conn: sqlite3.Connection, path: str) -> None:
 
 
 def move_in_index(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     move: tuple[str, str],
     relinked: list[str],
@@ -345,14 +364,15 @@ def move_in_index(
     corrects (see SPEC.md)."""
     old_path, new_path = move
     try:
-        remove_note(conn, old_path)
+        # Someone may have made another note where this one was.
+        sync_note_in_index(index, vault_root, old_path)
         for path in (new_path, *relinked):
-            upsert_note(conn, vault_root, path)
+            upsert_note(index, vault_root, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index after moving %s to %s", *move)
 
 
-def sync_note_in_index(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
+def sync_note_in_index(index: IndexFile, vault_root: Path, path: str) -> None:
     """Re-read `path` into the index after a write, or drop its rows when
     the file is gone.
 
@@ -362,9 +382,12 @@ def sync_note_in_index(conn: sqlite3.Connection, vault_root: Path, path: str) ->
     rescan (see SPEC.md) -- so it is logged, not raised."""
     try:
         if (vault_root / path).is_file():
-            upsert_note(conn, vault_root, path)
+            upsert_note(index, vault_root, path)
         else:
-            remove_note(conn, path)
+            remove_note(index, path)
+            if (vault_root / path).is_file():
+                # Made again meanwhile, and maybe indexed before its rows were dropped.
+                upsert_note(index, vault_root, path)
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index for %s after a write", path)
 
@@ -381,7 +404,7 @@ def _saved_since(file: Path, moment: float) -> bool:
 
 
 def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     pending_renames: PendingRenameCache | None = None,
     *,
@@ -420,7 +443,7 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     valid state, and the schema version is not bumped.
     """
     scan_began = time.time()
-    with write_lock, conn:
+    with index.reading() as conn:
         schema_version = conn.execute("PRAGMA user_version").fetchone()[0]
         existing_rows = conn.execute("SELECT path, mtime FROM notes").fetchall()
         # A file that could never be opened has no row in `notes`.
@@ -437,6 +460,7 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     needs_schema_backfill = schema_version < INDEX_VERSION
     existing_mtimes = {row["path"]: row["mtime"] for row in existing_rows}
 
+    _finish_moves(index, vault_root, stop)
     current_paths = set(iter_note_paths(vault_root))
     if pending_renames is not None:
         _prepare_pending_renames(pending_renames, current_paths, time.monotonic())
@@ -448,7 +472,7 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
             vault_root / path, scan_began
         ):
             try:
-                remove_note(conn, path)
+                remove_note(index, path)
             except Exception:  # noqa: BLE001 -- one bad row must not abort the rescan
                 logger.exception("Failed to remove stale index entry for %s", path)
 
@@ -471,7 +495,7 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
         )
         pairs = _match_cross_window_arrivals(arrivals, pending_renames)
         renamed = _apply_pairs(
-            conn, vault_root, pairs, retarget=pending_renames.retarget
+            index, vault_root, pairs, retarget=pending_renames.retarget
         )
     for path in current_paths - renamed:
         if stop is not None and stop.is_set():
@@ -482,28 +506,28 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
                 continue
             batch.append(_read_note(vault_root, path))
         except PermissionError:
-            unmarked = not _mark_unreadable(conn, path) or unmarked
+            unmarked = not _mark_unreadable(index, path) or unmarked
         except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
             logger.exception("Failed to index note %s; skipping", path)
-            unmarked = not _retry_later(conn, path) or unmarked
+            unmarked = not _retry_later(index, path) or unmarked
         if len(batch) >= _REBUILD_BATCH_SIZE:
-            unmarked = _write_batch(conn, vault_root, batch) or unmarked
+            unmarked = _write_batch(index, vault_root, batch) or unmarked
             batch = []
-    unmarked = _write_batch(conn, vault_root, batch) or unmarked
+    unmarked = _write_batch(index, vault_root, batch) or unmarked
 
     if needs_schema_backfill and not unmarked:
-        with write_lock:
+        with index.writing() as conn:
             conn.execute(f"PRAGMA user_version = {INDEX_VERSION}")
 
 
-def _retry_later(conn: sqlite3.Connection, path: str) -> bool:
+def _retry_later(index: IndexFile, path: str) -> bool:
     """Marks `path`'s note row so the next rescan reads the note again,
     and returns whether that worked. A note that failed to index keeps
     its row from before (it stays listed), but with an mtime no file has,
     so the mtime check doesn't skip it. A note with no row is read again
     anyway."""
     try:
-        with write_lock, conn:
+        with index.writing() as conn:
             conn.execute("UPDATE notes SET mtime = -1 WHERE path = ?", (path,))
     except Exception:  # noqa: BLE001 -- reported to the caller
         logger.exception("Failed to mark note %s for the next rescan", path)
@@ -511,19 +535,17 @@ def _retry_later(conn: sqlite3.Connection, path: str) -> bool:
     return True
 
 
-def _mark_unreadable(conn: sqlite3.Connection, path: str) -> bool:
+def _mark_unreadable(index: IndexFile, path: str) -> bool:
     """`_retry_later` for a file the server may not open, listed for repair."""
     try:
-        with write_lock, conn:
+        with index.writing() as conn:
             record_problem(conn, path, NO_PERMISSION)
     except Exception:  # noqa: BLE001 -- the retry below still applies
         logger.exception("Failed to record that note %s can't be read", path)
-    return _retry_later(conn, path)
+    return _retry_later(index, path)
 
 
-def _write_batch(
-    conn: sqlite3.Connection, vault_root: Path, batch: list[_ReadNote]
-) -> bool:
+def _write_batch(index: IndexFile, vault_root: Path, batch: list[_ReadNote]) -> bool:
     """Writes a rescan's batch of read notes in one transaction, and
     returns whether a note failed and could not be marked for a retry
     (`_retry_later`).
@@ -537,7 +559,7 @@ def _write_batch(
         return False
     changed: list[str] = []
     try:
-        with write_lock, conn:
+        with index.writing() as conn:
             for note in batch:
                 if _changed_since_read(vault_root, note):
                     changed.append(note.path)
@@ -545,12 +567,13 @@ def _write_batch(
                 _write_note_rows(conn, note)
     except Exception:  # noqa: BLE001 -- retried note by note below
         logger.exception("Failed to write a batch of notes; retrying one by one")
-        return _write_one_by_one(conn, vault_root, batch)
-    return _index_again(conn, vault_root, changed)
+        return _write_one_by_one(index, vault_root, batch)
+    note_written()
+    return _index_again(index, vault_root, changed)
 
 
 def _write_one_by_one(
-    conn: sqlite3.Connection, vault_root: Path, batch: list[_ReadNote]
+    index: IndexFile, vault_root: Path, batch: list[_ReadNote]
 ) -> bool:
     """`_write_batch`'s fallback: each note in its own transaction."""
     unmarked = False
@@ -559,18 +582,19 @@ def _write_one_by_one(
         try:
             # Checked under the lock, as `_write_batch` does: a save landing
             # between the check and the write would be overwritten.
-            with write_lock, conn:
+            with index.writing() as conn:
                 if _changed_since_read(vault_root, note):
                     changed.append(note.path)
                     continue
                 _write_note_rows(conn, note)
         except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
             logger.exception("Failed to index note %s; skipping", note.path)
-            unmarked = not _retry_later(conn, note.path) or unmarked
-    return _index_again(conn, vault_root, changed) or unmarked
+            unmarked = not _retry_later(index, note.path) or unmarked
+    note_written()
+    return _index_again(index, vault_root, changed) or unmarked
 
 
-def _index_again(conn: sqlite3.Connection, vault_root: Path, paths: list[str]) -> bool:
+def _index_again(index: IndexFile, vault_root: Path, paths: list[str]) -> bool:
     """Indexes again the notes saved or removed since a rescan read them,
     from the file as it is now, and returns whether one failed and could
     not be marked for a retry."""
@@ -578,27 +602,28 @@ def _index_again(conn: sqlite3.Connection, vault_root: Path, paths: list[str]) -
     for path in paths:
         try:
             if (vault_root / path).is_file():
-                upsert_note(conn, vault_root, path)
+                upsert_note(index, vault_root, path)
             else:
-                remove_note(conn, path)
+                remove_note(index, path)
         except Exception:  # noqa: BLE001 -- one bad note must not abort the rescan
             logger.exception("Failed to index note %s; skipping", path)
-            unmarked = not _retry_later(conn, path) or unmarked
+            unmarked = not _retry_later(index, path) or unmarked
     return unmarked
 
 
-def _stamp(file: Path) -> tuple[float, int] | None:
-    """The file's mtime and size, or None when it is gone."""
+def _stamp(file: Path) -> tuple[float, int, int] | None:
+    """The file's mtime, size and number, or None when it is gone. A save makes a
+    new file, with a number of its own."""
     try:
         stat = file.stat()
     except OSError:
         return None
-    return stat.st_mtime, stat.st_size
+    return stat.st_mtime, stat.st_size, stat.st_ino
 
 
 def _changed_since_read(vault_root: Path, note: _ReadNote) -> bool:
     """Whether `note`'s file was saved, or removed, after it was read."""
-    return _stamp(vault_root / note.path) != (note.mtime, note.size)
+    return _stamp(vault_root / note.path) != (note.mtime, note.size, note.inode)
 
 
 def _match_unambiguous_pairs(
@@ -627,11 +652,11 @@ def _match_unambiguous_pairs(
     return pairs
 
 
-def _fetch_content_hashes(conn: sqlite3.Connection, paths: set[str]) -> dict[str, str]:
+def _fetch_content_hashes(index: IndexFile, paths: set[str]) -> dict[str, str]:
     if not paths:
         return {}
     placeholders = ",".join("?" * len(paths))
-    with write_lock:
+    with index.reading() as conn:
         rows = conn.execute(
             f"SELECT path, content_hash FROM notes WHERE path IN ({placeholders})",
             tuple(paths),
@@ -639,26 +664,26 @@ def _fetch_content_hashes(conn: sqlite3.Connection, paths: set[str]) -> dict[str
     return {row["path"]: row["content_hash"] for row in rows}
 
 
-def _guarded_remove(conn: sqlite3.Connection, path: str) -> None:
+def _guarded_remove(index: IndexFile, path: str) -> None:
     """Runs `remove_note` for one path, containing any failure (transient
     races like a concurrent delete, same as `rebuild_index`'s per-note
     containment, but also a malformed note or a DB error) so one bad file
     never aborts the rest of the batch.
     """
     try:
-        remove_note(conn, path)
+        remove_note(index, path)
     except Exception:  # noqa: BLE001 -- one bad file must not abort the batch
         logger.exception("skipping change for %s", path)
 
 
-def _is_indexed(conn: sqlite3.Connection, vault_root: Path, path: str) -> bool:
+def _is_indexed(index: IndexFile, vault_root: Path, path: str) -> bool:
     """Whether the index has `path` as the file is now. The watcher also sees
     the notes saved here, which are indexed when they are saved, and would
     index each a second time. The time is read before the text, as in
     `_read_note`; whatever goes wrong is left to `_guarded_upsert`."""
     try:
         # With the lock: a row that another thread is writing may yet be undone.
-        with write_lock:
+        with index.reading() as conn:
             row = conn.execute(
                 "SELECT content_hash, mtime FROM notes WHERE path = ? AND NOT EXISTS"
                 " (SELECT 1 FROM note_problems WHERE note_problems.path = notes.path)",
@@ -673,7 +698,7 @@ def _is_indexed(conn: sqlite3.Connection, vault_root: Path, path: str) -> bool:
         return False
 
 
-def _guarded_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> None:
+def _guarded_upsert(index: IndexFile, vault_root: Path, path: str) -> None:
     """Runs `upsert_note` for one path, containing any failure -- not just
     the transient-race `FileNotFoundError`/`PermissionError` the watcher
     loop tolerates, but also `InvalidNoteContentError` (malformed
@@ -683,13 +708,13 @@ def _guarded_upsert(conn: sqlite3.Connection, vault_root: Path, path: str) -> No
     broad per-note containment.
     """
     try:
-        upsert_note(conn, vault_root, path)
+        upsert_note(index, vault_root, path)
     except PermissionError:
-        _mark_unreadable(conn, path)
+        _mark_unreadable(index, path)
     except Exception:  # noqa: BLE001 -- one bad file must not abort the batch
         if not (vault_root / path).exists():
             # Moved or deleted since: the change after this one says where to.
-            _guarded_remove(conn, path)
+            _guarded_remove(index, path)
             return
         logger.exception("skipping change for %s", path)
 
@@ -709,7 +734,7 @@ def _hash_new_arrivals(vault_root: Path, new_arrivals: set[str]) -> dict[str, st
 
 
 def _apply_retarget(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     pair: tuple[str, str],
     pending_moves: dict[str, str],
@@ -729,7 +754,7 @@ def _apply_retarget(
     try:
         with history.change(vault_root, "move", None, "outside"):
             _, retargeted = retarget_note_links(
-                vault_root, old_path, new_path, pending_moves, notes_to_relink(conn)
+                vault_root, old_path, new_path, pending_moves, notes_to_relink(index)
             )
     except Exception as exc:  # noqa: BLE001 -- pair falls back to independent ops
         logger.warning(
@@ -741,11 +766,32 @@ def _apply_retarget(
         )
         return False
 
-    _guarded_remove(conn, old_path)
-    _guarded_upsert(conn, vault_root, new_path)
+    _guarded_remove(index, old_path)
+    _guarded_upsert(index, vault_root, new_path)
     for retargeted_path in retargeted:
-        _guarded_upsert(conn, vault_root, retargeted_path)
+        _guarded_upsert(index, vault_root, retargeted_path)
     return True
+
+
+def _finish_moves(
+    index: IndexFile, vault_root: Path, stop: threading.Event | None
+) -> None:
+    """The rest of the moves made here whose process died meanwhile."""
+    for move in own_moves.unfinished(index):
+        try:
+            with history.change(vault_root, "move", None, "outside"):
+                relinked = finish_move(vault_root, *move, notes_to_relink(index), stop)
+        except (VaultReadOnlyError, VaultFolderMissingError):
+            return
+        except Exception:  # noqa: BLE001 -- the scan goes on, and the next one tries again
+            logger.exception("can't finish the move %s -> %s", *move)
+            continue
+        for path in relinked:
+            _guarded_upsert(index, vault_root, path)
+        if stop is not None and stop.is_set():
+            return
+        own_moves.finished(index, move)
+        logger.info("finished the move %s -> %s: %d notes", *move, len(relinked))
 
 
 def _relinking_declined(pair: tuple[str, str]) -> bool:
@@ -757,7 +803,7 @@ def _relinking_declined(pair: tuple[str, str]) -> bool:
 
 
 def _apply_pairs(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     pairs: list[tuple[str, str]],
     *,
@@ -776,14 +822,13 @@ def _apply_pairs(
     caller can exclude them from independent handling.
     """
     applied: set[str] = set()
-    root = vault_root.resolve()
-    pairs = [pair for pair in pairs if not own_moves.is_own(*(root / p for p in pair))]
-    for index, pair in enumerate(pairs):
+    pairs = [pair for pair in pairs if not own_moves.is_own(index, pair)]
+    for number, pair in enumerate(pairs, start=1):
         if not retarget:
             _relinking_declined(pair)
             continue
-        pending = {later_new: later_old for later_old, later_new in pairs[index + 1 :]}
-        if _apply_retarget(conn, vault_root, pair, pending):
+        pending = {later_new: later_old for later_old, later_new in pairs[number:]}
+        if _apply_retarget(index, vault_root, pair, pending):
             applied.add(pair[1])
     return applied
 
@@ -820,7 +865,7 @@ def _prepare_pending_renames(
 
 
 def _classify_batch(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     rel_paths: set[str],
     pending_renames: PendingRenameCache,
@@ -842,7 +887,7 @@ def _classify_batch(
     # edits from the "new arrival" candidate set, per R4) -- `gone` and
     # `present` partition `rel_paths`, so a single IN(...) over the whole
     # set replaces what would otherwise be two near-identical round-trips.
-    indexed_hashes = _fetch_content_hashes(conn, rel_paths)
+    indexed_hashes = _fetch_content_hashes(index, rel_paths)
     old_hashes = {path: h for path, h in indexed_hashes.items() if path in gone}
     new_arrivals = present - indexed_hashes.keys()
     # Hashing reads and hashes each new file's full content -- skip that
@@ -878,7 +923,7 @@ def _match_cross_window_arrivals(
 
 
 def apply_watch_batch(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     rel_paths: set[str],
     pending_renames: PendingRenameCache,
@@ -916,7 +961,7 @@ def apply_watch_batch(
     the rest of the batch.
     """
     now = time.monotonic()
-    batch = _classify_batch(conn, vault_root, rel_paths, pending_renames, now)
+    batch = _classify_batch(index, vault_root, rel_paths, pending_renames, now)
 
     pairs = _match_unambiguous_pairs(batch.old_hashes, batch.new_hashes)
     # Cross-window matching runs against `pending_renames` as it stood
@@ -928,15 +973,15 @@ def apply_watch_batch(
         {path: h for path, h in batch.new_hashes.items() if path not in paired},
         pending_renames,
     )
-    applied = _apply_pairs(conn, vault_root, pairs, retarget=pending_renames.retarget)
+    applied = _apply_pairs(index, vault_root, pairs, retarget=pending_renames.retarget)
     paired_old = {old for old, new in pairs if new in applied}
 
     for path in batch.gone - paired_old:
         gone_hash = batch.old_hashes.get(path)
         if gone_hash is not None:
             pending_renames.add(path, gone_hash, now)
-        _guarded_remove(conn, path)
+        _guarded_remove(index, path)
 
     for path in batch.present - applied:
-        if not _is_indexed(conn, vault_root, path):
-            _guarded_upsert(conn, vault_root, path)
+        if not _is_indexed(index, vault_root, path):
+            _guarded_upsert(index, vault_root, path)

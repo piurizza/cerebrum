@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +10,12 @@ from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_access_token
 from starlette.routing import BaseRoute, Mount, Route
 
+from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 from cerebrum.mcp import server as server_module
 from cerebrum.mcp.auth import _rewrite_invalid_token_response
 from cerebrum.settings import get_settings
+from tests.accounts_sql import run
 from tests.mcp_test_support import (
     INITIALIZE_PAYLOAD,
     MCP_HEADERS,
@@ -176,9 +178,9 @@ def test_deactivated_accounts_open_connection_rejected_on_next_call(
         )
         assert first_response.status_code == 200
 
-        auth_db: sqlite3.Connection = client.app.state.auth_db
-        with auth_db:
-            auth_db.execute("UPDATE users SET is_active = 0")
+        auth_db: AccountsStore = client.app.state.auth_db
+        with auth_db.writing() as conn:
+            conn.execute("UPDATE users SET is_active = false")
 
         second_response = client.post(
             "/api/mcp", json=INITIALIZE_PAYLOAD, headers=headers
@@ -206,9 +208,9 @@ def test_a_sync_tool_sees_the_callers_token_over_http(
     monkeypatch.setattr(server_module, "register_graph_tools", register_with_probe)
     with mcp_test_client(vault, monkeypatch) as client:
         token = issue_test_access_token(client)
-        auth_db: sqlite3.Connection = client.app.state.auth_db
-        user_id = auth_db.execute(
-            "SELECT id FROM users WHERE username = 'mcp-test-user'"
+        auth_db: AccountsStore = client.app.state.auth_db
+        user_id = run(
+            auth_db, "SELECT id FROM users WHERE username = 'mcp-test-user'"
         ).fetchone()["id"]
 
         result = call_tool_over_http(client, token, "whoami-probe", {})
@@ -266,7 +268,7 @@ def test_a_read_only_token_reads_but_cannot_write_over_http(
 
 
 def test_a_tool_call_with_no_token_is_refused(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Over HTTP a call without a token never reaches a tool (the 401s
     above). A tool still refuses to pick a vault for a call that carries

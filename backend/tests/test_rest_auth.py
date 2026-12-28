@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import re
-import sqlite3
 
 from fastapi.testclient import TestClient
 
 from cerebrum.api.deps import READ_ONLY_TOKEN_REFUSED
 from cerebrum.api.history import HISTORY_NEEDS_WRITE
 from cerebrum.api.trash import TRASH_NEEDS_WRITE
+from cerebrum.auth_db import AccountsStore
 from tests.mcp_test_support import issue_test_access_token
 from tests.route_test_support import iter_routes
 
@@ -263,9 +263,9 @@ def test_deactivated_accounts_token_rejected_on_next_rest_request(
     headers = {"Authorization": f"Bearer {token}"}
     assert client.get("/api/notes", headers=headers).status_code == 200
 
-    auth_db: sqlite3.Connection = client.app.state.auth_db
-    with auth_db:
-        auth_db.execute("UPDATE users SET is_active = 0")
+    auth_db: AccountsStore = client.app.state.auth_db
+    with auth_db.writing() as conn:
+        conn.execute("UPDATE users SET is_active = false")
 
     response = client.get("/api/notes", headers=headers)
     assert response.status_code == 401

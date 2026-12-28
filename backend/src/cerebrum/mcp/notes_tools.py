@@ -18,9 +18,9 @@ from pydantic import Field
 from cerebrum.accounts.vault_access import at_least
 from cerebrum.auth import Caller
 from cerebrum.index.db import marked_bodies
-from cerebrum.index.indexer import move_in_index
-from cerebrum.index.indexer import remove_note as remove_note_from_index
-from cerebrum.index.indexer import upsert_note as upsert_note_in_index
+from cerebrum.index.index_file import IndexFile
+from cerebrum.index.indexer import move_in_index, sync_note_in_index
+from cerebrum.index.own_moves import noted_in
 from cerebrum.index.paging import list_notes_page
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.index.scope import NoteScope
@@ -179,14 +179,14 @@ def _hits_answer(hits: list[dict[str, Any]], said: list[str]) -> ToolResult:
 
 
 def _sections_to_read(
-    conn: sqlite3.Connection, query: str, hits: list[SearchHit]
+    index: IndexFile, query: str, hits: list[SearchHit]
 ) -> dict[str, str | None]:
     """The section where the words of `query` are, by path, for the long notes
     among the first `hits`."""
     best = [hit.path for hit in hits[:_FULL_HITS]]
     return {
         path: best_section(body)
-        for path, body in marked_bodies(conn, query, best).items()
+        for path, body in marked_bodies(index, query, best).items()
         if len(body) > LONG_NOTE_CHARS
     }
 
@@ -266,7 +266,9 @@ def _saved(note: Note) -> str:
 
 def _warning_of_similar(runtime: VaultRuntime, note: Note) -> str:
     try:
-        similar = similar_note(runtime.conn, note.path, runtime.config.templates_folder)
+        similar = similar_note(
+            runtime.index, note.path, runtime.config.templates_folder
+        )
     except sqlite3.Error:  # The note is saved; only the advice is missing.
         logger.exception("Failed to look for notes similar to %s", note.path)
         similar = None
@@ -361,11 +363,11 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         cursor: CursorArg = None,
         vault: VaultArg = None,
     ) -> dict[str, Any]:
-        conn = resolve_vault(app, vault, "read", indexed=True).conn
+        index = resolve_vault(app, vault, "read", indexed=True).index
         with refused_cursors():
             return note_list(
                 list_notes_page(
-                    conn,
+                    index,
                     limit=limit,
                     cursor=cursor,
                     scope=NoteScope(folder, changed_since),
@@ -441,15 +443,15 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         folder: str = "",
         vault: VaultArg = None,
     ) -> list[dict[str, Any]]:
-        conn = resolve_vault(app, vault, "read", indexed=True).conn
+        index = resolve_vault(app, vault, "read", indexed=True).index
         answer = hybrid.answer(
-            conn,
+            index,
             query,
             SEARCH_LIMIT,
             mode=mode or (None if by_meaning else "keyword"),
             scope=NoteScope(folder),
         )
-        sections = _sections_to_read(conn, answer.corrected or query, answer.hits)
+        sections = _sections_to_read(index, answer.corrected or query, answer.hits)
         # A listing by filters has no best hits.
         full = _FULL_HITS if answer.mode else SEARCH_LIMIT
         hits = [
@@ -729,14 +731,7 @@ def _register_delete_tool(mcp: FastMCP, app: FastAPI) -> None:
             raise ToolError(f"No note exists at '{path}'") from exc
         except InvalidNotePathError as exc:
             raise _invalid_path_error(path, exc) from exc
-        # Same reasoning as the upsert in _sync_index: the file is gone, so a
-        # failed index update must not report the delete as failed.
-        try:
-            remove_note_from_index(runtime.conn, path)
-        except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
-            logger.exception(
-                "Failed to update index for %s after a successful delete", path
-            )
+        _sync_index(runtime, path)
         detail: dict[str, object] | None = {"trash": trashed} if trashed else None
         record_mcp_activity(app, runtime, "delete", path, detail)
         if trashed is None:
@@ -777,7 +772,8 @@ def _register_move_tool(mcp: FastMCP, app: FastAPI) -> None:
                     runtime.config.root,
                     path,
                     new_path,
-                    notes_to_read=notes_to_relink(runtime.conn),
+                    notes_to_read=notes_to_relink(runtime.index),
+                    note_the_move=noted_in(runtime.index),
                 )
         except NoteNotFoundError as exc:
             raise ToolError(f"No note exists at '{path}'") from exc
@@ -787,7 +783,7 @@ def _register_move_tool(mcp: FastMCP, app: FastAPI) -> None:
             raise _invalid_path_error(str(exc), exc) from exc
         except InvalidNoteContentError as exc:
             raise ToolError(f"Nothing was moved. {exc}") from exc
-        move_in_index(runtime.conn, runtime.config.root, (path, new_path), relinked)
+        move_in_index(runtime.index, runtime.config.root, (path, new_path), relinked)
         follow_move(get_auth_db(app), runtime.config, path, new_path)
         record_mcp_activity(app, runtime, "move", new_path, {"from": path})
         return f"Moved to '{new_path}'; notes relinked: {len(relinked)}"
@@ -852,11 +848,4 @@ def _modify_and_sync_index(
 
 
 def _sync_index(runtime: VaultRuntime, path: str) -> None:
-    # The file (source of truth) is already saved. An index-write failure
-    # here must not turn a successful save into a misleading tool error --
-    # the index is a disposable cache and self-heals on the next startup
-    # rescan (see SPEC.md), mirroring `api/notes.py`'s `put_note` idiom.
-    try:
-        upsert_note_in_index(runtime.conn, runtime.config.root, path)
-    except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
-        logger.exception("Failed to update index for %s after a successful write", path)
+    sync_note_in_index(runtime.index, runtime.config.root, path)

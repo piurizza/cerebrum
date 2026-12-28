@@ -46,7 +46,8 @@ Past a limit the answer is 429, with the seconds to wait in `Retry-After`.
 | Everything else, per token or session | 500 a second, and 1,000 at once | `CEREBRUM_API_LIMIT` |
 
 Wrong passwords for one account are forgotten an hour after the last one, the
-others after 15 minutes, and all when the server restarts. `0` turns either of the last two limits off.
+others after 15 minutes. A restart of the server doesn't clear them. `0` turns either of
+the last two limits off.
 
 **Behind a proxy of your own** (Caddy, Traefik, Tailscale serve), every request
 comes from the proxy's address, so everybody shares one. Whoever can reach the
@@ -115,11 +116,16 @@ off the camera, microphone and location. `CEREBRUM_HSTS=true` adds
   account, so keep it long, random and private; the install script generates
   one.
 - `AUTH_SETUP_TOKEN` creates the first account. It stops working once an
-  account exists, but works again if the accounts database is ever lost.
-- `.env` and the accounts database hold these secrets and the password
-  hashes. Keep them, and their backups, readable only by you.
-- The install script keeps the accounts database out of the vault, in `data/`. In an
-  install from before 0.9.0, or one made by hand, it is in the vault, in `.cerebrum/`. If
+  account exists, but works again if the database is ever lost.
+- `.env` holds these secrets and the password of the database, and the database the
+  password hashes. Keep them, and their backups, readable only by you.
+- No other machine can reach the database that Compose runs. For a
+  [server of your own](../reference/configuration.md#state-outside-the-vault) see to that
+  yourself, and add `?sslmode=require` to its address when it is on another machine, so
+  that nothing is sent unencrypted.
+- An install that was once on 0.10 still has its old accounts file, `auth.sqlite3`, with
+  password hashes, in `data/` or in the vault, in `.cerebrum/`. See
+  [1.0.0](../upgrade/1.0.0.md#after-you-upgrade) for when to delete it. If
   another tool syncs or commits the vault, exclude `.cerebrum/` from it (for
   example in `.gitignore` or `.stignore`), or
   [move Cerebrum's state out of the vault](read-only-and-second-instance.md#move-cerebrums-state-out-of-the-vault).
@@ -128,7 +134,10 @@ off the camera, microphone and location. `CEREBRUM_HSTS=true` adds
 
 If `.env` or a backup gets out, replace `AUTH_JWT_SECRET` and
 `AUTH_SETUP_TOKEN` with new random values (`openssl rand -hex 32`), and create
-a new `OIDC_CLIENT_SECRET` at your identity provider if you use one. Restart
+a new `OIDC_CLIENT_SECRET` at your identity provider if you use one. Give the
+database another password as well: with a PostgreSQL server of your own, change it
+there and in `CEREBRUM_DATABASE_URL`; otherwise change `CEREBRUM_DATABASE_PASSWORD` as in
+[Troubleshooting](../help/troubleshooting.md#it-refuses-to-start-the-databases-password). Restart
 with `docker compose up -d`, then check each account's API tokens and the
 accounts list.
 

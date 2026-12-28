@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -12,11 +11,13 @@ from fastapi.testclient import TestClient
 
 from cerebrum.index import indexer
 from cerebrum.index.db import list_notes
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import (
     PendingRenameCache,
     apply_watch_batch,
     rebuild_index,
 )
+from cerebrum.index.own_moves import noted_in
 from cerebrum.notes import service
 from cerebrum.notes.folder_move import check_folder_move, move_folder
 from cerebrum.notes.service import (
@@ -126,7 +127,7 @@ def test_a_note_that_cant_be_read_stays(
 
 
 def test_the_watcher_leaves_the_links_of_a_move_made_here(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_note(vault, "a.md", "[b](b.md)")
     write_note(vault, "b.md", "text")
@@ -136,7 +137,7 @@ def test_the_watcher_leaves_the_links_of_a_move_made_here(
         indexer, "retarget_note_links", lambda *move: seen.append(move[1])
     )
     # The index still has the old path: the move isn't over.
-    move_note(vault, "b.md", "sub/b.md")
+    move_note(vault, "b.md", "sub/b.md", note_the_move=noted_in(db))
     apply_watch_batch(db, vault, {"b.md", "sub/b.md"}, PendingRenameCache(30))
     assert not seen
     assert {note.path for note in list_notes(db)} == {"a.md", "sub/b.md"}
@@ -146,7 +147,7 @@ def test_the_watcher_leaves_the_links_of_a_move_made_here(
     assert seen == ["sub/b.md"]
     # Undone and done again by another program: that isn't ours either.
     (vault / "c.md").rename(vault / "b.md")
-    move_note(vault, "b.md", "sub/b.md")
+    move_note(vault, "b.md", "sub/b.md", note_the_move=noted_in(db))
     rebuild_index(db, vault)
     for old, new in [("sub/b.md", "b.md"), ("b.md", "sub/b.md")]:
         (vault / old).rename(vault / new)

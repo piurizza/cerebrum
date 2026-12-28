@@ -4,50 +4,35 @@ import json
 import logging
 import re
 import sqlite3
-import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
+from cerebrum.index.few_notes import reading_few
+from cerebrum.index.index_file import BUSY_TIMEOUT_MS, IndexFile, read_rows, transaction
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.search_query import (
     ParsedQuery,
     PropertyFilter,
+    QueryTerm,
+    fts_match,
     fts_query,
     parse_query,
+    query_terms,
 )
+from cerebrum.index.word_index import WordIndex
 from cerebrum.notes.models import NoteMeta, SearchHit
 
 logger = logging.getLogger(__name__)
 
 _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
-# The app holds a single sqlite3.Connection for its lifetime, shared across
-# every request handler (some run in Starlette's threadpool, one runs on
-# the event loop). WAL + busy_timeout (below) let concurrent readers and
-# writers avoid instant "database is locked" errors, but SQLite's
-# "in a transaction" state is still tracked per-connection, not per-caller:
-# without serializing writers, one thread's commit could flush another
-# thread's in-progress statements. write_lock makes each multi-statement
-# write sequence (see index/indexer.py) fully atomic with respect to every
-# other writer.
-#
-# This guards single-statement READS too, not just multi-statement writes
-# (same rationale as auth_db.py's auth_write_lock, which documents this
-# exact failure mode from direct reproduction): Python's sqlite3 driver
-# does not support true concurrent statement execution from multiple
-# threads against one Connection object, even when the SQL itself is
-# read-only and logically safe to interleave. An unlocked read racing a
-# concurrent thread's locked write can surface as a raw
-# `sqlite3.InterfaceError('bad parameter or other API misuse')`, not a
-# clean application-level exception -- so list_notes, search_notes, and
-# rebuild_index's own read (index/indexer.py) all take this lock around
-# their `conn.execute(...)` calls too.
-write_lock = threading.Lock()
-
-# Called after a note's rows are written, with `write_lock` held, so the
-# embedding worker (`search/worker.py`) knows a vector may be missing. A hook
-# must only set a flag: it runs inside a save.
+# Called after the `writing` block that wrote a note's rows, so the embedding
+# worker (`search/worker.py`) knows a vector may be missing: inside the block, it
+# would look before the rows are there to see. A hook must only set a flag: it
+# runs inside a save.
 _note_written_hooks: list[Callable[[], None]] = []
 
 
@@ -66,33 +51,79 @@ def note_written() -> None:
         hook()
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
+def connect(db_path: Path) -> IndexFile:
+    """The index in the file `db_path`, made when there is none."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    return _prepare(sqlite3.connect(db_path, check_same_thread=False))
+    writer = sqlite3.connect(db_path, check_same_thread=False, isolation_level=None)
+    index = IndexFile(_prepared(writer), db_path, _prepare_connection)
+    index.words = WordIndex(db_path)
+    return index
 
 
-def connect_in_memory() -> sqlite3.Connection:
+def connect_in_memory() -> IndexFile:
     """An index kept only in memory, for a vault whose folder is missing
     while its index file would live inside it: opening that file would
     create the folder. Rebuilt from the notes like any index once the
     folder appears."""
-    return _prepare(sqlite3.connect(":memory:", check_same_thread=False))
+    writer = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+    return IndexFile(_prepared(writer))
 
 
-def _prepare(conn: sqlite3.Connection) -> sqlite3.Connection:
+def _prepared(writer: sqlite3.Connection) -> sqlite3.Connection:
+    try:
+        writer.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        _share(writer)
+        # In WAL mode NORMAL is still safe against corruption: a power cut can
+        # only lose the last commits, which the next scan rebuilds from the
+        # notes (the index is derived data). FULL fsyncs every commit, and each
+        # saved note is its own commit.
+        writer.execute("PRAGMA synchronous = NORMAL")
+        # One transaction: another process may be opening the file too, and a
+        # crash midway must not leave some tables gone and others behind.
+        with transaction(writer, "BEGIN IMMEDIATE"):
+            _drop_index_without_note_ids(writer)
+            _add_task_columns(writer)
+            for statement in _statements(_SCHEMA_PATH.read_text(encoding="utf-8")):
+                writer.execute(statement)
+        _prepare_connection(writer)
+    except BaseException:
+        writer.close()
+        raise
+    return writer
+
+
+def _share(conn: sqlite3.Connection) -> None:
+    """Turns the write-ahead log on. SQLite gives up at once when another process
+    is just opening the file, however long the busy timeout is."""
+    until = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() > until:
+                raise
+            time.sleep(0.01)
+
+
+def _statements(script: str) -> Iterator[str]:
+    """One at a time: `executescript` would end the transaction first."""
+    statement = ""
+    for line in script.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            yield statement
+            statement = ""
+
+
+def _prepare_connection(conn: sqlite3.Connection) -> None:
+    """What belongs to a connection, not to the file."""
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA busy_timeout = 5000")
-    # In WAL mode NORMAL is still safe against corruption: a power cut can
-    # only lose the last commits, which the next scan rebuilds from the
-    # notes (the index is derived data). FULL fsyncs every commit, and each
-    # saved note is its own commit.
-    conn.execute("PRAGMA synchronous = NORMAL")
-    _drop_index_without_note_ids(conn)
-    _add_task_columns(conn)
-    conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    # Every word of the notes, with the number of notes that have it.
+    conn.execute(
+        "CREATE VIRTUAL TABLE temp.note_words USING fts5vocab(main, notes_fts, row)"
+    )
     _load_sqlite_vec(conn)
-    return conn
 
 
 # Every table that holds a note's rows. `notes.id` (index version 5) changes
@@ -124,18 +155,9 @@ def _drop_index_without_note_ids(conn: sqlite3.Connection) -> None:
     if not columns or "id" in columns:
         return
     logger.info("Index has no note ids; dropping it to be rebuilt from the notes")
-    # One transaction (sqlite3 opens none for DDL by itself): a crash midway
-    # must not leave `notes` gone and the other note tables, or a version
-    # that calls the index current, behind.
-    conn.execute("BEGIN")
-    try:
-        for table in _NOTE_TABLES:
-            conn.execute(f"DROP TABLE IF EXISTS {table}")
-        conn.execute("PRAGMA user_version = 0")
-    except BaseException:
-        conn.rollback()
-        raise
-    conn.commit()
+    for table in _NOTE_TABLES:
+        conn.execute(f"DROP TABLE IF EXISTS {table}")
+    conn.execute("PRAGMA user_version = 0")
 
 
 def _add_task_columns(conn: sqlite3.Connection) -> None:
@@ -170,18 +192,18 @@ def _load_sqlite_vec(conn: sqlite3.Connection) -> None:
         logger.info("sqlite-vec is not available; ranking vectors in Python")
 
 
-def distance_engine(conn: sqlite3.Connection) -> str:
+def distance_engine(index: IndexFile) -> str:
     """Which engine ranks vectors on this connection: "sqlite-vec" when its
     functions loaded, else "python"."""
     try:
-        with write_lock:
+        with index.reading() as conn:
             conn.execute("SELECT vec_version()").fetchone()
     except sqlite3.Error:
         return "python"
     return "sqlite-vec"
 
 
-def row_to_note_meta(row: sqlite3.Row) -> NoteMeta:
+def row_to_note_meta(row: Mapping[str, Any]) -> NoteMeta:
     return NoteMeta(
         path=row["path"],
         title=row["title"],
@@ -191,11 +213,11 @@ def row_to_note_meta(row: sqlite3.Row) -> NoteMeta:
     )
 
 
-def list_notes(conn: sqlite3.Connection) -> list[NoteMeta]:
-    with write_lock:
-        rows = conn.execute(
-            "SELECT path, title, tags, created, updated FROM notes ORDER BY path"
-        ).fetchall()
+def list_notes(index: IndexFile) -> list[NoteMeta]:
+    with index.reading() as conn:
+        rows = read_rows(
+            conn, "SELECT path, title, tags, created, updated FROM notes ORDER BY path"
+        )
     return [row_to_note_meta(row) for row in rows]
 
 
@@ -220,14 +242,14 @@ _RANKED_SEARCH = """
 """
 
 
-def row_to_hit(row: sqlite3.Row) -> SearchHit:
+def row_to_hit(row: Mapping[str, Any]) -> SearchHit:
     return SearchHit(
         **row_to_note_meta(row).model_dump(), description=row["description"]
     )
 
 
 def search_hits_for_paths(
-    conn: sqlite3.Connection, paths: list[str], scope: NoteScope = EVERY_NOTE
+    index: IndexFile, paths: list[str], scope: NoteScope = EVERY_NOTE
 ) -> dict[str, SearchHit]:
     """The search hit of each indexed note among `paths` that is in `scope`,
     by path. A path with no note (deleted since its vector was made) is left
@@ -236,13 +258,14 @@ def search_hits_for_paths(
         return {}
     where, params = scope.where()
     # One JSON argument, however many paths: no placeholder limit.
-    with write_lock:
-        rows = conn.execute(
+    with index.reading() as conn:
+        rows = read_rows(
+            conn,
             "SELECT path, title, tags, created, updated, description FROM notes "
             "WHERE path IN (SELECT value FROM json_each(:paths)) "
             f"AND {where}",  # noqa: S608 -- fixed clauses
             {**params, "paths": json.dumps(paths)},
-        ).fetchall()
+        )
     return {row["path"]: row_to_hit(row) for row in rows}
 
 
@@ -254,7 +277,7 @@ _NOT_REPLACED = NoteScope(
 
 
 def parse_for(
-    conn: sqlite3.Connection, query: str, scope: NoteScope = EVERY_NOTE
+    index: IndexFile, query: str, scope: NoteScope = EVERY_NOTE
 ) -> ParsedQuery:
     """`query` as this index reads it: `status:open` is a filter when a note
     has a `status`, and words otherwise."""
@@ -262,23 +285,25 @@ def parse_for(
     def is_key(key: str) -> bool:
         if key in scope.keys:
             return True
-        with write_lock:
-            found = conn.execute("SELECT 1 FROM properties WHERE key = ?", (key,))
-            return found.fetchone() is not None
+        with index.reading() as conn:
+            [found] = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM properties WHERE key = ?)", (key,)
+            ).fetchone()
+            return bool(found)
 
     # A half character is no text to SQLite.
     return parse_query(query.encode(errors="replace").decode(), is_key)
 
 
 def has_search_words(
-    conn: sqlite3.Connection, query: str, scope: NoteScope = EVERY_NOTE
+    index: IndexFile, query: str, scope: NoteScope = EVERY_NOTE
 ) -> bool:
     """Whether `query` has words to match, not only filters."""
-    return bool(re.search(r"\w", parse_for(conn, query, scope).text))
+    return bool(re.search(r"\w", parse_for(index, query, scope).text))
 
 
 def search_notes(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     query: str,
     limit: int | None = None,
     *,
@@ -299,28 +324,32 @@ def search_notes(
     turned around, so that higher is better. With `match_all`, a note must
     have every word and phrase (hybrid search's strong keyword list).
     """
-    parsed = parse_for(conn, query, scope)
-    words = fts_query(parsed.text, match_all=match_all)
-    if not words and not parsed.is_listing:
+    parsed = parse_for(index, query, scope)
+    terms = query_terms(parsed.text, match_all=match_all)
+    if not terms and not parsed.is_listing:
         return []
 
-    where, params = scope.narrowed(parsed.filters).where()
-    # Without a tag filter the database can stop at `limit`; with one it
-    # cannot know how many rows will pass, so the cap is applied below.
-    capped = limit is not None and not parsed.has_tags
-    params["limit"] = limit if capped else -1
-    if words:
-        sql = _RANKED_SEARCH.format(scope=where)
-        params["words"] = words
+    scope = scope.narrowed(parsed.filters)
+    if terms:
+        rows = _ranked(
+            index,
+            terms,
+            limit,
+            match_all=match_all,
+            scope=scope,
+            keeps=parsed.matches if parsed.has_tags else None,
+        )
     else:
+        where, params = scope.where()
         sql = (
             "SELECT path, title, tags, created, updated, description, "
             "NULL AS rank_score "
             f"FROM notes WHERE {where} "  # noqa: S608 -- fixed clauses
             "ORDER BY path LIMIT :limit"
         )
-    with write_lock:
-        rows = conn.execute(sql, params).fetchall()
+        params["limit"] = -1 if limit is None or parsed.has_tags else limit
+        with index.reading() as conn:
+            rows = read_rows(conn, sql, params)
     # Build a hit only for a row that passes the tag filter, and stop at the
     # limit, so a capped search over many matches builds at most `limit`.
     matching: list[SearchHit] = []
@@ -335,8 +364,36 @@ def search_notes(
     return matching
 
 
+def _ranked(  # pylint: disable=too-many-arguments
+    index: IndexFile,
+    terms: list[list[QueryTerm]],
+    limit: int | None,
+    *,
+    match_all: bool = False,
+    scope: NoteScope = EVERY_NOTE,
+    keeps: Callable[[list[str]], bool] | None = None,
+) -> list[dict[str, Any]]:
+    """The rows of `_RANKED_SEARCH`, from the word index where the vault has one.
+    Without a tag filter (`keeps`) at most `limit`; with one maybe more, and not all
+    of them pass it."""
+    where, params = scope.where()
+    with index.reading() as conn:
+        if index.words is not None and limit is not None:
+            rows = index.words.ranked(
+                conn, terms, limit, every=match_all, scope=scope, keeps=keeps
+            )
+            if rows is not None:
+                return rows
+        params = {
+            **params,
+            "words": fts_match(terms, match_all=match_all),
+            "limit": -1 if limit is None or keeps is not None else limit,
+        }
+        return read_rows(conn, _RANKED_SEARCH.format(scope=where), params)
+
+
 def paths_with_every_word(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     query: str,
     paths: list[str],
     scope: NoteScope = EVERY_NOTE,
@@ -348,52 +405,69 @@ def paths_with_every_word(
         JOIN notes n ON n.id = notes_fts.rowid
         WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    words = fts_query(parse_for(conn, query, scope).text, match_all=True)
-    with write_lock:
-        rows = conn.execute(sql, (json.dumps(paths), words)).fetchall()
+    words = fts_query(parse_for(index, query, scope).text, match_all=True)
+    with reading_few(index, paths) as conn:
+        rows = read_rows(conn, sql, (json.dumps(paths), words))
     return {row["path"] for row in rows}
 
 
-def replaced_notes(conn: sqlite3.Connection, paths: list[str]) -> dict[str, str]:
+def replaced_notes(index: IndexFile, paths: list[str]) -> dict[str, str]:
     """Those of `paths` with a `superseded_by`, and what it says."""
     sql = """
         SELECT source_path, group_concat(written, ', ') AS written FROM properties
         WHERE key = 'superseded_by' AND source_path IN (SELECT value FROM json_each(?))
         GROUP BY source_path
     """
-    with write_lock:
-        rows = conn.execute(sql, (json.dumps(paths),)).fetchall()
+    with index.reading() as conn:
+        rows = read_rows(conn, sql, (json.dumps(paths),))
     return {row["source_path"]: row["written"] for row in rows}
 
 
-def count_notes(conn: sqlite3.Connection) -> int:
-    with write_lock:
+def count_notes(index: IndexFile) -> int:
+    with index.reading() as conn:
         count: int = conn.execute("SELECT count(*) FROM notes").fetchone()[0]
     return count
 
 
-def paths_with(conn: sqlite3.Connection, term: str, limit: int) -> set[str]:
-    """The notes that match the FTS5 term `term`, at most `limit` of them."""
+def notes_with(index: IndexFile, terms: list[QueryTerm], most: int) -> list[int]:
+    """How many notes have each of `terms`; anything above `most` when it is more."""
+    sql = f"""
+        SELECT count(*) FROM
+        (SELECT 1 FROM notes_fts WHERE notes_fts MATCH ? LIMIT {most + 1})
+    """
+    with index.reading() as conn:
+        having = index.words.having(conn, terms) if index.words is not None else None
+        return [
+            conn.execute(sql, (str(term),)).fetchone()[0] if known is None else known
+            for term, known in zip(terms, having or [None] * len(terms), strict=True)
+        ]
+
+
+def which_have(
+    index: IndexFile, terms: list[QueryTerm], paths: list[str]
+) -> list[set[str]]:
+    """For each of `terms`, those of `paths` whose note has it."""
     sql = """
         SELECT n.path
         FROM notes_fts
         JOIN notes n ON n.id = notes_fts.rowid
-        WHERE notes_fts MATCH ?
-        LIMIT ?
+        WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    with write_lock:
-        return {row["path"] for row in conn.execute(sql, (term, limit))}
+    wanted = json.dumps(paths)
+    with reading_few(index, paths) as conn:
+        return [
+            {row["path"] for row in read_rows(conn, sql, (wanted, str(term)))}
+            for term in terms
+        ]
 
 
-def ranked_notes(conn: sqlite3.Connection, match: str, limit: int) -> list[SearchHit]:
-    """The best `limit` notes for the FTS5 query `match`, ranked and scored as
-    in `search_notes`. Without those another note replaced."""
-    where, params = _NOT_REPLACED.where()
-    params.update(words=match, limit=limit)
-    with write_lock:
-        rows = conn.execute(_RANKED_SEARCH.format(scope=where), params).fetchall()
+def ranked_notes(
+    index: IndexFile, terms: list[list[QueryTerm]], limit: int
+) -> list[SearchHit]:
+    """The best `limit` notes with any of `terms`, ranked and scored as in
+    `search_notes`. Without those another note replaced."""
     hits = []
-    for row in rows:
+    for row in _ranked(index, terms, limit, scope=_NOT_REPLACED):
         hit = row_to_hit(row)
         hit.score = -row["rank_score"]
         hits.append(hit)
@@ -401,19 +475,17 @@ def ranked_notes(conn: sqlite3.Connection, match: str, limit: int) -> list[Searc
 
 
 def snippets(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     query: str,
     paths: list[str],
     scope: NoteScope = EVERY_NOTE,
 ) -> dict[str, str]:
     """The text around the words of `query` in the body of each of `paths`
     that has any, on one line, by path."""
-    return snippets_of(conn, fts_query(parse_for(conn, query, scope).text), paths)
+    return snippets_of(index, fts_query(parse_for(index, query, scope).text), paths)
 
 
-def snippets_of(
-    conn: sqlite3.Connection, match: str, paths: list[str]
-) -> dict[str, str]:
+def snippets_of(index: IndexFile, match: str, paths: list[str]) -> dict[str, str]:
     """`snippets` for an FTS5 query."""
     if not match or not paths:
         return {}
@@ -423,19 +495,17 @@ def snippets_of(
         JOIN notes n ON n.id = notes_fts.rowid
         WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    with write_lock:
-        rows = conn.execute(sql, (json.dumps(paths), match)).fetchall()
+    with reading_few(index, paths) as conn:
+        rows = read_rows(conn, sql, (json.dumps(paths), match))
     # Without a match in the body it would be the start of the note: the mark
     # says there is one.
     return {row["path"]: _cut(row["text"]) for row in rows if "\x02" in row["text"]}
 
 
-def marked_bodies(
-    conn: sqlite3.Connection, query: str, paths: list[str]
-) -> dict[str, str]:
+def marked_bodies(index: IndexFile, query: str, paths: list[str]) -> dict[str, str]:
     """By path, the body of each of `paths` that has words of `query`, or a title
     that does, with each word between a \\x02 and a \\x03."""
-    match = fts_query(parse_for(conn, query).text)
+    match = fts_query(parse_for(index, query).text)
     if not match or not paths:
         return {}
     sql = """
@@ -444,8 +514,8 @@ def marked_bodies(
         JOIN notes n ON n.id = notes_fts.rowid
         WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    with write_lock:
-        rows = conn.execute(sql, (json.dumps(paths), match)).fetchall()
+    with reading_few(index, paths) as conn:
+        rows = read_rows(conn, sql, (json.dumps(paths), match))
     return {row["path"]: row["body"] for row in rows}
 
 

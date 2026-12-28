@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-import sqlite3
 from typing import Any
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.accounts.admin import AGENT_TOKENS_ONLY
 from cerebrum.accounts.service import NO_PASSWORD_HASH
+from cerebrum.auth_db import AccountsStore, one
+from tests.accounts_sql import run
 from tests.mcp_test_support import issue_test_access_token
 
 _PASSWORD = "correct horse battery staple"
@@ -153,8 +155,8 @@ def test_admin_cannot_deactivate_their_own_account_via_http(
     # straight from the just-created row rather than adding a new
     # "whoami" endpoint just for this test.
     auth_db = client.app.state.auth_db
-    admin_id = auth_db.execute(
-        "SELECT id FROM users WHERE username = 'mcp-test-user'"
+    admin_id = run(
+        auth_db, "SELECT id FROM users WHERE username = 'mcp-test-user'"
     ).fetchone()["id"]
 
     response = client.post(
@@ -263,8 +265,8 @@ def test_an_agent_account_cannot_sign_in_with_a_password(client: TestClient) -> 
 
 
 def _kinds(client: TestClient) -> dict[str, str]:
-    db: sqlite3.Connection = client.app.state.auth_db
-    return {row[0]: row[1] for row in db.execute("SELECT username, kind FROM users")}
+    db: AccountsStore = client.app.state.auth_db
+    return {row[0]: row[1] for row in run(db, "SELECT username, kind FROM users")}
 
 
 def test_each_way_to_make_an_account_sets_its_kind(client: TestClient) -> None:
@@ -288,27 +290,28 @@ def test_each_way_to_make_an_account_sets_its_kind(client: TestClient) -> None:
 def test_an_account_without_a_kind_is_refused_by_the_database(
     client: TestClient,
 ) -> None:
-    db: sqlite3.Connection = client.app.state.auth_db
-    with pytest.raises(sqlite3.IntegrityError):
-        db.execute(
+    db: AccountsStore = client.app.state.auth_db
+    with pytest.raises(psycopg.IntegrityError):
+        run(
+            db,
             "INSERT INTO users (username, password_hash, created_at, kind)"
-            " VALUES ('x', 'h', 'now', NULL)"
+            " VALUES ('x', 'h', now(), NULL)",
         )
 
 
 def test_a_provider_account_without_a_password_can_sign_in(client: TestClient) -> None:
     headers = _admin_headers(client)
     auth_db = client.app.state.auth_db
-    with auth_db:
-        cursor = auth_db.execute(
+    with auth_db.writing() as conn:
+        cursor = conn.execute(
             "INSERT INTO users (username, password_hash, created_at, kind)"
-            " VALUES ('provider-user', ?, 'now', 'person')",
+            " VALUES ('provider-user', %s, now(), 'person') RETURNING id",
             (NO_PASSWORD_HASH,),
         )
-        auth_db.execute(
+        conn.execute(
             "INSERT INTO oidc_identities (issuer, subject, user_id, created_at)"
-            " VALUES ('https://idp.example', 'sub-1', ?, 'now')",
-            (cursor.lastrowid,),
+            " VALUES ('https://idp.example', 'sub-1', %s, now())",
+            (one(cursor)["id"],),
         )
 
     assert _accounts_by_name(client, headers)["provider-user"]["can_sign_in"] is True
@@ -420,9 +423,10 @@ def test_an_agent_made_admin_never_counts_as_an_admin_who_can_sign_in(
     headers = _admin_headers(client)
     created = _create_agent(client, headers)
     auth_db = client.app.state.auth_db
-    with auth_db:
-        auth_db.execute(
-            "UPDATE users SET is_admin = 1 WHERE id = ?", (created["account"]["id"],)
+    with auth_db.writing() as conn:
+        conn.execute(
+            "UPDATE users SET is_admin = true WHERE id = %s",
+            (created["account"]["id"],),
         )
     admin_id = _accounts_by_name(client, headers)["mcp-test-user"]["id"]
 

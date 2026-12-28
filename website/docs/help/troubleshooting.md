@@ -37,15 +37,40 @@ If `id -u` isn't 1000, also set `CEREBRUM_UID` and `CEREBRUM_GID` in `.env`.
 
 ### It refuses to start: the accounts database
 
-If you set `CEREBRUM_AUTH_DB_PATH`, Cerebrum refuses to start while that file
-is missing and an accounts database is still in the vault. Starting would
-create an empty one and make the setup token work again. Move the file as
-described in
-[Move Cerebrum's state out of the vault](../running/read-only-and-second-instance.md#move-cerebrums-state-out-of-the-vault).
+The first start of 1.0 copies the accounts of 0.10 into PostgreSQL, or changes
+nothing and says why:
+
+- **"could not be copied"**: 0.10 still works with your accounts, so you can go
+  back to it. If the message says that a version before 0.9 was the last to use
+  them, update to 0.10, start it once, then update again.
+- **"were already copied to a database, and the one in use has none"**: the
+  database is new or was lost. [Restore a backup](../running/backups.md#restoring) of it, or check
+  `CEREBRUM_DATABASE_URL`. The old file only has the accounts as they were at the
+  update, with every token you have revoked since.
+- **A warning that the file "was used after its accounts were copied"**: you went back
+  to 0.10 and then updated again. Cerebrum goes on with the accounts in the database,
+  without what you changed in 0.10. Make those changes again, above all revoked tokens.
+- **"`CEREBRUM_AUTH_DB_PATH` names … which isn't there"**: the file wasn't moved,
+  or its folder isn't mounted. The message says what to do.
+
+### It refuses to start: the database's password
+
+- **"CEREBRUM_DATABASE_URL is not a PostgreSQL address"** or **"password
+  authentication failed"** after a hand install or upgrade: `CEREBRUM_DATABASE_PASSWORD`
+  in `.env` is missing, has more than letters and digits in it, or was changed after the
+  database was made. Set it, then give it to the database too:
+
+    ```sh
+    docker compose up -d database
+    docker compose exec database psql -U cerebrum -c '\password'   # asks for it, twice
+    docker compose up -d
+    ```
+
+- With the install script, run it again: it does all of this.
 
 ### It refuses to start in read-only mode
 
-Read-only mode needs the index and the accounts database outside the vault.
+Read-only mode needs the index, and the accounts file of 0.10, outside the vault.
 Set `CEREBRUM_INDEX_PATH` and `CEREBRUM_AUTH_DB_PATH` as described in
 [Read-only vault](../running/read-only-and-second-instance.md#turn-on-read-only-mode).
 
@@ -68,19 +93,26 @@ exists.
 "Too many wrong passwords" says how long to wait; signing in from another
 device's address works at once. If the password is lost, another admin can make you a
 [link to set a new one](../running/accounts.md#a-new-password-for-someone-else).
-Without another admin you can start the accounts over, which keeps every note but removes every account, session and
-API token:
+Without another admin you can start the accounts over, which keeps every note and its history but removes every account, session and
+API token, all access rules and what was set in the app:
 
 ```sh
-docker compose down
-mv data/auth.sqlite3 data/auth.sqlite3.old
-rm -f data/auth.sqlite3-wal data/auth.sqlite3-shm
-touch data/auth.sqlite3                     # an empty one, or it may not start
+docker compose stop backend
+docker compose exec database psql -U cerebrum \
+  -c 'TRUNCATE users, startup_backfills CASCADE' \
+  -c 'INSERT INTO instance_settings (id) VALUES (1)'
 docker compose up -d
 ```
 
-If there is no `data/auth.sqlite3`, the files are in `vault/.cerebrum/`: use that
-folder instead of `data`.
+If this install was once on 0.10, its old accounts are still in `data/auth.sqlite3`
+or `vault/.cerebrum/auth.sqlite3`, and Cerebrum won't start without them. Before the
+last command, move that file away and make an empty one in its place:
+
+```sh
+mv data/auth.sqlite3 data/auth.sqlite3.old
+rm -f data/auth.sqlite3-wal data/auth.sqlite3-shm
+touch data/auth.sqlite3
+```
 
 Then register again with the setup token from `.env`, and invite everyone
 again.

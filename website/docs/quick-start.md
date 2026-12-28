@@ -17,9 +17,9 @@ setups are covered in [Install](install/index.md) and
 ## 1. Check what you need
 
 - A Linux or macOS machine that stays on, with **Docker** and the
-  **Compose v2** plugin (`docker compose version` prints a version). On Linux,
+  **Compose** plugin 2.21 or newer (`docker compose version` says it). On Linux,
   Docker Engine works better than Docker Desktop.
-- About **500 MB of disk** for the images, plus room for your notes.
+- About **1 GB of disk** for the images, plus room for your notes.
 - A free **Tailscale account**, and your phone.
 
 ## 2. Install Cerebrum

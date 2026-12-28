@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -14,6 +13,7 @@ from fastapi.testclient import TestClient
 from fastmcp import Client
 
 from cerebrum.index.db import list_notes, search_notes
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import (
     PendingRenameCache,
     apply_watch_batch,
@@ -30,12 +30,12 @@ _BROKEN = "---\ntitle: Real\ndescription: one: two\n---\nBody [x](b.md) words\n"
 _GOOD = "---\ntitle: Real\n---\nBody words\n"
 
 
-def _paths(db: sqlite3.Connection) -> list[str]:
+def _paths(db: IndexFile) -> list[str]:
     return [problem.path for problem in list_note_problems(db, 100).notes]
 
 
 def test_a_broken_note_is_found_by_its_text_and_listed_for_repair(
-    vault: Path, db: sqlite3.Connection, caplog: pytest.LogCaptureFixture
+    vault: Path, db: IndexFile, caplog: pytest.LogCaptureFixture
 ) -> None:
     (vault / "a.md").write_text(_BROKEN, encoding="utf-8")
 
@@ -55,7 +55,7 @@ def test_a_broken_note_is_found_by_its_text_and_listed_for_repair(
 
 
 def test_a_note_that_breaks_loses_its_old_row_and_gets_it_back_when_repaired(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     cache = PendingRenameCache(window_seconds=30)
     file = vault / "a.md"
@@ -80,7 +80,7 @@ def test_a_note_that_breaks_loses_its_old_row_and_gets_it_back_when_repaired(
 
 @pytest.mark.parametrize("by", ["rescan", "watcher"])
 def test_a_deleted_broken_note_leaves_the_list(
-    vault: Path, db: sqlite3.Connection, by: str
+    vault: Path, db: IndexFile, by: str
 ) -> None:
     (vault / "a.md").write_text(_BROKEN, encoding="utf-8")
     upsert_note(db, vault, "a.md")
@@ -107,7 +107,7 @@ def test_a_deleted_broken_note_leaves_the_list(
     ],
 )
 def test_every_kind_of_broken_frontmatter_is_listed(
-    vault: Path, db: sqlite3.Connection, block: str
+    vault: Path, db: IndexFile, block: str
 ) -> None:
     (vault / "a.md").write_text(f"---\n{block}\n---\nwords\n", encoding="utf-8")
 
@@ -118,7 +118,7 @@ def test_every_kind_of_broken_frontmatter_is_listed(
 
 
 def test_a_file_that_is_not_utf8_is_listed_and_never_handed_out(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     raw = "---\ntitle: Caffè\n---\nwords\n".encode("latin-1")
     (vault / "a.md").write_bytes(raw)
@@ -133,7 +133,7 @@ def test_a_file_that_is_not_utf8_is_listed_and_never_handed_out(
 
 def test_a_file_the_server_may_not_read_is_listed_and_logged_once(
     vault: Path,
-    db: sqlite3.Connection,
+    db: IndexFile,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -159,9 +159,7 @@ def test_a_file_the_server_may_not_read_is_listed_and_logged_once(
     assert (_paths(db), len(list_notes(db))) == ([], 1)
 
 
-def test_the_list_is_bounded_and_counts_all(
-    vault: Path, db: sqlite3.Connection
-) -> None:
+def test_the_list_is_bounded_and_counts_all(vault: Path, db: IndexFile) -> None:
     for number in range(4):
         (vault / f"n{number}.md").write_text(_BROKEN, encoding="utf-8")
     rebuild_index(db, vault)
@@ -182,7 +180,7 @@ def test_moving_a_broken_note_is_refused_before_anything_moves(vault: Path) -> N
 
 
 def test_a_broken_note_renamed_on_disk_keeps_its_images(
-    vault: Path, db: sqlite3.Connection
+    vault: Path, db: IndexFile
 ) -> None:
     (vault / "a.md").write_text(f"{_BROKEN}![](a.attachments/x.png)", encoding="utf-8")
     (vault / "a.attachments").mkdir()
@@ -225,7 +223,7 @@ def test_the_api_lists_and_counts_problems(
     client = authenticated_client
     write_note(vault, "ok.md", "fine")
     (vault / "a.md").write_text(_BROKEN, encoding="utf-8")
-    db = client.app.state.vaults["default"].conn  # type: ignore[attr-defined]
+    db = client.app.state.vaults["default"].index  # type: ignore[attr-defined]
     rebuild_index(db, vault)
 
     listed = client.get("/api/note-problems")
@@ -238,7 +236,7 @@ def test_the_api_lists_and_counts_problems(
 
 @pytest.mark.usefixtures("mcp_caller")
 def test_an_agent_reads_a_broken_note_with_its_problem_and_repairs_it(
-    vault: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()

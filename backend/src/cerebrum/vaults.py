@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import sqlite3
+import math
+import os
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 
 from starlette.datastructures import State
@@ -17,8 +19,11 @@ from cerebrum.accounts.vault_access import (
 )
 from cerebrum.accounts.vault_identity import vault_id_for_key
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache
+from cerebrum.index.version import index_is_current
+from cerebrum.notes.file_lock import is_flagged
 from cerebrum.read_only import (
     VaultFolderMissingError,
     VaultReadOnlyError,
@@ -34,15 +39,30 @@ VaultStatus = Literal["ready", "indexing", "unavailable"]
 VaultSource = Literal["env", "runtime"]
 
 
+def folder_id(folder: Path) -> tuple[int, ...]:
+    """Tells a folder from one made later in its place. Empty without one."""
+    try:
+        about = folder.stat()
+        # A new folder can get the number of one just deleted. Python before 3.15
+        # and other systems don't tell when it was made.
+        made = 0
+        if hasattr(os, "statx"):
+            flag: int = os.STATX_BTIME  # type: ignore[attr-defined]
+            made = os.statx(folder, flag).stx_btime_ns or 0
+    except OSError:
+        return ()
+    return about.st_dev, about.st_ino, made
+
+
 @dataclass
 class VaultRuntime:  # pylint: disable=too-many-instance-attributes
-    """One served vault while the app runs: its settings, its own index
-    connection, and the watcher and backstop that keep that index current.
+    """One served vault while the app runs: its settings, its own index,
+    and the watcher and backstop that keep that index current.
     The lifespan builds one per `Settings.vault_configs()` entry and keeps
     them in `app.state.vaults`, keyed by name."""
 
     config: VaultConfig
-    conn: sqlite3.Connection
+    index: IndexFile
     # Shared by this vault's watcher and backstop (R9); never by two
     # vaults, so a rename can only pair within one vault.
     pending_renames: PendingRenameCache
@@ -58,6 +78,9 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
     # Where the vault comes from: the settings (`env`, the main vault
     # included) or an admin creating it in the app (`runtime`, KTD11).
     source: VaultSource = "env"
+    # The `vaults` row of a runtime vault and how often it was restored: another
+    # process that removed and restored it changed this (`following.py`).
+    opened_as: tuple[int, int] | None = None
     # Why a runtime vault was marked unavailable at startup (its folder
     # failed the KTD16 check, or sits inside another vault on the host).
     reason: str | None = None
@@ -77,13 +100,48 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
     stop_event: asyncio.Event = field(default_factory=asyncio.Event)
     rebuild_stop: threading.Event = field(default_factory=threading.Event)
     index_task: asyncio.Task[None] | None = None
+    # The folder (`folder_id`) when its watcher was due; None in a process that
+    # doesn't watch it.
+    watched_folder: tuple[int, ...] | None = None
+    # When `reopen_vaults` last started it over, by `time.monotonic()`.
+    reopened_at: float = -math.inf
+
+    @property
+    def has_another_folder(self) -> bool:
+        """Whether the folder came, or was replaced, after its watcher was due. A
+        watcher stays with the folder it began with."""
+        return self.watched_folder not in (None, folder_id(self.config.root))
 
     @property
     def ok(self) -> bool:
         """Whether the vault can be served right now: it started, and its
         folder is a folder. False is what `GET /api/vaults` reports as
         `ok: false` and the health check as `degraded`."""
-        return self.available and self.config.root.is_dir()
+        return self.has_index and self.config.root.is_dir()
+
+    @property
+    def has_index(self) -> bool:
+        """False when it could not be opened or built, here or by the process
+        that builds it."""
+        return self.available and not (
+            self._is_built_elsewhere and is_flagged(self.failed_flag)
+        )
+
+    @property
+    def _is_built_elsewhere(self) -> bool:
+        """Whether another process builds the index (`duties.py`)."""
+        return self.indexing and self.index_task is None
+
+    @property
+    def failed_flag(self) -> str:
+        """Raised (`notes/file_lock.py`) by the process that couldn't build the
+        index."""
+        return f"no index for {self.config.root}"
+
+    @property
+    def watched_flag(self) -> str:
+        """Raised by the process that watches the folder, while it does."""
+        return f"watching {self.config.root}"
 
     @property
     def status(self) -> VaultStatus:
@@ -91,6 +149,8 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
         first index build runs, else `ready`."""
         if not self.ok:
             return "unavailable"
+        if self._is_built_elsewhere and index_is_current(self.index):
+            self.indexing = False
         return "indexing" if self.indexing else "ready"
 
     @property
@@ -101,7 +161,7 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
             return None
         if self.reason is not None:
             return self.reason
-        if not self.available:
+        if not self.has_index or self.config.root.is_dir():
             return (
                 "its index could not be opened or built; see the server log, "
                 "and restart Cerebrum once that is fixed"
@@ -146,15 +206,15 @@ class VaultNotFoundError(LookupError):
 
 
 def caller_role(
-    auth_db: sqlite3.Connection, caller: Caller, runtime: VaultRuntime
+    auth_db: AccountsStore, caller: Caller, runtime: VaultRuntime
 ) -> VaultRole | None:
     """What `caller` may do in `runtime`'s vault: the account's role
     (`vault_role`, the one access rule), capped at `read` for a read-only
     token (KTD3). `None` when the account may not use the vault at all, or the
     token is for others."""
     if caller.vaults is not None:
-        with auth_write_lock:
-            vault_id = vault_id_for_key(auth_db, rule_key(runtime.config))
+        with auth_db.reading() as conn:
+            vault_id = vault_id_for_key(conn, rule_key(runtime.config))
         if vault_id not in caller.vaults:
             return None
     role = vault_role(auth_db, caller.user_id, runtime.config)
@@ -164,7 +224,7 @@ def caller_role(
 
 
 def management_role(
-    auth_db: sqlite3.Connection, user_id: str, runtime: VaultRuntime
+    auth_db: AccountsStore, user_id: str, runtime: VaultRuntime
 ) -> AccessRole | None:
     """`user_id`'s level in `runtime`'s vault as a person who manages its
     access. A vault served read-only limits what is done to its notes, not
@@ -176,7 +236,7 @@ def management_role(
 
 def access_vault(
     state: State,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     name: str | None,
     need: AccessNeeded,
@@ -227,10 +287,10 @@ def check_writable(access: VaultAccess, need: AccessNeeded = "write") -> None:
     if runtime.config.is_default:
         # Its scan can fail in the background (KTD9): the vault is served
         # empty then, and refuses writes like an extra vault would.
-        if not runtime.available:
+        if not runtime.has_index:
             raise VaultFailedToStartError
         return
     if not runtime.config.root.is_dir():
         raise VaultFolderMissingError
-    if not runtime.available:
+    if not runtime.has_index:
         raise VaultFailedToStartError

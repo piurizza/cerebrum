@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import copy
 import logging
-import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Annotated, cast
 
 import mcp.types as mt
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
@@ -17,7 +17,7 @@ from pydantic import Field
 
 from cerebrum.activity import record_activity
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore
 from cerebrum.history import recorder as history
 from cerebrum.index.paging import InvalidCursorError
 from cerebrum.notes.parser import InvalidNoteContentError
@@ -103,12 +103,12 @@ _LINK_GUIDANCE: dict[LinkFormat, str] = {
 }
 
 
-def get_auth_db(app: FastAPI) -> sqlite3.Connection:
+def get_auth_db(app: FastAPI) -> AccountsStore:
     """The accounts database (`app.state.auth_db`), reached through
     closure capture (KTD8): FastMCP tool functions and its token verifier
     are plain callables, not FastAPI endpoints, so they have no access to
     `Depends()`-injected values the way REST routes do via `api/deps.py`."""
-    return cast(sqlite3.Connection, app.state.auth_db)
+    return cast(AccountsStore, app.state.auth_db)
 
 
 def current_caller() -> Caller | None:
@@ -326,7 +326,7 @@ class RefusedCalls(Middleware):
         try:
             return await call_next(context)
         except ValidationError as exc:
-            self._log(context.message, "wrong arguments")
+            await run_in_threadpool(self._log, context.message, "wrong arguments")
             server = context.fastmcp_context
             tool = server and await server.fastmcp.get_tool(context.message.name)
             if not tool:
@@ -336,13 +336,15 @@ class RefusedCalls(Middleware):
         except ToolError as exc:
             # What is wrong with a note can hold some of its text.
             in_note = isinstance(exc.__cause__, InvalidNoteContentError)
-            self._log(context.message, "the note is not valid" if in_note else str(exc))
+            reason = "the note is not valid" if in_note else str(exc)
+            await run_in_threadpool(self._log, context.message, reason)
             raise
         except NotFoundError:
-            self._log(context.message, "there is no such tool")
+            await run_in_threadpool(self._log, context.message, "there is no such tool")
             raise
 
     def _log(self, call: mt.CallToolRequestParams, reason: str) -> None:
+        """In a thread: it asks the database for the account's name."""
         caller = current_caller()
         given = call.arguments or {}
         logger.info(
@@ -355,10 +357,10 @@ class RefusedCalls(Middleware):
         )
 
 
-def _named(auth_db: sqlite3.Connection, caller: Caller) -> str:
-    with auth_write_lock:
-        row = auth_db.execute(
-            "SELECT username FROM users WHERE id = ?", (caller.user_id,)
+def _named(auth_db: AccountsStore, caller: Caller) -> str:
+    with auth_db.reading() as conn:
+        row = conn.execute(
+            "SELECT username FROM users WHERE id = %s", (caller.user_id,)
         ).fetchone()
     token = "" if caller.token_id is None else f" with token {caller.token_id}"
     return f"{row['username'] if row else caller.user_id}{token}"
@@ -440,13 +442,16 @@ class ProposalTools(Middleware):
     ) -> Sequence[Tool]:
         tools = await call_next(context)
         caller = current_caller()
-        if caller is not None and any(
+        if caller is not None and await run_in_threadpool(self._proposes, caller):
+            return tools
+        return [tool for tool in tools if tool.name not in self._names]
+
+    def _proposes(self, caller: Caller) -> bool:
+        return any(
             not runtime.removed
             and caller_role(get_auth_db(self._app), caller, runtime) == "propose"
             for runtime in self._app.state.vaults.values()
-        ):
-            return tools
-        return [tool for tool in tools if tool.name not in self._names]
+        )
 
 
 def link_guidance_in(tool: Tool) -> str:

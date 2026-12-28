@@ -259,7 +259,8 @@ describe("several vaults", () => {
       "/settings",
     );
     expect(document.querySelector(".app-topbar-vault")).toHaveTextContent("work");
-    expect(document.title).toBe("work - Cerebrum");
+    // An effect sets it, after the page shows the name.
+    await waitFor(() => expect(document.title).toBe("work - Cerebrum"));
   });
 
   it("hides the write controls in a read-only extra vault", async () => {

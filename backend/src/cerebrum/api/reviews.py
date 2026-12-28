@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
@@ -25,6 +24,7 @@ from cerebrum.api.trash import (
     save_conflicts_as_http_errors,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.index.reviews import ReviewList, due_notes, stale_notes
 from cerebrum.index.search_query import property_key
@@ -67,7 +67,7 @@ def patch_properties(
     body: SetPropertiesRequest,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Note:
     """Set frontmatter keys of a note and leave the rest as it is. 412 when the
     note changed since `base_version`, so of two people changing one property,
@@ -85,7 +85,7 @@ def patch_properties(
         note = set_note_properties(
             vault.config.root, path, changes, expected_version=body.base_version
         )
-    sync_note_in_index(vault.conn, vault.config.root, path)
+    sync_note_in_index(vault.index, vault.config.root, path)
     record_rest_activity(auth_db, caller, vault.config.name, "edit", path)
     record_read(auth_db, caller, rest_channel(caller), vault, path)
     return note
@@ -119,7 +119,7 @@ class ReviewLists(BaseModel):
 def list_reviews(
     limit: int = Query(100, ge=1, le=500, description="The most in each list."),
     vault: VaultRuntime = Depends(get_vault),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> ReviewLists:
     """The notes to read again. Notes that `superseded_by` marks as replaced are
     in neither list, daily notes and templates not in `stale`."""
@@ -128,7 +128,7 @@ def list_reviews(
     stale = ReviewList(total=0, notes=[])
     if period is not None and period < today.toordinal():
         stale = stale_notes(
-            vault.conn,
+            vault.index,
             today - timedelta(days=period),
             limit,
             skipped_folders=(
@@ -139,6 +139,6 @@ def list_reviews(
     return ReviewLists(
         today=today,
         period_days=period,
-        due=due_notes(vault.conn, today, period, limit),
+        due=due_notes(vault.index, today, period, limit),
         stale=stale,
     )

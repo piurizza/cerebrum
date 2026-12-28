@@ -7,7 +7,6 @@ read-only token at read, a read-only vault at read."""
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +24,10 @@ from cerebrum.accounts.vault_access import (
     vault_role,
 )
 from cerebrum.accounts.vault_policy import VaultPolicy, set_vault_policy
+from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 from cerebrum.settings import ROLE_LADDER, VaultConfig, get_settings
+from tests.accounts_sql import run
 from tests.mcp_test_support import (
     call_tool_over_http,
     extra_vaults_env,
@@ -67,30 +69,28 @@ _REST_EXPECTED: dict[str, tuple[str, ...]] = {
 
 
 @pytest.fixture
-def accounts(auth_db: sqlite3.Connection) -> sqlite3.Connection:
+def accounts(auth_db: AccountsStore) -> AccountsStore:
     """`auth_db` holding the admin `1`, the person `2` and the agent `3`."""
     created = datetime.now(UTC).isoformat()
-    with auth_db:
-        auth_db.executemany(
+    with auth_db.writing() as conn:
+        conn.cursor().executemany(
             "INSERT INTO users"
             " (id, username, password_hash, is_admin, created_at, kind)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
+            " VALUES (%s, %s, %s, %s, %s, %s)",
             [
-                (1, "admin", "x", 1, created, "person"),
-                (2, "member", "x", 0, created, "person"),
-                (3, "bot", NO_PASSWORD_HASH, 0, created, "agent"),
+                (1, "admin", "x", True, created, "person"),
+                (2, "member", "x", False, created, "person"),
+                (3, "bot", NO_PASSWORD_HASH, False, created, "agent"),
             ],
         )
     return auth_db
 
 
-def _rule(
-    auth_db: sqlite3.Connection, user_id: str, vault: VaultConfig, role: str
-) -> None:
+def _rule(auth_db: AccountsStore, user_id: str, vault: VaultConfig, role: str) -> None:
     add_rule(auth_db, int(user_id), rule_key(vault), role)
 
 
-def _default(auth_db: sqlite3.Connection, vault: VaultConfig, level: str) -> None:
+def _default(auth_db: AccountsStore, vault: VaultConfig, level: str) -> None:
     set_default(auth_db, rule_key(vault), level)
 
 
@@ -121,7 +121,7 @@ def test_at_least_compares_ladder_positions(
 
 @pytest.mark.parametrize("level", ["read", "propose", "write", "maintainer", "owner"])
 def test_a_rule_gives_its_level_on_every_rung(
-    accounts: sqlite3.Connection, level: str
+    accounts: AccountsStore, level: str
 ) -> None:
     _rule(accounts, _MEMBER, _WORK, level)
 
@@ -129,7 +129,7 @@ def test_a_rule_gives_its_level_on_every_rung(
 
 
 def test_an_admin_acts_as_the_owner_of_every_vault_whatever_its_rules(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     _rule(accounts, _ADMIN, _WORK, "read")
     _rule(accounts, _ADMIN, _MAIN, "none")
@@ -139,7 +139,7 @@ def test_an_admin_acts_as_the_owner_of_every_vault_whatever_its_rules(
 
 
 def test_a_read_only_vault_caps_every_level_at_read(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     archive = vault_config("archive", read_only=True)
     for level in ("propose", "write", "maintainer", "owner"):
@@ -162,7 +162,7 @@ def test_a_read_only_vault_caps_every_level_at_read(
     ],
 )
 def test_an_agent_never_resolves_above_write_even_with_a_stored_rule(
-    accounts: sqlite3.Connection, stored: str, expected: str
+    accounts: AccountsStore, stored: str, expected: str
 ) -> None:
     """The rule is inserted directly, past `set_vault_rule`'s refusal."""
     _rule(accounts, _AGENT, _WORK, stored)
@@ -171,34 +171,34 @@ def test_an_agent_never_resolves_above_write_even_with_a_stored_rule(
 
 
 def test_an_agent_that_is_also_an_admin_is_still_capped_at_write(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     """An admin flag is not a rule: it acts as owner, and the agent cap
     brings that down to write on every vault."""
-    with accounts:
-        accounts.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (_AGENT,))
+    with accounts.writing() as conn:
+        conn.execute("UPDATE users SET is_admin = true WHERE id = %s", (_AGENT,))
 
     assert vault_role(accounts, _AGENT, _WORK) == "write"
     assert vault_role(accounts, _AGENT, _MAIN) == "write"
 
 
 def test_a_provider_account_without_a_password_is_a_person_not_an_agent(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
-    with accounts:
-        accounts.execute(
+    with accounts.writing() as conn:
+        conn.execute(
             "INSERT INTO oidc_identities (issuer, subject, user_id, created_at)"
-            " VALUES ('https://idp.example', 'sub-1', ?, ?)",
+            " VALUES ('https://idp.example', 'sub-1', %s, %s)",
             (_AGENT, datetime.now(UTC).isoformat()),
         )
-        accounts.execute("UPDATE users SET kind = 'person' WHERE id = ?", (_AGENT,))
+        conn.execute("UPDATE users SET kind = 'person' WHERE id = %s", (_AGENT,))
     _rule(accounts, _AGENT, _WORK, "owner")
 
     assert vault_role(accounts, _AGENT, _WORK) == "owner"
 
 
 def test_an_agent_without_a_rule_gets_nothing_whatever_the_vault_default(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     """Decision 3: a vault's default is for people. An agent reaches a vault
     through an explicit rule only."""
@@ -213,7 +213,7 @@ def test_an_agent_without_a_rule_gets_nothing_whatever_the_vault_default(
 
 
 def test_an_agent_with_an_explicit_rule_is_unaffected_by_the_vault_default(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     _default(accounts, _WORK, "read")
     _rule(accounts, _AGENT, _WORK, "propose")
@@ -227,7 +227,7 @@ def test_an_agent_with_an_explicit_rule_is_unaffected_by_the_vault_default(
 
 
 def test_without_a_settings_row_the_old_defaults_hold(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     assert vault_role(accounts, _MEMBER, _MAIN) == "write"
     assert vault_role(accounts, _MEMBER, _WORK) is None
@@ -237,7 +237,7 @@ def test_without_a_settings_row_the_old_defaults_hold(
 
 @pytest.mark.parametrize("main", [True, False])
 def test_a_vault_default_of_propose_applies_to_an_account_without_a_rule(
-    accounts: sqlite3.Connection, main: bool
+    accounts: AccountsStore, main: bool
 ) -> None:
     vault = _MAIN if main else _WORK
     _default(accounts, vault, "propose")
@@ -247,7 +247,7 @@ def test_a_vault_default_of_propose_applies_to_an_account_without_a_rule(
 
 
 def test_an_explicit_rule_beats_the_vault_default(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     _default(accounts, _MAIN, "propose")
     _rule(accounts, _MEMBER, _MAIN, "write")
@@ -258,7 +258,7 @@ def test_an_explicit_rule_beats_the_vault_default(
 
 
 def test_a_stored_default_overrides_the_main_vault_setting_both_ways(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     main = vault_config(is_default=True, access_without_rule="write")
     _default(accounts, main, "none")
@@ -270,7 +270,7 @@ def test_a_stored_default_overrides_the_main_vault_setting_both_ways(
 
 
 def test_a_settings_row_without_a_default_falls_back_to_the_setting(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     vault_id(accounts, MAIN_VAULT_KEY)
     set_vault_policy(
@@ -284,7 +284,7 @@ def test_a_settings_row_without_a_default_falls_back_to_the_setting(
 
 
 def test_a_variable_for_the_main_vault_beats_the_stored_default(
-    accounts: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    accounts: AccountsStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """KTD6: a non-blank `CEREBRUM_MAIN_VAULT_ACCESS` is first, the stored
     default second; blank leaves the stored one in force."""
@@ -299,8 +299,8 @@ def test_a_variable_for_the_main_vault_beats_the_stored_default(
         assert vault_role(accounts, _MEMBER, _WORK) == "write"
         _rule(accounts, _MEMBER, main, "propose")
         assert vault_role(accounts, _MEMBER, main) == "propose"
-        with accounts:
-            accounts.execute("DELETE FROM vault_rules")
+        with accounts.writing() as conn:
+            conn.execute("DELETE FROM vault_rules")
         monkeypatch.setenv("CEREBRUM_MAIN_VAULT_ACCESS", "")
         get_settings.cache_clear()
         assert vault_role(accounts, _MEMBER, main) == "write"
@@ -309,19 +309,22 @@ def test_a_variable_for_the_main_vault_beats_the_stored_default(
 
 
 def test_a_vault_default_gives_an_extra_vault_access_to_accounts_without_a_rule(
-    accounts: sqlite3.Connection,
+    accounts: AccountsStore,
 ) -> None:
     _default(accounts, _WORK, "read")
 
     assert vault_role(accounts, _MEMBER, _WORK) == "read"
 
 
-def test_a_vault_default_never_exceeds_write(accounts: sqlite3.Connection) -> None:
+def test_a_vault_default_never_exceeds_write(accounts: AccountsStore) -> None:
     """The table refuses a higher default; were one stored anyway, it would
     still give write at most."""
-    accounts.execute("PRAGMA ignore_check_constraints = ON")
+    run(
+        accounts,
+        "ALTER TABLE vault_policy"
+        " DROP CONSTRAINT vault_policy_access_without_rule_check",
+    )
     _default(accounts, _WORK, "owner")
-    accounts.execute("PRAGMA ignore_check_constraints = OFF")
 
     assert vault_role(accounts, _MEMBER, _WORK) == "write"
 
@@ -329,14 +332,14 @@ def test_a_vault_default_never_exceeds_write(accounts: sqlite3.Connection) -> No
 # Over REST.
 
 
-def _auth_db(client: TestClient) -> sqlite3.Connection:
-    conn: sqlite3.Connection = client.app.state.auth_db
+def _auth_db(client: TestClient) -> AccountsStore:
+    conn: AccountsStore = client.app.state.auth_db
     return conn
 
 
 def _rest_rule(client: TestClient, username: str, key: str, role: str) -> None:
     db = _auth_db(client)
-    user_id = db.execute("SELECT id FROM users WHERE username = ?", (username,))
+    user_id = run(db, "SELECT id FROM users WHERE username = %s", (username,))
     add_rule(db, int(user_id.fetchone()["id"]), key, role)
 
 
@@ -556,11 +559,11 @@ _MCP_EXPECTED: dict[str, tuple[str, ...]] = {
 @pytest.fixture
 def ladder_mcp(
     vault: Path,
-    db: sqlite3.Connection,
-    auth_db: sqlite3.Connection,
+    db: IndexFile,
+    auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[..., None],
-) -> Iterator[tuple[FastMCP, sqlite3.Connection, dict[str, Path]]]:
+) -> Iterator[tuple[FastMCP, AccountsStore, dict[str, Path]]]:
     """The vaults of `extra_vaults_env`, `work` holding notes `a.md` to
     `d.md` (`d.md` a task), seen by the plain account `member`."""
     dirs = extra_vaults_env(vault, monkeypatch)
@@ -620,7 +623,7 @@ def _run_mcp_tools(mcp: FastMCP) -> tuple[str, ...]:
     "level", ["none", "read", "propose", "write", "maintainer", "owner"]
 )
 def test_each_level_gets_the_expected_answer_on_each_mcp_tool(
-    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]], level: str
+    ladder_mcp: tuple[FastMCP, AccountsStore, dict[str, Path]], level: str
 ) -> None:
     mcp, auth_db, _ = ladder_mcp
     _rule(auth_db, _MEMBER, _WORK, level)
@@ -629,7 +632,7 @@ def test_each_level_gets_the_expected_answer_on_each_mcp_tool(
 
 
 def test_a_proposed_tool_call_changes_nothing_in_the_vault(
-    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+    ladder_mcp: tuple[FastMCP, AccountsStore, dict[str, Path]],
 ) -> None:
     mcp, auth_db, dirs = ladder_mcp
     _rule(auth_db, _MEMBER, _WORK, "propose")
@@ -645,7 +648,7 @@ def test_a_proposed_tool_call_changes_nothing_in_the_vault(
 
 
 def test_a_vault_default_of_propose_routes_a_tool_call_without_a_rule(
-    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+    ladder_mcp: tuple[FastMCP, AccountsStore, dict[str, Path]],
 ) -> None:
     mcp, auth_db, _ = ladder_mcp
     _default(auth_db, _WORK, "propose")
@@ -660,7 +663,7 @@ def _tool_error(mcp: FastMCP, tool: str, args: dict[str, object]) -> str:
 
 
 def test_a_propose_caller_is_told_the_action_needs_write(
-    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+    ladder_mcp: tuple[FastMCP, AccountsStore, dict[str, Path]],
 ) -> None:
     mcp, auth_db, _ = ladder_mcp
     _rule(auth_db, _MEMBER, _WORK, "propose")
@@ -675,7 +678,7 @@ def test_a_propose_caller_is_told_the_action_needs_write(
 
 
 def test_a_read_caller_is_told_its_level_on_a_write(
-    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+    ladder_mcp: tuple[FastMCP, AccountsStore, dict[str, Path]],
 ) -> None:
     """On a server with one vault there is no list-vaults to ask, so the
     refusal itself says the level."""
@@ -693,7 +696,7 @@ def test_a_read_caller_is_told_its_level_on_a_write(
 
 
 def test_a_vault_served_read_only_says_so_not_the_callers_level(
-    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+    ladder_mcp: tuple[FastMCP, AccountsStore, dict[str, Path]],
 ) -> None:
     mcp, auth_db, _ = ladder_mcp
     _rule(auth_db, _MEMBER, vault_config("archive", read_only=True), "owner")
@@ -728,7 +731,7 @@ def test_a_propose_caller_is_refused_a_move_with_the_same_wording_over_rest(
 
 
 def test_the_write_tools_say_what_propose_access_does_with_them(
-    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+    ladder_mcp: tuple[FastMCP, AccountsStore, dict[str, Path]],
 ) -> None:
     mcp, _, _ = ladder_mcp
     writers = {
@@ -760,7 +763,7 @@ def test_the_write_tools_say_what_propose_access_does_with_them(
 
 
 def test_list_vaults_reports_the_full_level(
-    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+    ladder_mcp: tuple[FastMCP, AccountsStore, dict[str, Path]],
 ) -> None:
     mcp, auth_db, _ = ladder_mcp
     seen = []
@@ -775,7 +778,7 @@ def test_list_vaults_reports_the_full_level(
 
 
 def test_a_read_only_token_caps_a_maintainer_over_mcp(
-    ladder_mcp: tuple[FastMCP, sqlite3.Connection, dict[str, Path]],
+    ladder_mcp: tuple[FastMCP, AccountsStore, dict[str, Path]],
     mcp_caller: Callable[..., None],
 ) -> None:
     mcp, auth_db, _ = ladder_mcp

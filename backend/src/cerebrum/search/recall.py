@@ -13,11 +13,17 @@ from __future__ import annotations
 
 import math
 import re
-import sqlite3
 from dataclasses import dataclass, replace
 
-from cerebrum.index.db import count_notes, paths_with, ranked_notes, snippets_of
-from cerebrum.index.search_query import ID_WEIGHT, ids_in
+from cerebrum.index.db import (
+    count_notes,
+    notes_with,
+    ranked_notes,
+    snippets_of,
+    which_have,
+)
+from cerebrum.index.index_file import IndexFile
+from cerebrum.index.search_query import ID_WEIGHT, QueryTerm, fts_match, ids_in
 from cerebrum.notes.models import SearchHit
 
 # A word in more of the vault's notes than this is dropped. Under a half, since
@@ -39,16 +45,14 @@ MOST_WORDS = 200
 LONGEST_WORD = 64
 
 
-def recall(conn: sqlite3.Connection, prompt: str, k: int) -> list[SearchHit]:
+def recall(index: IndexFile, prompt: str, k: int) -> list[SearchHit]:
     """At most `k` notes that answer `prompt`, best first, often none."""
-    terms = _terms(conn, prompt)
-    match = " OR ".join(
-        term.match for term in terms if term.notes for _ in range(term.times)
-    )
-    hits = ranked_notes(conn, match, 4 * k) if match else []
+    terms = _terms(index, prompt)
+    wanted = [[term.match] for term in terms if term.notes for _ in range(term.times)]
+    hits = ranked_notes(index, wanted, 4 * k) if wanted else []
     if not hits:
         return []
-    has = {hit.path: [term for term in terms if hit.path in term.notes] for hit in hits}
+    has = _terms_of(index, hits, terms)
     holds = {path: sum(term.weight for term in found) for path, found in has.items()}
     # Not simply the first: a short note with one of the words in its title
     # ranks above a long one that has them all.
@@ -65,7 +69,9 @@ def recall(conn: sqlite3.Connection, prompt: str, k: int) -> list[SearchHit]:
             hit.match = "all" if len(has[hit.path]) == len(terms) else "some"
             kept.append(hit)
     kept = kept[:k]
-    around = snippets_of(conn, match, [hit.path for hit in kept])
+    around = snippets_of(
+        index, fts_match(wanted, match_all=False), [hit.path for hit in kept]
+    )
     for hit in kept:
         hit.snippet = around.get(hit.path)
     return kept
@@ -75,11 +81,11 @@ def recall(conn: sqlite3.Connection, prompt: str, k: int) -> list[SearchHit]:
 class _Term:
     """A word or an id of the prompt that is not common."""
 
-    # The FTS5 query for it, and how often that counts.
-    match: str
+    match: QueryTerm
+    # How often it counts.
     times: int
-    # The paths of the notes that have it.
-    notes: set[str]
+    # How many notes have it.
+    notes: int
     # Higher the fewer they are, as in `bm25`.
     weight: float
     rare: bool
@@ -89,43 +95,65 @@ class _Term:
     names_note: bool = False
 
 
-def _terms(conn: sqlite3.Connection, prompt: str) -> list[_Term]:
-    total = count_notes(conn)
+def _terms(index: IndexFile, prompt: str) -> list[_Term]:
+    total = count_notes(index)
     # With only a few notes, no word can be called common.
     common = max(3, int(total * COMMON))
     few = max(1, int(total * RARE))
 
-    def term(match: str, *, is_id: bool = False, named: bool = False) -> _Term | None:
-        notes = paths_with(conn, match, common + 1)
-        if len(notes) > common:
-            return None
-        weight = math.log(1 + (total - len(notes) + 0.5) / (len(notes) + 0.5))
-        rare = len(notes) <= few
-        times = ID_WEIGHT if is_id else 1
-        return _Term(match, times, notes, weight, rare, named)
+    def look_up(texts: list[str], *, starts: bool = False) -> dict[str, _Term]:
+        """By text, those that are not common."""
+        matches = [QueryTerm(text, starts) for text in texts]
+        return {
+            match.text: _Term(
+                match,
+                times=1,
+                notes=notes,
+                weight=math.log(1 + (total - notes + 0.5) / (notes + 0.5)),
+                rare=notes <= few,
+            )
+            for match, notes in zip(
+                matches, notes_with(index, matches, common), strict=True
+            )
+            if notes <= common
+        }
 
     terms = []
-    for token in ids_in(prompt):
-        found = term(
-            f'"{token}"', is_id=True, named=any(char.isalpha() for char in token)
-        )
-        if found and found.notes:
-            if token[0] in "#!" and len(found.notes) <= max(3, few):
-                found = replace(found, names_note=True)
-            terms.append(found)
-            # The words of any other id count as words.
-            prompt = prompt.replace(token, " ")
-    for word in _outer(re.findall(r"[^\W_]+", prompt.lower())):
-        # A word may go on, as in search. One that starts many others ("car":
-        # card, care, carry) still counts by itself where it is rare, unless it
-        # is as short as "my" or "me".
-        found = term(f'"{word}"*')
-        if found is None and len(word) > 2:
-            alone = term(f'"{word}"')
-            found = alone if alone and alone.rare and alone.notes else None
-        if found:
-            terms.append(found)
-    return terms
+    ids = ids_in(prompt)
+    for token, found in look_up(ids).items():
+        if not found.notes:
+            continue
+        named = any(char.isalpha() for char in token)
+        if token[0] in "#!" and found.notes <= max(3, few):
+            named = True
+        terms.append(replace(found, times=ID_WEIGHT, names_note=named))
+        # The words of any other id count as words.
+        prompt = prompt.replace(token, " ")
+    words = _outer(re.findall(r"[^\W_]+", prompt.lower()))
+    # A word may go on, as in search. One that starts many others ("car":
+    # card, care, carry) still counts by itself where it is rare, unless it
+    # is as short as "my" or "me".
+    found_words = look_up(words, starts=True)
+    alone = look_up([w for w in words if w not in found_words and len(w) > 2])
+    found_words |= {
+        word: term for word, term in alone.items() if term.rare and term.notes
+    }
+    return terms + [found_words[word] for word in words if word in found_words]
+
+
+def _terms_of(
+    index: IndexFile, hits: list[SearchHit], terms: list[_Term]
+) -> dict[str, list[_Term]]:
+    """By path, those of `terms` that the note has."""
+    having = which_have(
+        index, [term.match for term in terms], [hit.path for hit in hits]
+    )
+    return {
+        hit.path: [
+            term for term, paths in zip(terms, having, strict=True) if hit.path in paths
+        ]
+        for hit in hits
+    }
 
 
 def _outer(words: list[str]) -> list[str]:

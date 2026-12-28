@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import sqlite3
-
-from cerebrum.index.db import write_lock
+from cerebrum.index.index_file import IndexFile
 
 # Bumped whenever a schema change means an unchanged-mtime note can no
 # longer be trusted to already have every derived row it should -- the
@@ -28,13 +26,13 @@ from cerebrum.index.db import write_lock
 INDEX_VERSION = 9
 
 
-def index_is_current(conn: sqlite3.Connection) -> bool:
+def index_is_current(index: IndexFile) -> bool:
     """Whether a full scan already built this index at the current schema.
     `rebuild_index` is the only writer of the index's `PRAGMA user_version`
     and sets it to `INDEX_VERSION` only at the end of a backfill
     that was not stopped, so the version says "indexed before": a new
     index reads 0, and an older one needs a backfill. An empty vault
     indexed before counts."""
-    with write_lock:
+    with index.reading() as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
     return bool(version == INDEX_VERSION)

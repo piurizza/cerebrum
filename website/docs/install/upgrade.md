@@ -36,7 +36,7 @@ curl -fsSL https://github.com/piurizza/cerebrum/releases/latest/download/install
 ```
 
 It replaces `compose.yaml` with the new release's copy, pulls the images and
-restarts. It never touches `.env` or your notes.
+restarts. Your notes and your settings in `.env` stay as they are.
 
 - If you installed into another folder, put the same
   `CEREBRUM_INSTALL_DIR=...` in front of `sh`.
@@ -82,6 +82,10 @@ docker compose up -d
 ```
 
 To upgrade again later, run `git checkout main` before the usual steps.
+
+!!! warning "Going back from 1.0 to 0.10"
+    0.10 starts with the accounts, settings and note history as they were at the
+    upgrade. See [1.0.0](../upgrade/1.0.0.md#go-back).
 
 A release that moved where Cerebrum keeps its state needs that step undone too.
 

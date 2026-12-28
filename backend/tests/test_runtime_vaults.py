@@ -22,14 +22,15 @@ from cerebrum import runtime_vaults
 from cerebrum.accounts.vault_policy import VaultPolicy, get_vault_policy
 from cerebrum.api.vaults import vaults_for
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
 from cerebrum.index import indexer
-from cerebrum.index.db import list_notes
+from cerebrum.index.db import connect_in_memory, list_notes
 from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.main import _refuse_vaults_nested_on_the_host, create_app
 from cerebrum.runtime_vaults import create_vault, remove_vault
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultNotFoundError, VaultRuntime, access_vault
+from tests.accounts_sql import run
+from tests.index_support import index_sql
 from tests.mcp_test_support import (
     add_accounts,
     extra_vaults_env,
@@ -138,17 +139,16 @@ def _search(client: TestClient, vault: str, word: str) -> list[str]:
 
 
 def _rules(client: TestClient, vault: str) -> list[tuple[int, str]]:
-    db = _state(client).auth_db
-    with auth_write_lock:
-        rows = db.execute(
+    with _state(client).auth_db.reading() as conn:
+        rows = conn.execute(
             "SELECT vault_rules.user_id, vault_rules.role FROM vault_rules"
             " JOIN vaults ON vaults.id = vault_rules.vault_id"
-            " WHERE vaults.key = ?"
+            " WHERE vaults.key = %s"
             " AND (vaults.removed_at IS NULL OR vaults.source = 'runtime')"
             " ORDER BY vault_rules.user_id",
             (vault,),
         ).fetchall()
-    return [(row[0], row[1]) for row in rows]
+    return [(row["user_id"], row["role"]) for row in rows]
 
 
 def _put_rule(client: TestClient, user_id: int, vault: str, role: str) -> None:
@@ -364,19 +364,19 @@ def test_a_rule_left_under_a_name_is_gone_after_creating_it(
     its default behind; the runtime vault that takes the name is a new vault
     and gets neither."""
     db = _state(admin).auth_db
-    with auth_write_lock:
-        add_rule(db, 1, "support", "read")
-        add_rule(db, 1, "other", "read")
-        set_default(db, "support", "read")
-    old_id = db.execute("SELECT id FROM vaults WHERE key = 'support'").fetchone()[0]
+    add_rule(db, 1, "support", "read")
+    add_rule(db, 1, "other", "read")
+    set_default(db, "support", "read")
+    old_id = run(db, "SELECT id FROM vaults WHERE key = 'support'").fetchone()[0]
 
     _create(admin, "support")
 
     assert _rules(admin, "support") == []
     assert get_vault_policy(db, "support") == VaultPolicy()
     assert _rules(admin, "other") == [(1, "read")]
-    rows = db.execute(
-        "SELECT id, source, removed_at FROM vaults WHERE key = 'support' ORDER BY id"
+    rows = run(
+        db,
+        "SELECT id, source, removed_at FROM vaults WHERE key = 'support' ORDER BY id",
     ).fetchall()
     assert [(row["id"] == old_id, row["source"]) for row in rows] == [
         (True, "env"),
@@ -394,14 +394,12 @@ def test_removing_and_restoring_keeps_the_same_identity(
     member_id = _account_id(admin, "member")
     _put_rule(admin, member_id, "support", "read")
     db = _state(admin).auth_db
-    before = db.execute("SELECT id FROM vaults WHERE key = 'support'").fetchall()
+    before = run(db, "SELECT id FROM vaults WHERE key = 'support'").fetchall()
 
     assert admin.delete("/api/vaults/support").status_code == 204
     assert admin.post("/api/vaults/support/restore").status_code == 200
 
-    assert (
-        db.execute("SELECT id FROM vaults WHERE key = 'support'").fetchall() == before
-    )
+    assert run(db, "SELECT id FROM vaults WHERE key = 'support'").fetchall() == before
     assert len(before) == 1
     assert _rules(admin, "support") == [(member_id, "read")]
 
@@ -409,14 +407,11 @@ def test_removing_and_restoring_keeps_the_same_identity(
 def test_creating_records_who_created_the_vault(admin: TestClient) -> None:
     _create(admin, "alpha")
 
-    row = (
-        _state(admin)
-        .auth_db.execute(
-            "SELECT users.username, vaults.removed_at, vaults.source FROM vaults"
-            " JOIN users ON users.id = vaults.created_by WHERE vaults.key = 'alpha'"
-        )
-        .fetchone()
-    )
+    row = run(
+        _state(admin).auth_db,
+        "SELECT users.username, vaults.removed_at, vaults.source FROM vaults"
+        " JOIN users ON users.id = vaults.created_by WHERE vaults.key = 'alpha'",
+    ).fetchone()
 
     assert (row[0], row[1], row[2]) == ("mcp-test-user", None, "runtime")
 
@@ -494,7 +489,8 @@ def test_removing_keeps_the_folder_and_rules_and_ends_access(
     assert response.status_code == 204
     assert (vaults_dir / "support" / "guide.md").read_text() == _SUPPORT_NOTE
     assert _rules(admin, "support") == [(member_id, "read")]
-    assert _index_files(vaults_dir / "support") == []
+    # Another process may have it open.
+    assert _index_files(vaults_dir / "support")
     assert admin.get("/api/v/support/notes").status_code == 404
     assert admin.get("/api/v/support/notes", headers=member).status_code == 404
     assert "support" not in _listing(admin)
@@ -639,7 +635,7 @@ def test_a_request_holding_a_vault_removed_under_it_finishes_without_error(
         held = access_vault(app.state, auth_db, caller, "support", "read")
         await remove_vault(app, auth_db, "support")
         await asyncio.sleep(0)
-        notes = [note.path for note in list_notes(held.runtime.conn)]
+        notes = [note.path for note in list_notes(held.runtime.index)]
         stale = State()
         stale.default_vault = "default"
         stale.vaults = old_registry
@@ -786,7 +782,7 @@ def test_a_runtime_vault_nested_on_the_host_is_marked_unavailable_not_refused(
         root.mkdir()
         return VaultRuntime(
             config=replace(vault_config(name, is_default=name == "main"), root=root),
-            conn=sqlite3.connect(":memory:"),
+            index=connect_in_memory(),
             pending_renames=PendingRenameCache(window_seconds=30),
             source=source,  # type: ignore[arg-type]
         )
@@ -856,16 +852,14 @@ def test_create_remove_and_restore_are_recorded_in_the_activity_log(
     assert admin.delete("/api/vaults/support").status_code == 204
     assert admin.post("/api/vaults/support/restore").status_code == 200
 
-    rows = (
-        _state(admin)
-        .auth_db.execute("SELECT action, vault, detail FROM activity ORDER BY id")
-        .fetchall()
-    )
+    rows = run(
+        _state(admin).auth_db, "SELECT action, vault, detail FROM activity ORDER BY id"
+    ).fetchall()
 
     assert [(r["action"], r["vault"], r["detail"]) for r in rows] == [
-        ("vault-created", "support", '{"adopted": true, "name": "support"}'),
-        ("vault-removed", "support", '{"name": "support"}'),
-        ("vault-restored", "support", '{"adopted": true, "name": "support"}'),
+        ("vault-created", "support", {"adopted": True, "name": "support"}),
+        ("vault-removed", "support", {"name": "support"}),
+        ("vault-restored", "support", {"adopted": True, "name": "support"}),
     ]
 
 
@@ -976,7 +970,7 @@ def test_shutdown_stops_the_tasks_and_closes_every_connection(
         for task in (runtime.watcher_task, runtime.backstop_task, runtime.index_task):
             assert task is None or task.done(), runtime.config.name
         with pytest.raises(sqlite3.ProgrammingError):
-            runtime.conn.execute("SELECT 1")
+            index_sql(runtime.index, "SELECT 1")
 
 
 def test_shutdown_during_indexing_stops_the_build_and_closes_the_connection(
@@ -996,4 +990,4 @@ def test_shutdown_during_indexing_stops_the_build_and_closes_the_connection(
     assert runtime.index_task is not None and runtime.index_task.done()
     assert (runtime.watcher_task, runtime.backstop_task) == (None, None)
     with pytest.raises(sqlite3.ProgrammingError):
-        runtime.conn.execute("SELECT 1")
+        index_sql(runtime.index, "SELECT 1")

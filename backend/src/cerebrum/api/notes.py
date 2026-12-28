@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import logging
 import posixpath
-import sqlite3
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from cerebrum.accounts.vault_access import at_least
 from cerebrum.activity import record_rest_activity, rest_change, rest_channel
@@ -34,9 +34,10 @@ from cerebrum.api.trash import (
     save_conflicts_as_http_errors,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import move_in_index, sync_note_in_index
-from cerebrum.index.indexer import remove_note as remove_note_from_index
 from cerebrum.index.indexer import upsert_note as upsert_note_in_index
+from cerebrum.index.own_moves import noted_in
 from cerebrum.index.paging import list_notes_page
 from cerebrum.index.problems import list_note_problems
 from cerebrum.index.properties import PropertyKey, list_property_keys
@@ -81,7 +82,7 @@ def list_all_notes(
     vault: VaultRuntime = Depends(get_vault),
 ) -> list[NoteMeta]:
     page = list_notes_page(
-        vault.conn,
+        vault.index,
         limit=limit,
         cursor=cursor,
         scope=scope,
@@ -103,7 +104,7 @@ def list_problems(
     frontmatter, text that isn't UTF-8, or a file the server may not read.
     Apart from the last, they are listed and searchable by what could be
     read of them."""
-    return list_note_problems(vault.conn, limit)
+    return list_note_problems(vault.index, limit)
 
 
 @router.get(
@@ -118,7 +119,7 @@ def list_properties(
     """The frontmatter keys the notes use, each with the number of notes that
     have it, the most used first. A search filters by them: `status:open`,
     `due<2027-01-15`."""
-    return list_property_keys(vault.conn, limit)
+    return list_property_keys(vault.index, limit)
 
 
 def _read(access: VaultAccess, path: str) -> Note:
@@ -160,7 +161,7 @@ def get_note(  # pylint: disable=too-many-arguments
     ),
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Note:
     vault = access.runtime
     note = _read(access, path)
@@ -203,7 +204,7 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
     vault: VaultRuntime = Depends(get_vault),
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
     x_base_version: str | None = Header(
         default=None,
         alias="X-Base-Version",
@@ -259,7 +260,11 @@ async def put_note(  # pylint: disable=too-many-arguments,too-many-positional-ar
     # response -- the index is a disposable cache and self-heals on the
     # next startup rescan (see SPEC.md).
     try:
-        upsert_note_in_index(vault.conn, vault.config.root, path)
+        # In a thread, as it waits for its turn to write. One of those that answer
+        # requests: rescans can fill the ones `run_to_end` uses.
+        await run_in_threadpool(
+            upsert_note_in_index, vault.index, vault.config.root, path
+        )
     except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
         logger.exception("Failed to update index for %s after a successful write", path)
     record_rest_activity(
@@ -283,7 +288,7 @@ def delete_note_endpoint(
     vault: VaultRuntime = Depends(get_vault),
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     if not at_least(access.role, "write"):
         proposed = propose_delete(auth_db, caller, vault, path)
@@ -300,12 +305,7 @@ def delete_note_endpoint(
             retention_days=get_settings().cerebrum_trash_retention_days,
         )
 
-    try:
-        remove_note_from_index(vault.conn, path)
-    except Exception:  # noqa: BLE001 -- index is a rebuildable cache (see SPEC.md)
-        logger.exception(
-            "Failed to update index for %s after a successful delete", path
-        )
+    sync_note_in_index(vault.index, vault.config.root, path)
     detail: dict[str, object] | None = {"trash": trashed} if trashed else None
     record_rest_activity(auth_db, caller, vault.config.name, "delete", path, detail)
     return Response(status_code=204)
@@ -321,7 +321,7 @@ def move_note_endpoint(
     body: MoveNoteRequest,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Note:
     # Links and the index know a note by one spelling of its path.
     path, new_path = posixpath.normpath(path), posixpath.normpath(body.new_path)
@@ -336,7 +336,7 @@ def move_note_endpoint(
             read_note(vault.config.root, path)
             with rest_change(vault.config.root, caller, "restore"):
                 restore_note(vault.config.root, path)
-            sync_note_in_index(vault.conn, vault.config.root, new_path)
+            sync_note_in_index(vault.index, vault.config.root, new_path)
             record_rest_activity(
                 auth_db, caller, vault.config.name, "restore", new_path
             )
@@ -348,10 +348,11 @@ def move_note_endpoint(
                 path,
                 new_path,
                 title=body.title,
-                notes_to_read=notes_to_relink(vault.conn),
+                notes_to_read=notes_to_relink(vault.index),
+                note_the_move=noted_in(vault.index),
             )
 
-    move_in_index(vault.conn, vault.config.root, (path, new_path), retargeted_paths)
+    move_in_index(vault.index, vault.config.root, (path, new_path), retargeted_paths)
     follow_move(auth_db, vault.config, path, new_path)
     # One entry, whatever number of notes had their links retargeted.
     record_rest_activity(

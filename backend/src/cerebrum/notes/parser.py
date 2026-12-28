@@ -345,6 +345,8 @@ def retarget_wikilinks(
             continue
         if was == move.old_path:
             expected = move.new_path
+        elif move.late:
+            continue
         elif is_hidden_path(move.old_path):
             # A note coming back from a hidden folder (e.g. restored from
             # .trash) takes back the links that name it: while it was

@@ -6,7 +6,7 @@ at once, so keyword search finds it, and leaves its vector stale; the index
 write signals the worker (a hook in `index/db.py`), which then
 embeds the notes whose stored vector is missing, made from other text, or
 made by another model. The endpoint is called with no lock held; only the
-short write of the finished vectors takes the index `write_lock`, and it
+short write of the finished vectors is a `writing` block of the index, and it
 drops a result whose note changed meanwhile (the next pass embeds the new
 text).
 
@@ -29,7 +29,6 @@ Neither ever fails a save: the note stays keyword-searchable.
 from __future__ import annotations
 
 import logging
-import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -39,8 +38,8 @@ from typing import TYPE_CHECKING
 from cerebrum.index.db import (
     add_note_written_hook,
     remove_note_written_hook,
-    write_lock,
 )
+from cerebrum.index.index_file import IndexFile
 from cerebrum.search import embeddings, vectors
 from cerebrum.search.embeddings import (
     EmbeddingsRejectedError,
@@ -126,8 +125,8 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
         self._clock = clock
         self._batch_size = batch_size
         # Guards the fields below; never held while waiting on anything but
-        # itself, and never while taking `write_lock` (the index write path
-        # takes `write_lock` and then this, through `signal`).
+        # itself, and never while entering a `writing` block (an index
+        # write enters one and then takes this, through `signal`).
         self._cond = threading.Condition()
         self._vaults: dict[str, VaultRuntime] = {}
         self._dirty = False
@@ -321,17 +320,17 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
         """One batch of `runtime`'s vault; whether more is waiting."""
         if runtime.removed or not runtime.available:
             return False
-        conn = runtime.conn
-        batch = self._pending(conn)
+        index = runtime.index
+        batch = self._pending(index)
         if not batch:
             return False
-        dropped = self._embed_and_store(runtime, conn, batch)
+        dropped = self._embed_and_store(runtime, index, batch)
         return dropped or len(batch) >= self._batch_size
 
-    def _pending(self, conn: sqlite3.Connection) -> list[_Pending]:
+    def _pending(self, index: IndexFile) -> list[_Pending]:
         name = get_settings().cerebrum_embeddings_model
         current = embeddings.model_id()
-        with write_lock:
+        with index.reading() as conn:
             rows = conn.execute(
                 _PENDING,
                 {
@@ -354,7 +353,7 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
         ]
 
     def _embed_and_store(
-        self, runtime: VaultRuntime, conn: sqlite3.Connection, batch: list[_Pending]
+        self, runtime: VaultRuntime, index: IndexFile, batch: list[_Pending]
     ) -> bool:
         """Embed `batch` with no lock held and store the results. Returns
         whether a result was dropped because its note changed meanwhile."""
@@ -365,20 +364,20 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
             # one at a time (a single note's refusal is its own).
             if len(batch) == 1:
                 self._answered()
-                return self._store(runtime, conn, [(batch[0], None)], refused=batch)
-            return self._embed_one_by_one(runtime, conn, batch)
+                return self._store(runtime, index, [(batch[0], None)], refused=batch)
+            return self._embed_one_by_one(runtime, index, batch)
         except EmbeddingsServerError:
             # The service failing, or failing on one text: one at a time
             # tells which, or the same batch would fail on every retry and
             # hold back every older note.
             if len(batch) == 1:
                 raise
-            return self._embed_one_by_one(runtime, conn, batch)
+            return self._embed_one_by_one(runtime, index, batch)
         self._answered()
-        return self._store(runtime, conn, list(zip(batch, made, strict=True)))
+        return self._store(runtime, index, list(zip(batch, made, strict=True)))
 
     def _embed_one_by_one(
-        self, runtime: VaultRuntime, conn: sqlite3.Connection, batch: list[_Pending]
+        self, runtime: VaultRuntime, index: IndexFile, batch: list[_Pending]
     ) -> bool:
         results: list[tuple[_Pending, Vector | None]] = []
         refused: list[_Pending] = []
@@ -405,7 +404,7 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
         finally:
             # What was learned before an outage or a stop is kept.
             if not refused_all:
-                dropped = self._store(runtime, conn, results, refused=refused)
+                dropped = self._store(runtime, index, results, refused=refused)
         if refused_all:
             logger.warning(
                 "vault %r: the embeddings endpoint refused every note of a "
@@ -419,7 +418,7 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
     def _store(
         self,
         runtime: VaultRuntime,
-        conn: sqlite3.Connection,
+        index: IndexFile,
         results: list[tuple[_Pending, Vector | None]],
         *,
         refused: list[_Pending] | None = None,
@@ -431,7 +430,7 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
             return False
         model = embeddings.model_id()
         dropped = False
-        with write_lock, conn:
+        with index.writing() as conn:
             if not self._serving(runtime) or runtime.removed:
                 return False
             for note, vector in results:

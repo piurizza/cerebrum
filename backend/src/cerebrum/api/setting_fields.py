@@ -4,7 +4,6 @@ vault's preferences share these, so Settings can draw both the same way."""
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
@@ -13,6 +12,7 @@ from pydantic import BaseModel
 from cerebrum.activity import add_activity_entry, rest_channel
 from cerebrum.api.errors import Refusal
 from cerebrum.auth import Caller
+from cerebrum.auth_db import Connection
 from cerebrum.settings import LinkFormat
 from cerebrum.settings_store import EffectiveField, FallbackSource, FieldSource
 
@@ -129,7 +129,7 @@ def stored_changes(
 
 
 def record_changes(
-    auth_db: sqlite3.Connection,
+    conn: Connection,
     caller: Caller,
     vault: str | None,
     action: str,
@@ -140,7 +140,7 @@ def record_changes(
     transaction."""
     for name, (old, new) in changes.items():
         add_activity_entry(
-            auth_db,
+            conn,
             caller,
             rest_channel(caller),
             vault,

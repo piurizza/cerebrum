@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Literal
@@ -50,6 +49,7 @@ from cerebrum.api.tokens import (
 )
 from cerebrum.api.vault_access_owner import drop_rule, store_rule
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import AccessRole
 from cerebrum.vaults import VaultRuntime
 
@@ -73,7 +73,7 @@ def _refused() -> Iterator[None]:
 @router.get("/accounts", response_model=list[AccountSummary])
 def list_accounts_route(
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[AccountSummary]:
     return list_accounts(auth_db)
 
@@ -90,7 +90,7 @@ class CreateInviteResponse(BaseModel):
 def create_invite_route(
     identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> CreateInviteResponse:
     token = create_invite(int(identity), auth_db)
     record_admin_activity(auth_db, caller, "invite-created")
@@ -102,7 +102,7 @@ def deactivate_account_route(
     account_id: int,
     identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     try:
         deactivate_account(int(identity), account_id, auth_db)
@@ -119,7 +119,7 @@ def reactivate_account_route(
     account_id: int,
     _identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     """Let a deactivated account sign in again. Its old sessions and tokens stay
     revoked."""
@@ -136,7 +136,7 @@ def erase_account_route(
     account_id: int,
     _identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     """Erase the personal data of a deactivated account, for good. What it did
     stays, under a number."""
@@ -157,7 +157,7 @@ def create_password_reset_route(
     account_id: int,
     identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> PasswordReset:
     """A token that sets a new password for someone else's account, once and
     within a day: `/reset-password#<token>` in the web app. Not for an API token,
@@ -192,7 +192,7 @@ def _served_vault(state: State, vault: str) -> VaultRuntime:
 def list_vault_rules_route(
     request: Request,
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[VaultRule]:
     return list_vault_rules(auth_db, request.app.state.default_vault)
 
@@ -210,7 +210,7 @@ def set_vault_rule_route(  # pylint: disable=too-many-arguments,too-many-positio
     request: Request,
     _identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> VaultRule:
     runtime = _served_vault(request.app.state, vault)
     key = rule_key(runtime.config)
@@ -224,7 +224,7 @@ def delete_vault_rule_route(
     request: Request,
     _identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     """Any vault name a rule can be listed under, served or not, so a rule
     on a vault the server no longer has can still be removed. The reserved
@@ -265,7 +265,7 @@ def create_agent_route(
     request: Request,
     identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> CreateAgentResponse:
     runtime = _served_vault(request.app.state, body.vault)
     try:
@@ -310,7 +310,7 @@ def set_responsible_person_route(
     body: SetResponsiblePersonRequest,
     _identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> AccountSummary:
     """Hand an agent account to another active person -- the way back for
     agents stopped by their person's deactivation (R27)."""
@@ -339,7 +339,7 @@ def set_responsible_person_route(
 def list_account_tokens_route(
     account_id: int,
     _identity: str = Depends(require_admin),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> list[ApiTokenMeta]:
     try:
         return list_account_tokens(account_id, auth_db)
@@ -358,7 +358,7 @@ def create_account_token_route(  # pylint: disable=too-many-arguments,too-many-p
     request: Request,
     identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> CreateApiTokenResponse:
     try:
         token, meta = create_agent_token(
@@ -382,7 +382,7 @@ def revoke_account_token_route(
     token_id: int,
     _identity: str = Depends(require_admin),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     try:
         revoke_api_token(account_id, token_id, auth_db)

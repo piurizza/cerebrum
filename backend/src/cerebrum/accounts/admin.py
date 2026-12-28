@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import secrets
-import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import cast
 
 from pydantic import BaseModel
 
@@ -17,6 +15,7 @@ from cerebrum.accounts.service import (
     has_password,
     other_admin_has_password,
     revoke_sessions,
+    revoke_tokens,
 )
 from cerebrum.accounts.tokens import (
     ApiTokenMeta,
@@ -26,7 +25,14 @@ from cerebrum.accounts.tokens import (
 )
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
 from cerebrum.accounts.vault_rules import set_vault_rule_locked
-from cerebrum.auth_db import auth_write_lock, hash_token
+from cerebrum.auth_db import (
+    AccountsStore,
+    Connection,
+    Row,
+    UniqueViolation,
+    hash_token,
+    one,
+)
 from cerebrum.settings import AccessRole
 
 # How long an admin-generated invite stays redeemable. A few days is
@@ -72,17 +78,14 @@ NOT_AN_AGENT = "Only an agent account has a responsible person"
 AGENT_NOT_RESPONSIBLE = "An agent cannot be responsible for an agent: choose a person"
 
 
-def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
+def list_accounts(auth_db: AccountsStore) -> list[AccountSummary]:
     """Every account in the system, for the admin-only account list that
     backs the "which account do I deactivate" UI -- there was previously
     no way for an admin to discover account ids at all short of reading
     the DB directly."""
-    # Locked even though it's a single read -- see `auth_db.py`'s
-    # `auth_write_lock` docstring: an unlocked read can race a concurrent
-    # thread's locked write against this same shared connection.
-    with auth_write_lock:
+    with auth_db.reading() as conn:
         # `can_sign_in` is `service.can_sign_in()`'s test, for every row.
-        rows = auth_db.execute(
+        rows = conn.execute(
             """
             SELECT id, username, is_admin, is_active, responsible_user_id,
                 kind = 'person' AS can_sign_in, password_hash,
@@ -107,7 +110,7 @@ def list_accounts(auth_db: sqlite3.Connection) -> list[AccountSummary]:
     ]
 
 
-def create_invite(admin_user_id: int, auth_db: sqlite3.Connection) -> str:
+def create_invite(admin_user_id: int, auth_db: AccountsStore) -> str:
     """Generate a new invite, persist only its SHA-256 hash, and return the
     plaintext token exactly once -- same shape as `tokens.py`'s
     `create_api_token()`: the plaintext is never recoverable from the DB
@@ -118,24 +121,20 @@ def create_invite(admin_user_id: int, auth_db: sqlite3.Connection) -> str:
     now = datetime.now(UTC)
     expires_at = now + INVITE_TTL
 
-    # Single-row insert, still taken under `auth_write_lock` per this
-    # codebase's established idiom for every write against `auth_db` (see
-    # `auth_db.py`'s `auth_write_lock` docstring), not just multi-statement
-    # ones.
-    with auth_write_lock, auth_db:
-        auth_db.execute(
+    with auth_db.writing() as conn:
+        conn.execute(
             """
             INSERT INTO invites (token_hash, created_by, expires_at)
-            VALUES (?, ?, ?)
+            VALUES (%s, %s, %s)
             """,
-            (token_hash, admin_user_id, expires_at.isoformat()),
+            (token_hash, admin_user_id, expires_at),
         )
 
     return token
 
 
 def deactivate_account(
-    admin_user_id: int, target_user_id: int, auth_db: sqlite3.Connection
+    admin_user_id: int, target_user_id: int, auth_db: AccountsStore
 ) -> None:
     """Deactivate `target_user_id` and immediately, atomically revoke every
     credential that account could otherwise keep using: its refresh-token
@@ -147,8 +146,7 @@ def deactivate_account(
     partial state, unlike a failure mid-cascade would.
 
     The three UPDATEs that follow run inside exactly one
-    `with auth_write_lock, auth_db:` block, not three separate locked
-    calls, so a failure between any of them rolls the whole sequence back
+    `writing()` block, so a failure between any of them rolls the whole sequence back
     together -- an account can never end up inactive with a still-valid
     session or API token, or vice versa (deactivated in the users table
     but a mid-cascade crash leaves a token un-revoked).
@@ -166,10 +164,9 @@ def deactivate_account(
     if admin_user_id == target_user_id:
         raise ForbiddenError("an admin cannot deactivate their own account")
 
-    now = datetime.now(UTC).isoformat()
-    with auth_write_lock, auth_db:
-        target = auth_db.execute(
-            "SELECT is_admin, is_active, password_hash FROM users WHERE id = ?",
+    with auth_db.writing() as conn:
+        target = conn.execute(
+            "SELECT is_admin, is_active, password_hash FROM users WHERE id = %s",
             (target_user_id,),
         ).fetchone()
         if (
@@ -177,23 +174,17 @@ def deactivate_account(
             and target["is_admin"]
             and target["is_active"]
             and has_password(target["password_hash"])
-            and not other_admin_has_password(auth_db, target_user_id)
+            and not other_admin_has_password(conn, target_user_id)
         ):
             # Raised before any write, so the rollback leaves nothing behind.
             raise ForbiddenError(
                 "cannot deactivate the last admin who can sign in with a password"
             )
-        auth_db.execute(
-            "UPDATE users SET is_active = 0 WHERE id = ?", (target_user_id,)
+        conn.execute(
+            "UPDATE users SET is_active = false WHERE id = %s", (target_user_id,)
         )
-        revoke_sessions(auth_db, target_user_id)
-        auth_db.execute(
-            """
-            UPDATE api_tokens SET revoked_at = ?
-            WHERE user_id = ? AND revoked_at IS NULL
-            """,
-            (now, target_user_id),
-        )
+        revoke_sessions(conn, target_user_id)
+        revoke_tokens(conn, target_user_id)
 
 
 @dataclass(frozen=True)
@@ -210,7 +201,7 @@ class NewAgent:
 
 
 def create_agent_account(
-    admin_user_id: int, agent: NewAgent, auth_db: sqlite3.Connection
+    admin_user_id: int, agent: NewAgent, auth_db: AccountsStore
 ) -> tuple[AccountSummary, str, ApiTokenMeta]:
     """Create an agent account -- one that cannot sign in (KTD6) -- with
     its rule on one vault and its first token, and return the account and
@@ -227,28 +218,29 @@ def create_agent_account(
     One locked transaction, like `deactivate_account`: a taken username or
     a refused role leaves no rule and no token behind.
     """
-    created_at = datetime.now(UTC).isoformat()
-    with auth_write_lock, auth_db:
+    created_at = datetime.now(UTC)
+    with auth_db.writing() as conn:
         try:
-            cursor = auth_db.execute(
+            cursor = conn.execute(
                 """
                 INSERT INTO users
                     (username, password_hash, is_admin, is_active, created_at,
                      kind, responsible_user_id)
-                VALUES (?, ?, 0, 1, ?, 'agent', ?)
+                VALUES (%s, %s, false, true, %s, 'agent', %s)
+                RETURNING id
                 """,
                 (agent.username, NO_PASSWORD_HASH, created_at, admin_user_id),
             )
-        except sqlite3.IntegrityError as exc:
+        except UniqueViolation as exc:
             # The UNIQUE constraint on `users.username` is the sole arbiter,
             # as in `register_account()`.
             raise UsernameTakenError(agent.username) from exc
-        user_id = cast(int, cursor.lastrowid)
-        set_vault_rule_locked(auth_db, user_id, agent.vault_key, agent.role)
+        user_id = int(one(cursor)["id"])
+        set_vault_rule_locked(conn, user_id, agent.vault_key, agent.role)
         if agent.vault_key != MAIN_VAULT_KEY:
-            set_vault_rule_locked(auth_db, user_id, MAIN_VAULT_KEY, "none")
+            set_vault_rule_locked(conn, user_id, MAIN_VAULT_KEY, "none")
         token, meta = insert_api_token(
-            auth_db,
+            conn,
             user_id,
             agent.token_name,
             agent.limits,
@@ -265,24 +257,23 @@ def create_agent_account(
     return account, token, meta
 
 
-def _require_account(auth_db: sqlite3.Connection, user_id: int) -> sqlite3.Row:
-    """The account's `is_active` row, or `NotFoundError`. The caller holds
-    `auth_write_lock`."""
-    row = auth_db.execute(
-        "SELECT is_active FROM users WHERE id = ?", (user_id,)
+def _require_account(conn: Connection, user_id: int) -> Row:
+    """The account's `is_active` row, or `NotFoundError`."""
+    row = conn.execute(
+        "SELECT is_active FROM users WHERE id = %s", (user_id,)
     ).fetchone()
     if row is None:
         raise NotFoundError(f"no account {user_id}")
-    return cast(sqlite3.Row, row)
+    return row
 
 
 def list_account_tokens(
-    target_user_id: int, auth_db: sqlite3.Connection
+    target_user_id: int, auth_db: AccountsStore
 ) -> list[ApiTokenMeta]:
     """Any account's tokens, metadata only, for an admin (KTD7). Raises
     `NotFoundError` for an unknown account."""
-    with auth_write_lock:
-        _require_account(auth_db, target_user_id)
+    with auth_db.reading() as conn:
+        _require_account(conn, target_user_id)
     return list_api_tokens(target_user_id, auth_db)
 
 
@@ -290,7 +281,7 @@ def create_agent_token(
     admin_user_id: int,
     target_user_id: int,
     name: str,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     limits: TokenLimits,
 ) -> tuple[str, ApiTokenMeta]:
     """Mint a token for an agent account, with `created_by` set to the
@@ -299,14 +290,14 @@ def create_agent_token(
     credential that acts as a person -- or that is deactivated, whose
     token could never be used. The checks and the insert share one locked
     transaction, so the account cannot gain a password in between."""
-    with auth_write_lock, auth_db:
-        account = _require_account(auth_db, target_user_id)
-        if can_sign_in(auth_db, target_user_id):
+    with auth_db.writing() as conn:
+        account = _require_account(conn, target_user_id)
+        if can_sign_in(conn, target_user_id):
             raise ForbiddenError(AGENT_TOKENS_ONLY)
         if not account["is_active"]:
             raise ForbiddenError("This account is deactivated")
         return insert_api_token(
-            auth_db,
+            conn,
             target_user_id,
             name,
             limits,
@@ -315,7 +306,7 @@ def create_agent_token(
 
 
 def reassign_responsible_person(
-    agent_id: int, person_id: int, auth_db: sqlite3.Connection
+    agent_id: int, person_id: int, auth_db: AccountsStore
 ) -> tuple[int | None, AccountSummary]:
     """Make `person_id` the responsible person of the agent account
     `agent_id` (R9), returning who it was before and the agent as it is now.
@@ -327,25 +318,26 @@ def reassign_responsible_person(
     deactivated, or an agent as the person. The checks and the update share
     one locked transaction, so the person cannot be deactivated or the agent
     gain a password in between."""
-    with auth_write_lock, auth_db:
-        agent = _require_account(auth_db, agent_id)
-        person = _require_account(auth_db, person_id)
-        if can_sign_in(auth_db, agent_id):
+    with auth_db.writing() as conn:
+        agent = _require_account(conn, agent_id)
+        person = _require_account(conn, person_id)
+        if can_sign_in(conn, agent_id):
             raise ForbiddenError(NOT_AN_AGENT)
         if not person["is_active"]:
             raise ForbiddenError("The responsible person must be an active account")
-        if not can_sign_in(auth_db, person_id):
+        if not can_sign_in(conn, person_id):
             raise ForbiddenError(AGENT_NOT_RESPONSIBLE)
-        before = auth_db.execute(
-            "SELECT responsible_user_id FROM users WHERE id = ?", (agent_id,)
-        ).fetchone()[0]
-        auth_db.execute(
-            "UPDATE users SET responsible_user_id = ? WHERE id = ?",
+        before = one(
+            conn.execute(
+                "SELECT username, responsible_user_id FROM users WHERE id = %s",
+                (agent_id,),
+            )
+        )
+        conn.execute(
+            "UPDATE users SET responsible_user_id = %s WHERE id = %s",
             (person_id, agent_id),
         )
-        username = auth_db.execute(
-            "SELECT username FROM users WHERE id = ?", (agent_id,)
-        ).fetchone()[0]
+        username = before["username"]
     summary = AccountSummary(
         id=agent_id,
         username=username,
@@ -354,4 +346,4 @@ def reassign_responsible_person(
         can_sign_in=False,
         responsible_user_id=person_id,
     )
-    return before, summary
+    return before["responsible_user_id"], summary

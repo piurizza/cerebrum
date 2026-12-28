@@ -5,7 +5,6 @@ member's vaults follow each rule an admin sets."""
 from __future__ import annotations
 
 import json
-import sqlite3
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +14,8 @@ from fastapi.testclient import TestClient
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
 from cerebrum.accounts.vault_identity import reconcile_vaults
 from cerebrum.accounts.vault_rules import list_vault_rules
+from cerebrum.auth_db import AccountsStore
+from tests.accounts_sql import run
 from tests.mcp_test_support import call_tool_over_http, issue_test_access_token
 from tests.test_vault_routes import sign_up_member, vault_config
 from tests.vault_rows import add_rule
@@ -91,10 +92,11 @@ def test_the_main_vaults_rule_is_stored_under_the_reserved_key(
 
     _put_rule(admin, member_id, "default", "read")
 
-    auth_db: sqlite3.Connection = admin.app.state.auth_db
-    rows = auth_db.execute(
+    auth_db: AccountsStore = admin.app.state.auth_db
+    rows = run(
+        auth_db,
         "SELECT vaults.key FROM vault_rules"
-        " JOIN vaults ON vaults.id = vault_rules.vault_id"
+        " JOIN vaults ON vaults.id = vault_rules.vault_id",
     ).fetchall()
     assert [row["key"] for row in rows] == [MAIN_VAULT_KEY]
 
@@ -139,16 +141,16 @@ def test_the_reserved_key_cannot_be_deleted_by_name(admin: TestClient) -> None:
 
 
 def test_a_vault_the_main_vault_took_the_name_of_is_not_listed(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     """An extra vault `personal` that left `CEREBRUM_VAULTS` before the main
     vault was renamed to `personal` is retired when the server next starts:
     listing its rule beside the main vault's own would show two rules for
     one vault."""
-    with auth_db:
-        auth_db.execute(
+    with auth_db.writing() as conn:
+        conn.execute(
             "INSERT INTO users (id, username, password_hash, created_at)"
-            " VALUES (2, 'member', 'x', 'now')"
+            " VALUES (2, 'member', 'x', now())"
         )
     old = replace(vault_config("personal"), root=Path("/was/an/extra"))
     reconcile_vaults(auth_db, [vault_config(is_default=True), old])
@@ -343,11 +345,11 @@ def test_creating_an_agent_returns_the_account_and_the_minting_admin(
 def test_a_refused_agent_creation_creates_nothing(
     admin: TestClient, fields: dict[str, object], status: int
 ) -> None:
-    auth_db: sqlite3.Connection = admin.app.state.auth_db
+    auth_db: AccountsStore = admin.app.state.auth_db
 
     def counts() -> list[int]:
         return [
-            auth_db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            run(auth_db, f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             for table in ("users", "vault_rules", "api_tokens")
         ]
 

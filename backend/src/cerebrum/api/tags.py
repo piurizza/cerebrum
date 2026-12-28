@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -16,6 +15,7 @@ from cerebrum.api.deps import (
     require_writable_vault,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.db import list_notes
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.index.search_query import normalize_tag, tags_match
@@ -52,7 +52,7 @@ def rename_tag_route(
     body: RenameTagRequest,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> RenamedTag:
     """Give a tag another name in every note that has it. When the new tag is
     there already, the two become one, which can't be undone by renaming it
@@ -64,7 +64,7 @@ def rename_tag_route(
     old = normalize_tag(body.tag)
     paths = [
         note.path
-        for note in list_notes(vault.conn)
+        for note in list_notes(vault.index)
         if old and any(tags_match(tag, old) for tag in note.tags)
     ]
     if not paths:
@@ -75,7 +75,7 @@ def rename_tag_route(
     with rest_change(root, caller, "tag-rename"):
         for path, done in rename_tag(root, paths, old, new):
             (changed if done else failed).append(path)
-            sync_note_in_index(vault.conn, root, path)
+            sync_note_in_index(vault.index, root, path)
     # One entry, whatever number of notes had the tag.
     record_activity(
         auth_db,

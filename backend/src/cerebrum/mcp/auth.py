@@ -66,6 +66,7 @@ class SharedFunctionTokenVerifier(TokenVerifier):
             return None
         except AuthenticationError:
             return None
+        await self._app.state.follower.catch_up()
         return AccessToken(
             token=token,
             client_id=caller.user_id,

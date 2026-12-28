@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import replace
 from itertools import zip_longest
 from typing import Annotated, Any
@@ -24,6 +23,7 @@ from cerebrum.api.paging import (
     set_next_cursor,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.db import has_search_words, parse_for, snippets
 from cerebrum.index.paging import filtered_notes_page
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
@@ -123,14 +123,14 @@ def search(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     scope: NoteScope = Depends(get_scope),
     vault: VaultRuntime = Depends(get_vault),
 ) -> list[SearchHit]:
-    if not has_search_words(vault.conn, q):
+    if not has_search_words(vault.index, q):
         if offset:
             raise HTTPException(
                 status_code=422,
                 detail="A search of filters alone takes a cursor, not an offset",
             )
         hits, next_cursor = filtered_notes_page(
-            vault.conn, q, limit=limit, cursor=cursor, scope=scope
+            vault.index, q, limit=limit, cursor=cursor, scope=scope
         )
         set_next_cursor(response, next_cursor)
         return hits
@@ -140,7 +140,7 @@ def search(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             status_code=422, detail="Only a search of filters alone takes a cursor"
         )
     most = min(limit or SEARCH_LIMIT, SEARCH_LIMIT)
-    answer = hybrid.answer(vault.conn, q, offset + most, mode=mode, scope=scope)
+    answer = hybrid.answer(vault.index, q, offset + most, mode=mode, scope=scope)
     response.headers[MODE_HEADER] = answer.mode or "keyword"
     if answer.skipped is not None:
         response.headers[MEANING_SKIPPED_HEADER] = answer.skipped
@@ -155,7 +155,7 @@ def _with_snippets(
     hits: list[SearchHit],
     scope: NoteScope = EVERY_NOTE,
 ) -> list[SearchHit]:
-    around = snippets(vault.conn, query, [hit.path for hit in hits], scope)
+    around = snippets(vault.index, query, [hit.path for hit in hits], scope)
     for hit in hits:
         hit.snippet = around.get(hit.path)
     return hits
@@ -204,7 +204,7 @@ def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arg
     ] = 50,
     scope: NoteScope = Depends(get_scope),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> VaultsAnswer:
     """Searches several vaults at once, as `/v/{vault}/search` searches one.
     The hits are the best of each vault, then the second best of each, and so
@@ -217,7 +217,7 @@ def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arg
     keys = {
         wanted.key
         for runtime in runtimes
-        for wanted in parse_for(runtime.conn, q).filters
+        for wanted in parse_for(runtime.index, q).filters
     }
     scope = replace(scope, keys=frozenset(keys))
     searched: list[SearchedVault] = []
@@ -257,7 +257,7 @@ def _answers(
     for correct in (False, True):
         answers = [
             hybrid.answer(
-                runtime.conn, query, limit, mode=mode, scope=scope, correct=correct
+                runtime.index, query, limit, mode=mode, scope=scope, correct=correct
             )
             for runtime in runtimes
         ]
@@ -277,7 +277,7 @@ def in_vault(vault: VaultRuntime, hit: SearchHit) -> VaultHit:
 
 def searchable_vaults(
     state: State,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     names: list[str] | None,
 ) -> list[VaultRuntime]:

@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from cerebrum.accounts import service
 from cerebrum.accounts.service import NO_PASSWORD_HASH
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
+from tests.accounts_sql import run
 from tests.oidc_fake import ISSUER
 
 # Matches conftest.py's `client` fixture, which sets AUTH_SETUP_TOKEN to
@@ -56,6 +58,26 @@ def test_change_password_swaps_which_password_logs_in(client: TestClient) -> Non
     assert response.status_code == 200
     assert _login_status(client, _OLD_PASSWORD) == 401
     assert _login_status(client, _NEW_PASSWORD) == 200
+
+
+def test_a_reset_during_a_password_change_holds(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = _register_and_login(client)
+    hash_password = service.hash_password
+    auth_db = client.app.state.auth_db  # type: ignore[attr-defined]
+
+    def reset_meanwhile(password: str) -> str:
+        reset = hash_password("the password of the reset")
+        run(auth_db, "UPDATE users SET password_hash = %s", (reset,))
+        return hash_password(password)
+
+    monkeypatch.setattr(service, "hash_password", reset_meanwhile)
+    answer = _change_password(client, token, _OLD_PASSWORD, _NEW_PASSWORD)
+
+    assert answer.status_code == 403, answer.text
+    assert _login_status(client, "the password of the reset") == 200
+    assert _login_status(client, _NEW_PASSWORD) == 401
 
 
 def test_change_password_returns_a_working_session_for_the_caller(
@@ -169,16 +191,16 @@ def _passwordless_user(client: TestClient, admin_token: str) -> str:
     """A non-admin account with no password (as signing up through the
     provider leaves it); returns its access token."""
     token = _invited_user(client, admin_token, "carol")
-    with _auth_db(client) as auth_db:
-        auth_db.execute(
-            "UPDATE users SET password_hash = ? WHERE username = 'carol'",
+    with _auth_db(client).writing() as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = %s WHERE username = 'carol'",
             (NO_PASSWORD_HASH,),
         )
     return token
 
 
-def _auth_db(client: TestClient) -> sqlite3.Connection:
-    auth_db: sqlite3.Connection = client.app.state.auth_db
+def _auth_db(client: TestClient) -> AccountsStore:
+    auth_db: AccountsStore = client.app.state.auth_db
     return auth_db
 
 
@@ -189,29 +211,26 @@ def _link(
     issuer: str = ISSUER,
     display_name: str | None = "alice",
 ) -> None:
-    with _auth_db(client) as auth_db:
-        auth_db.execute(
+    with _auth_db(client).writing() as conn:
+        conn.execute(
             """
             INSERT INTO oidc_identities
                 (issuer, subject, user_id, display_name, created_at)
-            SELECT ?, ?, id, ?, ? FROM users WHERE username = ?
+            SELECT %s, %s, id, %s, %s FROM users WHERE username = %s
             """,
             (issuer, subject, display_name, datetime.now(UTC).isoformat(), username),
         )
 
 
 def _links(client: TestClient) -> list[tuple[str, str]]:
-    rows = (
-        _auth_db(client)
-        .execute(
-            """
+    rows = run(
+        _auth_db(client),
+        """
             SELECT users.username, oidc_identities.issuer FROM oidc_identities
             JOIN users ON users.id = oidc_identities.user_id
             ORDER BY users.username, oidc_identities.issuer
-            """
-        )
-        .fetchall()
-    )
+            """,
+    ).fetchall()
     return [(row["username"], row["issuer"]) for row in rows]
 
 

@@ -18,6 +18,9 @@
 #   CEREBRUM_TLS_SAN       extra HTTPS certificate names, e.g. IP:192.0.2.10
 #   CEREBRUM_SEMANTIC_SEARCH  1 = also run the embedder container, so search
 #                          finds notes by meaning (needs about 1 GB of memory)
+#   CEREBRUM_DATABASE_URL  a PostgreSQL server of your own (16 or newer), such
+#                          as postgresql://user:password@host:5432/cerebrum;
+#                          without it, one is set up beside Cerebrum
 #
 # Testing hooks (CI runs the installer against locally built images):
 #   CEREBRUM_COMPOSE_SOURCE  copy this local compose file instead of downloading
@@ -64,12 +67,29 @@ Being in that group is equivalent to root access on this machine; see https://do
 		esac
 	fi
 	docker compose version >/dev/null 2>&1 || fail "the Docker Compose v2 plugin (docker compose) is missing: https://docs.docker.com/compose/install/"
+	check_compose_version
 	if command -v curl >/dev/null 2>&1; then
 		HTTP_GET="curl -fsSL"
 	elif command -v wget >/dev/null 2>&1; then
 		HTTP_GET="wget -qO-"
 	else
 		fail "neither curl nor wget is installed; install one and run the installer again."
+	fi
+}
+
+# 2.20 leaves the database out without a word, and older ones refuse the file.
+check_compose_version() {
+	compose_version=$(docker compose version --short)
+	numbers=${compose_version#v}
+	major=${numbers%%.*}
+	minor=${numbers#*.}
+	minor=${minor%%[!0-9]*}
+	case "$major$minor" in
+	"" | *[!0-9]*) return 0 ;; # A build of someone's own: they know.
+	esac
+	if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 21 ]; }; then
+		fail "Docker Compose $compose_version is too old: Cerebrum needs 2.21 or newer. Update Docker Desktop, or on Linux the docker-compose-plugin package: https://docs.docker.com/compose/install/
+Nothing was changed."
 	fi
 }
 
@@ -104,6 +124,40 @@ fetch_compose_file() {
 	mv compose.yaml.tmp compose.yaml
 }
 
+# The database's settings, for .env.
+database_env() {
+	if [ -n "${CEREBRUM_DATABASE_URL:-}" ]; then
+		# In quotes, or Compose would read a $ in it as a variable.
+		say "CEREBRUM_DATABASE_URL='$CEREBRUM_DATABASE_URL'"
+	else
+		say "CEREBRUM_DATABASE_PASSWORD=$(random_hex)"
+	fi
+}
+
+check_database_url() {
+	case "${CEREBRUM_DATABASE_URL:-}" in
+	*"'"*) fail "CEREBRUM_DATABASE_URL has a ' in it, which .env can't hold. Write it as %27." ;;
+	"" | postgresql://* | postgres://*) ;;
+	*) fail "CEREBRUM_DATABASE_URL must be like postgresql://user:password@host:5432/cerebrum" ;;
+	esac
+}
+
+# The database keeps the password it was made with, and .env can have another:
+# one that was lost, or was put back from before 1.0, or a run that was cut off
+# here. So every run sets it, as Compose reads it from .env. Inside the
+# container no password is asked for.
+give_database_the_password() {
+	if [ -n "$(env_value CEREBRUM_DATABASE_URL)" ]; then
+		return 0
+	fi
+	docker compose up -d --wait database || fail_with_logs "The database didn't start." database
+	docker compose exec -T database psql -q -v ON_ERROR_STOP=1 -U cerebrum >/dev/null <<-'EOF'
+		\getenv password POSTGRES_PASSWORD
+		SET log_statement = 'none';
+		ALTER USER cerebrum PASSWORD :'password';
+	EOF
+}
+
 write_env() {
 	jwt_secret=$(random_hex)
 	setup_token=$(random_hex)
@@ -115,6 +169,7 @@ write_env() {
 			say "# AUTH_JWT_SECRET signs every login. See .env.example in the repo for all settings."
 			say "AUTH_JWT_SECRET=$jwt_secret"
 			say "AUTH_SETUP_TOKEN=$setup_token"
+			database_env
 			say "CEREBRUM_UID=$(id -u)"
 			say "CEREBRUM_GID=$(id -g)"
 			say "CEREBRUM_PORT=${CEREBRUM_PORT:-$DEFAULT_PORT}"
@@ -234,8 +289,8 @@ check_existing_ports_free() {
 
 fail_with_logs() {
 	say ""
-	say "Last backend log lines:"
-	docker compose logs --no-color --tail 20 backend || true
+	say "Last log lines:"
+	docker compose logs --no-color --tail 20 "${2:-backend}" || true
 	token_hint=""
 	if [ "$installed" = false ]; then
 		token_hint=" The invite token is saved in $INSTALL_DIR/.env (AUTH_SETUP_TOKEN) and will be shown again after a successful run."
@@ -294,6 +349,7 @@ main() {
 	# has never been shown, so every run shows it.
 	installed=false
 	[ -f .installed ] && installed=true
+	check_database_url
 	if [ "$fresh" = true ]; then
 		check_fresh_ports_free
 	fi
@@ -312,6 +368,12 @@ main() {
 		# New secrets mean a new invite token, which has never been shown.
 		rm -f .installed
 		installed=false
+	elif [ -z "$(env_value CEREBRUM_DATABASE_URL)$(env_value CEREBRUM_DATABASE_PASSWORD)" ]; then
+		# An install from before 1.0.
+		{
+			say ""
+			database_env
+		} >>.env
 	fi
 
 	# Compose prefers shell variables over .env, while this script reads only
@@ -320,7 +382,7 @@ main() {
 	# every setting an admin can also change in the app (and CEREBRUM_VAULTS,
 	# which carries them per vault): a variable left in the shell would lock
 	# that field in the app without .env saying so.
-	unset CEREBRUM_VERSION CEREBRUM_UID CEREBRUM_GID AUTH_JWT_SECRET AUTH_SETUP_TOKEN \
+	unset CEREBRUM_DATABASE_URL CEREBRUM_DATABASE_PASSWORD CEREBRUM_VERSION CEREBRUM_UID CEREBRUM_GID AUTH_JWT_SECRET AUTH_SETUP_TOKEN \
 		WATCHFILES_FORCE_POLLING WATCHER_POLL_INTERVAL_MS CEREBRUM_DAILY_NOTE_FOLDER VITE_DAILY_NOTE_FOLDER \
 		CEREBRUM_TEMPLATES_FOLDER VITE_TEMPLATES_FOLDER CEREBRUM_VAULT_HOST_PATH \
 		CEREBRUM_DATA_HOST_PATH CEREBRUM_INDEX_PATH CEREBRUM_AUTH_DB_PATH \
@@ -344,6 +406,7 @@ main() {
 	fi
 
 	step "Starting Cerebrum"
+	give_database_the_password
 	start_stack
 
 	step "Waiting for Cerebrum to answer"

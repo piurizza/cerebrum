@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import logging
 import os
-import sqlite3
-from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum import vault_registry
-from cerebrum.auth_db import connect as connect_auth_db
+from cerebrum.auth_db import AccountsStore
 from cerebrum.main import create_app
 from cerebrum.settings import Settings, VaultConfig, get_settings
 from cerebrum.vault_registry import (
@@ -26,15 +24,10 @@ from cerebrum.vault_registry import (
     refuse_names_of_runtime_vaults,
     validate_vault_name,
 )
+from tests.accounts_sql import run
 from tests.mcp_test_support import issue_test_access_token
+from tests.postgres_support import connect_accounts
 from tests.test_vault_routes import vault_config
-
-
-@pytest.fixture
-def auth_db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
-    conn = connect_auth_db(tmp_path / "state" / "auth.sqlite3")
-    yield conn
-    conn.close()
 
 
 def _config(name: str, root: Path, *, is_default: bool = False) -> VaultConfig:
@@ -45,13 +38,13 @@ def _config(name: str, root: Path, *, is_default: bool = False) -> VaultConfig:
     )
 
 
-def _add_runtime(conn: sqlite3.Connection, name: str, *, removed: bool) -> None:
-    conn.execute(
+def _add_runtime(conn: AccountsStore, name: str, *, removed: bool) -> None:
+    run(
+        conn,
         "INSERT INTO vaults (key, source, created_at, removed_at) "
-        "VALUES (?, 'runtime', '2026-01-01T00:00:00Z', ?)",
+        "VALUES (%s, 'runtime', '2026-01-01T00:00:00Z', %s)",
         (name, "2026-02-01T00:00:00Z" if removed else None),
     )
-    conn.commit()
 
 
 # Names.
@@ -67,7 +60,7 @@ def test_a_plain_name_is_accepted() -> None:
     assert validate_vault_name("alpha-1_b") == "alpha-1_b"
 
 
-def test_taken_names_are_refused(tmp_path: Path, auth_db: sqlite3.Connection) -> None:
+def test_taken_names_are_refused(tmp_path: Path, auth_db: AccountsStore) -> None:
     configs = [
         _config("shared", tmp_path / "main", is_default=True),
         _config("beta", tmp_path / "beta"),
@@ -252,7 +245,7 @@ def test_base_folder_same_device_and_inode_as_a_vault_folder(
 
 
 def test_env_or_main_names_matching_a_runtime_row_are_refused(
-    tmp_path: Path, auth_db: sqlite3.Connection
+    tmp_path: Path, auth_db: AccountsStore
 ) -> None:
     _add_runtime(auth_db, "gone", removed=True)
     _add_runtime(auth_db, "live", removed=False)
@@ -368,9 +361,8 @@ def test_a_removed_runtime_name_used_by_the_main_vault_fails_startup(
     first = _start(monkeypatch, vault)
     with first:
         pass
-    conn = connect_auth_db(get_settings().auth_db_path)
+    conn = connect_accounts()
     _add_runtime(conn, "gone", removed=True)
-    conn.close()
 
     client = _start(monkeypatch, vault, CEREBRUM_VAULT_NAME="gone")
     try:
@@ -386,9 +378,8 @@ def test_a_removed_runtime_name_used_by_an_env_vault_fails_startup(
     first = _start(monkeypatch, vault)
     with first:
         pass
-    conn = connect_auth_db(get_settings().auth_db_path)
+    conn = connect_accounts()
     _add_runtime(conn, "gone", removed=True)
-    conn.close()
     extra = tmp_path / "extra"
     extra.mkdir()
 

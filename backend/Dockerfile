@@ -32,4 +32,5 @@ ARG BUILD_COMMIT=""
 ENV CEREBRUM_BUILD_COMMIT="$BUILD_COMMIT"
 
 EXPOSE 8000
-CMD ["uvicorn", "cerebrum.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# As many processes as CEREBRUM_PROCESSES says.
+CMD ["python", "-m", "cerebrum.serve", "--host", "0.0.0.0", "--port", "8000"]

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
+import hashlib
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -18,15 +18,19 @@ from fastmcp import Client, FastMCP
 from cerebrum import proposals
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.history import recorder
+from cerebrum.index.index_file import IndexFile
 from cerebrum.proposals import VaultProposals
 from cerebrum.settings import get_settings
+from tests.accounts_sql import run
 from tests.mcp_test_support import (
     add_accounts,
     extra_vaults_env,
     issue_test_access_token,
     member_mcp,
 )
+from tests.postgres_support import attach_history
 from tests.test_mcp_tools import _call, _write_note
 from tests.test_vault_routes import sign_up_member, vault_config
 from tests.vault_rows import add_rule
@@ -46,8 +50,8 @@ def _admin(client: TestClient, vault: Path) -> TestClient:
 
 
 def _give(admin: TestClient, username: str, role: str) -> None:
-    db: sqlite3.Connection = admin.app.state.auth_db  # type: ignore[attr-defined]
-    found = db.execute("SELECT id FROM users WHERE username = ?", (username,))
+    db: AccountsStore = admin.app.state.auth_db  # type: ignore[attr-defined]
+    found = run(db, "SELECT id FROM users WHERE username = %s", (username,))
     add_rule(db, int(found.fetchone()["id"]), MAIN_VAULT_KEY, role)
 
 
@@ -84,8 +88,8 @@ def _accept(
 
 
 @pytest.fixture(name="_history")
-def _with_history(vault: Path, tmp_path: Path) -> Iterator[None]:
-    recorder.attach(vault, tmp_path / "state")
+def _with_history(vault: Path) -> Iterator[None]:
+    attach_history(vault)
     yield
     recorder.detach(vault)
 
@@ -322,11 +326,11 @@ def test_the_vault_list_counts_what_waits(admin: TestClient, member: Headers) ->
 @pytest.fixture(name="agent")
 def _agent(
     vault: Path,
-    db: sqlite3.Connection,
-    auth_db: sqlite3.Connection,
+    db: IndexFile,
+    auth_db: AccountsStore,
     monkeypatch: pytest.MonkeyPatch,
     mcp_caller: Callable[..., None],
-) -> Iterator[tuple[FastMCP, sqlite3.Connection, Path]]:
+) -> Iterator[tuple[FastMCP, AccountsStore, Path]]:
     work = extra_vaults_env(vault, monkeypatch)["work"]
     _write_note(work, "a.md", _NOTE)
     with member_mcp(db, auth_db, monkeypatch) as (mcp, member_id):
@@ -343,7 +347,7 @@ def _tool(mcp: FastMCP, name: str, **args: object) -> Any:
 
 
 def test_an_assistants_second_edit_keeps_its_first(
-    agent: tuple[FastMCP, sqlite3.Connection, Path],
+    agent: tuple[FastMCP, AccountsStore, Path],
 ) -> None:
     mcp, _, work = agent
     before = (work / "a.md").read_bytes()
@@ -373,14 +377,14 @@ def test_an_assistants_second_edit_keeps_its_first(
 
 
 def test_edits_at_the_same_time_are_all_in_it(
-    auth_db: sqlite3.Connection, vault: Path
+    auth_db: AccountsStore, vault: Path
 ) -> None:
     _write_note(vault, "a.md", "start")
     config = replace(get_settings().vault_configs()[0], root=vault)
-    with auth_db:
-        auth_db.execute(
-            "INSERT OR IGNORE INTO vaults (key, source, created_at)"
-            " VALUES ('@main', 'main', '')"
+    with auth_db.writing() as conn:
+        conn.execute(
+            "INSERT INTO vaults (key, source, created_at)"
+            " VALUES ('@main', 'main', now()) ON CONFLICT DO NOTHING"
         )
     member_id = add_accounts(auth_db)[1]
     caller = Caller(user_id=member_id)
@@ -397,7 +401,7 @@ def test_edits_at_the_same_time_are_all_in_it(
 
 
 def test_the_tools_are_listed_only_to_who_can_propose(
-    agent: tuple[FastMCP, sqlite3.Connection, Path],
+    agent: tuple[FastMCP, AccountsStore, Path],
 ) -> None:
     mcp, auth_db, _ = agent
 
@@ -406,6 +410,38 @@ def test_the_tools_are_listed_only_to_who_can_propose(
             return {tool.name for tool in await client.list_tools()}
 
     assert {"list-proposals", "withdraw-proposal"} <= asyncio.run(names())
-    with auth_db:
-        auth_db.execute("UPDATE vault_rules SET role = 'write'")
+    with auth_db.writing() as conn:
+        conn.execute("UPDATE vault_rules SET role = 'write'")
     assert not {"list-proposals", "withdraw-proposal"} & asyncio.run(names())
+
+
+def test_a_note_with_a_character_the_database_cannot_hold(
+    admin: TestClient, member: Headers, vault: Path
+) -> None:
+    _write_note(vault, "a.md", "one\0two")
+    answer = admin.put("/api/notes/a.md", content="clean", headers=member)
+    assert answer.status_code == 422, answer.text
+    assert "NUL" in answer.json()["detail"]
+
+
+def test_a_revised_text_with_such_a_character_is_refused(
+    admin: TestClient, member: Headers
+) -> None:
+    proposal = _propose(admin, member, "a.md", "clean")
+    url = f"/api/proposals/{proposal['id']}"
+    read = _read(admin, proposal, **member)
+    answer = admin.put(
+        url,
+        json={"revision": 1, "version": read["current_version"], "text": "one\0two"},
+        headers=member,
+    )
+    assert answer.status_code == 422, answer.text
+
+
+def test_a_note_with_a_very_long_path_can_be_proposed_again(
+    admin: TestClient, member: Headers
+) -> None:
+    # Longer than what PostgreSQL holds in an index, however well it packs.
+    path = "/".join(hashlib.sha512(b"%d" % n).hexdigest() for n in range(28)) + ".md"
+    assert _propose(admin, member, path, "one")["revision"] == 1
+    assert _propose(admin, member, path, "two")["revision"] == 2

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -18,6 +17,7 @@ from cerebrum.api.deps import (
 )
 from cerebrum.api.errors import Refusal
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.models import TrashedNotes
 from cerebrum.notes.parser import InvalidNoteContentError
@@ -80,7 +80,7 @@ def restore_endpoint(
     body: RestoreRequest,
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> RestoredNote:
     """Puts a deleted note back where it was, with its attachments. 409 when
     another note has that path now."""
@@ -90,7 +90,7 @@ def restore_endpoint(
         rest_change(vault.config.root, caller, "restore"),
     ):
         restored = restore_note(vault.config.root, body.path)
-    sync_note_in_index(vault.conn, vault.config.root, restored)
+    sync_note_in_index(vault.index, vault.config.root, restored)
     record_rest_activity(auth_db, caller, vault.config.name, "restore", restored)
     return RestoredNote(path=restored)
 
@@ -104,7 +104,7 @@ def purge_endpoint(
     path: str,
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     """Deletes one note in the trash for good, now. `path` is its path as the
     list gives it."""

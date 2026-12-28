@@ -16,20 +16,24 @@ start to finish.
 
 ## Requirements
 
-**To run Cerebrum:** Docker with the Compose v2 plugin (`docker compose`), on
+**To run Cerebrum:** Docker with the Compose plugin 2.21 or newer (`docker compose version`), on
 x86_64 or arm64 (including Apple Silicon Macs and other ARM machines). The
 images are prebuilt, so nothing is compiled.
 
 | Resource | Needed | Measured |
 |---|---|---|
-| RAM | 150 MB | 116 MB backend and 20 MB web server, idle |
+| RAM | 1 GB, or 300 MB with one process | 500 MB backend with four processes, 140 MB with one, and 20 MB web server, idle, without PostgreSQL |
 | CPU | Any | Under 1% of one core when idle |
-| Disk, images | 450 MB | 338 MB backend and 105 MB web server |
-| Disk, notes | Your notes plus their index | 3.2 MB for 58 notes, index and accounts included |
+| Disk, images | 900 MB | 330 MB backend, 105 MB web server and 475 MB PostgreSQL |
+| Disk, notes | Your notes plus their index | 3.2 MB for 58 notes, index included, without the database |
 
 Measured with the documentation's 58-note demo vault on x86_64 with Docker
 Engine. The arm64 images run on Apple Silicon and are tested in CI; a
 Raspberry Pi is untested.
+
+The backend starts a process for each core and GB of memory, four at most. On a
+small machine, set `CEREBRUM_PROCESSES=1` in `.env`. With 22,000 notes and 16 assistants
+searching at once, four processes took 700 to 1,000 MB, and PostgreSQL another 100 MB.
 
 Cerebrum uses two ports, **7811** (HTTP) and **7812** (HTTPS), by default.
 Both listen on the server only until you choose otherwise.

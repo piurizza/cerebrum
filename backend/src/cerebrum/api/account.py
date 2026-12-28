@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
@@ -19,6 +17,7 @@ from cerebrum.accounts.sessions import issue_session
 from cerebrum.api.auth import LoginResponse, set_refresh_cookie
 from cerebrum.api.deps import get_auth_db, refuse_expiring, require_full_caller
 from cerebrum.api.errors import Refusal
+from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
 
 # The caller's own account is closed to a read-only token, reads included
@@ -34,12 +33,12 @@ class ChangePasswordRequest(BaseModel):
 
 
 @router.post("/account/password", response_model=LoginResponse)
-async def change_own_password(
+def change_own_password(
     body: ChangePasswordRequest,
     request: Request,
     response: Response,
     identity: str = Depends(require_full_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> LoginResponse:
     """Change the caller's own password.
 
@@ -64,7 +63,7 @@ async def change_own_password(
             detail="Your password does not sign you in, so it cannot be changed",
         )
     try:
-        user = await change_password(
+        user = change_password(
             int(identity), body.current_password, body.new_password, auth_db
         )
     except WeakPasswordError as exc:
@@ -93,9 +92,9 @@ class AccountIdentityResponse(BaseModel):
 
 
 @router.get("/account/identity", response_model=AccountIdentityResponse)
-async def get_own_identity(
+def get_own_identity(
     identity: str = Depends(require_full_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> AccountIdentityResponse:
     """The caller's link to the configured sign-in provider, for Settings."""
     settings = get_settings()
@@ -111,9 +110,9 @@ async def get_own_identity(
 
 
 @router.delete("/account/identity", status_code=204)
-async def unlink_own_identity(
+def unlink_own_identity(
     identity: str = Depends(require_full_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Response:
     """Unlink the caller's provider identity (R9). 204 when nothing is
     linked. 409 when the account would be left with no password it can

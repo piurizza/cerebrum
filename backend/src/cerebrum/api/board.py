@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import date
 from pathlib import PurePosixPath
 from typing import Annotated
@@ -25,7 +24,7 @@ from cerebrum.api.deps import (
 )
 from cerebrum.api.trash import check_may_read_trash, note_refusals_as_http_errors
 from cerebrum.auth import Caller
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore, one
 from cerebrum.index.board import BoardColumn, board_query, read_board
 from cerebrum.index.db import search_notes
 from cerebrum.index.scope import NoteScope
@@ -96,7 +95,7 @@ def get_board(
     limit: int = Query(100, ge=1, le=500, description="The most cards in a column."),
     access: VaultAccess = Depends(get_vault_access),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> Board:
     """The notes with `type: task` in a column for each `status`, or the board a
     note describes with `query`, `group_by` and `columns`. Move a card with
@@ -113,11 +112,11 @@ def get_board(
         columns = ["todo", "doing", "done"] if by_status else []
     parsed = board_query(board.query)
     found = search_notes(
-        vault.conn, "type:board", scope=NoteScope(keys=frozenset({"type"}))
+        vault.index, "type:board", scope=NoteScope(keys=frozenset({"type"}))
     )
     skipped = f"{vault.config.templates_folder.strip('/')}/"
     shown, hidden = read_board(
-        vault.conn,
+        vault.index,
         vault.config.root,
         board.query,
         board.group_by,
@@ -147,11 +146,11 @@ def get_board(
     )
 
 
-def _username(auth_db: sqlite3.Connection, caller: Caller) -> str:
-    with auth_write_lock:
-        row = auth_db.execute(
-            "SELECT username FROM users WHERE id = ?", (caller.user_id,)
-        ).fetchone()
+def _username(auth_db: AccountsStore, caller: Caller) -> str:
+    with auth_db.reading() as conn:
+        row = one(
+            conn.execute("SELECT username FROM users WHERE id = %s", (caller.user_id,))
+        )
     return str(row["username"])
 
 

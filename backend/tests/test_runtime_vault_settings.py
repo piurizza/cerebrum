@@ -12,12 +12,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from cerebrum.auth_db import auth_write_lock
-from cerebrum.auth_db import connect as connect_auth_db
+from cerebrum.auth_db import one
 from cerebrum.main import create_app
 from cerebrum.settings import get_settings
 from cerebrum.settings_store import current_settings, rebuild_effective_settings
 from tests.mcp_test_support import issue_test_access_token
+from tests.postgres_support import connect_accounts
 
 # The runtime-vault tests' own fixtures, imported so pytest finds them here too.
 from tests.test_runtime_vaults import (  # noqa: F401  # pylint: disable=unused-import
@@ -35,18 +35,18 @@ def _store(client: TestClient, sql: str, *params: object) -> None:
     """A write to the accounts database followed by a rebuild, in one
     locked block, the way the settings routes do it."""
     app = _app(client)
-    with auth_write_lock, app.state.auth_db:
-        app.state.auth_db.execute(sql, params)
-        rebuild_effective_settings(app, app.state.auth_db)
+    with app.state.auth_db.writing() as conn:
+        conn.execute(sql, params)
+        rebuild_effective_settings(app, conn)
 
 
 def _vault_id(client: TestClient, key: str) -> int:
     auth_db = _app(client).state.auth_db
-    with auth_write_lock:
-        row = auth_db.execute(
-            "SELECT id FROM vaults WHERE key = ? ORDER BY id DESC", (key,)
+    with auth_db.reading() as conn:
+        row = conn.execute(
+            "SELECT id FROM vaults WHERE key = %s ORDER BY id DESC", (key,)
         ).fetchone()
-    return int(row[0])
+    return int(row["id"])
 
 
 def test_startup_publishes_the_settings_on_the_holder_and_the_app(
@@ -74,16 +74,15 @@ def test_shutdown_clears_the_published_settings(
 def test_startup_applies_what_was_stored_for_the_main_vault(
     vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seed = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
+    seed = connect_accounts()
     main_id = vault_id(seed, "@main")
-    with seed:
-        seed.execute(
+    with seed.writing() as conn:
+        conn.execute(
             "INSERT INTO vault_preferences"
             " (vault_id, templates_folder, link_format, home_note)"
-            " VALUES (?, 'tpl', 'wikilink', 'start.md')",
+            " VALUES (%s, 'tpl', 'wikilink', 'start.md')",
             (main_id,),
         )
-    seed.close()
     monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
     get_settings.cache_clear()
     try:
@@ -106,7 +105,7 @@ def test_a_rebuild_gives_every_live_vault_a_config_that_follows_the_tables(
     _store(
         client,
         "INSERT INTO vault_preferences (vault_id, daily_note_folder, link_format)"
-        " VALUES (?, 'journal', 'wikilink')",
+        " VALUES (%s, 'journal', 'wikilink')",
         main_id,
     )
     config = _app(client).state.vaults["default"].config
@@ -131,7 +130,7 @@ def test_a_vault_created_after_startup_has_its_preferences_before_any_change(
     _store(
         admin,
         "INSERT INTO vault_preferences (vault_id, templates_folder, home_note)"
-        " VALUES (?, 'main-tpl', 'home.md')",
+        " VALUES (%s, 'main-tpl', 'home.md')",
         main_id,
     )
     assert admin.post("/api/vaults", json={"name": "support"}).status_code == 201
@@ -165,7 +164,7 @@ def test_a_created_vault_inherits_the_main_vaults_server_setting(
     # The vault's own stored value still wins over what it inherits.
     _store(
         admin,
-        "INSERT INTO vault_preferences (vault_id, link_format) VALUES (?, 'markdown')",
+        "INSERT INTO vault_preferences (vault_id, link_format) VALUES (%s, 'markdown')",
         _vault_id(admin, "support"),
     )
     assert _app(admin).state.vaults["support"].config.link_format == "markdown"
@@ -177,7 +176,7 @@ def test_stored_preferences_survive_a_remove_and_restore(admin: TestClient) -> N
     support_id = _vault_id(admin, "support")
     _store(
         admin,
-        "INSERT INTO vault_preferences (vault_id, templates_folder) VALUES (?, 'tpl')",
+        "INSERT INTO vault_preferences (vault_id, templates_folder) VALUES (%s, 'tpl')",
         support_id,
     )
     assert _app(admin).state.vaults["support"].config.templates_folder == "tpl"
@@ -197,15 +196,16 @@ def test_a_recreated_name_gets_the_new_identitys_preferences_not_the_old(
     # An env vault taken out of `CEREBRUM_VAULTS` keeps its row, and what was
     # set for it, until a runtime vault takes the name.
     app = _app(admin)
-    with auth_write_lock, app.state.auth_db:
-        cursor = app.state.auth_db.execute(
-            "INSERT INTO vaults (key, source, created_at) VALUES ('team', 'env', ?)",
+    with app.state.auth_db.writing() as conn:
+        cursor = conn.execute(
+            "INSERT INTO vaults (key, source, created_at) VALUES ('team', 'env', %s)"
+            " RETURNING id",
             (datetime.now(UTC).isoformat(),),
         )
-        old_id = cursor.lastrowid
-        app.state.auth_db.execute(
+        old_id = one(cursor)["id"]
+        conn.execute(
             "INSERT INTO vault_preferences (vault_id, templates_folder)"
-            " VALUES (?, 'old-tpl')",
+            " VALUES (%s, 'old-tpl')",
             (old_id,),
         )
     assert admin.post("/api/vaults", json={"name": "team"}).status_code == 201
@@ -220,6 +220,6 @@ def test_rebuilding_inside_the_callers_lock_does_not_deadlock(
     client: TestClient,
 ) -> None:
     app = _app(client)
-    with auth_write_lock, app.state.auth_db:
-        rebuilt = rebuild_effective_settings(app, app.state.auth_db)
+    with app.state.auth_db.writing() as conn:
+        rebuilt = rebuild_effective_settings(app, conn)
     assert rebuilt is app.state.effective_settings

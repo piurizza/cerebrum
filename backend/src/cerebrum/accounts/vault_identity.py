@@ -1,7 +1,7 @@
 """A vault's identity in the accounts database (`vaults`, see
-auth_schema.sql): the stable id that rules and policy hang off, so a name
-that comes to mean a different folder never inherits what was set for the
-old one.
+database/migrations/0001_accounts.sql): the stable id that rules and policy
+hang off, so a name that comes to mean a different folder never inherits what
+was set for the old one.
 
 Everything else addresses a vault by its key (`vault_access.rule_key`: the
 name, or `@main` for the main vault) and resolves it here to the id it
@@ -14,13 +14,12 @@ created, removed, restored or reconciled.
 from __future__ import annotations
 
 import logging
-import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from cerebrum.accounts.service import NotFoundError
 from cerebrum.accounts.vault_access import rule_key
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore, Connection, Row, one
 from cerebrum.settings import VaultConfig
 
 logger = logging.getLogger(__name__)
@@ -31,33 +30,30 @@ logger = logging.getLogger(__name__)
 # or env vault is a name that began to mean another vault, so it names
 # nothing. Every use of this takes the key as its one parameter.
 VAULT_ID_OF_KEY = (
-    "(SELECT id FROM vaults WHERE key = ?"
+    "(SELECT id FROM vaults WHERE key = %s"
     " AND (removed_at IS NULL OR source = 'runtime')"
     " ORDER BY removed_at IS NULL DESC, id DESC LIMIT 1)"
 )
 
 
-def vault_id_for_key(auth_db: sqlite3.Connection, key: str) -> int | None:
-    """The id of the vault `key` names now, or `None` when it names none.
-    The caller holds `auth_write_lock`."""
-    row = auth_db.execute(f"SELECT {VAULT_ID_OF_KEY}", (key,)).fetchone()
-    return None if row[0] is None else int(row[0])
+def vault_id_for_key(conn: Connection, key: str) -> int | None:
+    """The id of the vault `key` names now, or `None` when it names none."""
+    row = conn.execute(f"SELECT {VAULT_ID_OF_KEY} AS id", (key,))
+    vault_id: int | None = one(row)["id"]
+    return vault_id
 
 
-def require_vault_id(auth_db: sqlite3.Connection, key: str) -> int:
+def require_vault_id(conn: Connection, key: str) -> int:
     """`vault_id_for_key`, or `NotFoundError` for a key no vault has. A vault
     the server serves always has a row (`reconcile_vaults`, runtime vault
-    creation), so this only fails for a caller that skipped them. The caller
-    holds `auth_write_lock`."""
-    vault_id = vault_id_for_key(auth_db, key)
+    creation), so this only fails for a caller that skipped them."""
+    vault_id = vault_id_for_key(conn, key)
     if vault_id is None:
         raise NotFoundError(f"no vault {key!r}")
     return vault_id
 
 
-def reconcile_vaults(
-    auth_db: sqlite3.Connection, configs: Sequence[VaultConfig]
-) -> None:
+def reconcile_vaults(auth_db: AccountsStore, configs: Sequence[VaultConfig]) -> None:
     """Bring the `vaults` rows of the main vault and the env vaults in line
     with what the settings serve now. `configs` is `Settings.vault_configs()`,
     the main vault first. Runs at startup, before anything reads a rule, and
@@ -88,35 +84,36 @@ def reconcile_vaults(
     name), which is retired: a name belongs to one vault. Removed runtime
     vaults and runtime vaults in general are not touched here
     (`runtime_vaults.py`)."""
-    now = datetime.now(UTC).isoformat()
-    with auth_write_lock, auth_db:
+    now = datetime.now(UTC)
+    with auth_db.writing() as conn:
         rows = {
             row["key"]: row
-            for row in auth_db.execute(
+            for row in conn.execute(
                 "SELECT id, key, last_root, absent_since FROM vaults"
                 " WHERE removed_at IS NULL AND source != 'runtime'"
             )
         }
         for config in configs:
-            _reconcile_one(auth_db, config, rows.get(rule_key(config)), now)
+            _reconcile_one(conn, config, rows.get(rule_key(config)), now)
         configured = {rule_key(config) for config in configs}
         main_name = configs[0].name
         for key, row in rows.items():
             if key in configured:
                 continue
             if key == main_name:
-                _retire(auth_db, row["id"], now)
+                _retire(conn, row["id"], now)
             elif row["absent_since"] is None:
-                auth_db.execute(
-                    "UPDATE vaults SET absent_since = ? WHERE id = ?", (now, row["id"])
+                conn.execute(
+                    "UPDATE vaults SET absent_since = %s WHERE id = %s",
+                    (now, row["id"]),
                 )
 
 
 def _reconcile_one(
-    auth_db: sqlite3.Connection,
+    conn: Connection,
     config: VaultConfig,
-    row: sqlite3.Row | None,
-    now: str,
+    row: Row | None,
+    now: datetime,
 ) -> None:
     key = rule_key(config)
     root = str(config.root)
@@ -128,23 +125,37 @@ def _reconcile_one(
             root,
             row["last_root"],
         )
-        _retire(auth_db, row["id"], now)
+        _retire(conn, row["id"], now)
         row = None
     if row is None:
-        auth_db.execute(
+        set_history_aside(conn, key, root)
+        conn.execute(
             "INSERT INTO vaults (key, source, created_at, last_root, last_seen_at)"
-            " VALUES (?, ?, ?, ?, ?)",
+            " VALUES (%s, %s, %s, %s, %s)",
             (key, "main" if config.is_default else "env", now, root, now),
         )
         return
-    auth_db.execute(
-        "UPDATE vaults SET last_root = ?, last_seen_at = ?, absent_since = NULL"
-        " WHERE id = ?",
+    conn.execute(
+        "UPDATE vaults SET last_root = %s, last_seen_at = %s, absent_since = NULL"
+        " WHERE id = %s",
         (root, now, row["id"]),
     )
 
 
-def _took_the_name_over(row: sqlite3.Row, root: str) -> bool:
+def set_history_aside(conn: Connection, key: str, root: str) -> None:
+    """Called before the vault `key` in the folder `root` gets a row of its own.
+    When the last vault of that name was another folder, its history gets a name
+    that no vault can have: nobody may read there what was in the other."""
+    conn.execute(
+        "UPDATE histories SET vault = format('%%s (vault %%s)', vault, old.id)"
+        " FROM (SELECT id, last_root FROM vaults WHERE key = %(key)s"
+        "  ORDER BY id DESC LIMIT 1) AS old"
+        " WHERE vault = %(key)s AND old.last_root IS DISTINCT FROM %(root)s",
+        {"key": key, "root": root},
+    )
+
+
+def _took_the_name_over(row: Row, root: str) -> bool:
     return (
         row["absent_since"] is not None
         and row["last_root"] is not None
@@ -152,5 +163,5 @@ def _took_the_name_over(row: sqlite3.Row, root: str) -> bool:
     )
 
 
-def _retire(auth_db: sqlite3.Connection, vault_id: int, now: str) -> None:
-    auth_db.execute("UPDATE vaults SET removed_at = ? WHERE id = ?", (now, vault_id))
+def _retire(conn: Connection, vault_id: int, now: datetime) -> None:
+    conn.execute("UPDATE vaults SET removed_at = %s WHERE id = %s", (now, vault_id))

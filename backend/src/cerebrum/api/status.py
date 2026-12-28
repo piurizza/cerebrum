@@ -13,8 +13,10 @@ from pydantic import BaseModel
 
 from cerebrum.api.deps import require_admin
 from cerebrum.api.version import VersionInfo, get_version
+from cerebrum.duties import embeddings_are_down
 from cerebrum.history.recorder import has_failed, history_of
-from cerebrum.index.db import write_lock
+from cerebrum.index.index_file import IndexFile
+from cerebrum.notes.file_lock import is_flagged
 from cerebrum.search import embeddings
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime, VaultStatus
@@ -66,12 +68,12 @@ class ServerStatus(VersionInfo):
     vaults: list[VaultHealth]
 
 
-def _count(conn: sqlite3.Connection, sql: str, values: tuple[str, ...] = ()) -> int:
-    with write_lock:
+def _count(index: IndexFile, sql: str, values: tuple[str, ...] = ()) -> int:
+    with index.reading() as conn:
         return int(conn.execute(sql, values).fetchone()[0])
 
 
-def _meaning(conn: sqlite3.Connection) -> MeaningStatus | None:
+def _meaning(index: IndexFile) -> MeaningStatus | None:
     if not embeddings.configured():
         return None
     # The id has the dimension only once the endpoint has answered.
@@ -83,8 +85,8 @@ def _meaning(conn: sqlite3.Connection) -> MeaningStatus | None:
         " AND v.vector IS "
     )
     return MeaningStatus(
-        embedded=_count(conn, f"{fits} NOT NULL", (model,) * 3),
-        failed=_count(conn, f"{fits} NULL", (model,) * 3),
+        embedded=_count(index, f"{fits} NOT NULL", (model,) * 3),
+        failed=_count(index, f"{fits} NULL", (model,) * 3),
     )
 
 
@@ -98,23 +100,22 @@ def _history(runtime: VaultRuntime) -> HistoryStatus:
 def _health_of(runtime: VaultRuntime) -> VaultHealth:
     """Read from the vault's index as a request would, so an index that can't
     be read shows here."""
-    task = runtime.watcher_task
     health = VaultHealth(
         name=runtime.config.name,
         status=runtime.status,
         reason=runtime.unavailable_reason,
         notes=0,
         note_problems=0,
-        watching=task is not None and not task.done(),
+        watching=is_flagged(runtime.watched_flag),
         meaning=None,
         history=_history(runtime),
     )
     try:
-        health.notes = _count(runtime.conn, "SELECT COUNT(*) FROM notes")
+        health.notes = _count(runtime.index, "SELECT COUNT(*) FROM notes")
         health.note_problems = _count(
-            runtime.conn, "SELECT COUNT(*) FROM note_problems"
+            runtime.index, "SELECT COUNT(*) FROM note_problems"
         )
-        health.meaning = _meaning(runtime.conn)
+        health.meaning = _meaning(runtime.index)
     except sqlite3.Error as exc:
         health.status = "unavailable"
         health.reason = f"its index can't be read: {exc}"
@@ -125,7 +126,7 @@ def server_status(vaults: dict[str, VaultRuntime]) -> ServerStatus:
     each = [_health_of(one) for one in vaults.values() if not one.removed]
     model: Literal["off", "ok", "down"] = "off"
     if embeddings.configured():
-        model = "down" if embeddings.is_down() else "ok"
+        model = "down" if embeddings_are_down() else "ok"
     degraded = model == "down" or any(
         one.status == "unavailable" or one.history == "failed" for one in each
     )

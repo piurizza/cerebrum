@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -14,13 +13,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastmcp import FastMCP
 
-from cerebrum.auth_db import connect as connect_auth_db
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.db import connect
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.main import create_app
 from cerebrum.mcp.server import create_mcp_server
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime
+from tests.accounts_sql import run
+from tests.postgres_support import connect_accounts
 
 INITIALIZE_PAYLOAD = {
     "jsonrpc": "2.0",
@@ -201,26 +203,26 @@ def _json_rpc_message(body: str) -> dict[str, Any]:
 # calls signed in through conftest.py's `mcp_caller`.
 
 
-def member_accounts_db() -> sqlite3.Connection:
-    """An in-memory accounts database holding only account `1`, a plain
+def member_accounts_db() -> AccountsStore:
+    """An accounts database holding only account `1`, a plain
     member -- the account `mcp_caller` signs in as -- with no access
     rules, so it may use the main vault and no other."""
-    auth_db = connect_auth_db(Path(":memory:"))
-    with auth_db:
-        auth_db.execute(
+    auth_db = connect_accounts(another=True)
+    with auth_db.writing() as conn:
+        conn.execute(
             "INSERT INTO users (id, username, password_hash, created_at)"
-            " VALUES (1, 'member', 'unused', ?)",
+            " VALUES (1, 'member', 'unused', %s)",
             (datetime.now(UTC).isoformat(),),
         )
     return auth_db
 
 
-def vault_runtime(position: int, conn: sqlite3.Connection) -> VaultRuntime:
+def vault_runtime(position: int, conn: IndexFile) -> VaultRuntime:
     """The runtime of the settings' vault at `position` (0 is the main
     vault), indexed in `conn`."""
     return VaultRuntime(
         config=get_settings().vault_configs()[position],
-        conn=conn,
+        index=conn,
         pending_renames=PendingRenameCache(window_seconds=30),
     )
 
@@ -262,25 +264,23 @@ def extra_vaults_env(
     return dirs
 
 
-def add_accounts(auth_db: sqlite3.Connection) -> tuple[str, str]:
+def add_accounts(auth_db: AccountsStore) -> tuple[str, str]:
     """An admin and a plain account, as the ids a token would carry."""
     created = datetime.now(UTC).isoformat()
     ids = []
-    for username, is_admin in (("admin", 1), ("member", 0)):
-        cursor = auth_db.execute(
+    for username, is_admin in (("admin", True), ("member", False)):
+        cursor = run(
+            auth_db,
             "INSERT INTO users (username, password_hash, is_admin, created_at) "
-            "VALUES (?, 'unused', ?, ?)",
+            "VALUES (%s, 'unused', %s, %s) RETURNING id",
             (username, is_admin, created),
         )
-        ids.append(str(cursor.lastrowid))
-    auth_db.commit()
+        ids.append(str(cursor.fetchone()["id"]))
     return ids[0], ids[1]
 
 
 @contextmanager
-def multi_vault_mcp(
-    db: sqlite3.Connection, auth_db: sqlite3.Connection
-) -> Iterator[FastMCP]:
+def multi_vault_mcp(db: IndexFile, auth_db: AccountsStore) -> Iterator[FastMCP]:
     """The MCP server over every vault the settings describe, each
     indexed from its folder -- the main one in `db`."""
     configs = get_settings().vault_configs()
@@ -288,7 +288,7 @@ def multi_vault_mcp(
     app.state.vaults = {}
     app.state.default_vault = configs[0].name
     app.state.auth_db = auth_db
-    extra_conns: list[sqlite3.Connection] = []
+    extra_conns: list[IndexFile] = []
     try:
         for position, config in enumerate(configs):
             if config.is_default:
@@ -306,7 +306,7 @@ def multi_vault_mcp(
 
 @contextmanager
 def member_mcp(
-    db: sqlite3.Connection, auth_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    db: IndexFile, auth_db: AccountsStore, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[FastMCP, str]]:
     """`multi_vault_mcp` with a plain account that only its rules give a vault,
     and that account's id."""

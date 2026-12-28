@@ -28,10 +28,8 @@ resolves the new snapshot inside its transaction (`resolve_effective_settings`:
 a failure rolls the write back) and applies it only after the commit
 (`apply_effective_settings`), under the same lock.
 
-One uvicorn worker serves the app (`backend/Dockerfile`), so rebuilding in
-this process is enough for every reader to see a change at once. A second
-worker would keep serving its old snapshot until it restarted; running more
-than one would need a change notification first.
+Another server process rebuilds its own snapshot with the next request it gets
+(`following.py`).
 """
 
 from __future__ import annotations
@@ -39,7 +37,6 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
-import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -52,6 +49,7 @@ from fastapi import FastAPI
 
 from cerebrum.accounts.vault_access import rule_key
 from cerebrum.accounts.vault_identity import vault_id_for_key
+from cerebrum.auth_db import Connection
 from cerebrum.preference_rules import (
     clean_daily_heading,
     clean_home_note,
@@ -479,9 +477,9 @@ def build_effective_settings(
     )
 
 
-def read_stored_settings(auth_db: sqlite3.Connection) -> StoredSettings:
-    """Both tables. The caller holds `auth_write_lock`."""
-    row = auth_db.execute(
+def read_stored_settings(conn: Connection) -> StoredSettings:
+    """Both tables."""
+    row = conn.execute(
         "SELECT token_max_days, activity_log, activity_retention_days, timezone"
         " FROM instance_settings WHERE id = 1"
     ).fetchone()
@@ -489,9 +487,7 @@ def read_stored_settings(auth_db: sqlite3.Connection) -> StoredSettings:
     if row is not None:
         instance = StoredInstance(
             token_max_days=row["token_max_days"],
-            activity_log=None
-            if row["activity_log"] is None
-            else bool(row["activity_log"]),
+            activity_log=row["activity_log"],
             activity_retention_days=row["activity_retention_days"],
             timezone=row["timezone"],
         )
@@ -503,7 +499,7 @@ def read_stored_settings(auth_db: sqlite3.Connection) -> StoredSettings:
             home_note=prefs["home_note"],
             daily_heading=prefs["daily_heading"],
         )
-        for prefs in auth_db.execute(
+        for prefs in conn.execute(
             "SELECT vault_id, daily_note_folder, templates_folder, link_format,"
             " home_note, daily_heading FROM vault_preferences"
         )
@@ -513,9 +509,8 @@ def read_stored_settings(auth_db: sqlite3.Connection) -> StoredSettings:
 
 # The module-level holder. `record_activity` and the MCP tools have no app or
 # request to read `app.state` from, so the live snapshot is also kept here;
-# `app.state.effective_settings` is the same object. Single-worker only: the
-# snapshot lives in this process, so a second uvicorn worker would not see a
-# change until it restarted (see the module docstring).
+# `app.state.effective_settings` is the same object. Another
+# process's change reaches this one with its next request (`following.py`).
 class _Holder:
     snapshot: EffectiveSettings | None = None
 
@@ -561,7 +556,7 @@ def apply_to_config(config: VaultConfig, prefs: VaultPreferences) -> VaultConfig
 
 def resolve_effective_settings(
     app: FastAPI,
-    auth_db: sqlite3.Connection,
+    conn: Connection,
     include: Iterable[VaultRuntime] = (),
 ) -> EffectiveSettings:
     """Read both tables and resolve a new snapshot, changing nothing live.
@@ -569,18 +564,16 @@ def resolve_effective_settings(
     created or restored). Called inside the transaction that wrote what the
     snapshot should show, it sees those writes: a failure here rolls the
     writes back and leaves the live snapshot as it was. Pair it with
-    `apply_effective_settings` once the transaction has committed.
-
-    The caller holds `auth_write_lock`."""
+    `apply_effective_settings` once the transaction has committed."""
     runtimes = {runtime.config.name: runtime for runtime in app.state.vaults.values()}
     runtimes.update({runtime.config.name: runtime for runtime in include})
     vault_ids: dict[str, int] = {}
     for name, runtime in runtimes.items():
-        vault_id = vault_id_for_key(auth_db, rule_key(runtime.config))
+        vault_id = vault_id_for_key(conn, rule_key(runtime.config))
         if vault_id is not None:
             vault_ids[name] = vault_id
     return build_effective_settings(
-        get_settings(), read_stored_settings(auth_db), vault_ids
+        get_settings(), read_stored_settings(conn), vault_ids
     )
 
 
@@ -592,7 +585,7 @@ def apply_effective_settings(
     """Publish `snapshot` and give every live vault's runtime (and each of
     `include`) a config that follows it. Memory only, so it cannot fail on
     the database; run it after the transaction that wrote the settings has
-    committed, still holding `auth_write_lock`, so the snapshot never gets
+    committed (`AccountsStore.after_commit`), so the snapshot never gets
     ahead of the database and two changes at once cannot publish a stale
     one."""
     runtimes = {runtime.config.name: runtime for runtime in app.state.vaults.values()}
@@ -604,16 +597,15 @@ def apply_effective_settings(
 
 def rebuild_effective_settings(
     app: FastAPI,
-    auth_db: sqlite3.Connection,
+    conn: Connection,
     include: Iterable[VaultRuntime] = (),
 ) -> EffectiveSettings:
     """Resolve and apply a new snapshot in one step, for a caller that has
-    nothing of its own left to write (startup, a removed vault). A caller
+    nothing of its own left to write (startup, a removed vault). In a `writing()`
+    block all the same: a change saved meanwhile would be replaced by the older
+    snapshot. A caller
     that writes the tables first resolves inside its transaction and applies
-    after the commit instead (see `resolve_effective_settings`).
-
-    The caller holds `auth_write_lock`; this function never takes it (it is
-    not reentrant)."""
-    snapshot = resolve_effective_settings(app, auth_db, include)
+    after the commit instead (see `resolve_effective_settings`)."""
+    snapshot = resolve_effective_settings(app, conn, include)
     apply_effective_settings(app, snapshot, include)
     return snapshot

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -13,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cerebrum.accounts.tokens import api_token_hash
-from cerebrum.auth_db import hash_token
+from cerebrum.auth_db import AccountsStore, hash_token
 from tests.mcp_test_support import issue_test_access_token
 
 
@@ -52,8 +51,8 @@ def _as(client: TestClient, token: str, method: str, path: str, **body: object) 
     )
 
 
-def _auth_db(client: TestClient) -> sqlite3.Connection:
-    return cast(sqlite3.Connection, cast(FastAPI, client.app).state.auth_db)
+def _auth_db(client: TestClient) -> AccountsStore:
+    return cast(AccountsStore, cast(FastAPI, client.app).state.auth_db)
 
 
 def test_a_token_reaches_only_its_vaults(admin: TestClient) -> None:
@@ -108,9 +107,9 @@ def test_a_token_ends_on_its_date(admin: TestClient) -> None:
     assert (refused.status_code, "end date" in refused.text) == (403, True)
 
     db = _auth_db(admin)
-    with db:
-        db.execute(
-            "UPDATE api_tokens SET expires_at = ? WHERE id = ?",
+    with db.writing() as conn:
+        conn.execute(
+            "UPDATE api_tokens SET expires_at = %s WHERE id = %s",
             ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), made["id"]),
         )
     late = _as(admin, made["token"], "GET", "/notes")
@@ -158,11 +157,11 @@ def test_a_vault_that_is_replaced_is_not_reached(admin: TestClient) -> None:
     made = _new(admin, vaults=["work"])
     db = _auth_db(admin)
     # As at a start where `work` is another folder: a new identity, one name.
-    with db:
-        db.execute(
+    with db.writing() as conn:
+        conn.execute(
             "UPDATE vaults SET removed_at = '2026-12-25' WHERE key = 'work'",
         )
-        db.execute(
+        conn.execute(
             "INSERT INTO vaults (key, source, created_at)"
             " VALUES ('work', 'env', '2026-12-25')"
         )

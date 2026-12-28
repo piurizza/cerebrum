@@ -5,9 +5,11 @@ import functools
 import logging
 import os
 import sqlite3
+import sys
 import threading
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import uvicorn
@@ -29,25 +31,34 @@ from cerebrum.api.paging import NEXT_CURSOR_HEADER
 from cerebrum.api.router import api_router
 from cerebrum.api.search import CORRECTED_HEADER, MEANING_SKIPPED_HEADER, MODE_HEADER
 from cerebrum.api.status import metrics_router
-from cerebrum.auth_db import auth_write_lock
-from cerebrum.auth_db import connect as connect_auth_db
+from cerebrum.auth_db import AccountsStore
 from cerebrum.background import run_to_end
-from cerebrum.history.worker import run_history, stop_history
+from cerebrum.database.copy_accounts import copy_accounts, is_copy_of
+from cerebrum.database.migrate import migrate
+from cerebrum.database.pool import DatabaseError, Pool, open_pool
+from cerebrum.duties import Duties, end_with_main_process, run_outage_watch
+from cerebrum.following import Follower
+from cerebrum.history.worker import run_history, start_history, stop_history
 from cerebrum.index.db import connect, connect_in_memory
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.index.version import index_is_current
 from cerebrum.index.watcher import watch_vault
+from cerebrum.index.word_worker import WordWorker
 from cerebrum.mcp.auth import DiscoverabilityHintMiddleware
 from cerebrum.mcp.direct import DirectCalls
 from cerebrum.mcp.server import create_mcp_server
+from cerebrum.notes import file_lock
 from cerebrum.notes.service import vault_folder_ids
 from cerebrum.request_log import RememberClient, log_clients
 from cerebrum.runtime_vaults import (
-    close_vault_connections,
+    close_vault_indexes,
+    live_runtime_vaults,
     start_indexing,
     startup_runtime_configs,
     stop_all_vault_tasks,
     stop_embedding_worker,
+    stop_word_worker,
 )
 from cerebrum.search.worker import start_embedding_worker
 from cerebrum.settings import Settings, VaultConfig, get_settings
@@ -61,9 +72,14 @@ from cerebrum.vaults import VaultRuntime, VaultSource
 
 logger = logging.getLogger(__name__)
 
+# How long a busy thread keeps the others waiting, 5 ms unless set. A save runs some
+# twenty statements and queues again after each, so under heavy load it took a
+# third of a second.
+THREAD_TURN_SECONDS = 0.0005
+
 
 async def _run_backstop_rescan(
-    conn: sqlite3.Connection,
+    index: IndexFile,
     vault_root: Path,
     settings: Settings,
     pending_renames: PendingRenameCache | None = None,
@@ -94,7 +110,7 @@ async def _run_backstop_rescan(
         try:
             await asyncio.sleep(settings.watcher_backstop_interval_seconds)
             await run_to_end(
-                rebuild_index, conn, vault_root, pending_renames, stop=stop
+                rebuild_index, index, vault_root, pending_renames, stop=stop
             )
         # `asyncio.CancelledError` is a `BaseException`, not an `Exception`
         # (Python 3.8+) -- this deliberately does *not* catch it, so
@@ -119,36 +135,83 @@ def _is_there(path: Path) -> bool:
     return True
 
 
-def _refuse_unmoved_accounts_db(settings: Settings) -> None:
-    """Stop startup when CEREBRUM_AUTH_DB_PATH points at a file that doesn't
-    exist yet while the accounts database is still at its default place in
-    the vault -- the variable was set before the file was moved. Starting
-    anyway would create an empty accounts database and make
-    AUTH_SETUP_TOKEN usable again by anyone who has it."""
-    if settings.cerebrum_auth_db_path is None:
+def _take_over_old_accounts(settings: Settings, auth_db: AccountsStore) -> None:
+    """Copy the accounts of 0.10 into a database that has none. Never start
+    without them: it would look as if they were lost, and make AUTH_SETUP_TOKEN
+    usable again by anyone who has it."""
+    in_vault = settings.cerebrum_vault_path / ".cerebrum" / "auth.sqlite3"
+    old = settings.cerebrum_auth_db_path or in_vault
+    has_accounts = _has_accounts(auth_db)
+    if not _is_there(old):
+        if has_accounts:
+            return
+        if old == in_vault or not _is_there(in_vault):
+            logger.info("no accounts yet, and none of an older version in %s", old)
+            return
+        raise RuntimeError(
+            f"CEREBRUM_AUTH_DB_PATH names {old}, which isn't there, and the vault has"
+            f" the accounts of an older Cerebrum in {in_vault}. If they are this"
+            " server's, remove CEREBRUM_AUTH_DB_PATH and start again: they are copied"
+            f" to the database. If they are another server's, make {old} an empty"
+            " file."
+        )
+    # Empty: those in the vault are another server's.
+    if old.stat().st_size == 0:
         return
-    default = settings.cerebrum_vault_path / ".cerebrum" / "auth.sqlite3"
-    configured = settings.cerebrum_auth_db_path
-    if _is_there(configured) or not _is_there(default):
+    note = old.with_name(f"{old.name}.copied")
+    if has_accounts:
+        _check_copied_accounts(old, note, auth_db)
         return
-    if configured.resolve() == default.resolve():
-        return
-    raise RuntimeError(
-        f"CEREBRUM_AUTH_DB_PATH points at {configured}, which doesn't exist, "
-        f"but the accounts database is still at {default}. Stop Cerebrum, move "
-        "auth.sqlite3 (with its -wal and -shm files) there, then start again "
-        "-- see https://piurizza.github.io/cerebrum/running/"
-        "read-only-and-second-instance/ . If that database "
-        "belongs to another Cerebrum serving the same vault, leave it where it "
-        f"is and create an empty file at {configured} instead, so this "
-        "instance starts with accounts of its own."
-    )
+    if _is_there(note):
+        if _has_accounts(auth_db):
+            # Another process that is starting copied them just now.
+            return
+        raise RuntimeError(
+            f"The accounts in {old} were already copied to a database, and the one in"
+            " use has none. If that database was lost, restore a backup of it. To"
+            f" copy the old accounts again, as they were then, delete {note}. To start"
+            f" without any, move {old} away and make an empty file there."
+        )
+    if copy_accounts(old, auth_db):
+        _note_the_copy(note)
+
+
+def _has_accounts(auth_db: AccountsStore) -> bool:
+    with auth_db.reading() as conn:
+        return conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+
+
+def _note_the_copy(note: Path) -> None:
+    try:
+        note.write_text(f"{datetime.now(UTC).isoformat()}\n", encoding="utf-8")
+    except OSError as exc:
+        logger.warning("could not note in %s that it was copied: %s", note, exc)
+
+
+def _check_copied_accounts(old: Path, note: Path, auth_db: AccountsStore) -> None:
+    """Never stops the start: the file is no longer needed."""
+    try:
+        if not note.exists():
+            # The server was stopped between the two.
+            if is_copy_of(old, auth_db):
+                _note_the_copy(note)
+            return
+        files = (old, old.with_name(f"{old.name}-wal"))
+        used = max(file.stat().st_mtime for file in files if file.exists())
+        if used > note.stat().st_mtime:
+            logger.warning(
+                "%s was used after its accounts were copied, as by going back to an"
+                " older version. What changed there, such as a revoked token, is not"
+                " in the database.",
+                old,
+            )
+    except (OSError, sqlite3.Error) as exc:
+        logger.info("could not look at the old accounts in %s: %s", old, exc)
 
 
 def _check_settings_at_startup(app: FastAPI, settings: Settings) -> None:
     """Refuse the settings that would start the server on the wrong state,
     and record whether `CEREBRUM_VAULTS_DIR` is missing its mount."""
-    _refuse_unmoved_accounts_db(settings)
     app.state.vaults_dir_not_mounted = check_vaults_dir_at_startup(settings)
 
 
@@ -166,16 +229,15 @@ def _prepare_vault_folder(config: VaultConfig) -> bool:
         return True
     logger.warning(
         "vault %r at %s does not exist; it serves nothing and refuses "
-        "writes until it appears, then its notes show up at the next "
-        "backstop rescan, and live updates start after a restart",
+        "writes until it appears",
         config.name,
         config.root,
     )
     return False
 
 
-def _open_index(config: VaultConfig, folder_exists: bool) -> sqlite3.Connection:
-    """The vault's index connection. When the folder is missing and the
+def _open_index(config: VaultConfig, folder_exists: bool) -> IndexFile:
+    """The vault's index. When the folder is missing and the
     index file would live inside it, the index is kept in memory instead,
     since opening the file would create the folder."""
     if not folder_exists and config.index_path.resolve().is_relative_to(
@@ -185,9 +247,7 @@ def _open_index(config: VaultConfig, folder_exists: bool) -> sqlite3.Connection:
     return connect(config.index_path)
 
 
-def _unavailable_index(
-    config: VaultConfig, step: str, exc: Exception
-) -> sqlite3.Connection:
+def _unavailable_index(config: VaultConfig, step: str, exc: Exception) -> IndexFile:
     """An empty in-memory index for an extra vault whose own index failed
     to `step` at startup -- an unwritable folder, a corrupt file. One
     extra vault must not take the server and the other vaults down with
@@ -234,8 +294,8 @@ def _mark_unavailable(runtime: VaultRuntime, reason: str) -> None:
     if runtime.reason is None:
         runtime.reason = reason
     runtime.available = False
-    runtime.conn.close()
-    runtime.conn = connect_in_memory()
+    runtime.index.close()
+    runtime.index = connect_in_memory()
 
 
 def _refuse_vaults_nested_on_the_host(
@@ -279,6 +339,20 @@ def _refuse_vaults_nested_on_the_host(
                 break
 
 
+async def _watch(runtime: VaultRuntime, settings: Settings) -> None:
+    file_lock.raise_flag(runtime.watched_flag)
+    try:
+        await watch_vault(
+            runtime.index,
+            runtime.config.root,
+            settings,
+            runtime.stop_event,
+            runtime.pending_renames,
+        )
+    finally:
+        file_lock.lower_flag(runtime.watched_flag)
+
+
 def _start_background_tasks(runtime: VaultRuntime, settings: Settings) -> None:
     """Start one vault's watcher and backstop rescan. Both get the
     vault's own `pending_renames` (R9), so a rename whose delete and
@@ -290,21 +364,12 @@ def _start_background_tasks(runtime: VaultRuntime, settings: Settings) -> None:
     root = runtime.config.root
     try:
         # No live watcher on a missing folder: `awatch()` would only fail
-        # and stop. The backstop below rescans an empty vault until the
-        # folder appears, then indexes it.
+        # and stop. `reopen_vaults` starts over once the folder appears.
         if root.is_dir():
-            runtime.watcher_task = asyncio.create_task(
-                watch_vault(
-                    runtime.conn,
-                    root,
-                    settings,
-                    runtime.stop_event,
-                    runtime.pending_renames,
-                )
-            )
+            runtime.watcher_task = asyncio.create_task(_watch(runtime, settings))
         runtime.backstop_task = asyncio.create_task(
             _run_backstop_rescan(
-                runtime.conn,
+                runtime.index,
                 root,
                 settings,
                 runtime.pending_renames,
@@ -339,22 +404,22 @@ def _build_runtime(
     same; the main vault's failure stops startup."""
     available = reason is None
     if reason is not None:
-        conn = connect_in_memory()
+        index = connect_in_memory()
     else:
         folder_exists = _prepare_vault_folder(config)
         try:
-            conn = _open_index(config, folder_exists)
+            index = _open_index(config, folder_exists)
         except Exception as exc:
             if config.is_default:
                 raise
-            conn = _unavailable_index(config, "open", exc)
+            index = _unavailable_index(config, "open", exc)
             available = False
-    stack.callback(conn.close)
+    stack.callback(index.close)
     # `retarget=False` keeps a read-only vault's renames from rewriting the
     # notes that link to them (see PendingRenameCache).
     return VaultRuntime(
         config=config,
-        conn=conn,
+        index=index,
         pending_renames=PendingRenameCache(
             settings.watcher_rename_pairing_window_seconds,
             retarget=not config.read_only,
@@ -365,52 +430,98 @@ def _build_runtime(
     )
 
 
-def _start_indexing_every_vault(app: FastAPI, vaults: dict[str, VaultRuntime]) -> None:
-    """Index every available vault in the background (KTD9), its watcher
-    and backstop starting when its scan ends. A vault whose index is
-    current (`index_is_current`) is `ready` at once and rescans behind,
-    stale reads meanwhile being acceptable; any other is `indexing` until
-    its scan ends, so the search tools ask for a retry. A scan that fails
-    leaves the vault `unavailable`."""
-    for runtime in vaults.values():
+def _build_vaults(
+    settings: Settings,
+    auth_db: AccountsStore,
+    configs: list[VaultConfig],
+    stack: AsyncExitStack,
+) -> dict[str, VaultRuntime]:
+    """The vaults of the settings, `configs`, then those created in the app."""
+    vaults = {
+        config.name: _build_runtime(config, settings, stack, source="env")
+        for config in configs
+    }
+    live = live_runtime_vaults(auth_db)
+    for config, reason in startup_runtime_configs(settings, list(live), configs):
+        runtime = _build_runtime(
+            config, settings, stack, source="runtime", reason=reason
+        )
+        runtime.opened_as = live[config.name]
+        vaults[config.name] = runtime
+    return vaults
+
+
+def _start_duties(app: FastAPI) -> None:
+    """What `Duties` begins. Each vault's watcher and backstop start when its scan
+    ends: they assume the index already reflects an initial full scan. A vault whose
+    index is current (`index_is_current`) is `ready` at once and rescans behind, stale
+    reads meanwhile being acceptable; any other is `indexing` until its scan ends, so
+    the search tools ask for a retry (KTD9). An unavailable vault gets none of it and
+    stays empty until a restart."""
+    app.state.embedding_worker = start_embedding_worker()
+    app.state.word_worker.start()
+    for runtime in app.state.vaults.values():
         if runtime.available:
-            runtime.indexing = not index_is_current(runtime.conn)
             start_indexing(app, runtime)
+        else:
+            file_lock.raise_flag(runtime.failed_flag)
+    # Independent of the watcher: the log can be on with it off. Each pass reads the
+    # retention in force then, so one set in the app applies without a restart, and
+    # entries are pruned while the log is off.
+    app.state.activity_prune_task = asyncio.create_task(run_activity_prune(app))
+    app.state.trash_purge_task = asyncio.create_task(run_trash_purge(app))
+    app.state.clearing_up = [app.state.activity_prune_task, app.state.trash_purge_task]
+
+
+async def _stop_clearing_up(app: FastAPI) -> None:
+    for task in app.state.clearing_up:
+        await _stop_task(task)
+
+
+def _open_database(settings: Settings, stack: AsyncExitStack) -> Pool:
+    """The PostgreSQL database with its tables up to date."""
+    url = settings.cerebrum_database_url
+    if url is None or not url.get_secret_value().strip():
+        raise DatabaseError(
+            "Cerebrum needs a PostgreSQL database (16 or newer). Set"
+            " CEREBRUM_DATABASE_URL to its address, such as"
+            " postgresql://user:password@host:5432/cerebrum."
+        )
+    pool = open_pool(
+        url.get_secret_value().strip(), processes=settings.cerebrum_processes or 4
+    )
+    stack.callback(pool.close)
+    migrate(pool)
+    return pool
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    end_with_main_process()
     settings = get_settings()
     _check_settings_at_startup(app, settings)
+    sys.setswitchinterval(THREAD_TURN_SECONDS)
     async with AsyncExitStack() as stack:
-        # The accounts database opens before the vaults, which load the
-        # runtime vaults recorded in it (KTD12). A separate database and
-        # connection, same open/close shape as the index connections --
-        # see auth_db.py for why this can't just be another table in an
-        # index db (that one is a disposable cache; this one is the sole
-        # record of accounts/sessions/tokens).
-        app.state.auth_db = connect_auth_db(settings.auth_db_path)
-        stack.callback(app.state.auth_db.close)
+        # Before anything changes a note.
+        file_lock.share(settings.auth_db_path.with_name("notes.lock"))
+        stack.callback(file_lock.unshare)
+        app.state.database = _open_database(settings, stack)
+        # Before the vaults: the runtime vaults are recorded in it (KTD12).
+        app.state.auth_db = AccountsStore(app.state.database)
+        _take_over_old_accounts(settings, app.state.auth_db)
         configs = settings.vault_configs()
         refuse_names_of_runtime_vaults(app.state.auth_db, configs)
         # Each configured vault's identity, before anything reads a rule or
         # a runtime vault is loaded.
         reconcile_vaults(app.state.auth_db, configs)
+        # Before the first read of what it follows.
+        app.state.follower = Follower(app, app.state.auth_db)
         # A variable wider than a saved default widens access on upgrade.
         warn_if_variable_shadows_main_default(app.state.auth_db, configs[0])
 
         # One runtime per served vault (KTD3), each with its own index:
         # the settings' vaults, then the runtime vaults.
-        vaults = {
-            config.name: _build_runtime(config, settings, stack, source="env")
-            for config in configs
-        }
-        for config, reason in startup_runtime_configs(
-            settings, app.state.auth_db, configs
-        ):
-            vaults[config.name] = _build_runtime(
-                config, settings, stack, source="runtime", reason=reason
-            )
+        vaults = _build_vaults(settings, app.state.auth_db, configs, stack)
         # A vault's default access applies to people only; an agent that
         # reached a vault through one gets the same level as a rule (once).
         backfill_agent_rules(
@@ -420,21 +531,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # What admins changed in the app, laid over the environment: every
         # vault's config follows it from here on, and it is rebuilt at each
         # change (`settings_store.py`). Cleared at shutdown.
-        with auth_write_lock:
-            rebuild_effective_settings(app, app.state.auth_db)
+        with app.state.auth_db.writing() as conn:
+            rebuild_effective_settings(app, conn)
         stack.callback(clear_settings, app)
         # `vault_configs()` lists the main vault first.
         app.state.default_vault = configs[0].name
         # The registry is replaced, never mutated, under this lock
-        # (`runtime_vaults.py`); a removed vault's connection waits in
-        # `retired_conns` for shutdown, which closes every connection after
+        # (`runtime_vaults.py`); a removed vault's index waits in
+        # `retired_indexes` for shutdown, which closes every index after
         # the tasks have stopped.
         app.state.vaults_lock = asyncio.Lock()
-        app.state.retired_conns = []
+        app.state.retired_indexes = []
         app.state.start_vault_tasks = functools.partial(
             _start_background_tasks, settings=settings
         )
-        stack.callback(close_vault_connections, app)
+        stack.callback(close_vault_indexes, app)
         stack.callback(stop_history, app)
 
         # FastMCP's ASGI sub-app has its own lifespan (managing its internal
@@ -462,45 +573,40 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         if not settings.watcher_enabled:
             app.state.start_vault_tasks = _no_background_tasks
-        # The one embedding worker of the process (KTD4), or None when no
-        # embeddings endpoint is configured. Vaults register with it when
-        # their scan ends. Stopped after the scans (which register) and
-        # before the connections close.
-        app.state.embedding_worker = start_embedding_worker()
+        # None when no embeddings endpoint is configured (KTD4), or another process
+        # has the duties. Vaults register with it when their scan ends. Stopped
+        # after the scans (which register) and before the connections close.
+        app.state.embedding_worker = None
         stack.push_async_callback(stop_embedding_worker, app)
+        app.state.word_worker = WordWorker()
+        stack.push_async_callback(stop_word_worker, app)
         # Registered before any scan starts, and after MCP, so on shutdown
         # every scan in flight stops first, then the watchers and backstops
         # -- before the index and accounts connections close (KTD2). Covers
         # the vaults created while running too.
         stack.push_async_callback(stop_all_vault_tasks, app)
-        # Each vault's watcher and backstop start when its scan ends: they
-        # assume the index already reflects an initial full scan. An
-        # unavailable vault gets neither and stays empty until a restart.
-        _start_indexing_every_vault(app, vaults)
-
-        # Independent of the watcher: the log can be on with it off. Started
-        # after the accounts database opens and stopped before it closes.
-        _start_activity_prune(app, stack)
-        purge = asyncio.create_task(run_trash_purge(app))
-        app.state.trash_purge_task = purge
-        stack.push_async_callback(_stop_task, purge)
-        keeping_history = asyncio.create_task(run_history(app))
-        stack.push_async_callback(_stop_task, keeping_history)
+        stack.push_async_callback(app.state.follower.stop)
+        app.state.clearing_up = []
+        stack.push_async_callback(_stop_clearing_up, app)
+        app.state.duties = Duties(app, functools.partial(_start_duties, app))
+        for runtime in vaults.values():
+            if runtime.available:
+                runtime.indexing = not index_is_current(runtime.index)
+                start_history(runtime.config, app.state.database)
+        app.state.duties.take()
+        for run in (
+            app.state.follower.run(),
+            run_history(app),
+            app.state.duties.run(),
+            run_outage_watch(app),
+        ):
+            stack.push_async_callback(_stop_task, asyncio.create_task(run))
 
         yield
 
 
 def _no_background_tasks(_runtime: VaultRuntime) -> None:
     """What `app.state.start_vault_tasks` is while the watcher is off."""
-
-
-def _start_activity_prune(app: FastAPI, stack: AsyncExitStack) -> None:
-    """Always started: each pass reads the retention in force then, so
-    retention set in the app later applies without a restart, and entries
-    are pruned while the log is off."""
-    task = asyncio.create_task(run_activity_prune(app))
-    app.state.activity_prune_task = task
-    stack.push_async_callback(_stop_task, task)
 
 
 async def _stop_task(task: asyncio.Task[None]) -> None:

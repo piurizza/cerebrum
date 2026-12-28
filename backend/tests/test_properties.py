@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -11,9 +10,11 @@ from fastapi.testclient import TestClient
 from fastmcp import Client
 
 from cerebrum.index.db import search_notes
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import rebuild_index, remove_note, upsert_note
 from cerebrum.index.properties import list_property_keys, properties_of
 from cerebrum.index.search_query import parse_query
+from tests.index_support import index_sql
 from tests.test_mcp_tools import _mcp_server
 
 NOTES = {
@@ -26,7 +27,7 @@ NOTES = {
 
 
 @pytest.fixture(name="notes")
-def notes_fixture(vault: Path, db: sqlite3.Connection) -> sqlite3.Connection:
+def notes_fixture(vault: Path, db: IndexFile) -> IndexFile:
     for path, frontmatter in NOTES.items():
         (vault / path).write_text(f"---\n{frontmatter}\n---\nbread", encoding="utf-8")
         upsert_note(db, vault, path)
@@ -69,16 +70,12 @@ def notes_fixture(vault: Path, db: sqlite3.Connection) -> sqlite3.Connection:
         ("reviewer:*", ""),
     ],
 )
-def test_a_search_filters_by_property(
-    notes: sqlite3.Connection, query: str, found: str
-) -> None:
+def test_a_search_filters_by_property(notes: IndexFile, query: str, found: str) -> None:
     hits = sorted(hit.path.removesuffix(".md") for hit in search_notes(notes, query))
     assert hits == found.split()
 
 
-def test_what_no_note_has_as_a_key_stays_words(
-    vault: Path, notes: sqlite3.Connection
-) -> None:
+def test_what_no_note_has_as_a_key_stays_words(vault: Path, notes: IndexFile) -> None:
     text = "see https://example.com at 10:30, error:timeout"
     (vault / "f.md").write_text(text, encoding="utf-8")
     upsert_note(notes, vault, "f.md")
@@ -106,28 +103,28 @@ def test_what_no_note_has_as_a_key_stays_words(
     ],
 )
 def test_a_value_is_found_as_it_is_written(
-    vault: Path, db: sqlite3.Connection, written: str, query: str
+    vault: Path, db: IndexFile, written: str, query: str
 ) -> None:
     (vault / "a.md").write_text(f"---\n{written}\n---\n", encoding="utf-8")
     upsert_note(db, vault, "a.md")
     assert [hit.path for hit in search_notes(db, query)] == ["a.md"]
 
 
-def test_a_title_is_searched_by_its_words(vault: Path, db: sqlite3.Connection) -> None:
+def test_a_title_is_searched_by_its_words(vault: Path, db: IndexFile) -> None:
     text = "---\ntitle: The budget\n---\n"
     (vault / "a.md").write_text(text, encoding="utf-8")
     upsert_note(db, vault, "a.md")
     assert [hit.path for hit in search_notes(db, "title:budget")] == ["a.md"]
 
 
-def test_odd_queries_are_answered(notes: sqlite3.Connection) -> None:
+def test_odd_queries_are_answered(notes: IndexFile) -> None:
     many = " ".join(f"priority>{n}" for n in range(3000))
     for query in (many, "status:\0", "status:\ud800", "st\ud800:x", 'status:"open'):
         search_notes(notes, query)
     assert len(parse_query(many, lambda _: True).filters) == 20
 
 
-def test_rows_follow_the_note(vault: Path, notes: sqlite3.Connection) -> None:
+def test_rows_follow_the_note(vault: Path, notes: IndexFile) -> None:
     (vault / "a.md").write_text("---\nstatus: done\n---\n", encoding="utf-8")
     upsert_note(notes, vault, "a.md")
     remove_note(notes, "d.md")
@@ -149,21 +146,22 @@ def test_frontmatter_that_refers_to_itself_is_cut_short() -> None:
 
 
 def test_a_rebuild_fills_the_table_and_keeps_the_vectors(
-    vault: Path, notes: sqlite3.Connection
+    vault: Path, notes: IndexFile
 ) -> None:
-    digest = notes.execute(
-        "SELECT content_hash FROM notes WHERE path = 'a.md'"
+    digest = index_sql(
+        notes, "SELECT content_hash FROM notes WHERE path = 'a.md'"
     ).fetchone()[0]
-    with notes:
-        notes.execute(
-            "INSERT INTO note_vectors VALUES ('a.md', ?, 'model', x'00')", (digest,)
-        )
-        notes.execute("DELETE FROM properties")
-        notes.execute("PRAGMA user_version = 7")
+    index_sql(
+        notes,
+        "INSERT INTO note_vectors VALUES ('a.md', ?, 'model', x'00')",
+        (digest,),
+    )
+    index_sql(notes, "DELETE FROM properties")
+    index_sql(notes, "PRAGMA user_version = 7")
     rebuild_index(notes, vault)
 
     assert len(search_notes(notes, "status:open")) == 2
-    kept = notes.execute("SELECT path, content_hash FROM note_vectors").fetchall()
+    kept = index_sql(notes, "SELECT path, content_hash FROM note_vectors").fetchall()
     assert [tuple(row) for row in kept] == [("a.md", digest)]
 
 
@@ -186,7 +184,7 @@ def test_over_rest(authenticated_client: TestClient) -> None:
 
 
 @pytest.mark.usefixtures("mcp_caller")
-def test_over_mcp(notes: sqlite3.Connection) -> None:
+def test_over_mcp(notes: IndexFile) -> None:
     async def run() -> list[str]:
         async with Client(_mcp_server(notes)) as client:
             result = await client.call_tool(

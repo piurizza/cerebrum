@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import PurePosixPath
 
 from cerebrum.graph.models import GraphEdge, GraphNode, GraphResponse
-from cerebrum.index.db import write_lock
+from cerebrum.index.index_file import IndexFile, read_rows
 from cerebrum.index.paging import NotePage, page_of_paths
 from cerebrum.notes.models import NoteMeta
 from cerebrum.notes.wikilinks import NoteLookup, name_key
@@ -26,21 +26,17 @@ def _ghost_path(target: str) -> str:
     return target if target.lower().endswith(".md") else f"{target}.md"
 
 
-def get_graph(conn: sqlite3.Connection) -> GraphResponse:
-    # write_lock: this read races the filesystem watcher/backstop rescan's
-    # sustained writes against the same shared connection -- see
-    # index/db.py's write_lock docstring for the exact hazard
-    # (sqlite3.InterfaceError) an unlocked read can hit here.
-    with write_lock:
-        note_rows = conn.execute("SELECT path, title FROM notes").fetchall()
+def get_graph(index: IndexFile) -> GraphResponse:
+    with index.reading() as conn:
+        note_rows = read_rows(conn, "SELECT path, title FROM notes")
         # DISTINCT: a note can have multiple links to the same target
         # (different link text/fragment) -- those are still one edge.
-        link_rows = conn.execute(
-            "SELECT DISTINCT source_path, target_path FROM links"
-        ).fetchall()
-        wikilink_rows = conn.execute(
-            "SELECT DISTINCT source_path, target FROM wikilinks"
-        ).fetchall()
+        link_rows = read_rows(
+            conn, "SELECT DISTINCT source_path, target_path FROM links"
+        )
+        wikilink_rows = read_rows(
+            conn, "SELECT DISTINCT source_path, target FROM wikilinks"
+        )
     nodes = {
         row["path"]: GraphNode(path=row["path"], title=row["title"], exists=True)
         for row in note_rows
@@ -69,23 +65,24 @@ def get_graph(conn: sqlite3.Connection) -> GraphResponse:
 
 
 def _backlink_sources(conn: sqlite3.Connection, path: str) -> set[str]:
-    """The paths of the notes that link to `path`; the caller holds
-    `write_lock`."""
+    """The paths of the notes that link to `path`, read in the
+    caller's block."""
     sources = {
         row["source_path"]
-        for row in conn.execute(
-            "SELECT source_path FROM links WHERE target_path = ?", (path,)
+        for row in read_rows(
+            conn, "SELECT source_path FROM links WHERE target_path = ?", (path,)
         )
     }
     # Only wikilinks naming this note's file can point at it; resolve
     # each from its own note to see whether it really does.
-    candidates = conn.execute(
+    candidates = read_rows(
+        conn,
         "SELECT source_path, target FROM wikilinks WHERE name_key = ?",
         (name_key(PurePosixPath(path).stem),),
-    ).fetchall()
+    )
     if candidates:
         lookup = NoteLookup(
-            row["path"] for row in conn.execute("SELECT path FROM notes")
+            row["path"] for row in read_rows(conn, "SELECT path FROM notes")
         )
         sources.update(
             row["source_path"]
@@ -95,30 +92,30 @@ def _backlink_sources(conn: sqlite3.Connection, path: str) -> set[str]:
     return sources
 
 
-def get_backlinks(conn: sqlite3.Connection, path: str) -> list[NoteMeta]:
-    with write_lock:
+def get_backlinks(index: IndexFile, path: str) -> list[NoteMeta]:
+    with index.reading() as conn:
         sources = _backlink_sources(conn, path)
         return page_of_paths(conn, sources, limit=len(sources), cursor=None).notes
 
 
 def get_backlinks_page(
-    conn: sqlite3.Connection, path: str, *, limit: int | None, cursor: str | None
+    index: IndexFile, path: str, *, limit: int | None, cursor: str | None
 ) -> NotePage:
     """`get_backlinks` a page at a time."""
-    with write_lock:
+    with index.reading() as conn:
         return page_of_paths(
             conn, _backlink_sources(conn, path), limit=limit, cursor=cursor
         )
 
 
 def get_graph_around(
-    conn: sqlite3.Connection, path: str, depth: int, max_nodes: int
+    index: IndexFile, path: str, depth: int, max_nodes: int
 ) -> tuple[GraphResponse, int]:
     """The notes at most `depth` links from `path`, in either direction, and
     the links between them, with how many notes that is. Past `max_nodes` or
     `MAX_PART_EDGES`, the closest ones are kept, by path among equally close
     ones. Raises `KeyError` for a path that is neither a note nor linked to."""
-    graph = get_graph(conn)
+    graph = get_graph(index)
     neighbours = _neighbours(graph)
     seen = {path: None}
     if path not in neighbours:
@@ -130,12 +127,10 @@ def get_graph_around(
     return _part_of(graph, list(seen), max_nodes), len(seen)
 
 
-def get_graph_overview(
-    conn: sqlite3.Connection, max_nodes: int
-) -> tuple[GraphResponse, int]:
+def get_graph_overview(index: IndexFile, max_nodes: int) -> tuple[GraphResponse, int]:
     """The whole graph, with how many notes it holds. Past `max_nodes`, the
     notes with the most links are kept; `MAX_PART_EDGES` can keep fewer."""
-    graph = get_graph(conn)
+    graph = get_graph(index)
     if len(graph.nodes) <= max_nodes and len(graph.edges) <= MAX_PART_EDGES:
         return graph, len(graph.nodes)
     neighbours = _neighbours(graph)

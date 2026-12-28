@@ -16,10 +16,8 @@ reason is logged here, where it is known.
 from __future__ import annotations
 
 import logging
-import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import cast
 
 from cerebrum.accounts.groups import (
     forget_groups,
@@ -36,37 +34,32 @@ from cerebrum.accounts.service import (
 )
 from cerebrum.accounts.sessions import insert_session
 from cerebrum.accounts.vault_access import admins_use_every_vault
-from cerebrum.auth_db import auth_write_lock
+from cerebrum.auth_db import AccountsStore, Connection, Row, UniqueViolation, one
 from cerebrum.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
 
-def is_username_taken(auth_db: sqlite3.Connection, username: str) -> bool:
+def is_username_taken(auth_db: AccountsStore, username: str) -> bool:
     """Whether an account already uses `username`. Only an early answer for
     the sign-up form: the `UNIQUE` constraint on `users.username` stays the
     sole arbiter when the account is actually created."""
-    # Locked even though it's a single read -- see `auth_db.py`'s
-    # `auth_write_lock` docstring.
-    with auth_write_lock:
-        row = auth_db.execute(
-            "SELECT 1 FROM users WHERE username = ?", (username,)
+    with auth_db.reading() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM users WHERE username = %s", (username,)
         ).fetchone()
     return row is not None
 
 
-def _linked_account(
-    auth_db: sqlite3.Connection, identity: VerifiedIdentity
-) -> sqlite3.Row | None:
-    """The account `identity` is linked to, active or not. The caller holds
-    `auth_write_lock`. Looked up under the identity's own issuer -- the
-    configured one -- so links made under a previous provider are inert
-    rather than wrong (KTD9)."""
-    row: sqlite3.Row | None = auth_db.execute(
+def _linked_account(conn: Connection, identity: VerifiedIdentity) -> Row | None:
+    """The account `identity` is linked to, active or not. Looked up under
+    the identity's own issuer -- the configured one -- so links made
+    under a previous provider are inert rather than wrong (KTD9)."""
+    row: Row | None = conn.execute(
         """
         SELECT users.id, users.is_active, users.is_admin
         FROM oidc_identities JOIN users ON users.id = oidc_identities.user_id
-        WHERE oidc_identities.issuer = ? AND oidc_identities.subject = ?
+        WHERE oidc_identities.issuer = %s AND oidc_identities.subject = %s
         """,
         (identity.issuer, identity.subject),
     ).fetchone()
@@ -74,17 +67,16 @@ def _linked_account(
 
 
 def _insert_identity(
-    auth_db: sqlite3.Connection,
+    conn: Connection,
     user_id: int,
     identity: VerifiedIdentity,
-    created_at: str,
+    created_at: datetime,
 ) -> None:
-    """Link `identity` to `user_id`. The caller holds `auth_write_lock` and
-    the transaction, and has already checked the identity isn't linked."""
-    auth_db.execute(
+    """Link `identity` to `user_id`."""
+    conn.execute(
         """
         INSERT INTO oidc_identities (issuer, subject, user_id, display_name, created_at)
-        VALUES (?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s)
         """,
         (
             identity.issuer,
@@ -96,7 +88,7 @@ def _insert_identity(
     )
 
 
-def sign_in(auth_db: sqlite3.Connection, identity: VerifiedIdentity) -> str:
+def sign_in(auth_db: AccountsStore, identity: VerifiedIdentity) -> str:
     """Start a session for the active account `identity` is linked to, and
     return its refresh token (the callback hands the browser no access
     token; the page's mount-time refresh gets one).
@@ -115,8 +107,8 @@ def sign_in(auth_db: sqlite3.Connection, identity: VerifiedIdentity) -> str:
     # One locked block for the lookup, the admin sync and the session
     # insert, so the account can't be deactivated between them, and the
     # sync's last-admin check can't race another sign-in's demotion.
-    with auth_write_lock, auth_db:
-        account = _linked_account(auth_db, identity)
+    with auth_db.writing() as conn:
+        account = _linked_account(conn, identity)
         if account is None:
             logger.info(
                 "OIDC sign-in refused: %r at %r is not linked to any account",
@@ -129,19 +121,16 @@ def sign_in(auth_db: sqlite3.Connection, identity: VerifiedIdentity) -> str:
                 "OIDC sign-in refused: account %s is deactivated", account["id"]
             )
             raise OidcError("inactive")
-        _sync_admin(auth_db, account, identity)
-        remember_groups(auth_db, account["id"], identity)
-        _, refresh_token = insert_session(auth_db, account["id"])
+        _sync_admin(conn, account, identity)
+        remember_groups(conn, account["id"], identity)
+        _, refresh_token = insert_session(conn, account["id"])
     return refresh_token
 
 
-def _sync_admin(
-    auth_db: sqlite3.Connection, account: sqlite3.Row, identity: VerifiedIdentity
-) -> None:
+def _sync_admin(conn: Connection, account: Row, identity: VerifiedIdentity) -> None:
     """Set the signing-in account's admin flag from its membership of
     `OIDC_ADMIN_GROUP`, in both directions (R10, KTD10). Off while the
-    setting is empty. The caller holds `auth_write_lock` and the
-    transaction.
+    setting is empty.
 
     Promotion is unconditional. A demotion is skipped, with a warning, when
     no *other* active admin has a password they can sign in with: removing
@@ -156,7 +145,7 @@ def _sync_admin(
     if is_member == bool(account["is_admin"]):
         return
     user_id = account["id"]
-    if not is_member and not other_admin_has_password(auth_db, user_id):
+    if not is_member and not other_admin_has_password(conn, user_id):
         logger.warning(
             "OIDC admin sync: account %s is no longer in the %r group, but it "
             "stays an admin because no other active admin has a usable password",
@@ -164,9 +153,7 @@ def _sync_admin(
             admin_group,
         )
         return
-    auth_db.execute(
-        "UPDATE users SET is_admin = ? WHERE id = ?", (int(is_member), user_id)
-    )
+    conn.execute("UPDATE users SET is_admin = %s WHERE id = %s", (is_member, user_id))
     logger.info(
         "OIDC admin sync: account %s %s",
         user_id,
@@ -175,7 +162,7 @@ def _sync_admin(
 
 
 def create_invited_account(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     identity: VerifiedIdentity,
     username: str,
     invite_hash: str,
@@ -194,12 +181,10 @@ def create_invited_account(
     Raises `OidcError` with `already_linked` (the identity already belongs
     to an account, active or not), `invite_invalid` or `username_taken`.
     """
-    created_at = datetime.now(UTC).isoformat()
-    # Raising inside this block is what rolls it back: `sqlite3.Connection`'s
-    # context manager rolls back, rather than commits, when an exception
-    # leaves it.
-    with auth_write_lock, auth_db:
-        if _linked_account(auth_db, identity) is not None:
+    created_at = datetime.now(UTC)
+    # Raising inside this block is what undoes it.
+    with auth_db.writing() as conn:
+        if _linked_account(conn, identity) is not None:
             logger.info(
                 "OIDC sign-up refused: %r at %r is already linked to an account",
                 identity.subject,
@@ -210,32 +195,33 @@ def create_invited_account(
         # The invite before the username, as `register_account()` orders
         # them: whether a username is taken is only told to someone holding
         # a usable invite.
-        if not invite_hash_is_valid(auth_db, invite_hash, created_at):
+        if not invite_hash_is_valid(conn, invite_hash, created_at):
             logger.info("OIDC sign-up refused: the invite is no longer valid")
             raise OidcError("invite_invalid")
 
         try:
-            insert_cursor = auth_db.execute(
+            insert_cursor = conn.execute(
                 """
                 INSERT INTO users
                     (username, password_hash, is_admin, is_active, created_at, kind)
-                VALUES (?, ?, 0, 1, ?, 'person')
+                VALUES (%s, %s, false, true, %s, 'person')
+                RETURNING id
                 """,
                 (username, NO_PASSWORD_HASH, created_at),
             )
-        except sqlite3.IntegrityError as exc:
+        except UniqueViolation as exc:
             # Not pre-checked here -- the UNIQUE constraint on
             # `users.username` is the sole arbiter, as in `register_account()`.
             logger.info("OIDC sign-up refused: username %r is taken", username)
             raise OidcError("username_taken") from exc
-        user_id = cast(int, insert_cursor.lastrowid)
+        user_id = int(one(insert_cursor)["id"])
 
-        _insert_identity(auth_db, user_id, identity, created_at)
+        _insert_identity(conn, user_id, identity, created_at)
 
-        consume_cursor = auth_db.execute(
+        consume_cursor = conn.execute(
             """
-            UPDATE invites SET consumed_at = ?, consumed_by = ?
-            WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ?
+            UPDATE invites SET consumed_at = %s, consumed_by = %s
+            WHERE token_hash = %s AND consumed_at IS NULL AND expires_at > %s
             """,
             (created_at, user_id, invite_hash, created_at),
         )
@@ -246,8 +232,8 @@ def create_invited_account(
             logger.info("OIDC sign-up refused: the invite was consumed meanwhile")
             raise OidcError("invite_invalid")
 
-        remember_groups(auth_db, user_id, identity)
-        _, refresh_token = insert_session(auth_db, user_id)
+        remember_groups(conn, user_id, identity)
+        _, refresh_token = insert_session(conn, user_id)
     return refresh_token
 
 
@@ -274,7 +260,7 @@ class IdentityStatus:
 
 
 def link_identity(
-    auth_db: sqlite3.Connection, identity: VerifiedIdentity, user_id: int
+    auth_db: AccountsStore, identity: VerifiedIdentity, user_id: int
 ) -> None:
     """Link `identity` to the signed-in account `user_id` (R8), which
     started the flow from Settings. Each account links at most one identity
@@ -287,19 +273,19 @@ def link_identity(
     account already has a different identity for this issuer). Neither
     changes anything.
     """
-    created_at = datetime.now(UTC).isoformat()
-    with auth_write_lock, auth_db:
-        account = auth_db.execute(
-            "SELECT is_active FROM users WHERE id = ?", (user_id,)
+    created_at = datetime.now(UTC)
+    with auth_db.writing() as conn:
+        account = conn.execute(
+            "SELECT is_active FROM users WHERE id = %s", (user_id,)
         ).fetchone()
         if account is None or not account["is_active"]:
             logger.info("OIDC link refused: account %s is deactivated", user_id)
             raise OidcError("inactive")
 
-        linked = _linked_account(auth_db, identity)
+        linked = _linked_account(conn, identity)
         if linked is not None:
             if linked["id"] == user_id:
-                remember_groups(auth_db, user_id, identity)
+                remember_groups(conn, user_id, identity)
                 return
             logger.info(
                 "OIDC link refused: %r at %r is already linked to account %s",
@@ -309,7 +295,7 @@ def link_identity(
             )
             raise OidcError("already_linked")
 
-        if _linked_subject(auth_db, user_id, identity.issuer) is not None:
+        if _linked_subject(conn, user_id, identity.issuer) is not None:
             logger.info(
                 "OIDC link refused: account %s already has an identity at %r",
                 user_id,
@@ -317,24 +303,24 @@ def link_identity(
             )
             raise OidcError("already_linked")
 
-        _insert_identity(auth_db, user_id, identity, created_at)
-        remember_groups(auth_db, user_id, identity)
+        _insert_identity(conn, user_id, identity, created_at)
+        remember_groups(conn, user_id, identity)
 
 
-def identity_status(auth_db: sqlite3.Connection, user_id: int) -> IdentityStatus:
+def identity_status(auth_db: AccountsStore, user_id: int) -> IdentityStatus:
     """The account's link to the configured provider, and whether its
     password still signs in. With no provider configured nothing is
     linked."""
     issuer = _configured_issuer()
-    with auth_write_lock:
-        account = _password_row(auth_db, user_id)
+    with auth_db.reading() as conn:
+        account = _password_row(conn, user_id)
         link = (
             None
             if issuer is None
-            else auth_db.execute(
+            else conn.execute(
                 """
                 SELECT display_name FROM oidc_identities
-                WHERE user_id = ? AND issuer = ?
+                WHERE user_id = %s AND issuer = %s
                 """,
                 (user_id, issuer),
             ).fetchone()
@@ -353,7 +339,7 @@ def identity_status(auth_db: sqlite3.Connection, user_id: int) -> IdentityStatus
     )
 
 
-def unlink_identity(auth_db: sqlite3.Connection, user_id: int) -> None:
+def unlink_identity(auth_db: AccountsStore, user_id: int) -> None:
     """Remove the account's link to the configured provider (R9). A no-op
     when nothing is linked. Links made under a previous issuer stay, inert
     (KTD9).
@@ -366,21 +352,21 @@ def unlink_identity(auth_db: sqlite3.Connection, user_id: int) -> None:
         return
     # One locked transaction for the check and the delete, so the account's
     # admin flag can't change between them.
-    with auth_write_lock, auth_db:
-        if _linked_subject(auth_db, user_id, issuer) is None:
+    with auth_db.writing() as conn:
+        if _linked_subject(conn, user_id, issuer) is None:
             return
-        account = _password_row(auth_db, user_id)
+        account = _password_row(conn, user_id)
         if not is_password_usable(
             account["password_hash"], bool(account["is_admin"]), linked=True
         ):
             raise UnusablePasswordError(
                 "You need a password you can sign in with before unlinking"
             )
-        auth_db.execute(
-            "DELETE FROM oidc_identities WHERE user_id = ? AND issuer = ?",
+        conn.execute(
+            "DELETE FROM oidc_identities WHERE user_id = %s AND issuer = %s",
             (user_id, issuer),
         )
-        forget_groups(auth_db, user_id)
+        forget_groups(conn, user_id)
 
 
 def is_password_usable(password_hash: str, is_admin: bool, *, linked: bool) -> bool:
@@ -396,7 +382,7 @@ def _password_login_open(is_admin: bool, *, linked: bool) -> bool:
     return get_settings().auth_password_login or is_admin or not linked
 
 
-def password_login_open(auth_db: sqlite3.Connection, user: User) -> bool:
+def password_login_open(auth_db: AccountsStore, user: User) -> bool:
     """Whether `/api/auth/login` may sign `user` in with the password it
     just presented (KTD11). Only reads the link when the answer depends on
     it, so with the switch on login works as it always has."""
@@ -405,8 +391,8 @@ def password_login_open(auth_db: sqlite3.Connection, user: User) -> bool:
     issuer = _configured_issuer()
     if issuer is None:
         return True
-    with auth_write_lock:
-        linked = _linked_subject(auth_db, user.id, issuer) is not None
+    with auth_db.reading() as conn:
+        linked = _linked_subject(conn, user.id, issuer) is not None
     return _password_login_open(user.is_admin, linked=linked)
 
 
@@ -415,22 +401,20 @@ def _configured_issuer() -> str | None:
     return settings.oidc_issuer if settings.oidc_enabled else None
 
 
-def _linked_subject(
-    auth_db: sqlite3.Connection, user_id: int, issuer: str
-) -> str | None:
-    """The subject the account has linked at `issuer`, if any. The caller
-    holds `auth_write_lock`."""
-    row = auth_db.execute(
-        "SELECT subject FROM oidc_identities WHERE user_id = ? AND issuer = ?",
+def _linked_subject(conn: Connection, user_id: int, issuer: str) -> str | None:
+    """The subject the account has linked at `issuer`, if any."""
+    row = conn.execute(
+        "SELECT subject FROM oidc_identities WHERE user_id = %s AND issuer = %s",
         (user_id, issuer),
     ).fetchone()
     return None if row is None else str(row["subject"])
 
 
-def _password_row(auth_db: sqlite3.Connection, user_id: int) -> sqlite3.Row:
-    """The caller holds `auth_write_lock`. The account exists: the caller
-    is signed in as it, which `api/deps.py`'s `get_caller` just checked."""
-    row: sqlite3.Row = auth_db.execute(
-        "SELECT password_hash, is_admin FROM users WHERE id = ?", (user_id,)
-    ).fetchone()
-    return row
+def _password_row(conn: Connection, user_id: int) -> Row:
+    """The account exists: the caller is signed in as it, which `api/deps.py`'s
+    `get_caller` just checked."""
+    return one(
+        conn.execute(
+            "SELECT password_hash, is_admin FROM users WHERE id = %s", (user_id,)
+        )
+    )

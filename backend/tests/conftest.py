@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+
+from cerebrum.auth_db import AccountsStore
+from cerebrum.index.index_file import IndexFile
 
 # `cerebrum.main` builds a module-level `app = create_app()` at import time
 # (so uvicorn can resolve the "cerebrum.main:app" string target) -- so the
@@ -32,10 +34,9 @@ for _oidc_key in OIDC_ENV_KEYS:
 os.environ["OIDC_ALLOW_INSECURE_ISSUER"] = "false"
 os.environ["AUTH_PASSWORD_LOGIN"] = "true"
 
-from cerebrum.accounts import throttle  # noqa: E402
+from cerebrum import backup, main  # noqa: E402
 from cerebrum.accounts.oidc import use_transport  # noqa: E402
 from cerebrum.auth import Caller  # noqa: E402
-from cerebrum.auth_db import connect as connect_auth_db  # noqa: E402
 from cerebrum.history import recorder  # noqa: E402
 from cerebrum.history.versions import VaultHistory  # noqa: E402
 from cerebrum.index.db import connect  # noqa: E402
@@ -51,14 +52,26 @@ from tests.oidc_fake import (  # noqa: E402
     configure_oidc_env,
     pin_oidc_env_off,
 )
+from tests.postgres_support import (  # noqa: E402
+    TestDatabases,
+    attach_history,
+    connect_accounts,
+    databases_of_a_test,
+    new_database,
+)
 from tests.settings_support import APP_EDITABLE_VARIABLES  # noqa: E402
 
 # pylint: enable=wrong-import-position,ungrouped-imports
 
 
 @pytest.fixture(autouse=True)
-def _no_wrong_passwords_yet() -> None:
-    throttle.forget_all()
+def databases(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestDatabases]:
+    """Every server a test starts uses a database of the test's own."""
+    with databases_of_a_test() as own:
+        monkeypatch.setenv("CEREBRUM_DATABASE_URL", own.main)
+        for module in (main, backup):
+            monkeypatch.setattr(module, "open_pool", own.open_pool)
+        yield own
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +111,7 @@ def vault(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def db(vault: Path) -> Iterator[sqlite3.Connection]:
+def db(vault: Path) -> Iterator[IndexFile]:
     conn = connect(vault / ".cerebrum" / "index.sqlite3")
     yield conn
     conn.close()
@@ -113,10 +126,15 @@ def pending_renames() -> PendingRenameCache:
 
 
 @pytest.fixture
-def auth_db(vault: Path) -> Iterator[sqlite3.Connection]:
-    conn = connect_auth_db(vault / ".cerebrum" / "auth.sqlite3")
-    yield conn
-    conn.close()
+def auth_db() -> AccountsStore:
+    return connect_accounts()
+
+
+@pytest.fixture
+def database_url() -> Iterator[str]:
+    """An empty PostgreSQL database of this test's own."""
+    with new_database() as url:
+        yield url
 
 
 @pytest.fixture
@@ -234,8 +252,8 @@ def fake_provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeProvider]:
 
 
 @pytest.fixture
-def history(vault: Path, tmp_path: Path) -> Iterator[VaultHistory]:
-    recorder.attach(vault, tmp_path / "state")
+def history(vault: Path) -> Iterator[VaultHistory]:
+    attach_history(vault)
     found = recorder.history_of(vault)
     assert found is not None
     yield found

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,7 +16,9 @@ from cerebrum.api.deps import (
 )
 from cerebrum.api.trash import note_refusals_as_http_errors
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import move_in_index
+from cerebrum.index.own_moves import noted_in
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.notes.folder_move import (
     FolderExistsError,
@@ -55,7 +56,7 @@ class MovedFolder(BaseModel):
 
 def _move_each(
     vault: VaultRuntime,
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
     caller: Caller,
     move: tuple[str, str],
     notes: list[str],
@@ -64,7 +65,9 @@ def _move_each(
     root = vault.config.root
     moved = 0
     failed: list[str] = []
-    steps = move_folder(root, move, notes, notes_to_relink(vault.conn))
+    steps = move_folder(
+        root, move, notes, notes_to_relink(vault.index), noted_in(vault.index)
+    )
     while True:
         # Each on its own, or the history can't tell which note became which.
         with rest_change(root, caller, "move"):
@@ -76,7 +79,7 @@ def _move_each(
             continue
         moved += 1
         new_path = moved_path(path, *move)
-        move_in_index(vault.conn, root, (path, new_path), relinked)
+        move_in_index(vault.index, root, (path, new_path), relinked)
         follow_move(auth_db, vault.config, path, new_path)
     return moved, failed
 
@@ -90,7 +93,7 @@ def move_folder_route(
     body: MoveFolderRequest,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> MovedFolder:
     """Move a folder with everything in it, folders in it included. Links
     follow, as in a move of a single note."""

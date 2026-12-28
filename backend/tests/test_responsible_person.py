@@ -5,9 +5,6 @@ whose person is deactivated stops working until an admin names a new one
 
 from __future__ import annotations
 
-import json
-import sqlite3
-
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
@@ -17,6 +14,8 @@ from cerebrum.accounts.service import ForbiddenError
 from cerebrum.accounts.tokens import TokenLimits
 from cerebrum.accounts.vault_access import MAIN_VAULT_KEY
 from cerebrum.accounts.vault_rules import set_vault_rule_by
+from cerebrum.auth_db import AccountsStore, one
+from tests.accounts_sql import run
 from tests.mcp_test_support import (
     INITIALIZE_PAYLOAD,
     MCP_HEADERS,
@@ -35,8 +34,8 @@ def admin(client: TestClient) -> TestClient:
     return client
 
 
-def _auth_db(client: TestClient) -> sqlite3.Connection:
-    conn: sqlite3.Connection = client.app.state.auth_db
+def _auth_db(client: TestClient) -> AccountsStore:
+    conn: AccountsStore = client.app.state.auth_db
     return conn
 
 
@@ -55,11 +54,11 @@ def _create_agent(admin: TestClient) -> tuple[int, str]:
 
 
 def _responsible_of(admin: TestClient, user_id: int) -> int | None:
-    row = (
-        _auth_db(admin)
-        .execute("SELECT responsible_user_id FROM users WHERE id = ?", (user_id,))
-        .fetchone()
-    )
+    row = run(
+        _auth_db(admin),
+        "SELECT responsible_user_id FROM users WHERE id = %s",
+        (user_id,),
+    ).fetchone()
     return None if row[0] is None else int(row[0])
 
 
@@ -78,10 +77,8 @@ def _second_admin(admin: TestClient) -> tuple[int, dict[str, str]]:
     """A second admin, and the bearer header to act as them."""
     member = sign_up_member(admin)
     member_id = _account_id(admin, "member")
-    with _auth_db(admin):
-        _auth_db(admin).execute(
-            "UPDATE users SET is_admin = 1 WHERE id = ?", (member_id,)
-        )
+    with _auth_db(admin).writing() as conn:
+        conn.execute("UPDATE users SET is_admin = true WHERE id = %s", (member_id,))
     return member_id, member
 
 
@@ -156,9 +153,9 @@ def test_an_agent_with_no_responsible_person_at_all_is_refused(
     """Only reachable by a database edited outside the app, but the check
     must not read a missing person as a pass."""
     agent_id, token = _create_agent(admin)
-    with _auth_db(admin) as conn:
+    with _auth_db(admin).writing() as conn:
         conn.execute(
-            "UPDATE users SET responsible_user_id = NULL WHERE id = ?", (agent_id,)
+            "UPDATE users SET responsible_user_id = NULL WHERE id = %s", (agent_id,)
         )
 
     response = admin.get("/api/notes", headers={"Authorization": f"Bearer {token}"})
@@ -221,13 +218,11 @@ def test_handing_over_is_recorded_in_the_activity_log(
 
     _hand_over(admin, agent_id, {"responsible_user_id": member_id})
 
-    row = (
-        _auth_db(admin)
-        .execute("SELECT action, detail FROM activity ORDER BY id DESC LIMIT 1")
-        .fetchone()
-    )
+    row = run(
+        _auth_db(admin), "SELECT action, detail FROM activity ORDER BY id DESC LIMIT 1"
+    ).fetchone()
     assert row["action"] == "agent-responsible-changed"
-    assert json.loads(row["detail"]) == {
+    assert row["detail"] == {
         "account_id": agent_id,
         "from": admin_id,
         "to": member_id,
@@ -304,16 +299,17 @@ def test_a_non_admin_cannot_hand_an_agent_over(admin: TestClient) -> None:
 # R28 / AE10: an agent's access is capped at write.
 
 
-def _new_agent_row(auth_db: sqlite3.Connection) -> int:
-    with auth_db:
-        cursor = auth_db.execute(
+def _new_agent_row(auth_db: AccountsStore) -> int:
+    with auth_db.writing() as conn:
+        cursor = conn.execute(
             "INSERT INTO users (username, password_hash, created_at, kind)"
             " VALUES ('agent', '!no-password', '2026-01-01T00:00:00', 'agent')"
+            " RETURNING id"
         )
-    return int(cursor.lastrowid or 0)
+        return int(one(cursor)["id"])
 
 
-def _set_rule(auth_db: sqlite3.Connection, user_id: int, role: str) -> None:
+def _set_rule(auth_db: AccountsStore, user_id: int, role: str) -> None:
     """A rule on `hr` for `user_id`, as the account itself asks for it: the
     account is no admin and holds no other rule, so only R28 can refuse."""
     vault_id(auth_db, "hr")
@@ -322,69 +318,69 @@ def _set_rule(auth_db: sqlite3.Connection, user_id: int, role: str) -> None:
 
 @pytest.mark.parametrize("role", ["maintainer", "owner"])
 def test_an_agent_is_refused_a_maintainer_or_owner_rule(
-    auth_db: sqlite3.Connection, role: str
+    auth_db: AccountsStore, role: str
 ) -> None:
     agent_id = _new_agent_row(auth_db)
 
     with pytest.raises(ForbiddenError, match="agent"):
         _set_rule(auth_db, agent_id, role)
 
-    assert auth_db.execute("SELECT COUNT(*) FROM vault_rules").fetchone()[0] == 0
+    assert run(auth_db, "SELECT COUNT(*) FROM vault_rules").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("role", ["none", "read", "write"])
 def test_an_agent_may_hold_any_rule_up_to_write(
-    auth_db: sqlite3.Connection, role: str
+    auth_db: AccountsStore, role: str
 ) -> None:
     agent_id = _new_agent_row(auth_db)
 
     _set_rule(auth_db, agent_id, role)
 
-    stored = auth_db.execute("SELECT role FROM vault_rules").fetchone()
+    stored = run(auth_db, "SELECT role FROM vault_rules").fetchone()
     assert stored["role"] == role
 
 
 @pytest.mark.parametrize("role", ["write", "maintainer", "owner"])
 def test_a_person_may_hold_the_rungs_from_write_up(
-    auth_db: sqlite3.Connection, role: str
+    auth_db: AccountsStore, role: str
 ) -> None:
-    with auth_db:
-        auth_db.execute(
+    with auth_db.writing() as conn:
+        conn.execute(
             "INSERT INTO users (username, password_hash, created_at)"
             " VALUES ('alice', 'hash', '2026-01-01T00:00:00')"
         )
 
     _set_rule(auth_db, 1, role)
 
-    assert auth_db.execute("SELECT role FROM vault_rules").fetchone()["role"] == role
+    assert run(auth_db, "SELECT role FROM vault_rules").fetchone()["role"] == role
 
 
 def test_an_account_that_signs_in_through_a_provider_is_a_person_not_an_agent(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
     person_id = _new_agent_row(auth_db)
-    with auth_db:
-        auth_db.execute(
+    with auth_db.writing() as conn:
+        conn.execute(
             "INSERT INTO oidc_identities (issuer, subject, user_id, created_at)"
-            " VALUES ('https://idp.example', 's', ?, '2026-01-01T00:00:00')",
+            " VALUES ('https://idp.example', 's', %s, '2026-01-01T00:00:00')",
             (person_id,),
         )
-        auth_db.execute("UPDATE users SET kind = 'person' WHERE id = ?", (person_id,))
+        conn.execute("UPDATE users SET kind = 'person' WHERE id = %s", (person_id,))
 
     _set_rule(auth_db, person_id, "maintainer")
 
-    assert auth_db.execute("SELECT role FROM vault_rules").fetchone()["role"] == (
+    assert run(auth_db, "SELECT role FROM vault_rules").fetchone()["role"] == (
         "maintainer"
     )
 
 
 def test_creating_an_agent_as_a_maintainer_is_refused_and_creates_nothing(
-    auth_db: sqlite3.Connection,
+    auth_db: AccountsStore,
 ) -> None:
-    with auth_db:
-        auth_db.execute(
+    with auth_db.writing() as conn:
+        conn.execute(
             "INSERT INTO users (username, password_hash, is_admin, created_at)"
-            " VALUES ('root', 'hash', 1, '2026-01-01T00:00:00')"
+            " VALUES ('root', 'hash', true, '2026-01-01T00:00:00')"
         )
     agent = NewAgent(
         username="bot",
@@ -398,7 +394,7 @@ def test_creating_an_agent_as_a_maintainer_is_refused_and_creates_nothing(
         create_agent_account(1, agent, auth_db)
 
     counts = [
-        auth_db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        run(auth_db, f"SELECT COUNT(*) FROM {table}").fetchone()[0]
         for table in ("users", "vault_rules", "api_tokens")
     ]
     assert counts == [1, 0, 0]

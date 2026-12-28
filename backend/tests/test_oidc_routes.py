@@ -11,7 +11,6 @@ the cookie back."""
 from __future__ import annotations
 
 import logging
-import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -22,7 +21,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.accounts.service import NO_PASSWORD_HASH
-from cerebrum.auth_db import hash_token
+from cerebrum.auth_db import AccountsStore, hash_token
+from tests.accounts_sql import run
 from tests.mcp_test_support import issue_test_access_token
 from tests.oidc_fake import ISSUER, FakeProvider, configure_oidc_env
 
@@ -36,8 +36,8 @@ _JWT_SECRET = "x" * 32
 # -- helpers -------------------------------------------------------------------
 
 
-def _auth_db(client: TestClient) -> sqlite3.Connection:
-    auth_db: sqlite3.Connection = client.app.state.auth_db
+def _auth_db(client: TestClient) -> AccountsStore:
+    auth_db: AccountsStore = client.app.state.auth_db
     return auth_db
 
 
@@ -56,40 +56,35 @@ def _create_invite(client: TestClient, admin_token: str) -> str:
 
 
 def _user_id(client: TestClient, username: str) -> int:
-    row = (
-        _auth_db(client)
-        .execute("SELECT id FROM users WHERE username = ?", (username,))
-        .fetchone()
-    )
+    row = run(
+        _auth_db(client), "SELECT id FROM users WHERE username = %s", (username,)
+    ).fetchone()
     assert row is not None, f"no user {username!r}"
     return int(row["id"])
 
 
 def _count(client: TestClient, table: str) -> int:
-    row = _auth_db(client).execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()
+    row = run(_auth_db(client), f"SELECT COUNT(*) AS n FROM {table}").fetchone()
     return int(row["n"])
 
 
 def _link(client: TestClient, user_id: int, subject: str, issuer: str = ISSUER) -> None:
-    with _auth_db(client) as auth_db:
-        auth_db.execute(
+    with _auth_db(client).writing() as conn:
+        conn.execute(
             """
             INSERT INTO oidc_identities (issuer, subject, user_id, created_at)
-            VALUES (?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s)
             """,
             (issuer, subject, user_id, datetime.now(UTC).isoformat()),
         )
 
 
 def _invite_consumed_by(client: TestClient, invite_token: str) -> Any:
-    row = (
-        _auth_db(client)
-        .execute(
-            "SELECT consumed_by FROM invites WHERE token_hash = ?",
-            (hash_token(invite_token),),
-        )
-        .fetchone()
-    )
+    row = run(
+        _auth_db(client),
+        "SELECT consumed_by FROM invites WHERE token_hash = %s",
+        (hash_token(invite_token),),
+    ).fetchone()
     assert row is not None
     return row["consumed_by"]
 
@@ -239,13 +234,11 @@ def test_login_with_a_deactivated_account_is_refused(
     response = _run_flow(client, fake_provider)
 
     _assert_failure(response, "/login?oidc_error=inactive")
-    sessions = (
-        _auth_db(client)
-        .execute(
-            "SELECT COUNT(*) AS n FROM refresh_tokens WHERE user_id = ?", (bob_id,)
-        )
-        .fetchone()
-    )
+    sessions = run(
+        _auth_db(client),
+        "SELECT COUNT(*) AS n FROM refresh_tokens WHERE user_id = %s",
+        (bob_id,),
+    ).fetchone()
     assert sessions["n"] == 0
 
 
@@ -266,23 +259,19 @@ def test_invite_sign_up_creates_a_linked_passwordless_account(
     assert response.headers["location"] == "/?oidc=1"
     _assert_flow_cookie_cleared(response)
 
-    row = (
-        _auth_db(client)
-        .execute(
-            "SELECT id, password_hash, kind, is_admin, is_active FROM users "
-            "WHERE username = 'carol'"
-        )
-        .fetchone()
-    )
+    row = run(
+        _auth_db(client),
+        "SELECT id, password_hash, kind, is_admin, is_active FROM users "
+        "WHERE username = 'carol'",
+    ).fetchone()
     assert row["password_hash"] == NO_PASSWORD_HASH
     assert row["kind"] == "person"  # no password, but it signs in elsewhere
     assert row["is_admin"] == 0
     assert row["is_active"] == 1
-    identity = (
-        _auth_db(client)
-        .execute("SELECT issuer, subject, user_id, display_name FROM oidc_identities")
-        .fetchone()
-    )
+    identity = run(
+        _auth_db(client),
+        "SELECT issuer, subject, user_id, display_name FROM oidc_identities",
+    ).fetchone()
     assert tuple(identity) == (ISSUER, fake_provider.subject, row["id"], "alice")
     assert _invite_consumed_by(client, invite) == row["id"]
 
@@ -318,7 +307,7 @@ def test_invite_consumed_before_the_callback_is_refused(
     response = _callback(client, code=code, state=state)
 
     _assert_failure(response, "/register?oidc_error=invite_invalid&username=carol")
-    users = _auth_db(client).execute("SELECT username FROM users").fetchall()
+    users = run(_auth_db(client), "SELECT username FROM users").fetchall()
     assert sorted(row["username"] for row in users) == ["admin", "dave"]
     assert _count(client, "oidc_identities") == 0
 
@@ -467,11 +456,10 @@ def _run_link_flow(
 
 
 def _identities(client: TestClient) -> list[tuple[str, int]]:
-    rows = (
-        _auth_db(client)
-        .execute("SELECT subject, user_id FROM oidc_identities ORDER BY subject")
-        .fetchall()
-    )
+    rows = run(
+        _auth_db(client),
+        "SELECT subject, user_id FROM oidc_identities ORDER BY subject",
+    ).fetchall()
     return [(row["subject"], row["user_id"]) for row in rows]
 
 
@@ -563,11 +551,9 @@ def test_link_ignores_a_link_from_another_issuer(
     response = _run_link_flow(client, fake_provider, bob_token)
 
     assert response.headers["location"] == "/settings"
-    rows = (
-        _auth_db(client)
-        .execute("SELECT issuer, subject FROM oidc_identities ORDER BY issuer")
-        .fetchall()
-    )
+    rows = run(
+        _auth_db(client), "SELECT issuer, subject FROM oidc_identities ORDER BY issuer"
+    ).fetchall()
     assert [tuple(row) for row in rows] == [
         (ISSUER, fake_provider.subject),
         ("https://old-idp.test", "old-subject"),
@@ -649,8 +635,8 @@ def test_passwordless_account_links_without_a_password(
     carol_token = client.post("/api/auth/refresh").json()["access_token"]
     # As after the operator switched provider: carol's link is under the
     # old issuer, so she has none for the configured one.
-    with _auth_db(client) as auth_db:
-        auth_db.execute("UPDATE oidc_identities SET issuer = 'https://old-idp.test'")
+    with _auth_db(client).writing() as conn:
+        conn.execute("UPDATE oidc_identities SET issuer = 'https://old-idp.test'")
 
     response = _run_link_flow(client, fake_provider, carol_token, password=None)
 
@@ -701,20 +687,18 @@ _ADMIN_GROUP = "cerebrum-admins"
 
 
 def _is_admin(client: TestClient, username: str) -> bool:
-    row = (
-        _auth_db(client)
-        .execute("SELECT is_admin FROM users WHERE username = ?", (username,))
-        .fetchone()
-    )
+    row = run(
+        _auth_db(client), "SELECT is_admin FROM users WHERE username = %s", (username,)
+    ).fetchone()
     assert row is not None, f"no user {username!r}"
     return bool(row["is_admin"])
 
 
 def _set_admin(client: TestClient, username: str, is_admin: bool = True) -> None:
-    with _auth_db(client) as auth_db:
-        auth_db.execute(
-            "UPDATE users SET is_admin = ? WHERE username = ?",
-            (int(is_admin), username),
+    with _auth_db(client).writing() as conn:
+        conn.execute(
+            "UPDATE users SET is_admin = %s WHERE username = %s",
+            (is_admin, username),
         )
 
 
@@ -791,8 +775,8 @@ def test_demoting_the_only_active_admin_is_skipped_and_logged(
     _set_admin(client, "carol")
     # The bootstrap admin's password no longer counts: the account is
     # deactivated.
-    with _auth_db(client) as auth_db:
-        auth_db.execute("UPDATE users SET is_active = 0 WHERE username = 'admin'")
+    with _auth_db(client).writing() as conn:
+        conn.execute("UPDATE users SET is_active = false WHERE username = 'admin'")
     configure_oidc_env(monkeypatch, OIDC_ADMIN_GROUP=_ADMIN_GROUP)
 
     with caplog.at_level(logging.WARNING, logger="cerebrum.accounts.oidc_accounts"):

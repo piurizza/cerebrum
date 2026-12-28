@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import random
+import re
 import signal
 import socket
 import sqlite3
@@ -12,15 +14,19 @@ import time
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import httpx2 as httpx
+import psycopg
 import pytest
 
+from cerebrum.accounts.vault_identity import reconcile_vaults
 from cerebrum.history import recorder, versions, worker
+from cerebrum.history.copy_file import FILE_NAME
+from cerebrum.history.errors import HistoryError
 from cerebrum.history.packing import pack_change, unpack_change
 from cerebrum.history.recorder import change
-from cerebrum.history.versions import FILE_NAME, HistoryError, VaultHistory
+from cerebrum.history.versions import VaultHistory
 from cerebrum.notes.service import (
     delete_note,
     move_note,
@@ -29,19 +35,31 @@ from cerebrum.notes.service import (
 from cerebrum.notes.trash import discard_note, restore_note
 from cerebrum.settings import Settings
 from tests.mcp_test_support import issue_test_access_token, mcp_test_client
+from tests.postgres_support import attach_history, connect_accounts, connect_pool
 from tests.test_mcp_tools import _call, _mcp_server
 
 DAY = 86_400
 
 
+def _run(statement: str) -> list[tuple[object, ...]]:
+    with connect_pool().connection() as conn, conn.transaction():
+        found = conn.execute(statement.encode())
+        return [tuple(row.values()) for row in found] if found.description else []
+
+
 def _rows(history: VaultHistory, columns: str) -> list[tuple[object, ...]]:
-    with closing(sqlite3.connect(history.folder / FILE_NAME)) as db:
-        return db.execute(f"SELECT {columns} FROM versions ORDER BY n").fetchall()
+    return _run(
+        f"SELECT {columns} FROM note_versions JOIN histories ON id = history"
+        f" WHERE vault = '{history.vault}' ORDER BY n"
+    )
 
 
 def _log(history: VaultHistory) -> list[str]:
     """What was done to each note, the oldest first: who, through what, what."""
-    columns = "coalesce(account, '-'), channel, action, CAST(path AS TEXT)"
+    columns = (
+        "coalesce(account, '-') AS who, channel, action,"
+        " convert_from(path, 'UTF8') AS path"
+    )
     return [" ".join(map(str, row)) for row in _rows(history, columns)]
 
 
@@ -204,30 +222,21 @@ def test_many_versions_are_small_and_each_is_whole(history: VaultHistory) -> Non
     assert size < len(texts[0]) * 3
 
 
-def _hold(history: VaultHistory, text: bytes) -> bool:
-    return any(text in file.read_bytes() for file in history.folder.iterdir())
-
-
 def test_versions_past_the_retention_are_gone(
     vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(versions.time, "time", lambda: clock)
-    # What is packed can't be looked for.
-    monkeypatch.setattr(versions, "pack", lambda text: text)
-    monkeypatch.setattr(versions, "unpack", lambda data: data)
     clock = 1_700_000_000.0
     write_note(vault, "still.md", "never changed")
     for text in ("password", "clean", "newer"):
         clock += 10 * DAY
         write_note(vault, "a.md", text)
-    assert _hold(history, b"password")
 
     # The version in force at the cutoff stays.
     assert history.forget_before(int(clock) - 5 * DAY)
     assert not history.forget_before(int(clock) - 5 * DAY)
     assert _texts(history, "a.md") == ["clean", "newer"]
     assert _texts(history, "still.md") == ["never changed"]
-    assert not _hold(history, b"password")
 
     write_note(vault, "a.md", "after")
     assert history.forget_before(int(clock) + DAY)
@@ -250,7 +259,7 @@ def _live_through(history: VaultHistory, number: int, rng: random.Random) -> Non
 
 
 def _every_text(history: VaultHistory) -> dict[int, bytes | None]:
-    rows = _rows(history, "n, CAST(path AS TEXT), kind")
+    rows = _rows(history, "n, convert_from(path, 'UTF8') AS path, kind")
     return {
         cast(int, n): history.text(cast(int, n), str(path))
         for n, path, kind in rows
@@ -306,12 +315,12 @@ def test_a_clean_up_that_stopped_is_finished_later(
 
     def stops(self: VaultHistory, db: object, n: int, dropped: object) -> None:
         if n == 5:
-            raise sqlite3.OperationalError("disk full")
+            raise psycopg.DataError("damaged")
         real(self, db, n, dropped)
 
     with monkeypatch.context() as patched:
         patched.setattr(VaultHistory, "_stand_alone", stops)
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(HistoryError):
             history.forget_before(later)
     assert len(_texts(history, "a.md")) == 6
 
@@ -323,9 +332,7 @@ def test_a_damaged_version_harms_no_other(vault: Path, history: VaultHistory) ->
     write_note(vault, "b.md", "password")
     for number in range(3):
         write_note(vault, "a.md", "same " * 50 + str(number))
-    with closing(sqlite3.connect(history.folder / FILE_NAME)) as db:
-        db.execute("UPDATE versions SET data = x'00' WHERE n = 3")
-        db.commit()
+    _run("UPDATE note_versions SET data = '\\x00' WHERE n = 3")
     for number in range(3, 6):
         write_note(vault, "a.md", "same " * 50 + str(number))
     write_note(vault, "b.md", "clean")
@@ -340,9 +347,7 @@ def test_a_damaged_version_harms_no_other(vault: Path, history: VaultHistory) ->
             assert history.text(version.n, "a.md") is not None
 
     # Nor does it keep old text from being dropped.
-    with closing(sqlite3.connect(history.folder / FILE_NAME)) as db:
-        db.execute("UPDATE versions SET at = 5 WHERE n <= 4")
-        db.commit()
+    _run("UPDATE note_versions SET at = 5 WHERE n <= 4")
     assert history.forget_before(5)
     assert [v.n for v in history.versions("a.md", None, 9)] == [7, 6, 5, 4]
     assert _texts(history, "b.md") == ["password", "clean"]
@@ -354,15 +359,10 @@ def test_a_save_that_the_history_missed_is_found_by_the_scan(
     vault: Path, history: VaultHistory
 ) -> None:
     write_note(vault, "a.md", "one")
-    db = sqlite3.connect(history.folder / FILE_NAME)
-    db.execute(
-        "CREATE TRIGGER full BEFORE INSERT ON versions"
-        " BEGIN SELECT RAISE(ABORT, 'disk full'); END"
-    )
+    _run("ALTER TABLE note_versions ADD CONSTRAINT never CHECK (n < 2)")
     assert "two" in write_note(vault, "a.md", "two").content
     assert history.is_failing
-    db.execute("DROP TRIGGER full")
-    db.close()
+    _run("ALTER TABLE note_versions DROP CONSTRAINT never")
 
     worker.Scan().run(history)
     assert not history.is_failing
@@ -395,9 +395,10 @@ def test_a_change_whose_save_failed_replaces_no_other_version(
 def test_a_reader_does_not_hold_up_a_save(history: VaultHistory) -> None:
     history.record(recorder.outside("edit"), [("a.md", b"one")])
     with history._reads() as db:  # pylint: disable=protected-access
-        assert db.execute("SELECT count(*) FROM versions").fetchone() == (1,)
+        count = "SELECT count(*) AS count FROM note_versions"
+        assert db.execute(count).fetchone() == {"count": 1}
         history.record(recorder.outside("edit"), [("a.md", b"two")])
-        assert db.execute("SELECT count(*) FROM versions").fetchone() == (1,)
+        assert db.execute(count).fetchone() == {"count": 1}
     assert len(history.versions("a.md", None, 9)) == 2
 
 
@@ -412,12 +413,44 @@ def test_many_threads_at_once(vault: Path, history: VaultHistory) -> None:
         thread.start()
     while any(thread.is_alive() for thread in threads):
         history.forget_before(0)
-        history.tidy()
         history.now()
     for thread in threads:
         thread.join()
     assert len(_log(history)) == 80
     assert not history.is_failing
+
+
+def test_a_scan_ends_early_when_the_server_stops(
+    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
+    for number in range(200):
+        (vault / f"{number}.md").write_text("one")
+    record = history.record
+    begun = threading.Event()
+
+    def slowly(*args: Any) -> Any:
+        begun.set()
+        time.sleep(0.05)
+        return record(*args)
+
+    monkeypatch.setattr(history, "record", slowly)
+
+    async def stop_it() -> None:
+        rounds = worker.Rounds()
+        assert rounds.is_due(100, history)
+        running = asyncio.create_task(worker._stoppable(rounds, 100, history))  # pylint: disable=protected-access
+        await asyncio.to_thread(begun.wait, 10)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    asyncio.run(stop_it())
+    seen = len(history.paths())
+    assert 0 < seen < 100
+    # The thread has ended too.
+    time.sleep(0.2)
+    assert len(history.paths()) == seen
 
 
 def test_a_round_that_fails_is_tried_again(
@@ -429,57 +462,176 @@ def test_a_round_that_fails_is_tried_again(
     with monkeypatch.context() as patched:
         patched.setattr(VaultHistory, "forget_before", None)
         assert rounds.is_due(100, history)
-        rounds.run(100, history)
+        rounds.run(100, history, threading.Event())
     assert history.paths() == ["a.md"]
     assert not rounds.is_due(100 + worker.RETRY_SECONDS - 1, history)
     assert rounds.is_due(100 + worker.RETRY_SECONDS, history)
 
-    rounds.run(200, history)
+    rounds.run(200, history, threading.Event())
     assert not rounds.is_due(201, history)
 
 
+def _old_file(folder: Path, script: str | None = None) -> Path:
+    """The history that `tests/data/history_0_10.sql` makes."""
+    folder.mkdir(exist_ok=True)
+    file = folder / FILE_NAME
+    with closing(sqlite3.connect(file)) as db:
+        db.executescript(
+            script or (Path(__file__).parent / "data/history_0_10.sql").read_text()
+        )
+    return file
+
+
+def test_the_history_of_0_10_goes_on(vault: Path, tmp_path: Path) -> None:
+    old = _old_file(tmp_path / "old")
+    kept = old.read_bytes()
+    attach_history(vault, old_file=old)
+    history = recorder.history_of(vault)
+    assert history is not None
+    with closing(sqlite3.connect(old)) as db:
+        columns = "n, path, at, account, channel, action, kind, other, hash, data"
+        rows = db.execute(f"SELECT {columns} FROM versions ORDER BY n").fetchall()
+        last = db.execute("SELECT max(n) FROM versions").fetchone()[0]
+    assert _rows(history, columns) == rows
+    assert [text[-5:] for text in _texts(history, "sub/b.md")] == [
+        "e\ntwo",
+        "e\ntwo",
+        "three",
+    ]
+    # A cursor from before the update still works.
+    cursor = (Path(__file__).parent / "data/history_0_10.sql").read_text()
+    cursor = cursor.split("\n", maxsplit=1)[0].rsplit(" ", maxsplit=1)[1]
+    (vault / "sub").mkdir()
+    (vault / "sub/b.md").write_bytes(history.text(last - 1, "sub/b.md") or b"")
+    worker.Scan().run(history)
+    with change(vault, "edit", "3", "web"):
+        write_note(vault, "sub/b.md", "four")
+    found = history.after(cursor, 9)
+    assert found is not None
+    assert [(one.n, one.account) for one in found[0]] == [(last + 1, "3")]
+    recorder.detach(vault)
+
+    # Once: what the older version does later is not in it.
+    attach_history(vault, old_file=old)
+    assert len(_rows(history, "n")) == len(rows) + 1
+    recorder.detach(vault)
+    assert old.read_bytes() == kept
+
+
+def test_an_old_file_that_was_never_used(vault: Path, tmp_path: Path) -> None:
+    old = tmp_path / FILE_NAME
+    old.touch()
+    attach_history(vault, old_file=old)
+    history = recorder.history_of(vault)
+    assert history is not None and history.paths() == []
+    recorder.detach(vault)
+
+
+@pytest.mark.parametrize("content", [b"damaged" * 1000, None])
 def test_without_a_history_the_notes_are_still_served(
-    vault: Path, tmp_path: Path
+    vault: Path, tmp_path: Path, content: bytes | None
 ) -> None:
-    (tmp_path / "state").mkdir()
-    (tmp_path / "state" / FILE_NAME).write_bytes(b"damaged" * 1000)
-    recorder.attach(vault, tmp_path / "state")
+    if content is None:
+        old = _old_file(tmp_path, "PRAGMA user_version = 99")
+    else:
+        old = tmp_path / FILE_NAME
+        old.write_bytes(content)
+    kept = old.read_bytes()
+    attach_history(vault, old_file=old)
 
     assert recorder.history_of(vault) is None
     assert recorder.has_failed(vault)
     assert write_note(vault, "a.md", "one").path == "a.md"
     recorder.detach(vault)
-    # It may hold what can be saved.
-    assert (tmp_path / "state" / FILE_NAME).read_bytes() == b"damaged" * 1000
+    # It may hold what can be saved, and the next start tries again.
+    assert old.read_bytes() == kept
+    assert _run("SELECT count(*) FROM histories") == [(0,)]
+
+
+def test_a_copy_that_stops_leaves_nothing(vault: Path, tmp_path: Path) -> None:
+    old = _old_file(tmp_path)
+    with closing(sqlite3.connect(old)) as db:
+        db.execute("UPDATE versions SET at = 'x' WHERE n = 4")
+        db.commit()
+    attach_history(vault, old_file=old)
+    assert recorder.has_failed(vault)
+    recorder.detach(vault)
+    assert _run("SELECT count(*) FROM histories") == [(0,)]
 
 
 def test_a_problem_that_passes_does_not_need_a_restart(
-    vault: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A file where the folder should go.
-    (tmp_path / "state").write_text("")
-    recorder.attach(vault, tmp_path / "state")
-    (tmp_path / "state").unlink()
-    recorder.attach(vault, tmp_path / "state")
+    pool = connect_pool()
+    with monkeypatch.context() as patched:
+
+        def gone() -> None:
+            raise psycopg.OperationalError("no answer")
+
+        patched.setattr(pool, "connection", gone)
+        recorder.attach(vault, "@main", pool)
+        assert recorder.has_failed(vault)
+    recorder.attach(vault, "@main", pool)
     assert recorder.has_failed(vault)
 
     later = time.monotonic() + recorder.RETRY_SECONDS
     monkeypatch.setattr(recorder.time, "monotonic", lambda: later)
-    recorder.attach(vault, tmp_path / "state")
+    recorder.attach(vault, "@main", pool)
     assert recorder.history_of(vault) is not None
     assert not recorder.has_failed(vault)
     recorder.detach(vault)
 
 
-def test_a_file_of_a_newer_cerebrum_is_left_alone(
-    vault: Path, tmp_path: Path, history: VaultHistory
-) -> None:
+def test_each_vault_has_its_own(vault: Path, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    attach_history(vault)
+    attach_history(other, "other")
     write_note(vault, "a.md", "one")
+    write_note(other, "a.md", "theirs")
+    write_note(other, "a.md", "theirs too")
+    mine, theirs = recorder.history_of(vault), recorder.history_of(other)
+    assert mine is not None and theirs is not None
+    assert _texts(mine, "a.md") == ["one"]
+    assert _texts(theirs, "a.md") == ["theirs", "theirs too"]
+    assert mine.text(2, "a.md") is None
+    assert theirs.after(mine.now(), 9) is None
+    assert theirs.forget_before(int(time.time()) + DAY)
+    assert _texts(mine, "a.md") == ["one"]
     recorder.detach(vault)
-    with closing(sqlite3.connect(history.folder / FILE_NAME)) as db:
-        db.execute("PRAGMA user_version = 99")
-    recorder.attach(vault, tmp_path / "state")
-    assert recorder.has_failed(vault)
+    recorder.detach(other)
+
+
+def test_two_servers_number_the_versions_together(
+    vault: Path, history: VaultHistory
+) -> None:
+    other = VaultHistory(vault, "@main", connect_pool())
+
+    def save(which: VaultHistory, path: str) -> None:
+        for number in range(30):
+            which.record(recorder.outside("edit"), [(path, b"%d" % number)])
+
+    threads = [
+        threading.Thread(target=save, args=args)
+        for args in ((history, "a.md"), (other, "b.md"), (other, "c.md"))
+    ]
+    cursor, seen = history.now(), 0
+    for thread in threads:
+        thread.start()
+    while any(thread.is_alive() for thread in threads) or seen < 90:
+        found = history.after(cursor, 7)
+        assert found is not None
+        page, cursor, _ = found
+        assert [one.n for one in page] == list(range(seen + 1, seen + 1 + len(page)))
+        seen += len(page)
+    for thread in threads:
+        thread.join()
+
+
+def test_a_note_with_a_very_long_path_is_left_out(history: VaultHistory) -> None:
+    long = "/".join([os.urandom(100).hex()] * 20) + ".md"
+    history.record(recorder.outside("edit"), [(long, b"one"), ("a.md", b"two")])
+    assert history.paths() == ["a.md"]
 
 
 def _settings(vault: Path, **values: object) -> Settings:
@@ -538,6 +690,7 @@ def _serve(vault: Path, port: int, log: Path) -> subprocess.Popen[bytes]:
 
 
 def test_a_hard_kill_during_saves_loses_none_of_them(tmp_path: Path) -> None:
+    connect_accounts()  # makes the database that the server is told of
     vault = tmp_path / "vault"
     vault.mkdir()
     with socket.socket() as probe:
@@ -566,7 +719,7 @@ def test_a_hard_kill_during_saves_loses_none_of_them(tmp_path: Path) -> None:
         os.killpg(server.pid, signal.SIGKILL)
         server.wait()
 
-    recorder.attach(vault, vault / ".cerebrum" / "index.sqlite3-history")
+    attach_history(vault)
     history = recorder.history_of(vault)
     assert history is not None
     texts = _texts(history, "n.md")
@@ -645,3 +798,130 @@ def test_every_route_and_tool_says_who_did_it(  # pylint: disable=too-many-local
         "1 mcp delete d.md",
         "1 mcp restore d.md",
     ]
+
+
+def test_starting_the_accounts_over_keeps_the_history(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = Path(__file__).parents[2] / "website/docs/help/troubleshooting.md"
+    commands = re.findall(r"-c '((?:TRUNCATE|INSERT)[^']+)'", page.read_text())
+    assert len(commands) == 2
+    monkeypatch.setenv("CEREBRUM_ACTIVITY_LOG", "true")
+    monkeypatch.setenv("CEREBRUM_HISTORY", "true")
+    with mcp_test_client(vault, monkeypatch) as client:
+        issue_test_access_token(client)
+        write_note(vault, "a.md", "one")
+    for command in commands:
+        _run(command)
+    assert _run("SELECT count(*) FROM users") == [(0,)]
+    with mcp_test_client(vault, monkeypatch) as client:
+        # The first account again, with the setup token.
+        auth = {"Authorization": f"Bearer {issue_test_access_token(client)}"}
+        assert client.get("/api/instance-settings", headers=auth).status_code == 200
+        history = recorder.history_of(vault)
+        assert history is not None
+        assert _texts(history, "a.md") == ["one"]
+
+
+def test_an_update_from_0_10_finds_its_history(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = vault / ".cerebrum" / "index.sqlite3-history"
+    folder.parent.mkdir()
+    _old_file(folder)
+    with mcp_test_client(vault, monkeypatch) as client:
+        issue_test_access_token(client)
+    # Off: it stays where it is until it is turned on.
+    assert _run("SELECT count(*) FROM histories") == [(0,)]
+    monkeypatch.setenv("CEREBRUM_HISTORY", "true")
+    with mcp_test_client(vault, monkeypatch):
+        history = recorder.history_of(vault)
+        assert history is not None and history.vault == "@main"
+        assert [one.action for one in history.versions("sub/b.md", None, 9)][-1] == (
+            "edit"
+        )
+
+
+def test_a_history_belongs_to_the_vault_and_not_to_the_name(tmp_path: Path) -> None:
+    accounts, pool = connect_accounts(), connect_pool()
+    folders = [tmp_path / name for name in ("main", "hr", "team")]
+    for folder in folders:
+        folder.mkdir()
+    main, hr, team = folders
+
+    def start(name: str, work: Path | None) -> None:
+        for folder in folders:
+            recorder.detach(folder)
+        vaults = [] if work is None else [{"name": "work", "path": work}]
+        configs = _settings(
+            main,
+            cerebrum_vault_name=name,
+            cerebrum_vaults=vaults,
+            cerebrum_history=True,
+        ).vault_configs()
+        reconcile_vaults(accounts, configs)
+        for config in configs:
+            worker.start_history(config, pool)
+
+    def paths(folder: Path) -> list[str]:
+        history = recorder.history_of(folder)
+        assert history is not None
+        return history.paths()
+
+    start("default", hr)
+    write_note(main, "a.md", "one")
+    write_note(hr, "salaries.md", "secret")
+    start("personal", hr)
+    assert (paths(main), paths(hr)) == (["a.md"], ["salaries.md"])
+
+    # Out of the settings and back: the same vault. With another folder it isn't.
+    start("personal", None)
+    start("personal", hr)
+    assert paths(hr) == ["salaries.md"]
+    start("personal", None)
+    start("personal", team)
+    assert paths(team) == []
+    assert _run("SELECT vault FROM histories WHERE vault LIKE 'work (%'")
+    for folder in folders:
+        recorder.detach(folder)
+
+
+def test_a_copy_without_a_long_path_keeps_what_came_after(
+    vault: Path, tmp_path: Path
+) -> None:
+    old = _old_file(tmp_path)
+    with closing(sqlite3.connect(old)) as db:
+        # The note was moved from there, and its new versions build on the old.
+        db.execute(
+            "UPDATE versions SET path = ? WHERE path = ?", (b"x" * 3000, b"a.md")
+        )
+        db.commit()
+    attach_history(vault, old_file=old)
+    history = recorder.history_of(vault)
+    assert history is not None
+    texts = _texts(history, "sub/b.md")
+    recorder.detach(vault)
+    assert [text[-5:] for text in texts] == ["e\ntwo", "three"]
+
+
+def test_saves_do_not_queue_for_a_database_that_is_gone(
+    history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = []
+
+    def gone() -> None:
+        asked.append(1)
+        raise psycopg.OperationalError("no answer")
+
+    now = time.monotonic()
+    monkeypatch.setattr(versions.time, "monotonic", lambda: now)
+    with monkeypatch.context() as patched:
+        # pylint: disable-next=protected-access
+        patched.setattr(history._pool, "connection", gone)
+        for _ in range(3):
+            with pytest.raises(HistoryError):
+                history.record(recorder.outside("edit"), [("a.md", b"one")])
+    assert len(asked) == 1
+    now += 6
+    history.record(recorder.outside("edit"), [("a.md", b"one")])
+    assert not history.is_failing

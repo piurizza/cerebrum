@@ -71,12 +71,15 @@ uses none of it behaves as before, with nothing new to configure.
   Two things are not moments. A calendar day (a daily note, the day a task was
   ticked) is the day where the person is: the browser's, or the time zone in
   Settings for MCP. A date somebody typed into a note stays as written.
-- <a id="history"></a>**History is a SQLite file beside the index**, off
+- <a id="history"></a>**History is in the database**, off
   unless `CEREBRUM_HISTORY` or a vault's `history` key turns it on, and never
-  for a read-only vault: `<index file>-history/history.sqlite3`. One row is what
+  for a read-only vault: `histories` and `note_versions`. One row is what
   one change did to one note: who (the account's id, never a name or an address),
-  through what, when, and the text. Not the index's own file: that one can be
-  made again, this one can't.
+  through what, when, and the text. It goes by the vault's key, as the access
+  rules do, so a name that comes to mean another folder doesn't show what was in the
+  old one. It refers to no account, so it outlives them. The file that 0.9 and 0.10 kept beside the index
+  (`<index file>-history/history.sqlite3`) is copied once, when a vault's history
+  first starts, with its numbers and cursors.
   - **A save writes its version itself**, under the lock of the note's file, so
     order and authors are right when two callers save one note, and a killed
     server loses no version of a save it confirmed. A failure is logged, never
@@ -90,9 +93,9 @@ uses none of it behaves as before, with nothing new to configure.
     is about to replace such a version records it first.
   - **Retention** (`CEREBRUM_HISTORY_RETENTION_DAYS`, 365; 0 keeps all) drops,
     daily, the versions that were replaced or deleted before that. A later one
-    built on a dropped one gets its whole text first, and the file is cleared of
-    what was dropped. A purge from the trash leaves the versions until then, so a
-    mistaken one can be undone.
+    built on a dropped one gets its whole text first. What was dropped can
+    stay in PostgreSQL's files until it uses the space again. A purge from the
+    trash leaves the versions until then, so a mistaken one can be undone.
   - **A note's history follows it through moves**, and stops where another
     note had left the path. So the versions of a deleted note are out of reach
     once another note was moved to its path.
@@ -108,7 +111,8 @@ uses none of it behaves as before, with nothing new to configure.
     also lists the deleted notes that only the history has. The service worker
     keeps no version for offline use, or removed text would stay in browsers.
   - **The change feed** (`GET /changes`) gives the rows in their order, so a
-    poller misses nothing. Only a change that was still being made can come twice:
+    poller misses nothing: whoever adds a version locks its history until it is
+    saved, so no number shows up after a higher one. Only a change that was still being made can come twice:
     its last version replaces the one told. A cursor names a row and is
     signed with a secret made at each start of the server: a reader can't make
     one up to see the names of notes deleted before, and one from before an older
@@ -138,25 +142,30 @@ uses none of it behaves as before, with nothing new to configure.
 - A derived, disposable **index** lives at `<vault>/.cerebrum/index.sqlite3`
   (configurable via `CEREBRUM_INDEX_PATH`). It exists purely for fast
   queries (listing, backlinks, graph, search) and can be deleted and
-  rebuilt from the vault at any time with no data loss.
-- **Accounts, sessions and API tokens** live in a separate SQLite database,
-  by default `<vault>/.cerebrum/auth.sqlite3` (configurable via
-  `CEREBRUM_AUTH_DB_PATH`). Unlike the index it is not derived: back it up.
-  Setting both paths outside the vault keeps all of Cerebrum's own state out
-  of the notes folder, for a vault another tool owns. It also holds invites
+  rebuilt from the vault at any time with no data loss. It must be on a disk
+  of the machine the server runs on, not in a network folder: its connections
+  share memory (see [Reading and writing](#reading-and-writing)). A vault of 2,000
+  notes or more also has a folder beside that file, `index.sqlite3-words`, just as
+  derived (see [Ranking in a large vault](#ranking-in-a-large-vault)).
+- **Accounts, sessions and API tokens** live in a PostgreSQL database (16 or
+  newer, `CEREBRUM_DATABASE_URL`), the accounts database. Unlike the index it is
+  not derived: back it up. Compose runs one beside the backend, unless that
+  variable names another server. It also holds invites
   and the links between accounts and identities at an OpenID Connect
   provider (`oidc_identities`: issuer plus subject). An account created
   through the provider has no password; its `password_hash` holds a fixed
   marker that no password matches. Per-account vault access lives there too
-  (`vault_rules`, see [Access](#access)). New tables use
-  `CREATE TABLE IF NOT EXISTS`; other schema changes are numbered steps in
-  `auth_db.py`'s `_MIGRATIONS`, applied by `PRAGMA user_version` at
-  `connect()`, one transaction per step. Step 1 added `api_tokens.read_only`
-  and `api_tokens.created_by`.
+  (`vault_rules`, see [Access](#access)). Changes to its
+  tables are the numbered files in `database/migrations/`, which the server runs
+  once each at startup, in one transaction. A server that finds the accounts file
+  of 0.9 or 0.10 (`auth.sqlite3`) and no accounts in the database copies them, in
+  one transaction that is dropped if a table's row count differs, and never
+  changes the file. It notes that in `auth.sqlite3.copied` beside it, and then
+  refuses to start on an empty database: old accounts must not come back unasked.
 - **Read-only mode** (`CEREBRUM_VAULT_READ_ONLY=true`) serves a vault some
   other tool owns -- a git checkout a cron keeps pulled, a synced folder, an
   Obsidian vault edited elsewhere -- without ever writing to it. Startup
-  refuses an index or accounts database inside the vault (SQLite's side
+  refuses an index, or the accounts file of 0.10, inside the vault (SQLite's side
   files would still be writes), and does not create a missing vault folder.
   Every write path is closed twice: the REST and MCP layers refuse it, and
   the note and attachment write functions themselves raise as a backstop.
@@ -172,7 +181,7 @@ uses none of it behaves as before, with nothing new to configure.
   is never inherited (a note path means nothing in another vault); `index_path` defaults to
   `<path>/.cerebrum/index.sqlite3`, the main vault's own rule. The main vault
   is named by `CEREBRUM_VAULT_NAME` (default `default`) and keeps
-  `CEREBRUM_INDEX_PATH` and the accounts database default
+  `CEREBRUM_INDEX_PATH` and the place where 0.10 kept the accounts
   (`<main vault>/.cerebrum/auth.sqlite3`): there is one accounts database for
   every vault. `Settings.vault_configs()` builds the registry, main vault
   first, and the lifespan gives each vault its own index connection, file
@@ -181,10 +190,10 @@ uses none of it behaves as before, with nothing new to configure.
   stay global. Startup refuses, naming the vault: a name that isn't
   `[a-z0-9][a-z0-9_-]{0,63}` or is used twice (the main vault's included),
   folders that are the same or nested, two vaults sharing an index file, an
-  index that is the accounts database, any vault's index inside another
+  index that is the accounts file of 0.10, any vault's index inside another
   vault's folder (its own is fine; this covers the main vault's
   `CEREBRUM_INDEX_PATH` inside an extra vault), and a read-only vault holding any
-  index or the accounts database (so a read-only extra vault must set
+  index or the accounts file of 0.10 (so a read-only extra vault must set
   `index_path`). After each vault's startup scan, startup also refuses two
   vaults whose folders are one folder, or nested, on disk (compared by
   `st_dev`/`st_ino`, which catches bind mounts of `~/notes` and
@@ -195,8 +204,8 @@ uses none of it behaves as before, with nothing new to configure.
   writable, at startup and again by a write that finds it gone, as a
   single-vault install always has; any other missing folder is not: that
   vault serves nothing, its writes are refused (REST 503, MCP tool error,
-  `read_only.py`'s net) and its watcher isn't started until a restart,
-  while the backstop rescan picks its notes up once it appears. When its
+  `read_only.py`'s net) and it isn't watched. Every process looks for the folder
+  once a second, and starts the vault over when it appears. When its
   index would live inside the missing folder, it is kept in memory instead.
   A path that exists but isn't a folder counts as missing. An extra vault
   whose index can't be opened or built at startup (an unwritable index
@@ -221,16 +230,17 @@ uses none of it behaves as before, with nothing new to configure.
   preferences are stored for it. The folder
   must be its own: not a symlink, directly inside the resolved base folder,
   and neither the same as, nested with, nor sharing a bind-mounted tree with
-  another vault's folder or index or the accounts database. A failed check
+  another vault's folder or index or the accounts file of 0.10. A failed check
   refuses a create or restore (409); at startup it serves that vault
   `unavailable` with a reason instead of failing startup, and startup refuses
   a base folder that overlaps another vault, an index or the accounts
-  database. Create, remove and restore hold one lock from copying the
-  registry to assigning it, and the registry is replaced, never mutated. A
+  file of 0.10. Create, remove and restore hold one lock, across the server's processes, from
+  copying the registry to assigning it, and the registry is replaced, never mutated. A
   new vault is listed at once as `indexing` and its index is built in the
   background; writes are accepted meanwhile. Removal sets `removed_at`, ends
-  access (404), stops the vault's watcher, backstop and rebuild, deletes its
-  index database and keeps the folder, the `vault_rules` rows and the name: a
+  access (404), stops the vault's watcher, backstop and rebuild, and keeps the folder
+  with its index (another process may have it open; SQLite can crash a process whose
+  file is deleted under it), the `vault_rules` rows and the name: a
   removed name can't be created again (409, with a hint to restore it).
   Restore clears `removed_at` on the same row (so the same vault id), creates the folder empty if it is gone, and
   starts the vault like a create, with its rules in effect again. An unmounted
@@ -467,12 +477,19 @@ directly (vim, sync tools, etc. -- see the `WATCHER_*` settings in the
 best-effort and self-heals via the next rescan if it ever drifts.
 
 **Backup:** `python -m cerebrum.backup` writes a `tar.gz` to standard output while the
-server runs: every vault, and the accounts database and each history as consistent
-copies, each made in a temporary file first. A file is read whole before it goes
+server runs: every vault, each table of the database (all as of one moment, as `COPY`
+writes it) and each history as a consistent copy, made in a temporary file first. A file is read whole before it goes
 into the archive, and again when it changed meanwhile; the folders are read again until
 nothing in them is new, so that a note moved during the copy is there. Without the search
 index and `.env`. It ends with 1 and says
 what is missing when something can't be read.
+
+**Restore:** `python -m cerebrum.restore` reads such an archive from standard input and
+fills the database in one transaction: it makes the tables at the version the backup has,
+copies the rows with the triggers off, and sets the sequences, whose last values are in
+`sequences.txt`, so that no number is given out twice. The next start brings an older
+backup up to date. It refuses while a server is connected, and over accounts or histories
+unless `--replace` is given. Notes are only unpacked, by whoever restores them.
 
 **Notes that need repair:** a note whose front matter can't be parsed, or
 whose bytes aren't UTF-8, is indexed from what can be read of it (body text,
@@ -484,6 +501,152 @@ cleanly or is gone. `GET /note-problems` lists them, at most 500 at a time;
 matter answers its text with the error in `problem`, so it can be repaired; a
 write whose result can't be parsed is still refused, and so is reading a file
 that isn't UTF-8.
+
+### Reading and writing
+
+Every use of an index goes through two blocks (`index/index_file.py`):
+
+- **`index.reading()`** gives a connection of its own, so reads run beside each
+  other and beside a write, in one server process or several. What is read in the
+  block is from one moment. For each index a process runs as many at once as the
+  machine has cores (at least 4); the others wait in the order they came.
+- **`index.writing()`** is one transaction. One runs at a time, over all
+  processes; it waits up to 5 seconds for one of another process.
+
+SQLite reads without holding Python's lock, which is what makes this worth it: on 4
+cores one process answers about twice as many searches a second as with one
+connection behind a lock. It is lost again when rows are fetched one by one, as each
+fetch gives Python's lock away and queues for it. So a list comes as one piece of JSON
+(`read_rows`).
+
+The embedding worker is told of a note after its block has ended: told
+earlier, it would look before the note is there to see, and go back to sleep.
+
+### Saving in several processes
+
+What one save must keep out, it keeps out in every process of the server, on one
+machine:
+
+- **One writer at a time for a note** (`notes/file_lock.py`): within a process a lock
+  for each path, and between processes one of the operating system. All share an empty
+  file, `notes.lock` in the folder of `CEREBRUM_AUTH_DB_PATH`, and a path is one byte of it. The
+  system drops what a process held when it ends or is killed. It takes about 2
+  microseconds. These locks (`F_OFD_SETLKW`) are Linux's; elsewhere the server runs as
+  one process. The file must stay while the server runs. PostgreSQL's advisory locks would hold a connection for each save.
+- **Deciding a proposal** takes such a lock for its vault, and the note's after it.
+- **The index never goes back to an older text.** A save writes the file, then its rows.
+  Of two saves the first can come to its rows last. So the file is looked at again
+  inside the write, and read again when it has changed since.
+- **Moves made here** are noted in the vault's index for ten minutes, for the process that
+  watches the folder. Where the index can't take one, this process remembers it.
+- **Wrong passwords and reads logged lately** are in PostgreSQL, in two `UNLOGGED` tables:
+  quick to write, and empty after a crash of the database. Their keys are digests, so no
+  address or name is kept there as it is.
+- **Settings and the list of vaults** are held in each process. The database counts their
+  changes (triggers, `instance.changes`), and each request reads that count in the
+  statement that looks up its credential. A process that is behind takes over the
+  settings, opens new vaults and closes removed ones before the request goes on
+  (`following.py`), so a change holds everywhere for the next request. `LISTEN` would
+  hold a connection and leave a moment in between. A process nobody asks looks every
+  second.
+
+### What one of the processes does
+
+`serve.py` starts as many processes as `CEREBRUM_PROCESSES` says, on one port, and
+uvicorn starts one again that ends. With 16 agents that search 1,500 or
+22,000 notes, on 4 cores that also run PostgreSQL and the agents, four processes
+answer about three times as many searches a second as 0.10 did in its one.
+
+Watching the folders, building the indexes, the vectors and the word indexes, scanning
+for the history, and clearing up are done by one of them (`duties.py`): the first to
+take the lock "duties" in `notes.lock`, which it has until it ends. The others try once
+a second, so when it is killed another takes over and scans every folder again. No
+setting names it, and nothing needs to be told to the others.
+
+- It looks at SQLite's `data_version` of each index once a second, to learn that another
+  process saved something that needs a vector.
+- What the others have to say of a vault, they see in the index (whether it is built
+  yet) and in two more locks, held while its folder is watched and after its index
+  couldn't be built.
+- Each process looks once a second for a vault's missing folder, and for an index file
+  that was deleted, and then opens the vault again (`reopen_vaults`).
+- Each process that finds the embeddings endpoint down holds a lock too, and asks it again
+  every 30 seconds, so all of them report the same.
+
+### Ranking in a large vault
+
+FTS5 scores every note that has any word of a query, so the time grows with the
+vault: a sentence takes about 35 ms in 22,000 notes and 200 ms in 100,000. From
+2,000 notes on, a vault also has a [Tantivy](https://github.com/quickwit-oss/tantivy)
+index (`index/word_index.py`), which passes over notes that can't reach the first
+places: 3 and 4 ms for the same.
+
+- **The answer is the one FTS5 gives**, with the same scores and order. Tantivy only
+  proposes notes. Each is scored again with FTS5's formula, from word counts made by
+  FTS5's own tokenizer, until none that is left can still come before those found.
+  Tantivy's scores must not be too low for that. Its average length counts replaced
+  and deleted notes for a while, so a search reads the average it uses and allows for
+  the difference. A short note with a long title counts as longer than it is; such
+  notes are searched for on their own. (A search during which an update ends can see a note as it is a
+  moment later.)
+- **It lives in `<index file>-words/<id>/`.** The table `word_index` says which folder
+  is in use, and how often it was written.
+- **A saved note is found at once.** Triggers put each changed note in `word_changes`,
+  in the transaction of the change, and a search reads up to 50 such notes itself. With
+  more of them waiting, FTS5 answers.
+- **One thread for all vaults** (`index/word_worker.py`) brings the folders up to date,
+  500 notes at a time, shortly after a change. When several server processes share an
+  index, Tantivy's lock on the folder lets one at it. It commits to the folder first and
+  then to SQLite, so a process that stops in between leaves notes that are only taken
+  over once more.
+- **A phrase or an id** (`"red door"`, `ABC-123`) needs the order of the words, which
+  only FTS5 has. It scores the notes that have it, if they are few (up to 300, fewer for a
+  long query), and those are ranked with
+  the ones Tantivy proposes. So are words of more than 32 letters. With `match_all`
+  FTS5 does the whole search, and so it does when more notes have the phrase.
+- **Anything else is left to FTS5**: a search for more than 200 notes, one whose filters
+  keep few of the first 5,000, one where so many notes come close that FTS5 is as fast.
+  So is every search for a minute after an error in the folder, which is then made
+  again, whether a search or an update ran into it.
+- **Recall and the check for similar notes** rank the same way. How many notes have each
+  word of a prompt comes from Tantivy too.
+- **A misspelt word**: a list of all different words, in a second small Tantivy index
+  in the folder's `known/`, gives those that are near. A word stays there when no note
+  has it any more; the number of notes that have it, now 0, then leaves it out.
+- **Snippets, marked words and "has every word"** are about a few notes that are already
+  found, but FTS5 goes through all that have the words. From 10,000 notes on
+  they are asked of a copy in memory of just those notes (`index/few_notes.py`),
+  unless those are very long.
+
+In 100,000 notes, recall for a prompt of 12 words takes 7 ms instead of 240, and for one
+of 100 words 10 ms instead of 670. A misspelt word takes 4 ms instead of 350.
+
+### PostgreSQL
+
+1.0 keeps accounts, settings and history in PostgreSQL, so that several server
+processes can share them. It replaces SQLite for these; there is no choice between
+the two, as each query would have to be written and tested twice.
+
+The **index stays an SQLite file**, which the processes share. Measured with the same
+notes and saves going on, it answered 3 to 4 times as many searches a second as our own
+ranking in PostgreSQL. Of the extensions, `pg_search` was no faster on real text;
+`pg_textsearch` was, but it can't find a word by its beginning, needs
+PostgreSQL 17, and would have to be installed on a company's own server.
+
+- **Connections** (`database/pool.py`): psycopg 3 with its pool, at most 10 for
+  each process, checked before use, so a restart of the database fails no
+  later request. `with pool.connection()` is one transaction. The session's
+  time zone is UTC. PostgreSQL 16 or newer, in UTF-8; anything else stops
+  the start, with the reason and without the password. An address in which
+  part of the password would be read as the host, port or name is refused
+  before anything can log it.
+- **Changes to the tables** (`database/migrate.py`): numbered SQL files, each run
+  once and listed in `schema_migrations`. All that are due run in one
+  transaction under an advisory lock, so a failure changes nothing and
+  processes that start together don't run them twice. A database that a
+  newer release has changed is refused.
+- **psycopg** is under the LGPL, used as a library and unchanged, which
+  Cerebrum's MIT license allows.
 
 ## 5. API surface
 
@@ -557,11 +720,11 @@ recreates its missing folder.
 | GET | `/api/tasks/done?since=YYYY-MM-DD` | Ticked tasks whose done marker is dated `since` or later, newest date first, then by path and line; same item shape. A task ticked without a marker isn't listed. Templates are left out |
 | POST | `/api/tasks` | `{ text, date, heading? }` → 201 `{ note, task }`: appends `- [ ] <text>` to the daily note for `date` (the client's today), creating it with `# <heading>` (the vault's `daily_heading`, or an English long date, when omitted) if missing. The rest of the file is left byte for byte. Text is put on one line; empty text is 422, and a note ending inside an open code block is 409 |
 | POST | `/api/tasks/done` | `{ path, line, text, done, date? }` → `{ note, task, changed }`: ticks the task on that file line with `✅ <date>` (`date` required to tick) or unticks it, removing the marker. Only that line changes; frontmatter and `updated` are left alone. 409 if the line no longer holds a task with that text (the task is never searched for elsewhere), 404 if the note is gone; either way nothing is written and the note's index rows are refreshed. A task already in the asked-for state is left as it is, with `changed` false and no activity recorded |
-| POST | `/api/folders/move` | `{ folder, new_folder, into_existing }` → `{ folder, moved, failed }`: moves a folder's notes one after another, each as `POST /notes/{path}/move` does, then its other files. 409 when anything is at the new path, or with `into_existing` when a note is where one of these would go, 404 when no note is in the folder. `failed` names the notes that stayed. The watcher leaves out moves made here (`notes/own_moves.py`), which are relinked already. One activity entry, `folder-move` |
+| POST | `/api/folders/move` | `{ folder, new_folder, into_existing }` → `{ folder, moved, failed }`: moves a folder's notes one after another, each as `POST /notes/{path}/move` does, then its other files. 409 when anything is at the new path, or with `into_existing` when a note is where one of these would go, 404 when no note is in the folder. `failed` names the notes that stayed. The watcher leaves out moves made here (`index/own_moves.py`), which are relinked already; when the process that makes one dies on the way, a later rescan rewrites the links that are left. One activity entry, `folder-move` |
 | POST | `/api/tags/rename` | `{ tag, new_tag }` → `{ tag, changed, failed }`: renames a tag and those under it in the front matter of every note the index lists with it. Only the changed entries are written anew; a tag that is there twice then is kept once. Like a relink no save: `updated` changes where a note has one. `failed` names the notes that could not be changed; 404 when no note has the tag. One activity entry, `tag-rename` |
 | GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, home_note, daily_heading, read_only }` -- the effective vault conventions (environment, then stored in the app, then inherited or default; see [Settings in the app](#settings-in-the-app)); the web app loads it on start and on login and keeps the last copy for offline use |
 | POST | `/api/attachments?note_path=...` | Upload an image or a document (raw bytes) into the note's `<stem>.attachments/` folder |
-| GET | `/api/attachments/{path:path}` | Serve a file inside a `*.attachments/` folder, or an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) anywhere in the vault; neither from a hidden folder. Checked after symlinks are resolved, so nothing under `.cerebrum/` (the accounts database, the index) or any other hidden folder, and no non-image file outside `*.attachments/`, is ever served |
+| GET | `/api/attachments/{path:path}` | Serve a file inside a `*.attachments/` folder, or an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) anywhere in the vault; neither from a hidden folder. Checked after symlinks are resolved, so nothing under `.cerebrum/` (the index, the accounts file of 0.10) or any other hidden folder, and no non-image file outside `*.attachments/`, is ever served |
 | GET | `/api/attachments/find?name=...&from=...` | Where the image an embed like `![[cat.png]]` in note `from` refers to is: `{ path }`, chosen like a wikilink among same-named images; 404 if none |
 
 Sign-in routes live outside the authenticated API (no bearer token needed unless noted):
@@ -737,7 +900,7 @@ sentence may. A note's body can be `MAX_ATTACHMENT_SIZE_BYTES` at most.
 ## 8. Deployment
 
 - `backend/Dockerfile`: `ghcr.io/astral-sh/uv:python3.15-trixie-slim`
-  base, `uv sync --frozen --no-dev`, runs `uvicorn cerebrum.main:app`.
+  base, `uv sync --frozen --no-dev`, runs `python -m cerebrum.serve`.
 - `frontend/Dockerfile`: multi-stage — `node:22-alpine` builds the static
   bundle, `nginx:alpine` serves it and reverse-proxies `/api/` to the
   `backend` service on the compose network (`CEREBRUM_BACKEND_ADDRESS`).
@@ -1197,7 +1360,8 @@ reason.
       the docs.)
 - waiting after repeated wrong passwords, per address and account and per
       address (`accounts/throttle.py`), never a lock on the account, which
-      would let anyone keep its owner out. In memory; 429 with
+      would let anyone keep its owner out. Counted in the database, for
+      all server processes together; 429 with
       `Retry-After`. A wrong username costs the same time as a wrong
       password (dummy Argon2 hash) and waits the same.
 - the session cookie is `Secure`, under the name `__Secure-refresh_token`,
@@ -1420,10 +1584,10 @@ how consistently each was cited as high-value across that research.
   without an invite, single logout at the provider, and an admin view of
   which accounts are linked.
 - **A separate set of accounts needs a second instance** with
-  `CEREBRUM_VAULT_READ_ONLY=true` over the same vault folder. While the main
-  instance keeps its accounts database in the vault, create the second one's as an
-  empty file first: startup otherwise reads the in-vault database as one that was
-  never moved, and refuses.
+  `CEREBRUM_VAULT_READ_ONLY=true` over the same vault folder and a database of its
+  own. While the vault holds the accounts file of a main instance of 0.10, create an
+  empty file at the second one's `CEREBRUM_AUTH_DB_PATH`: startup otherwise
+  can't tell whose accounts those are, and refuses.
 - **Vault access is set per vault,** for an account or a provider (OIDC) group.
   Invites carry no access: the admin sets rules once the account
   exists. There are no per-folder rules. The web app, the MCP

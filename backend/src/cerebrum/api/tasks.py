@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -21,6 +20,7 @@ from cerebrum.api.paging import (
     set_next_cursor,
 )
 from cerebrum.auth import Caller
+from cerebrum.auth_db import AccountsStore
 from cerebrum.index.indexer import sync_note_in_index
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import InvalidNotePathError, NoteNotFoundError
@@ -59,7 +59,7 @@ def tasks_endpoint(
     cursor: CursorParam = None,
     vault: VaultRuntime = Depends(get_vault),
 ) -> list[TaskItem]:
-    tasks = list_open_tasks(vault.conn, vault.config.templates_folder)
+    tasks = list_open_tasks(vault.index, vault.config.templates_folder)
     page, next_cursor = page_of_tasks(tasks, limit=limit, cursor=cursor, done=False)
     set_next_cursor(response, next_cursor)
     return page
@@ -80,7 +80,7 @@ def done_tasks_endpoint(
     cursor: CursorParam = None,
     vault: VaultRuntime = Depends(get_vault),
 ) -> list[TaskItem]:
-    tasks = list_done_tasks(vault.conn, since, vault.config.templates_folder)
+    tasks = list_done_tasks(vault.index, since, vault.config.templates_folder)
     page, next_cursor = page_of_tasks(tasks, limit=limit, cursor=cursor, done=True)
     set_next_cursor(response, next_cursor)
     return page
@@ -96,7 +96,7 @@ def add_task_endpoint(
     body: AddTaskRequest,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> TaskWriteResponse:
     with (
         _refusals_as_http_errors(),
@@ -110,7 +110,7 @@ def add_task_endpoint(
             body.heading
             or default_daily_heading(body.date, vault.config.daily_heading),
         )
-    sync_note_in_index(vault.conn, vault.config.root, note.path)
+    sync_note_in_index(vault.index, vault.config.root, note.path)
     record_rest_activity(
         auth_db,
         caller,
@@ -132,7 +132,7 @@ def set_task_done_endpoint(
     body: SetTaskDoneRequest,
     vault: VaultRuntime = Depends(get_vault),
     caller: Caller = Depends(get_caller),
-    auth_db: sqlite3.Connection = Depends(get_auth_db),
+    auth_db: AccountsStore = Depends(get_auth_db),
 ) -> TaskWriteResponse:
     action = "task-done" if body.done else "task-undone"
     with _refusals_as_http_errors(), rest_change(vault.config.root, caller, action):
@@ -150,9 +150,9 @@ def set_task_done_endpoint(
             # The index listed the task where it no longer is: bring the
             # note's rows up to date, so the list the client fetches next
             # is right.
-            sync_note_in_index(vault.conn, vault.config.root, body.path)
+            sync_note_in_index(vault.index, vault.config.root, body.path)
             raise
-    sync_note_in_index(vault.conn, vault.config.root, body.path)
+    sync_note_in_index(vault.index, vault.config.root, body.path)
     if changed:
         record_rest_activity(
             auth_db,

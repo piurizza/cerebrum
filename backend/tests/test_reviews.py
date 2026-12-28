@@ -152,7 +152,8 @@ def test_the_lists_follow_the_review_period(client: TestClient) -> None:
         "ten.md": f"reviewed: {_day(10)}",
         "forty.md": f"reviewed: {_day(40)}",
         "by.md": f"review_by: {_day(1)}",
-        "later.md": f"review_by: {_day(-1)}",
+        # Not tomorrow, which comes when this runs at midnight.
+        "later.md": f"review_by: {_day(-9)}",
         "again.md": f"review_by: {_day(20)}\nreviewed: {_day(5)}",
         "old.md": f"reviewed: {_day(90)}\nsuperseded_by: new.md",
     }.items():
@@ -195,7 +196,7 @@ def test_stale_notes_go_by_their_own_date_and_then_the_file_s(
         (vault / path).write_text(text, encoding="utf-8")
         os.utime(vault / path, (old, old))
     app = cast(FastAPI, client.app)
-    rebuild_index(app.state.vaults["default"].conn, vault)
+    rebuild_index(app.state.vaults["default"].index, vault)
     client.put("/api/vaults/default/review-period", json={"review_period_days": 60})
     assert _lists(client) == ([], ["said.md", "daily-plans/x.md", "file.md"])
     answer = client.get("/api/reviews", params={"limit": 1}).json()["stale"]

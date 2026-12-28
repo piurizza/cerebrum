@@ -69,14 +69,17 @@ Every other setting is listed in [Configuration](../reference/configuration.md).
 | `compose.yaml` | The release's Compose file. Replaced on every update; don't edit it. |
 | `.env` | Your settings and secrets. Never touched by updates. |
 | `vault/` | Your notes, as `.md` files. |
-| `data/` | The accounts database, the search index and the [note history](../running/note-history.md). |
+| `data/` | The search index. |
 | `compose.override.yaml` | Makes `data/` reachable for Cerebrum. Yours to add to; updates leave it alone. |
 
-An install from before 0.9.0 has no `data/`: those files are in `vault/.cerebrum/` and
-stay there. To change that, see
+An install from before 0.9.0 has no `data/`: the index is in `vault/.cerebrum/` and
+stays there. To change that, see
 [Move Cerebrum's state out of the vault](../running/read-only-and-second-instance.md#move-cerebrums-state-out-of-the-vault).
 
-Back up all of them; see [Backups](../running/backups.md).
+The accounts, the settings made in the app and the
+[note history](../running/note-history.md) are not in the folder: they are in the database,
+in the Docker volume `cerebrum_database`. The backup command copies them too; see
+[Backups](../running/backups.md).
 
 ## Reach it from other devices
 

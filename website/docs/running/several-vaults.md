@@ -227,7 +227,7 @@ vault's name stays taken.
 
 An app vault is a plain folder in the base folder. Back up the base folder
 as you back up any vault folder; see [Backups](backups.md). The access rules,
-and which vaults exist, are in the accounts database, which you back up too.
+and which vaults exist, are in the database, which the backup command copies too.
 Restoring only needs the folder that removal keeps.
 
 ## What you see
@@ -295,9 +295,9 @@ vault's folder turns out to be inside another's on disk.
 | A name breaks the rule above, or two vaults share one. The main vault counts, under `CEREBRUM_VAULT_NAME`. | Pick another name. |
 | Two vault folders are the same, or one is inside another, such as `/data/vault/work`. | Mount each vault in its own folder, under `/data/vaults/<name>`. |
 | Two vaults are the same folder, or one is inside another, on the host, such as mounts of `~/notes` and `~/notes/work`. | Mount each vault from a host folder of its own. |
-| Two vaults use the same `index_path`, or an index is the accounts database. | Give each vault its own index file. |
+| Two vaults use the same `index_path`, or an index is the accounts file of 0.10. | Give each vault its own index file. |
 | An extra vault's `index_path`, or the main vault's `CEREBRUM_INDEX_PATH`, is inside another vault's folder. | Put the index in the vault's own folder (the default) or outside every vault, such as in `/data/cerebrum`. |
-| A read-only vault would hold its own index, another vault's index or the accounts database. | Set `index_path` to a file outside the vault, as for `archive` above. |
+| A read-only vault would hold its own index, another vault's index or the accounts file of 0.10. | Set `index_path` to a file outside the vault, as for `archive` above. |
 | `CEREBRUM_VAULTS` isn't valid JSON, or an entry has an unknown key such as `readonly`. | Fix the line in `.env`. |
 
 ## When a vault folder is missing

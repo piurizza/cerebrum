@@ -116,11 +116,16 @@ off the camera, microphone and location. `CEREBRUM_HSTS=true` adds
   account, so keep it long, random and private; the install script generates
   one.
 - `AUTH_SETUP_TOKEN` creates the first account. It stops working once an
-  account exists, but works again if the accounts database is ever lost.
-- `.env` and the accounts database hold these secrets and the password
-  hashes. Keep them, and their backups, readable only by you.
-- The install script keeps the accounts database out of the vault, in `data/`. In an
-  install from before 0.9.0, or one made by hand, it is in the vault, in `.cerebrum/`. If
+  account exists, but works again if the database is ever lost.
+- `.env` holds these secrets and the password of the database, and the database the
+  password hashes. Keep them, and their backups, readable only by you.
+- No other machine can reach the database that Compose runs. For a
+  [server of your own](../reference/configuration.md#state-outside-the-vault) see to that
+  yourself, and add `?sslmode=require` to its address when it is on another machine, so
+  that nothing is sent unencrypted.
+- An install that was once on 0.10 still has its old accounts file, `auth.sqlite3`, with
+  password hashes, in `data/` or in the vault, in `.cerebrum/`. See
+  [1.0.0](../upgrade/1.0.0.md#after-you-upgrade) for when to delete it. If
   another tool syncs or commits the vault, exclude `.cerebrum/` from it (for
   example in `.gitignore` or `.stignore`), or
   [move Cerebrum's state out of the vault](read-only-and-second-instance.md#move-cerebrums-state-out-of-the-vault).

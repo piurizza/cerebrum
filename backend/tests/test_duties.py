@@ -284,6 +284,34 @@ def test_a_late_folder_with_its_index_outside_is_watched(
     _until(lambda: _vault(three, "outside")["watching"])
     (tmp_path / "outside" / "two.md").write_text("buffalo")
     _until(lambda: three.get("/api/v/outside/search?q=buffalo").json())
+    # Another one in its place, which the watcher of the first doesn't see.
+    (tmp_path / "outside").rename(tmp_path / "moved")
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "three.md").write_text("camel")
+    _until(lambda: three.get("/api/v/outside/search?q=camel").json())
+    assert not three.get("/api/v/outside/search?q=buffalo").json()
+    (tmp_path / "outside" / "four.md").write_text("dingo")
+    _until(lambda: three.get("/api/v/outside/search?q=dingo").json())
+
+
+def test_a_late_folder_is_read_without_a_watcher(tmp_path: Path, vault: Path) -> None:
+    connect_accounts()
+    late = {
+        "name": "late",
+        "path": str(tmp_path / "late"),
+        "index_path": str(tmp_path / "late.sqlite3"),
+    }
+    env = {
+        "CEREBRUM_VAULT_PATH": str(vault),
+        "CEREBRUM_VAULTS": json.dumps([late]),
+        "WATCHER_ENABLED": "false",
+    }
+    with servers(tmp_path, 1, **env) as [client]:
+        _signed_in(client)
+        time.sleep(1)
+        (tmp_path / "late").mkdir()
+        (tmp_path / "late" / "one.md").write_text("alpaca")
+        _until(lambda: client.get("/api/v/late/search?q=alpaca").json())
 
 
 def test_every_process_knows_that_the_embeddings_are_down(

@@ -23,6 +23,7 @@ import dataclasses
 import functools
 import logging
 import threading
+import time
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -56,13 +57,16 @@ from cerebrum.vault_registry import (
     footprints,
     validate_vault_name,
 )
-from cerebrum.vaults import VaultRuntime
+from cerebrum.vaults import VaultRuntime, folder_id
 
 logger = logging.getLogger(__name__)
 
 # Starts one vault's watcher and backstop; set on `app.state` by the
 # lifespan, which knows the settings and whether the watcher is on.
 StartTasks = Callable[[VaultRuntime], None]
+
+# The least time between two starts of a vault by `reopen_vaults`.
+_REOPEN_SECONDS = 10.0
 
 NO_BASE_FOLDER = (
     "Vaults can't be created here: set CEREBRUM_VAULTS_DIR to the folder "
@@ -245,6 +249,8 @@ def _start_tasks_unless_stopped(app: FastAPI, runtime: VaultRuntime) -> None:
     if worker is not None:
         worker.register(runtime)
     app.state.word_worker.add(runtime.index)
+    # Before the watcher, so that a folder replaced meanwhile is noticed.
+    runtime.watched_folder = folder_id(runtime.config.root)
     app.state.start_vault_tasks(runtime)
 
 
@@ -552,7 +558,8 @@ async def reopen_vaults(app: FastAPI) -> None:
             index_task=None,
             stop_event=asyncio.Event(),
             rebuild_stop=threading.Event(),
-            awaits_folder=False,
+            watched_folder=None,
+            reopened_at=time.monotonic(),
         )
         _replace(app, runtime, late)
         app.state.follower.finish(_finish_removal(app, runtime))
@@ -566,9 +573,11 @@ def _reopen(served: list[VaultRuntime]) -> list[tuple[VaultRuntime, IndexFile | 
     found: list[tuple[VaultRuntime, IndexFile | None]] = []
     for runtime in served:
         config = runtime.config
-        if runtime.index.is_there() and not runtime.awaits_folder:
+        if runtime.index.is_there() and not runtime.has_another_folder:
             continue
-        if not config.root.is_dir():
+        # The wait is for a disk that tells its files apart by numbers that change.
+        lately = time.monotonic() - runtime.reopened_at < _REOPEN_SECONDS
+        if lately or not config.root.is_dir():
             continue
         try:
             found.append((runtime, connect(config.index_path)))

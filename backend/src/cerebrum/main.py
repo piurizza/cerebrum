@@ -349,7 +349,6 @@ async def _watch(runtime: VaultRuntime, settings: Settings) -> None:
             runtime.stop_event,
             runtime.pending_renames,
         )
-        runtime.awaits_folder = not runtime.config.root.is_dir()
     finally:
         file_lock.lower_flag(runtime.watched_flag)
 
@@ -366,8 +365,7 @@ def _start_background_tasks(runtime: VaultRuntime, settings: Settings) -> None:
     try:
         # No live watcher on a missing folder: `awatch()` would only fail
         # and stop. `reopen_vaults` starts over once the folder appears.
-        runtime.awaits_folder = not root.is_dir()
-        if not runtime.awaits_folder:
+        if root.is_dir():
             runtime.watcher_task = asyncio.create_task(_watch(runtime, settings))
         runtime.backstop_task = asyncio.create_task(
             _run_backstop_rescan(

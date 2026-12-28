@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import math
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 
 from starlette.datastructures import State
@@ -34,6 +36,15 @@ from cerebrum.settings import AccessRole, VaultConfig
 AccessNeeded = Literal["read", "propose", "write"]
 VaultStatus = Literal["ready", "indexing", "unavailable"]
 VaultSource = Literal["env", "runtime"]
+
+
+def folder_id(folder: Path) -> tuple[int, ...]:
+    """Tells a folder from one made later in its place. Empty without one."""
+    try:
+        about = folder.stat()
+    except OSError:
+        return ()
+    return about.st_dev, about.st_ino
 
 
 @dataclass
@@ -82,8 +93,17 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
     stop_event: asyncio.Event = field(default_factory=asyncio.Event)
     rebuild_stop: threading.Event = field(default_factory=threading.Event)
     index_task: asyncio.Task[None] | None = None
-    # The folder was missing when its watcher was due, or went away under it.
-    awaits_folder: bool = False
+    # The folder (`folder_id`) when its watcher was due; None in a process that
+    # doesn't watch it.
+    watched_folder: tuple[int, ...] | None = None
+    # When `reopen_vaults` last started it over, by `time.monotonic()`.
+    reopened_at: float = -math.inf
+
+    @property
+    def has_another_folder(self) -> bool:
+        """Whether the folder came, or was replaced, after its watcher was due. A
+        watcher stays with the folder it began with."""
+        return self.watched_folder not in (None, folder_id(self.config.root))
 
     @property
     def ok(self) -> bool:

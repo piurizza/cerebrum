@@ -7,9 +7,9 @@ name: Security
 # an expiry date, in an osv-scanner.toml next to the lockfile.
 on:
   pull_request:
-    branches: [main, v1]
+    branches: [main]
   push:
-    branches: [main, v1]
+    branches: [main]
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:

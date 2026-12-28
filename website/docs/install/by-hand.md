@@ -14,8 +14,8 @@ cp .env.example .env
 chmod 600 .env      # it will hold secrets; keep it readable only by you
 ```
 
-Edit `.env` and set the three secrets, each to a long random string. One way to
-make one: `openssl rand -hex 32`.
+Edit `.env` and set the three secrets, each to a long random string of letters and
+digits, such as the output of `openssl rand -hex 32`.
 
 - `AUTH_JWT_SECRET` signs every sign-in.
 - `AUTH_SETUP_TOKEN` is the invite token for the first account.

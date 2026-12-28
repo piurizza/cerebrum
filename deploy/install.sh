@@ -142,16 +142,19 @@ check_database_url() {
 	esac
 }
 
-# The database of an install that lost its .env knows only the old password.
-# Inside its container no password is asked for.
+# The database keeps the password it was made with, and .env can have another:
+# one that was lost, or was put back from before 1.0, or a run that was cut off
+# here. So every run sets it, as Compose reads it from .env. Inside the
+# container no password is asked for.
 give_database_the_password() {
 	if [ -n "$(env_value CEREBRUM_DATABASE_URL)" ]; then
 		return 0
 	fi
 	docker compose up -d --wait database || fail_with_logs "The database didn't start." database
-	docker compose exec -T database psql -q -v ON_ERROR_STOP=1 -U cerebrum >/dev/null <<-EOF
+	docker compose exec -T database psql -q -v ON_ERROR_STOP=1 -U cerebrum >/dev/null <<-'EOF'
+		\getenv password POSTGRES_PASSWORD
 		SET log_statement = 'none';
-		ALTER USER cerebrum PASSWORD '$(env_value CEREBRUM_DATABASE_PASSWORD)';
+		ALTER USER cerebrum PASSWORD :'password';
 	EOF
 }
 
@@ -403,9 +406,7 @@ main() {
 	fi
 
 	step "Starting Cerebrum"
-	if [ "$installed" = false ]; then
-		give_database_the_password
-	fi
+	give_database_the_password
 	start_stack
 
 	step "Waiting for Cerebrum to answer"

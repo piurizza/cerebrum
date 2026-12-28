@@ -621,7 +621,7 @@ places: 3 and 4 ms for the same.
 In 100,000 notes, recall for a prompt of 12 words takes 7 ms instead of 240, and for one
 of 100 words 10 ms instead of 670. A misspelt word takes 4 ms instead of 350.
 
-### PostgreSQL (1.0, in progress on the `v1` branch)
+### PostgreSQL
 
 1.0 keeps accounts, settings and history in PostgreSQL, so that several server
 processes can share them. It replaces SQLite for these; there is no choice between

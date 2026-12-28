@@ -164,7 +164,9 @@ def _parse(url: str) -> dict[str, Any]:
         raise DatabaseError(
             "CEREBRUM_DATABASE_URL is not a PostgreSQL address, such as"
             " postgresql://user:password@host:5432/cerebrum. In the password, write"
-            " characters like @ : / % percent-encoded (@ is %40)."
+            " characters like @ : / % percent-encoded (@ is %40). With the database"
+            " that comes with Cerebrum, make CEREBRUM_DATABASE_PASSWORD only"
+            " letters and digits."
         ) from None
     return parts
 

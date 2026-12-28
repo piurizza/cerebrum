@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from cerebrum.api.deps import require_admin
 from cerebrum.api.version import VersionInfo, get_version
+from cerebrum.duties import embeddings_are_down
 from cerebrum.history.recorder import has_failed, history_of
 from cerebrum.index.index_file import IndexFile
 from cerebrum.notes.file_lock import is_flagged
@@ -125,7 +126,7 @@ def server_status(vaults: dict[str, VaultRuntime]) -> ServerStatus:
     each = [_health_of(one) for one in vaults.values() if not one.removed]
     model: Literal["off", "ok", "down"] = "off"
     if embeddings.configured():
-        model = "down" if embeddings.is_down() else "ok"
+        model = "down" if embeddings_are_down() else "ok"
     degraded = model == "down" or any(
         one.status == "unavailable" or one.history == "failed" for one in each
     )

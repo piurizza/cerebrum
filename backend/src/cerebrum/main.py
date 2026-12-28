@@ -36,7 +36,7 @@ from cerebrum.background import run_to_end
 from cerebrum.database.copy_accounts import copy_accounts, is_copy_of
 from cerebrum.database.migrate import migrate
 from cerebrum.database.pool import DatabaseError, Pool, open_pool
-from cerebrum.duties import Duties
+from cerebrum.duties import Duties, run_outage_watch
 from cerebrum.following import Follower
 from cerebrum.history.worker import run_history, start_history, stop_history
 from cerebrum.index.db import connect, connect_in_memory
@@ -163,6 +163,9 @@ def _take_over_old_accounts(settings: Settings, auth_db: AccountsStore) -> None:
         _check_copied_accounts(old, note, auth_db)
         return
     if _is_there(note):
+        if _has_accounts(auth_db):
+            # Another process that is starting copied them just now.
+            return
         raise RuntimeError(
             f"The accounts in {old} were already copied to a database, and the one in"
             " use has none. If that database was lost, restore a backup of it. To"
@@ -226,8 +229,7 @@ def _prepare_vault_folder(config: VaultConfig) -> bool:
         return True
     logger.warning(
         "vault %r at %s does not exist; it serves nothing and refuses "
-        "writes until it appears, then its notes show up at the next "
-        "backstop rescan, and live updates start after a restart",
+        "writes until it appears",
         config.name,
         config.root,
     )
@@ -462,6 +464,8 @@ def _start_duties(app: FastAPI) -> None:
     for runtime in app.state.vaults.values():
         if runtime.available:
             start_indexing(app, runtime)
+        else:
+            file_lock.raise_flag(runtime.failed_flag)
     # Independent of the watcher: the log can be on with it off. Each pass reads the
     # retention in force then, so one set in the app applies without a restart, and
     # entries are pruned while the log is off.
@@ -590,7 +594,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 runtime.indexing = not index_is_current(runtime.index)
                 start_history(runtime.config, app.state.database)
         app.state.duties.take()
-        for run in (app.state.follower.run(), run_history(app), app.state.duties.run()):
+        for run in (
+            app.state.follower.run(),
+            run_history(app),
+            app.state.duties.run(),
+            run_outage_watch(app),
+        ):
             stack.push_async_callback(_stop_task, asyncio.create_task(run))
 
         yield

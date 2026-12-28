@@ -561,6 +561,10 @@ setting names it, and nothing needs to be told to the others.
 - What the others have to say of a vault, they see in the index (whether it is built
   yet) and in two more locks, held while its folder is watched and after its index
   couldn't be built.
+- A vault whose folder is missing at the start has an empty index in memory. Each process
+  looks for the folder once a second and opens the real index when it is there.
+- Each process that finds the embeddings endpoint down holds a lock too, and asks it again
+  every 30 seconds, so all of them report the same.
 
 ### Ranking in a large vault
 

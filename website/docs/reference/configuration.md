@@ -63,8 +63,7 @@ TLS, sign-in and OIDC, the limits on requests, CORS, `CEREBRUM_ALLOW_REMOTE_IMAG
 In the app, a retention of `0` means keep every entry. The variable still
 rejects `0`: leave it blank to keep everything.
 
-Changes apply at once and need no restart, but they assume the backend runs
-as one worker, as in the shipped image.
+Changes apply at once and need no restart.
 
 ## Vault and notes
 

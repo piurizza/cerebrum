@@ -88,10 +88,14 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
         """Whether the vault can be served right now: it started, and its
         folder is a folder. False is what `GET /api/vaults` reports as
         `ok: false` and the health check as `degraded`."""
-        return (
-            self.available
-            and self.config.root.is_dir()
-            and not (self._is_built_elsewhere and is_flagged(self.failed_flag))
+        return self.has_index and self.config.root.is_dir()
+
+    @property
+    def has_index(self) -> bool:
+        """False when it could not be opened or built, here or by the process
+        that builds it."""
+        return self.available and not (
+            self._is_built_elsewhere and is_flagged(self.failed_flag)
         )
 
     @property
@@ -128,7 +132,7 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
             return None
         if self.reason is not None:
             return self.reason
-        if not self.available or self.config.root.is_dir():
+        if not self.has_index or self.config.root.is_dir():
             return (
                 "its index could not be opened or built; see the server log, "
                 "and restart Cerebrum once that is fixed"
@@ -254,10 +258,10 @@ def check_writable(access: VaultAccess, need: AccessNeeded = "write") -> None:
     if runtime.config.is_default:
         # Its scan can fail in the background (KTD9): the vault is served
         # empty then, and refuses writes like an extra vault would.
-        if not runtime.available:
+        if not runtime.has_index:
             raise VaultFailedToStartError
         return
     if not runtime.config.root.is_dir():
         raise VaultFolderMissingError
-    if not runtime.available:
+    if not runtime.has_index:
         raise VaultFailedToStartError

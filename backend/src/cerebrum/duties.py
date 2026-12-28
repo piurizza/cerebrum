@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
+from contextlib import suppress
 
 from fastapi import FastAPI
 
@@ -17,11 +19,17 @@ from cerebrum.background import run_to_end
 from cerebrum.index.db import note_written
 from cerebrum.index.index_file import IndexFile
 from cerebrum.notes import file_lock
+from cerebrum.runtime_vaults import open_late_folders
+from cerebrum.search import embeddings
 from cerebrum.vaults import VaultRuntime
 
 logger = logging.getLogger(__name__)
 
 LOOK_SECONDS = 1.0
+# As the worker does at first.
+ASK_SECONDS = 30.0
+
+_NO_EMBEDDINGS = "the embeddings endpoint is down"
 
 
 class Duties:
@@ -46,10 +54,10 @@ class Duties:
             try:
                 if self.mine:
                     await self._look_for_saves()
-                    continue
                 async with self._app.state.vaults_lock:
-                    if self.take():
+                    if not self.mine and self.take():
                         logger.info("this process now does the background work")
+                    await open_late_folders(self._app)
             except Exception:  # noqa: BLE001 -- the next look may do
                 logger.warning("the background work failed", exc_info=True)
 
@@ -60,6 +68,31 @@ class Duties:
         indexes = [one.index for one in runtimes if not one.removed]
         if await run_to_end(_changed_elsewhere, indexes):
             note_written()
+
+
+async def run_outage_watch(app: FastAPI) -> None:
+    """Until cancelled: tell the other processes that the embeddings endpoint is down
+    (`embeddings_are_down`). Without the worker, nobody here would ask it again."""
+    ask_at = 0.0
+    while embeddings.configured():
+        await asyncio.sleep(LOOK_SECONDS)
+        if not embeddings.is_down():
+            file_lock.lower_flag(_NO_EMBEDDINGS)
+            ask_at = 0.0
+            continue
+        file_lock.raise_flag(_NO_EMBEDDINGS)
+        now = time.monotonic()
+        if ask_at == 0.0:
+            ask_at = now + ASK_SECONDS
+        elif now >= ask_at and app.state.embedding_worker is None:
+            with suppress(embeddings.EmbeddingsUnavailableError):
+                await asyncio.to_thread(embeddings.check)
+            ask_at = time.monotonic() + ASK_SECONDS
+
+
+def embeddings_are_down() -> bool:
+    """For any process of the server."""
+    return embeddings.is_down() or file_lock.is_flagged(_NO_EMBEDDINGS)
 
 
 def _changed_elsewhere(indexes: list[IndexFile]) -> bool:

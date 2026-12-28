@@ -19,7 +19,10 @@ follow what one of them did (`following.py`, `follow_vaults`).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import functools
 import logging
+import threading
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -35,6 +38,7 @@ from cerebrum.background import run_to_end
 from cerebrum.history.recorder import detach as detach_history
 from cerebrum.history.worker import start_history
 from cerebrum.index.db import connect, connect_in_memory
+from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
 from cerebrum.notes.file_lock import lower_flag, named_lock, raise_flag
 from cerebrum.settings import Settings, VaultConfig, get_settings
@@ -251,12 +255,7 @@ def _open_runtime(config: VaultConfig, settings: Settings) -> VaultRuntime:
     try:
         index = connect(config.index_path)
     except Exception as exc:  # noqa: BLE001 -- one vault must not fail the request
-        logger.error(
-            "vault %r: could not open its index at %s (%s)",
-            config.name,
-            config.index_path,
-            exc,
-        )
+        _log_not_opened(config, exc)
         return VaultRuntime(
             config=config,
             index=connect_in_memory(),
@@ -270,6 +269,15 @@ def _open_runtime(config: VaultConfig, settings: Settings) -> VaultRuntime:
         pending_renames=pending,
         source="runtime",
         indexing=True,
+    )
+
+
+def _log_not_opened(config: VaultConfig, exc: Exception) -> None:
+    logger.error(
+        "vault %r: could not open its index at %s (%s)",
+        config.name,
+        config.index_path,
+        exc,
     )
 
 
@@ -507,19 +515,62 @@ async def remove_vault(app: FastAPI, auth_db: AccountsStore, name: str) -> None:
 
 async def _withdraw(app: FastAPI, runtime: VaultRuntime) -> None:
     """Nobody reaches the vault here from now on. The caller holds the registry lock."""
+    _replace(app, runtime, None)
+    # Now: one of the same name can come back while the tasks still stop.
+    await app.state.follower.in_thread(lambda: detach_history(runtime.config.root))
+
+
+def _replace(app: FastAPI, runtime: VaultRuntime, by: VaultRuntime | None) -> None:
     runtime.removed = True
     worker = getattr(app.state, "embedding_worker", None)
     if worker is not None:
         worker.unregister(runtime)
-    app.state.vaults = {
-        name: other
-        for name, other in app.state.vaults.items()
-        if name != runtime.config.name
-    }
+    served = {**app.state.vaults, runtime.config.name: by}
+    app.state.vaults = {name: one for name, one in served.items() if one is not None}
     runtime.stop_event.set()
     runtime.rebuild_stop.set()
-    # Now: one of the same name can come back while the tasks still stop.
-    await app.state.follower.in_thread(lambda: detach_history(runtime.config.root))
+    lower_flag(runtime.failed_flag)
+
+
+async def open_late_folders(app: FastAPI) -> None:
+    """Give a vault its index once its folder is there: until then the index is kept
+    in memory (`connect_in_memory`), each process its own. The caller holds the
+    registry lock."""
+    for runtime in list(app.state.vaults.values()):
+        if not runtime.available or not runtime.index.in_memory:
+            continue
+        opened = await app.state.follower.in_thread(
+            functools.partial(_open_late_folder, runtime.config)
+        )
+        if opened is None:
+            continue
+        index, available = opened
+        late = dataclasses.replace(
+            runtime,
+            index=index,
+            available=available,
+            indexing=available,
+            watcher_task=None,
+            backstop_task=None,
+            index_task=None,
+            stop_event=asyncio.Event(),
+            rebuild_stop=threading.Event(),
+        )
+        _replace(app, runtime, late)
+        app.state.follower.finish(_finish_removal(app, runtime))
+        if available:
+            logger.info("vault %r: its folder is there now", runtime.config.name)
+            start_indexing(app, late)
+
+
+def _open_late_folder(config: VaultConfig) -> tuple[IndexFile, bool] | None:
+    if not config.root.is_dir():
+        return None
+    try:
+        return connect(config.index_path), True
+    except Exception as exc:  # noqa: BLE001 -- the other vaults go on
+        _log_not_opened(config, exc)
+        return connect_in_memory(), False
 
 
 async def _finish_removal(app: FastAPI, runtime: VaultRuntime) -> None:
@@ -527,7 +578,6 @@ async def _finish_removal(app: FastAPI, runtime: VaultRuntime) -> None:
     if runtime.index_task is not None:
         await asyncio.gather(runtime.index_task, return_exceptions=True)
     await asyncio.to_thread(app.state.word_worker.remove, runtime.index)
-    lower_flag(runtime.failed_flag)
     runtime.index.retire()
     app.state.retired_indexes.append(runtime.index)
 

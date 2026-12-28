@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import os
 import signal
 import subprocess
@@ -11,14 +13,22 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import httpx2 as httpx
 import pytest
 
 from cerebrum import serve
 from cerebrum.index.db import connect
+from cerebrum.index.indexer import PendingRenameCache
 from cerebrum.notes import file_lock
 from cerebrum.settings import Settings
+from cerebrum.vaults import (
+    VaultAccess,
+    VaultFailedToStartError,
+    VaultRuntime,
+    check_writable,
+)
 from tests.postgres_support import connect_accounts
 from tests.server_processes import servers
 
@@ -76,18 +86,16 @@ def test_another_process_takes_over_from_one_that_is_killed(
 
 
 def _with_duties(vault: Path) -> list[int]:
-    """The processes with the thread that builds word indexes."""
+    """The processes of this server that watch a folder."""
     found = []
     for process in Path("/proc").glob("[0-9]*"):
         try:
             if str(vault).encode() not in (process / "environ").read_bytes():
                 continue
-            threads = [
-                (thread / "comm").read_text() for thread in process.glob("task/*")
-            ]
+            opened = {os.readlink(file) for file in (process / "fd").iterdir()}
         except OSError:
             continue
-        if any(name.startswith("cerebrum-words") for name in threads):
+        if "anon_inode:inotify" in opened:
             found.append(int(process.name))
     return found
 
@@ -172,3 +180,114 @@ def test_a_server_that_cannot_start_ends_with_an_error(
     )
     assert ended.returncode == 3, ended.stderr
     assert b"CEREBRUM_DATABASE_URL is not" in ended.stderr
+
+
+def test_a_container_s_limits_count(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sizes = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 16_000_000}
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(8)))
+    monkeypatch.setattr(os, "sysconf", sizes.__getitem__)
+    monkeypatch.setattr(serve, "_LIMITS", tmp_path)
+    assert serve._fitting() == 4
+    (tmp_path / "memory.max").write_text("max\n")
+    (tmp_path / "cpu.max").write_text("max 100000\n")
+    assert serve._fitting() == 4
+    (tmp_path / "cpu.max").write_text("250000 100000\n")
+    assert serve._fitting() == 2
+    (tmp_path / "memory.max").write_text("536870912\n")
+    assert serve._fitting() == 1
+
+
+def _status(client: httpx.Client) -> dict[str, Any]:
+    return dict(client.get("/api/status").json())
+
+
+def _vault(client: httpx.Client, name: str) -> dict[str, Any]:
+    return next(one for one in _status(client)["vaults"] if one["name"] == name)
+
+
+@pytest.fixture(name="three")
+def _three(tmp_path: Path, vault: Path) -> Iterator[httpx.Client]:
+    """A server of three processes, with a vault whose folder isn't there and one
+    whose index can't be built, and an embeddings endpoint that doesn't answer."""
+    connect_accounts()
+    team, late = tmp_path / "team", tmp_path / "late"
+    team.mkdir()
+    # Not a file, so that no index opens.
+    (team / ".cerebrum" / "index.sqlite3").mkdir(parents=True)
+    vaults = [{"name": "team", "path": str(team)}, {"name": "late", "path": str(late)}]
+    env = {
+        "CEREBRUM_VAULT_PATH": str(vault),
+        "CEREBRUM_VAULTS": json.dumps(vaults),
+        "CEREBRUM_PROCESSES": "3",
+        "WATCHER_DEBOUNCE_MS": "50",
+        "CEREBRUM_EMBEDDINGS_URL": "http://127.0.0.1:9/v1/embeddings",
+    }
+    log = tmp_path / "server-0.log"
+    with servers(tmp_path, 1, **env) as [client]:
+        _until(lambda: log.read_text().count("Application startup complete") == 3)
+        _signed_in(client)
+        # So that each request may go to another process.
+        client.headers["Connection"] = "close"
+        yield client
+
+
+def test_every_process_says_the_same_of_a_vault(
+    three: httpx.Client, tmp_path: Path
+) -> None:
+    for _ in range(20):
+        assert _vault(three, "late")["status"] == "unavailable"
+        assert _vault(three, "team")["status"] == "unavailable"
+        put = three.put("/api/v/team/notes/x.md", content="text")
+        assert put.status_code == 503, put.text
+    (tmp_path / "late").mkdir()
+    (tmp_path / "late" / "one.md").write_text("alpaca")
+    _until(lambda: _vault(three, "late")["status"] == "ready")
+    time.sleep(2)
+    for _ in range(20):
+        assert _vault(three, "late")["status"] == "ready"
+        assert three.get("/api/v/late/search?q=alpaca").json()
+    # Watched like the others.
+    (tmp_path / "late" / "two.md").write_text("buffalo")
+    _until(lambda: three.get("/api/v/late/search?q=buffalo").json())
+
+
+def test_every_process_knows_that_the_embeddings_are_down(
+    three: httpx.Client,
+) -> None:
+    assert three.put("/api/notes/a.md", content="text").status_code == 200
+    _until(lambda: _status(three)["embeddings"] == "down")
+    time.sleep(2)
+    for _ in range(20):
+        assert _status(three)["embeddings"] == "down"
+
+
+def test_a_vault_whose_index_another_process_could_not_build_refuses_writes(
+    lock_file: Path, tmp_path: Path
+) -> None:
+    root = tmp_path / "team"
+    root.mkdir()
+    index = connect(tmp_path / "x.db")
+    runtime = VaultRuntime(
+        config=dataclasses.replace(
+            Settings(cerebrum_vault_path=tmp_path).vault_configs()[0],
+            name="team",
+            root=root,
+            is_default=False,
+        ),
+        index=index,
+        pending_renames=PendingRenameCache(30),
+        indexing=True,
+    )
+    access = VaultAccess(runtime=runtime, role="write")
+    assert file_lock.share(lock_file)
+    check_writable(access, "write")
+    assert runtime.status == "indexing"
+    other = file_lock._Opened(lock_file)
+    assert other.try_lock(file_lock._byte_of(f"flag {runtime.failed_flag}"))
+    assert runtime.status == "unavailable"
+    assert "could not be opened or built" in str(runtime.unavailable_reason)
+    with pytest.raises(VaultFailedToStartError):
+        check_writable(access, "write")
+    index.close()

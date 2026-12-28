@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import os
 import sys
+from pathlib import Path
 
 import uvicorn
 from uvicorn.config import STARTUP_FAILURE
@@ -16,6 +18,9 @@ from cerebrum.notes import file_lock
 from cerebrum.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+# What the container may use, as the system says it inside.
+_LIMITS = Path("/sys/fs/cgroup")
 
 
 def processes(settings: Settings) -> int:
@@ -35,8 +40,32 @@ def _fitting() -> int:
     """One for each core and GB of memory, 4 at most."""
     if sys.platform != "linux":
         return 1
-    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    return max(1, min(4, len(os.sched_getaffinity(0)), round(memory / 1e9)))
+    memory = min(
+        os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"),
+        _limit("memory.max", "memory/memory.limit_in_bytes"),
+    )
+    return max(1, min(4, _cores(), round(memory / 1e9)))
+
+
+def _cores() -> int:
+    """Those a container may use: whole ones, 1 at least."""
+    allowed = len(os.sched_getaffinity(0))
+    try:
+        quota, period = (_LIMITS / "cpu.max").read_text(encoding="ascii").split()
+        return min(allowed, max(1, int(quota) // int(period)))
+    except (OSError, ValueError):
+        # No file, or no limit: "max".
+        return allowed
+
+
+def _limit(*names: str) -> float:
+    """The limit of the container in the first of these files that there is."""
+    for name in names:
+        try:
+            return int((_LIMITS / name).read_text(encoding="ascii"))
+        except (OSError, ValueError):
+            continue
+    return math.inf
 
 
 def main() -> None:

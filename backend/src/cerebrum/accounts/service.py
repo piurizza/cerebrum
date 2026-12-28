@@ -150,6 +150,15 @@ def hash_password(password: str) -> str:
     return _password_hasher.hash(password)
 
 
+def revoke_tokens(conn: Connection, user_id: int) -> None:
+    """Revoke every API token of the account, in the caller's transaction."""
+    conn.execute(
+        "UPDATE api_tokens SET revoked_at = %s"
+        " WHERE user_id = %s AND revoked_at IS NULL",
+        (datetime.now(UTC), user_id),
+    )
+
+
 def revoke_sessions(conn: Connection, user_id: int) -> None:
     """End every session of the account, and a reset link not used yet."""
     conn.execute(
@@ -440,18 +449,18 @@ def change_password(
     """
     check_password_length(new_password)
 
-    user = confirm_current_password(user_id, current_password, auth_db)
+    user, confirmed = _confirm(user_id, current_password, auth_db)
 
     new_hash = hash_password(new_password)
     with auth_db.writing() as conn:
-        conn.execute(
-            """
-            UPDATE users
-            SET password_hash = %s
-            WHERE id = %s
-            """,
-            (new_hash, user_id),
-        )
+        changed = conn.execute(
+            "UPDATE users SET password_hash = %s"
+            " WHERE id = %s AND password_hash = %s AND is_active",
+            (new_hash, user_id, confirmed),
+        ).rowcount
+        if not changed:
+            # Reset or deactivated in the meantime, which has to hold.
+            raise InvalidCredentialError("current password is incorrect")
         revoke_sessions(conn, user_id)
 
     return user
@@ -472,6 +481,11 @@ def confirm_current_password(
     Raises `InvalidCredentialError` for a wrong password, or an account that
     no longer exists or is inactive.
     """
+    return _confirm(user_id, password, auth_db)[0]
+
+
+def _confirm(user_id: int, password: str, auth_db: AccountsStore) -> tuple[User, str]:
+    """The account, and the hash of the password that was confirmed."""
     with auth_db.reading() as conn:
         row = conn.execute(
             """
@@ -490,10 +504,11 @@ def confirm_current_password(
         raise InvalidCredentialError("current password is incorrect")
     end_confirming(auth_db, user_id)
 
-    return User(
+    user = User(
         id=row["id"],
         username=row["username"],
         is_admin=bool(row["is_admin"]),
         is_active=bool(row["is_active"]),
         created_at=row["created_at"],
     )
+    return user, row["password_hash"]

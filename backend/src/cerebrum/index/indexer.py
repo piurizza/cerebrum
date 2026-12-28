@@ -18,6 +18,7 @@ from cerebrum.index.problems import record_problem
 from cerebrum.index.properties import write_properties
 from cerebrum.index.relinking import notes_to_relink
 from cerebrum.index.version import INDEX_VERSION
+from cerebrum.notes.late_move import finish_move
 from cerebrum.notes.models import ParsedLink, ParsedNote, ParsedWikilink
 from cerebrum.notes.parser import (
     InvalidNoteContentError,
@@ -32,6 +33,7 @@ from cerebrum.notes.service import (
     retarget_note_links,
 )
 from cerebrum.notes.wikilinks import is_hidden_path, target_name_key
+from cerebrum.read_only import VaultFolderMissingError, VaultReadOnlyError
 
 logger = logging.getLogger(__name__)
 
@@ -458,6 +460,7 @@ def rebuild_index(  # pylint: disable=too-many-branches,too-many-locals
     needs_schema_backfill = schema_version < INDEX_VERSION
     existing_mtimes = {row["path"]: row["mtime"] for row in existing_rows}
 
+    _finish_moves(index, vault_root, stop)
     current_paths = set(iter_note_paths(vault_root))
     if pending_renames is not None:
         _prepare_pending_renames(pending_renames, current_paths, time.monotonic())
@@ -768,6 +771,27 @@ def _apply_retarget(
     for retargeted_path in retargeted:
         _guarded_upsert(index, vault_root, retargeted_path)
     return True
+
+
+def _finish_moves(
+    index: IndexFile, vault_root: Path, stop: threading.Event | None
+) -> None:
+    """The rest of the moves made here whose process died meanwhile."""
+    for move in own_moves.unfinished(index):
+        try:
+            with history.change(vault_root, "move", None, "outside"):
+                relinked = finish_move(vault_root, *move, notes_to_relink(index), stop)
+        except (VaultReadOnlyError, VaultFolderMissingError):
+            return
+        except Exception:  # noqa: BLE001 -- the scan goes on, and the next one tries again
+            logger.exception("can't finish the move %s -> %s", *move)
+            continue
+        for path in relinked:
+            _guarded_upsert(index, vault_root, path)
+        if stop is not None and stop.is_set():
+            return
+        own_moves.finished(index, move)
+        logger.info("finished the move %s -> %s: %d notes", *move, len(relinked))
 
 
 def _relinking_declined(pair: tuple[str, str]) -> bool:

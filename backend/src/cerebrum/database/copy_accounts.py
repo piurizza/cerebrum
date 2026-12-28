@@ -79,11 +79,24 @@ def copy_accounts(old: Path, auth_db: AccountsStore) -> bool:
             rows = sum(_copy_table(source, conn, table) for table in _TABLES)
     except (sqlite3.Error, psycopg.Error, ValueError, CopyError) as exc:
         raise CopyError(
-            f"The accounts of Cerebrum 0.10 in {old} could not be copied: {exc}\n"
-            "Nothing was changed. The version you had still works with them."
-        ) from exc
+            f"The accounts of Cerebrum 0.10 in {old} could not be copied:"
+            f" {_what(exc)}\nNothing was changed. The version you had still works"
+            " with them."
+        ) from None
     logger.info("copied %d rows. Cerebrum no longer uses %s", rows, old)
     return True
+
+
+def _what(exc: Exception) -> str:
+    """What went wrong, without the row, which PostgreSQL's whole message has: it
+    can hold a password hash."""
+    if not isinstance(exc, psycopg.Error) or not exc.diag.message_primary:
+        return str(exc)
+    if isinstance(exc, psycopg.errors.ForeignKeyViolation):
+        # Only the number that is missing.
+        return f"{exc.diag.message_primary}: {exc.diag.message_detail}"
+    where = " ".join(filter(None, (exc.diag.table_name, exc.diag.constraint_name)))
+    return exc.diag.message_primary + (f" ({where})" if where else "")
 
 
 def is_copy_of(old: Path, auth_db: AccountsStore) -> bool:

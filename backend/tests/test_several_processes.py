@@ -8,6 +8,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,10 +18,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cerebrum.index import indexer
-from cerebrum.index.db import list_notes, search_notes
+from cerebrum.index.db import connect, list_notes, search_notes
 from cerebrum.index.index_file import IndexFile
 from cerebrum.index.own_moves import is_own, noted_in
-from cerebrum.notes import file_lock
+from cerebrum.notes import file_lock, service
 from cerebrum.notes.service import move_note, read_note, write_note
 from cerebrum.settings import get_settings
 
@@ -187,6 +188,126 @@ def test_a_move_is_known_to_the_process_that_watches(
     with db.writing() as conn:
         conn.execute("UPDATE own_moves SET at = at - 700")
     assert not is_own(db, move)
+
+
+def test_a_scan_finishes_the_move_of_a_process_that_died(
+    vault: Path, lock: Path, tmp_path: Path
+) -> None:
+    """It is killed once the note has moved, before the links to it are written."""
+    file = tmp_path / "moves.sqlite3"
+    db = connect(file)
+    write_note(vault, "a.md", "text")
+    for number in range(3):
+        write_note(vault, f"n{number}.md", f"[a](a.md) and [[a]] {number}")
+    indexer.rebuild_index(db, vault)
+    file_lock.share(lock)
+    work = f"""
+import os
+from cerebrum.index.index_file import IndexFile
+from cerebrum.index.db import connect
+from cerebrum.notes import service
+service._retarget_other_notes = lambda *_: os._exit(9)
+index = connect(Path({str(file)!r}))
+move_note(vault, "a.md", "sub/b.md", note_the_move=noted_in(index))
+"""
+    with _process(vault, lock, work) as process:
+        _go(process)
+        assert process.wait(30) == 9
+    assert (vault / "sub/b.md").is_file()
+    # Maybe it is still at it.
+    indexer.rebuild_index(db, vault)
+    assert "(a.md)" in read_note(vault, "n0.md").content
+    with db.writing() as conn:
+        conn.execute("UPDATE unfinished_moves SET at = at - 61")
+    indexer.rebuild_index(db, vault)
+    for number in range(3):
+        text = read_note(vault, f"n{number}.md").content
+        assert f"[a](sub/b.md) and [[b]] {number}" in text, text
+    with db.reading() as conn:
+        assert not conn.execute("SELECT * FROM unfinished_moves").fetchall()
+    db.close()
+
+
+class _KilledError(BaseException):
+    """Nothing handles it, as nothing does a kill."""
+
+
+def _cut(vault: Path, db: IndexFile, move: tuple[str, str], relinked: int = 0) -> None:
+    """Make `move` and leave it after `relinked` other notes, long enough ago."""
+    write = service._write_raw  # pylint: disable=protected-access
+    left = relinked
+
+    def dying(path: Path, text: str) -> str:
+        nonlocal left
+        if not left:
+            raise _KilledError
+        left -= 1
+        return write(path, text)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(service, "_write_raw", dying)
+        with pytest.raises(_KilledError):
+            move_note(vault, *move, note_the_move=noted_in(db))
+    with db.writing() as conn:
+        conn.execute("UPDATE unfinished_moves SET at = at - 61")
+
+
+def _body(vault: Path, path: str) -> str:
+    return read_note(vault, path).content.strip().splitlines()[-1]
+
+
+def test_finishing_a_move_leaves_links_that_are_right(
+    vault: Path, db: IndexFile
+) -> None:
+    write_note(vault, "a.md", "text")
+    write_note(vault, "x/sub/b.md", "another")
+    for name in ("n0.md", "n1.md"):
+        write_note(vault, name, "[[a]]")
+    _cut(vault, db, ("a.md", "sub/b.md"), relinked=1)
+    done = {_body(vault, name) for name in ("n0.md", "n1.md")}
+    assert done == {"[[a]]", "[[sub/b]]"}
+    # And one that somebody wrote since.
+    write_note(vault, "new.md", "[[sub/b]]")
+
+    indexer.rebuild_index(db, vault)
+
+    for name in ("n0.md", "n1.md", "new.md"):
+        assert _body(vault, name) == "[[sub/b]]"
+
+
+def test_an_unfinished_move_follows_the_note(vault: Path, db: IndexFile) -> None:
+    write_note(vault, "a.md", "text")
+    write_note(vault, "n.md", "[t](a.md) [[a]]")
+    _cut(vault, db, ("a.md", "b.md"))
+    # One that fails changes nothing about it.
+    with contextlib.suppress(OSError), noted_in(db)("b.md", "d.md"):
+        raise OSError
+    move_note(vault, "b.md", "c.md", note_the_move=noted_in(db))
+
+    indexer.rebuild_index(db, vault)
+
+    assert _body(vault, "n.md") == "[t](c.md) [[c]]"
+
+
+def test_a_stopped_scan_leaves_the_move_for_the_next(
+    vault: Path, db: IndexFile
+) -> None:
+    write_note(vault, "a.md", "text")
+    write_note(vault, "n.md", "[t](a.md)")
+    _cut(vault, db, ("a.md", "b.md"))
+    stop = threading.Event()
+    stop.set()
+    indexer.rebuild_index(db, vault, stop=stop)
+    assert _body(vault, "n.md") == "[t](a.md)"
+    indexer.rebuild_index(db, vault)
+    assert _body(vault, "n.md") == "[t](b.md)"
+
+
+def test_a_finished_move_is_not_finished_again(vault: Path, db: IndexFile) -> None:
+    write_note(vault, "a.md", "text")
+    move_note(vault, "a.md", "b.md", note_the_move=noted_in(db))
+    with db.reading() as conn:
+        assert not conn.execute("SELECT * FROM unfinished_moves").fetchall()
 
 
 def test_an_older_text_does_not_come_back_to_the_index(

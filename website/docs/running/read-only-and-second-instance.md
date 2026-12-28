@@ -147,6 +147,13 @@ the other, as whichever account has the same number there.
     `.env`.
 
 2. Stop it: `docker compose down` in `~/cerebrum-readonly`. It has a database of its own.
+   If the main vault was once on 0.10, its `.cerebrum` folder may still hold
+   `auth.sqlite3`, the old accounts. An empty file keeps this instance from asking for
+   them:
+
+    ```sh
+    cd ~/cerebrum-readonly && touch data/auth.sqlite3
+    ```
 
 3. In `~/cerebrum-readonly/.env`, point it at the main vault and turn on
    read-only mode:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import sqlite3
@@ -253,3 +254,25 @@ def test_a_configured_file_that_is_missing_stops_the_start(
         mcp_test_client(old.parent.parent, monkeypatch),
     ):
         pass
+
+
+def test_a_proposal_with_a_very_long_path_is_copied(
+    auth_db: AccountsStore, old: Path
+) -> None:
+    path = "/".join(hashlib.sha512(b"%d" % n).hexdigest() for n in range(28)) + ".md"
+    _change(old, f"UPDATE proposals SET path = '{path}', state = 'open'")
+
+    copy_accounts(old, auth_db)
+
+    assert _all(auth_db, "proposals")[0]["path"] == path
+
+
+def test_a_failure_does_not_show_the_row(auth_db: AccountsStore, old: Path) -> None:
+    with auth_db.writing() as conn:
+        conn.execute("ALTER TABLE users ADD CHECK (username <> 'Zoë')")
+
+    with pytest.raises(CopyError, match="violates check constraint") as raised:
+        copy_accounts(old, auth_db)
+
+    assert "argon2" not in str(raised.value)
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__

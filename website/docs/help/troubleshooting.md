@@ -53,6 +53,21 @@ nothing and says why:
 - **"`CEREBRUM_AUTH_DB_PATH` names … which isn't there"**: the file wasn't moved,
   or its folder isn't mounted. The message says what to do.
 
+### It refuses to start: the database's password
+
+- **"CEREBRUM_DATABASE_URL is not a PostgreSQL address"** or **"password
+  authentication failed"** after a hand install or upgrade: `CEREBRUM_DATABASE_PASSWORD`
+  in `.env` is missing, has more than letters and digits in it, or was changed after the
+  database was made. Set it, then give it to the database too:
+
+    ```sh
+    docker compose up -d database
+    docker compose exec database psql -U cerebrum -c '\password'   # asks for it, twice
+    docker compose up -d
+    ```
+
+- With the install script, run it again: it does all of this.
+
 ### It refuses to start in read-only mode
 
 Read-only mode needs the index, and the accounts file of 0.10, outside the vault.

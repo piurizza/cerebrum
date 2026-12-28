@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import stat
+import threading
 import time
 from pathlib import Path
 
@@ -51,13 +52,18 @@ class Scan:
         # What each file looked like when it was last read.
         self._seen: dict[str, tuple[int, ...]] = {}
 
-    def run(self, history: VaultHistory) -> None:
+    def run(self, history: VaultHistory, stop: threading.Event | None = None) -> None:
+        """`stop`, set by another thread, ends it early: the next one goes on."""
         change = recorder.outside("edit")
         files: set[str] = set()
         for path in iter_note_paths(history.root):
+            if stop is not None and stop.is_set():
+                return
             if self._look(history, change, path):
                 files.add(path)
         for path in history.paths():
+            if stop is not None and stop.is_set():
+                return
             if path not in files:
                 self._look_for_missing(history, change, path)
 
@@ -141,15 +147,17 @@ class Rounds:
             self._start_over(history)
         return now >= max(self.paused, min(self.next_scan, self.next_forget))
 
-    def run(self, now: float, history: VaultHistory) -> None:
+    def run(self, now: float, history: VaultHistory, stop: threading.Event) -> None:
         settings = get_settings()
         try:
             if now >= self.next_scan and history.root.is_dir():
                 self.next_scan = now + settings.watcher_backstop_interval_seconds
-                self.scan.run(history)
+                self.scan.run(history, stop)
             if now >= self.next_forget:
                 days = settings.cerebrum_history_retention_days
-                if days and history.forget_before(int(time.time()) - days * 86_400):
+                if days and history.forget_before(
+                    int(time.time()) - days * 86_400, stop
+                ):
                     logger.info("dropped versions older than %d days", days)
                 self.next_forget = now + FORGET_INTERVAL_SECONDS
         except Exception as exc:  # noqa: BLE001 -- the other vaults still have theirs
@@ -175,7 +183,20 @@ async def run_history(app: FastAPI) -> None:
             mine = rounds.setdefault(name, Rounds())
             now = time.monotonic()
             if mine.is_due(now, history):
-                await run_to_end(mine.run, now, history)
+                await _stoppable(mine, now, history)
+
+
+async def _stoppable(rounds: Rounds, now: float, history: VaultHistory) -> None:
+    """A round that ends early when the server stops: the first look at a large
+    vault takes longer than Docker waits."""
+    stop = threading.Event()
+    running = asyncio.ensure_future(run_to_end(rounds.run, now, history, stop))
+    try:
+        await asyncio.shield(running)
+    except asyncio.CancelledError:
+        stop.set()
+        await asyncio.wait([running])
+        raise
 
 
 def stop_history(app: FastAPI) -> None:

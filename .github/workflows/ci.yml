@@ -453,6 +453,14 @@ jobs:
           sh deploy/install.sh
           sh deploy/check_database.sh "$CEREBRUM_INSTALL_DIR"
 
+      # Someone went back to 0.10 with the .env of 0.10 and updates again.
+      - name: An install whose .env lost the password gets another
+        run: |
+          docker compose --project-directory "$CEREBRUM_INSTALL_DIR" down
+          sed -i '/^CEREBRUM_DATABASE_PASSWORD=/d' "$CEREBRUM_INSTALL_DIR/.env"
+          sh deploy/install.sh
+          sh deploy/check_database.sh "$CEREBRUM_INSTALL_DIR"
+
       - name: A backup can be put back
         run: sh deploy/check_restore.sh "$CEREBRUM_INSTALL_DIR"
 

@@ -413,9 +413,10 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
             for row in rows
         ]
 
-    def forget_before(self, moment: int) -> bool:
+    def forget_before(self, moment: int, stop: threading.Event | None = None) -> bool:
         """Drop the versions that were replaced or deleted before `moment`, and
-        say whether there were any. A note that is older keeps its last one."""
+        say whether there were any. A note that is older keeps its last one.
+        `stop`, set by another thread, ends it early."""
         old = self._replaced_before(moment)
         if not old:
             return False
@@ -429,7 +430,7 @@ class VaultHistory:  # pylint: disable=too-many-instance-attributes
         # When this stops halfway, the next time does the rest.
         dropped = set(old)
         old.reverse()
-        while old:
+        while old and not (stop is not None and stop.is_set()):
             until = time.monotonic() + _HOLD_SECONDS
             with self._changing() as db:
                 for _ in range(min(_AT_ONCE, len(old))):

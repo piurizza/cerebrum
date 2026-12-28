@@ -17,6 +17,7 @@ from typing import Literal
 from fastapi import FastAPI
 from psycopg.types.json import Jsonb
 
+from cerebrum.accounts.sessions import forget_expired_sessions
 from cerebrum.accounts.tokens import ApiTokenMeta
 from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore, Connection
@@ -234,6 +235,7 @@ async def run_activity_prune(app: FastAPI) -> None:
             deleted = await run_to_end(prune_to_current_retention, app.state.auth_db)
             if deleted:
                 logger.info("pruned %d old activity log entries", deleted)
+            await run_to_end(forget_expired_sessions, app.state.auth_db)
         except Exception:  # noqa: BLE001 -- one bad run must not end the task
             logger.warning("activity log prune failed", exc_info=True)
         await asyncio.sleep(PRUNE_INTERVAL_SECONDS)

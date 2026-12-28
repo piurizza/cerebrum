@@ -216,10 +216,7 @@ class VaultProposals:
         """`text` is None to delete the note. The caller holds `_deciding`."""
         if text is not None:
             _check_text(path, text)
-        if "\0" in f"{text or ''}{base.text or ''}":
-            raise ProposalError(
-                "This note has a NUL character in it, which a proposal can't hold"
-            )
+        _refuse_nul(text, base)
         now = datetime.now(UTC)
         user_id = int(caller.user_id)
         with self._db.writing() as conn:
@@ -241,7 +238,8 @@ class VaultProposals:
                 "INSERT INTO proposals (vault_id, path, kind, user_id, channel, text,"
                 " base_version, base_text, created_at, updated_at)"
                 " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-                " ON CONFLICT (vault_id, user_id, path) WHERE state = 'open'"
+                " ON CONFLICT (vault_id, user_id, hashtextextended(path, 0))"
+                " WHERE state = 'open'"
                 " DO UPDATE SET kind = excluded.kind, channel = excluded.channel,"
                 " text = excluded.text, base_version = excluded.base_version,"
                 " base_text = excluded.base_text, updated_at = excluded.updated_at,"
@@ -342,6 +340,7 @@ class VaultProposals:
         return self.get(proposal_id)
 
     def _replace(self, found: Proposal, text: str, base: _Base) -> None:
+        _refuse_nul(text, base)
         with self._db.writing() as conn:
             conn.execute(
                 "UPDATE proposals SET text = %s, kind = %s, base_version = %s,"
@@ -466,6 +465,13 @@ def count_open(auth_db: AccountsStore, user_id: int) -> dict[str, tuple[int, int
             (user_id,),
         ).fetchall()
     return {row["key"]: (row["every"], row["own"]) for row in rows}
+
+
+def _refuse_nul(text: str | None, base: _Base) -> None:
+    if "\0" in f"{text or ''}{base.text or ''}":
+        raise ProposalError(
+            "This note has a NUL character in it, which a proposal can't hold"
+        )
 
 
 def _check_text(path: str, text: str) -> None:

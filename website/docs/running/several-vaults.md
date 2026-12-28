@@ -100,8 +100,7 @@ for that vault. See [Change settings in the app](settings-in-the-app.md).
 
 The main vault keeps its own settings: `CEREBRUM_VAULT_PATH`,
 `CEREBRUM_INDEX_PATH`, `CEREBRUM_VAULT_READ_ONLY` and the others in the
-[configuration reference](../reference/configuration.md). The accounts
-database stays where it was, by default in the main vault.
+[configuration reference](../reference/configuration.md).
 
 Adding or removing a vault in `CEREBRUM_VAULTS` needs a restart: change
 `.env` and run `docker compose up -d` again. To add vaults without a restart,

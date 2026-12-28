@@ -36,7 +36,7 @@ curl -fsSL https://github.com/piurizza/cerebrum/releases/latest/download/install
 ```
 
 It replaces `compose.yaml` with the new release's copy, pulls the images and
-restarts. It never touches `.env` or your notes.
+restarts. Your notes and your settings in `.env` stay as they are.
 
 - If you installed into another folder, put the same
   `CEREBRUM_INSTALL_DIR=...` in front of `sh`.

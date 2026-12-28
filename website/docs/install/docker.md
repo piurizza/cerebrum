@@ -12,7 +12,7 @@ What it does:
 - installs into `~/cerebrum-server`, and writes nothing outside that folder;
 - refuses to run as root, and checks that Docker is running and the ports are
   free;
-- writes `.env` with two generated secrets, readable only by you, and creates
+- writes `.env` with three generated secrets, readable only by you, and creates
   the `vault` folder for your notes;
 - downloads the release's `compose.yaml`, pulls the images, starts Cerebrum
   and waits until it answers;
@@ -44,6 +44,7 @@ curl -fsSL https://github.com/piurizza/cerebrum/releases/latest/download/install
 | Variable | Default | Meaning |
 |---|---|---|
 | `CEREBRUM_INSTALL_DIR` | `~/cerebrum-server` | Where to install. |
+| `CEREBRUM_DATABASE_URL` | empty | The address of a PostgreSQL server of your own, 16 or newer, in place of the one the script starts. |
 | `CEREBRUM_PORT` | `7811` | HTTP port. |
 | `CEREBRUM_HTTPS_PORT` | `7812` | HTTPS port. |
 | `CEREBRUM_BIND_ADDRESS` | `127.0.0.1` | `127.0.0.1` answers on this machine only. `0.0.0.0`, or one of the machine's addresses, lets phones and other computers connect directly. |
@@ -67,7 +68,7 @@ Every other setting is listed in [Configuration](../reference/configuration.md).
 | Path | What it is |
 |---|---|
 | `compose.yaml` | The release's Compose file. Replaced on every update; don't edit it. |
-| `.env` | Your settings and secrets. Never touched by updates. |
+| `.env` | Your settings and secrets. Updates change nothing in it; the one to 1.0 adds the database's password. |
 | `vault/` | Your notes, as `.md` files. |
 | `data/` | The search index. |
 | `compose.override.yaml` | Makes `data/` reachable for Cerebrum. Yours to add to; updates leave it alone. |
@@ -99,7 +100,7 @@ open them only on networks you trust. See [Security](../running/security.md).
 
 Run the same command again, with the same `CEREBRUM_INSTALL_DIR` if you set
 one. It downloads the new release's `compose.yaml`, pulls the images and
-restarts. Your notes and `.env` are never touched. Read the
+restarts. Your notes and your settings in `.env` stay as they are. Read the
 [upgrade notes](../upgrade/index.md) first; see [Upgrade](upgrade.md).
 
 ## Windows

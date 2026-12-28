@@ -6,7 +6,7 @@ import logging
 import os
 import posixpath
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import (
     AbstractContextManager,
     ExitStack,
@@ -54,8 +54,9 @@ NotesToRead = Callable[
 ]
 
 # What to do around the rename of a note, given its old and new path: tell whoever
-# watches the folder that it is ours (`index/own_moves.py`).
-NoteTheMove = Callable[[str, str], AbstractContextManager[None]]
+# watches the folder that it is ours (`index/own_moves.py`). What it gives, if
+# anything, is called once every link to the note is rewritten.
+NoteTheMove = Callable[[str, str], AbstractContextManager[Callable[[], None] | None]]
 
 # Said of a file the server may not open: not its path, which is the server's.
 NO_PERMISSION = "the server has no permission to read it"
@@ -606,37 +607,36 @@ def _retarget_other_notes(
     `retarget_wikilinks`). `pending_moves` is as in `NoteMove`. Every
     note is read, or those `notes_to_read` picks. Returns
     the vault-relative paths of the notes that were actually rewritten."""
-    retargeted: list[str] = []
     note_paths: Sequence[str] = list(iter_note_paths(vault_root))
     move = NoteMove.from_paths_after(old_target, new_target, note_paths, pending_moves)
+    if notes_to_read is not None:
+        note_paths = notes_to_read(
+            vault_root, (old_target, new_target), note_paths, pending_moves or {}
+        )
+    return relink_notes(vault_root, move, note_paths)
+
+
+def relink_notes(
+    vault_root: Path, move: NoteMove, note_paths: Iterable[str]
+) -> list[str]:
+    """The links of `note_paths` after `move`: see `_retarget_other_notes`."""
+    old_target, new_target = move.old_path, move.new_path
+    retargeted: list[str] = []
     # Resolved once -- `vault_root` is invariant across the loop below, so
     # resolving it fresh on every iteration (as passing the raw `vault_root`
     # into `resolve_note_path` per-note would do) is redundant work
     # repeated once per note in the vault.
     vault_root_resolved = vault_root.resolve()
-    if notes_to_read is not None:
-        note_paths = notes_to_read(
-            vault_root, (old_target, new_target), note_paths, pending_moves or {}
-        )
     for other_path in note_paths:
         if other_path == new_target:
             continue
         other_file = vault_root / other_path
         try:
-            # The lock key MUST be the resolved path, not a bare join --
-            # every other call site (write_note/delete_note/move_note)
-            # locks on `resolve_note_path`'s output, and `file_lock` locks
-            # on `Path` identity/hash with no normalization of its own
-            # (see file_lock.py's module docstring). A relative or
-            # symlinked `vault_root` would otherwise make this lock key
-            # never collide with the SAME physical file's lock taken
-            # elsewhere, silently defeating locking for exactly the race
-            # this exists to close. This resolve call must stay INSIDE
-            # this try/except: `resolve_note_path` raises for any other
-            # note whose canonical path escapes the vault (e.g. a
-            # symlink), and that failure is exactly one bad note's
-            # problem -- it must not abort retargeting for every
-            # remaining note in the vault.
+            # The lock key MUST be the resolved path, as everywhere else: with a
+            # relative or symlinked `vault_root` a bare join would never collide
+            # with another caller's lock on the SAME file. In this try, as
+            # `resolve_note_path` raises for a note that leads out of the vault
+            # (a symlink): that is one note's problem, not the whole move's.
             with file_lock(resolve_note_path(vault_root_resolved, other_path)):
                 other_raw = read_note_text(other_file)
                 other_parsed = parse_note(other_path, other_raw)
@@ -832,9 +832,10 @@ def move_note(  # pylint: disable=too-many-arguments,too-many-locals
             _refuse_attachments_move(vault_root, path, new_path)
 
         had_attachment_dir = False
+        finished = None
         if is_relocation:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with note_the_move(path, new_path):
+            with note_the_move(path, new_path) as finished:
                 source.rename(destination)
             history.moved(source, destination)
             had_attachment_dir = attachment_dir_for_note(vault_root, path).exists()
@@ -871,6 +872,8 @@ def move_note(  # pylint: disable=too-many-arguments,too-many-locals
         if is_relocation
         else []
     )
+    if finished is not None:
+        finished()
 
     return (
         Note(

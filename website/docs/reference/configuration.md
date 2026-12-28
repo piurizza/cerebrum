@@ -90,7 +90,7 @@ Changes apply at once and need no restart.
 |---|---|---|---|
 | `CEREBRUM_INDEX_PATH` | `<vault>/.cerebrum/index.sqlite3` | yes | Where the search and link index lives. A large vault also gets a folder beside it, with `-words` after its name. Blank means the default. Use a disk of this machine, not a network folder. Required outside the vault for a read-only vault. |
 | `CEREBRUM_AUTH_DB_PATH` | `<vault>/.cerebrum/auth.sqlite3` | yes | Where 0.10 kept the accounts. They are now in PostgreSQL: the first start copies them from this file and leaves it as it is. |
-| `CEREBRUM_DATABASE_PASSWORD` | none | yes | The password of the PostgreSQL database that Compose runs beside Cerebrum. The install script makes one up. It is read when the database is made, so changing it later needs the same change in the database. |
+| `CEREBRUM_DATABASE_PASSWORD` | none | yes | The password of the PostgreSQL database that Compose runs beside Cerebrum. Letters and digits only. The install script makes one up. It is read when the database is made, so changing it later needs the same change in the database. |
 | `CEREBRUM_DATABASE_URL` | the one Compose runs | yes | Required outside Compose. The PostgreSQL database (16 or newer, with UTF-8 text) with the accounts and settings. Set it to use a server of your own, and Compose starts none, as `postgresql://user:password@host:5432/name`. In the password, write characters such as `@`, `:`, `/` and `%` percent-encoded (`@` is `%40`). In `.env`, put it in single quotes if it has a `$`. PgBouncer works in session mode only. |
 | `CEREBRUM_DATA_HOST_PATH` | `./data` | yes | Host folder for the optional `/data/cerebrum` mount that holds the two files above when they live outside the vault. |
 

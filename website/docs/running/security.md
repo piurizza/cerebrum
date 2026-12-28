@@ -134,7 +134,10 @@ off the camera, microphone and location. `CEREBRUM_HSTS=true` adds
 
 If `.env` or a backup gets out, replace `AUTH_JWT_SECRET` and
 `AUTH_SETUP_TOKEN` with new random values (`openssl rand -hex 32`), and create
-a new `OIDC_CLIENT_SECRET` at your identity provider if you use one. Restart
+a new `OIDC_CLIENT_SECRET` at your identity provider if you use one. Give the
+database another password as well: with a PostgreSQL server of your own, change it
+there and in `CEREBRUM_DATABASE_URL`; otherwise change `CEREBRUM_DATABASE_PASSWORD` as in
+[Troubleshooting](../help/troubleshooting.md#it-refuses-to-start-the-databases-password). Restart
 with `docker compose up -d`, then check each account's API tokens and the
 accounts list.
 

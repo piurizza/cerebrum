@@ -40,6 +40,7 @@ from cerebrum.index.word_counts import (
     LEAST_IDF,
     TITLE_WEIGHT,
     Note,
+    SplitterError,
     Word,
     damping_of,
     distance,
@@ -58,6 +59,8 @@ FEWEST_NOTES = 2_000
 _VERSION = 2
 # Changed notes a search reads itself. With more it is left to SQLite.
 _MOST_CHANGED = 50
+# Nor when they are longer than this together: splitting them takes too long.
+_MOST_CHANGED_LETTERS = 1_000_000
 _BATCH = 500
 _WRITER_BYTES = 30_000_000
 # Beginnings of a word that are stored. Longer ones are left to SQLite.
@@ -328,6 +331,9 @@ class WordIndex:
                 return None
             opened = self._open(state["name"], state["generation"])
             return ask(_Folder(conn, opened, changed, state))
+        except SplitterError as exc:
+            logger.warning("SQLite answers a search in %s: %s", self.folder, exc)
+            return None
         except sqlite3.Error:
             raise
         except BaseException as exc:
@@ -364,6 +370,8 @@ class WordIndex:
             for row in waiting
             if row["title"] is not None and keys[row["note_id"]] not in known
         ]
+        if sum(len(body) for _, _, body in new) > _MOST_CHANGED_LETTERS:
+            return None
         read = splitter.notes(new) if new else {}
         notes: dict[int, Note | None] = {}
         kept: dict[tuple[str, int, int, int], Note] = {}

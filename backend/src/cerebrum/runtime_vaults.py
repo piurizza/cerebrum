@@ -40,6 +40,7 @@ from cerebrum.history.worker import start_history
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
+from cerebrum.index.version import index_is_current
 from cerebrum.notes.file_lock import lower_flag, named_lock, raise_flag
 from cerebrum.settings import Settings, VaultConfig, get_settings
 from cerebrum.settings_store import (
@@ -224,7 +225,8 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
         runtime.index = connect_in_memory()
         runtime.available = False
         runtime.indexing = False
-        raise_flag(runtime.failed_flag)
+        if not runtime.removed:
+            raise_flag(runtime.failed_flag)
         return
     runtime.indexing = False
     _start_tasks_unless_stopped(app, runtime)
@@ -532,45 +534,48 @@ def _replace(app: FastAPI, runtime: VaultRuntime, by: VaultRuntime | None) -> No
     lower_flag(runtime.failed_flag)
 
 
-async def open_late_folders(app: FastAPI) -> None:
-    """Give a vault its index once its folder is there: until then the index is kept
-    in memory (`connect_in_memory`), each process its own. The caller holds the
-    registry lock."""
-    for runtime in list(app.state.vaults.values()):
-        if not runtime.available or not runtime.index.in_memory:
-            continue
-        opened = await app.state.follower.in_thread(
-            functools.partial(_open_late_folder, runtime.config)
-        )
-        if opened is None:
-            continue
-        index, available = opened
+async def reopen_vaults(app: FastAPI) -> None:
+    """Start a vault over whose folder is there again, or whose index was deleted:
+    while the folder is missing, an index inside it is kept in memory
+    (`connect_in_memory`), each process its own, and nothing is watched. The caller
+    holds the registry lock."""
+    served = [one for one in app.state.vaults.values() if one.available]
+    found = await app.state.follower.in_thread(functools.partial(_reopen, served))
+    for runtime, index in found:
         late = dataclasses.replace(
             runtime,
-            index=index,
-            available=available,
-            indexing=available,
+            index=index or connect_in_memory(),
+            available=index is not None,
+            indexing=index is not None and not index_is_current(index),
             watcher_task=None,
             backstop_task=None,
             index_task=None,
             stop_event=asyncio.Event(),
             rebuild_stop=threading.Event(),
+            awaits_folder=False,
         )
         _replace(app, runtime, late)
         app.state.follower.finish(_finish_removal(app, runtime))
-        if available:
-            logger.info("vault %r: its folder is there now", runtime.config.name)
+        if late.available:
+            logger.info("vault %r: opened again", runtime.config.name)
             start_indexing(app, late)
 
 
-def _open_late_folder(config: VaultConfig) -> tuple[IndexFile, bool] | None:
-    if not config.root.is_dir():
-        return None
-    try:
-        return connect(config.index_path), True
-    except Exception as exc:  # noqa: BLE001 -- the other vaults go on
-        _log_not_opened(config, exc)
-        return connect_in_memory(), False
+def _reopen(served: list[VaultRuntime]) -> list[tuple[VaultRuntime, IndexFile | None]]:
+    """Those to start over, None with one whose index does not open."""
+    found: list[tuple[VaultRuntime, IndexFile | None]] = []
+    for runtime in served:
+        config = runtime.config
+        if runtime.index.is_there() and not runtime.awaits_folder:
+            continue
+        if not config.root.is_dir():
+            continue
+        try:
+            found.append((runtime, connect(config.index_path)))
+        except Exception as exc:  # noqa: BLE001 -- the other vaults go on
+            _log_not_opened(config, exc)
+            found.append((runtime, None))
+    return found
 
 
 async def _finish_removal(app: FastAPI, runtime: VaultRuntime) -> None:

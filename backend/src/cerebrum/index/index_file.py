@@ -155,7 +155,6 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         """`writer` is ready to use. Without a `path` the index is only in
         memory: `writer` is its one connection, for reads too."""
         self._writer = writer
-        self.in_memory = path is None
         self._write_lock = threading.Lock()
         self._path = path
         self._file_id = _file_id(path)

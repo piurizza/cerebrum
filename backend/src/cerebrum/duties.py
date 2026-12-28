@@ -11,7 +11,6 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
-from contextlib import suppress
 
 from fastapi import FastAPI
 
@@ -19,7 +18,7 @@ from cerebrum.background import run_to_end
 from cerebrum.index.db import note_written
 from cerebrum.index.index_file import IndexFile
 from cerebrum.notes import file_lock
-from cerebrum.runtime_vaults import open_late_folders
+from cerebrum.runtime_vaults import reopen_vaults
 from cerebrum.search import embeddings
 from cerebrum.vaults import VaultRuntime
 
@@ -57,7 +56,7 @@ class Duties:
                 async with self._app.state.vaults_lock:
                     if not self.mine and self.take():
                         logger.info("this process now does the background work")
-                    await open_late_folders(self._app)
+                    await reopen_vaults(self._app)
             except Exception:  # noqa: BLE001 -- the next look may do
                 logger.warning("the background work failed", exc_info=True)
 
@@ -85,8 +84,12 @@ async def run_outage_watch(app: FastAPI) -> None:
         if ask_at == 0.0:
             ask_at = now + ASK_SECONDS
         elif now >= ask_at and app.state.embedding_worker is None:
-            with suppress(embeddings.EmbeddingsUnavailableError):
+            try:
                 await asyncio.to_thread(embeddings.check)
+            except embeddings.EmbeddingsUnavailableError:
+                pass
+            except Exception:  # noqa: BLE001 -- the next time may do
+                logger.warning("could not ask for embeddings", exc_info=True)
             ask_at = time.monotonic() + ASK_SECONDS
 
 

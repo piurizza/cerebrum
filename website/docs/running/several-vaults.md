@@ -316,9 +316,8 @@ It answers with a 503 only when the main vault's folder is missing, so one
 missing extra vault doesn't stop the web app or the desktop app from
 connecting. It doesn't say which vault; the log does.
 
-Once the folder is back, its notes show up at the next full rescan, within
-five minutes by default (`WATCHER_BACKSTOP_INTERVAL_SECONDS`). Restart
-Cerebrum to see changes made outside it at once again.
+Once the folder is back, Cerebrum notices within a few seconds, reads its notes
+and watches it for changes again. No restart is needed.
 
 ## When an extra vault can't start
 

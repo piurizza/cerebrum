@@ -204,8 +204,8 @@ uses none of it behaves as before, with nothing new to configure.
   writable, at startup and again by a write that finds it gone, as a
   single-vault install always has; any other missing folder is not: that
   vault serves nothing, its writes are refused (REST 503, MCP tool error,
-  `read_only.py`'s net) and its watcher isn't started until a restart,
-  while the backstop rescan picks its notes up once it appears. When its
+  `read_only.py`'s net) and it isn't watched. Every process looks for the folder
+  once a second, and starts the vault over when it appears. When its
   index would live inside the missing folder, it is kept in memory instead.
   A path that exists but isn't a folder counts as missing. An extra vault
   whose index can't be opened or built at startup (an unwritable index
@@ -561,8 +561,8 @@ setting names it, and nothing needs to be told to the others.
 - What the others have to say of a vault, they see in the index (whether it is built
   yet) and in two more locks, held while its folder is watched and after its index
   couldn't be built.
-- A vault whose folder is missing at the start has an empty index in memory. Each process
-  looks for the folder once a second and opens the real index when it is there.
+- Each process looks once a second for a vault's missing folder, and for an index file
+  that was deleted, and then opens the vault again (`reopen_vaults`).
 - Each process that finds the embeddings endpoint down holds a lock too, and asks it again
   every 30 seconds, so all of them report the same.
 

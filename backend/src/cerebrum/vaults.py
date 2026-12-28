@@ -82,6 +82,8 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
     stop_event: asyncio.Event = field(default_factory=asyncio.Event)
     rebuild_stop: threading.Event = field(default_factory=threading.Event)
     index_task: asyncio.Task[None] | None = None
+    # The folder was missing when its watcher was due, or went away under it.
+    awaits_folder: bool = False
 
     @property
     def ok(self) -> bool:

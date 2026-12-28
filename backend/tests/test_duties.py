@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -216,7 +217,15 @@ def _three(tmp_path: Path, vault: Path) -> Iterator[httpx.Client]:
     team.mkdir()
     # Not a file, so that no index opens.
     (team / ".cerebrum" / "index.sqlite3").mkdir(parents=True)
-    vaults = [{"name": "team", "path": str(team)}, {"name": "late", "path": str(late)}]
+    vaults = [
+        {"name": "team", "path": str(team)},
+        {"name": "late", "path": str(late)},
+        {
+            "name": "outside",
+            "path": str(tmp_path / "outside"),
+            "index_path": str(tmp_path / "outside.sqlite3"),
+        },
+    ]
     env = {
         "CEREBRUM_VAULT_PATH": str(vault),
         "CEREBRUM_VAULTS": json.dumps(vaults),
@@ -251,6 +260,30 @@ def test_every_process_says_the_same_of_a_vault(
     # Watched like the others.
     (tmp_path / "late" / "two.md").write_text("buffalo")
     _until(lambda: three.get("/api/v/late/search?q=buffalo").json())
+    # Deleted with its index, and made again.
+    shutil.rmtree(tmp_path / "late")
+    _until(lambda: _vault(three, "late")["status"] == "unavailable")
+    (tmp_path / "late").mkdir()
+    (tmp_path / "late" / "three.md").write_text("camel")
+    _until(lambda: three.get("/api/v/late/search?q=camel").json())
+    time.sleep(2)
+    for _ in range(20):
+        assert _vault(three, "late") == _vault(three, "late") | {
+            "status": "ready",
+            "notes": 1,
+            "watching": True,
+        }
+
+
+def test_a_late_folder_with_its_index_outside_is_watched(
+    three: httpx.Client, tmp_path: Path
+) -> None:
+    _until(lambda: _vault(three, "outside")["status"] == "unavailable")
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "one.md").write_text("alpaca")
+    _until(lambda: _vault(three, "outside")["watching"])
+    (tmp_path / "outside" / "two.md").write_text("buffalo")
+    _until(lambda: three.get("/api/v/outside/search?q=buffalo").json())
 
 
 def test_every_process_knows_that_the_embeddings_are_down(

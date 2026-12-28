@@ -66,7 +66,7 @@ printf '.cerebrum/\n.trash/\n' > notes.git/info/exclude
 ```
 
 The repository is beside the vault, so the notes stay plain files, and the
-`exclude` keeps the accounts database out of it. Then commit from `cron` or a
+`exclude` keeps the search index out of it, and an old accounts file of 0.10. Then commit from `cron` or a
 timer, for example every hour, with your own path:
 
 ```sh

@@ -196,7 +196,7 @@ need a log nobody can cut short that way, set `CEREBRUM_ACTIVITY_LOG` and
 `CEREBRUM_ACTIVITY_RETENTION_DAYS` in `.env`: a variable that is set locks its
 field in **Settings**. In the app, retention is at most 36500 days (100 years).
 
-The log lives in the accounts database, so
+The log is in the database, so
 [backing it up](backups.md) covers it.
 
 ## Over the API

@@ -15,7 +15,7 @@ Windows, set `WATCHFILES_FORCE_POLLING=1`; see
 [Troubleshooting](troubleshooting.md#changes-made-outside-cerebrum-dont-show-up).
 
 If a sync tool or git covers the vault, exclude its `.cerebrum/` folder, which
-in many installs holds the accounts database; see [Security](../running/security.md#secrets).
+can hold the search index and an old accounts file of 0.10; see [Security](../running/security.md#secrets).
 
 ## Can I stop using Cerebrum?
 

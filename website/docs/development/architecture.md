@@ -26,7 +26,8 @@ them, except accounts:
   while a note is being saved. A vault of 2,000 notes or more also has a folder
   `index.sqlite3-words` beside it, which makes searches fast in a large vault.
 - **The accounts database** (PostgreSQL) holds accounts, sessions, API
-  tokens, invites and identity-provider links. It's the one thing that can't be
+  tokens, invites, identity-provider links, access rules, the settings made in the app,
+  proposals, the activity log and the note history. It's the one thing that can't be
   rebuilt.
 
 Every write saves the file first, then updates the index. A file watcher

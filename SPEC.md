@@ -165,7 +165,7 @@ uses none of it behaves as before, with nothing new to configure.
 - **Read-only mode** (`CEREBRUM_VAULT_READ_ONLY=true`) serves a vault some
   other tool owns -- a git checkout a cron keeps pulled, a synced folder, an
   Obsidian vault edited elsewhere -- without ever writing to it. Startup
-  refuses an index or accounts database inside the vault (SQLite's side
+  refuses an index, or the accounts file of 0.10, inside the vault (SQLite's side
   files would still be writes), and does not create a missing vault folder.
   Every write path is closed twice: the REST and MCP layers refuse it, and
   the note and attachment write functions themselves raise as a backstop.
@@ -181,7 +181,7 @@ uses none of it behaves as before, with nothing new to configure.
   is never inherited (a note path means nothing in another vault); `index_path` defaults to
   `<path>/.cerebrum/index.sqlite3`, the main vault's own rule. The main vault
   is named by `CEREBRUM_VAULT_NAME` (default `default`) and keeps
-  `CEREBRUM_INDEX_PATH` and the accounts database default
+  `CEREBRUM_INDEX_PATH` and the place where 0.10 kept the accounts
   (`<main vault>/.cerebrum/auth.sqlite3`): there is one accounts database for
   every vault. `Settings.vault_configs()` builds the registry, main vault
   first, and the lifespan gives each vault its own index connection, file
@@ -190,10 +190,10 @@ uses none of it behaves as before, with nothing new to configure.
   stay global. Startup refuses, naming the vault: a name that isn't
   `[a-z0-9][a-z0-9_-]{0,63}` or is used twice (the main vault's included),
   folders that are the same or nested, two vaults sharing an index file, an
-  index that is the accounts database, any vault's index inside another
+  index that is the accounts file of 0.10, any vault's index inside another
   vault's folder (its own is fine; this covers the main vault's
   `CEREBRUM_INDEX_PATH` inside an extra vault), and a read-only vault holding any
-  index or the accounts database (so a read-only extra vault must set
+  index or the accounts file of 0.10 (so a read-only extra vault must set
   `index_path`). After each vault's startup scan, startup also refuses two
   vaults whose folders are one folder, or nested, on disk (compared by
   `st_dev`/`st_ino`, which catches bind mounts of `~/notes` and
@@ -230,11 +230,11 @@ uses none of it behaves as before, with nothing new to configure.
   preferences are stored for it. The folder
   must be its own: not a symlink, directly inside the resolved base folder,
   and neither the same as, nested with, nor sharing a bind-mounted tree with
-  another vault's folder or index or the accounts database. A failed check
+  another vault's folder or index or the accounts file of 0.10. A failed check
   refuses a create or restore (409); at startup it serves that vault
   `unavailable` with a reason instead of failing startup, and startup refuses
   a base folder that overlaps another vault, an index or the accounts
-  database. Create, remove and restore hold one lock, across the server's processes, from
+  file of 0.10. Create, remove and restore hold one lock, across the server's processes, from
   copying the registry to assigning it, and the registry is replaced, never mutated. A
   new vault is listed at once as `indexing` and its index is built in the
   background; writes are accepted meanwhile. Removal sets `removed_at`, ends
@@ -529,7 +529,7 @@ machine:
 
 - **One writer at a time for a note** (`notes/file_lock.py`): within a process a lock
   for each path, and between processes one of the operating system. All share an empty
-  file, `notes.lock` beside the accounts database, and a path is one byte of it. The
+  file, `notes.lock` in the folder of `CEREBRUM_AUTH_DB_PATH`, and a path is one byte of it. The
   system drops what a process held when it ends or is killed. It takes about 2
   microseconds. These locks (`F_OFD_SETLKW`) are Linux's; elsewhere the server runs as
   one process. The file must stay while the server runs. PostgreSQL's advisory locks would hold a connection for each save.
@@ -724,7 +724,7 @@ recreates its missing folder.
 | POST | `/api/tags/rename` | `{ tag, new_tag }` → `{ tag, changed, failed }`: renames a tag and those under it in the front matter of every note the index lists with it. Only the changed entries are written anew; a tag that is there twice then is kept once. Like a relink no save: `updated` changes where a note has one. `failed` names the notes that could not be changed; 404 when no note has the tag. One activity entry, `tag-rename` |
 | GET | `/api/vault-settings` | `{ daily_note_folder, templates_folder, link_format, home_note, daily_heading, read_only }` -- the effective vault conventions (environment, then stored in the app, then inherited or default; see [Settings in the app](#settings-in-the-app)); the web app loads it on start and on login and keeps the last copy for offline use |
 | POST | `/api/attachments?note_path=...` | Upload an image or a document (raw bytes) into the note's `<stem>.attachments/` folder |
-| GET | `/api/attachments/{path:path}` | Serve a file inside a `*.attachments/` folder, or an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) anywhere in the vault; neither from a hidden folder. Checked after symlinks are resolved, so nothing under `.cerebrum/` (the accounts database, the index) or any other hidden folder, and no non-image file outside `*.attachments/`, is ever served |
+| GET | `/api/attachments/{path:path}` | Serve a file inside a `*.attachments/` folder, or an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) anywhere in the vault; neither from a hidden folder. Checked after symlinks are resolved, so nothing under `.cerebrum/` (the index, the accounts file of 0.10) or any other hidden folder, and no non-image file outside `*.attachments/`, is ever served |
 | GET | `/api/attachments/find?name=...&from=...` | Where the image an embed like `![[cat.png]]` in note `from` refers to is: `{ path }`, chosen like a wikilink among same-named images; 404 if none |
 
 Sign-in routes live outside the authenticated API (no bearer token needed unless noted):

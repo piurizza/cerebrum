@@ -55,11 +55,11 @@ services:
       # IANA time zone (e.g. Europe/Rome) whose today the MCP task tools use
       # when an agent gives no date. Empty means the container's zone, UTC.
       CEREBRUM_TIMEZONE: ${CEREBRUM_TIMEZONE:-}
-      # Where the index and the accounts database live. Empty means inside
-      # the vault (`<vault>/.cerebrum/`). To keep them out of the vault, set
-      # both to paths under /data/cerebrum and enable the data mount below
-      # -- see "Read-only vault and a second instance" in the docs before moving an
-      # existing accounts database.
+      # Where the search index is, and where 0.10 kept the accounts, which the
+      # first start of 1.0 copies to the database. Empty means inside the vault
+      # (`<vault>/.cerebrum/`). To keep them out of the vault, set both to paths
+      # under /data/cerebrum and enable the data mount below -- see "Read-only
+      # vault and a second instance" in the docs.
       CEREBRUM_INDEX_PATH: ${CEREBRUM_INDEX_PATH:-}
       CEREBRUM_AUTH_DB_PATH: ${CEREBRUM_AUTH_DB_PATH:-}
       # `true` serves the vault without ever writing to it (for a folder
@@ -79,7 +79,7 @@ services:
       CEREBRUM_MAIN_VAULT_ACCESS: ${CEREBRUM_MAIN_VAULT_ACCESS:-}
       # false: an admin reads a vault only with a rule (see the docs).
       CEREBRUM_ADMINS_USE_EVERY_VAULT: ${CEREBRUM_ADMINS_USE_EVERY_VAULT:-true}
-      # Record note changes and admin actions in the accounts database
+      # Record note changes and admin actions in the database
       # (`true` or `false`; empty leaves it off, editable in Settings), and
       # how many days to keep them (empty keeps everything).
       CEREBRUM_ACTIVITY_LOG: ${CEREBRUM_ACTIVITY_LOG:-}
@@ -89,7 +89,7 @@ services:
       # Days a deleted note stays in the vault's `.trash/`. Empty means 30;
       # 0 deletes notes for good at once.
       CEREBRUM_TRASH_RETENTION_DAYS: ${CEREBRUM_TRASH_RETENTION_DAYS:-}
-      # `true` keeps every version of every note, next to the index. Empty
+      # `true` keeps every version of every note, in the database. Empty
       # means off. A replaced version is dropped after the days below: empty
       # means 365, 0 keeps them all.
       CEREBRUM_HISTORY: ${CEREBRUM_HISTORY:-}

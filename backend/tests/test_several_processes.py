@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cerebrum.index import indexer
-from cerebrum.index.db import list_notes, search_notes
+from cerebrum.index.db import connect, list_notes, search_notes
 from cerebrum.index.index_file import IndexFile
 from cerebrum.index.own_moves import is_own, noted_in
 from cerebrum.notes import file_lock
@@ -187,6 +187,51 @@ def test_a_move_is_known_to_the_process_that_watches(
     with db.writing() as conn:
         conn.execute("UPDATE own_moves SET at = at - 700")
     assert not is_own(db, move)
+
+
+def test_a_scan_finishes_the_move_of_a_process_that_died(
+    vault: Path, lock: Path, tmp_path: Path
+) -> None:
+    """It is killed once the note has moved, before the links to it are written."""
+    file = tmp_path / "moves.sqlite3"
+    db = connect(file)
+    write_note(vault, "a.md", "text")
+    for number in range(3):
+        write_note(vault, f"n{number}.md", f"[a](a.md) and [[a]] {number}")
+    indexer.rebuild_index(db, vault)
+    file_lock.share(lock)
+    work = f"""
+import os
+from cerebrum.index.index_file import IndexFile
+from cerebrum.index.db import connect
+from cerebrum.notes import service
+service._retarget_other_notes = lambda *_: os._exit(9)
+index = connect(Path({str(file)!r}))
+move_note(vault, "a.md", "sub/b.md", note_the_move=noted_in(index))
+"""
+    with _process(vault, lock, work) as process:
+        _go(process)
+        assert process.wait(30) == 9
+    assert (vault / "sub/b.md").is_file()
+    # Maybe it is still at it.
+    indexer.rebuild_index(db, vault)
+    assert "(a.md)" in read_note(vault, "n0.md").content
+    with db.writing() as conn:
+        conn.execute("UPDATE unfinished_moves SET at = at - 61")
+    indexer.rebuild_index(db, vault)
+    for number in range(3):
+        text = read_note(vault, f"n{number}.md").content
+        assert f"[a](sub/b.md) and [[b]] {number}" in text, text
+    with db.reading() as conn:
+        assert not conn.execute("SELECT * FROM unfinished_moves").fetchall()
+    db.close()
+
+
+def test_a_finished_move_is_not_finished_again(vault: Path, db: IndexFile) -> None:
+    write_note(vault, "a.md", "text")
+    move_note(vault, "a.md", "b.md", note_the_move=noted_in(db))
+    with db.reading() as conn:
+        assert not conn.execute("SELECT * FROM unfinished_moves").fetchall()
 
 
 def test_an_older_text_does_not_come_back_to_the_index(

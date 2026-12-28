@@ -54,8 +54,9 @@ NotesToRead = Callable[
 ]
 
 # What to do around the rename of a note, given its old and new path: tell whoever
-# watches the folder that it is ours (`index/own_moves.py`).
-NoteTheMove = Callable[[str, str], AbstractContextManager[None]]
+# watches the folder that it is ours (`index/own_moves.py`). What it gives, if
+# anything, is called once every link to the note is rewritten.
+NoteTheMove = Callable[[str, str], AbstractContextManager[Callable[[], None] | None]]
 
 # Said of a file the server may not open: not its path, which is the server's.
 NO_PERMISSION = "the server has no permission to read it"
@@ -623,20 +624,11 @@ def _retarget_other_notes(
             continue
         other_file = vault_root / other_path
         try:
-            # The lock key MUST be the resolved path, not a bare join --
-            # every other call site (write_note/delete_note/move_note)
-            # locks on `resolve_note_path`'s output, and `file_lock` locks
-            # on `Path` identity/hash with no normalization of its own
-            # (see file_lock.py's module docstring). A relative or
-            # symlinked `vault_root` would otherwise make this lock key
-            # never collide with the SAME physical file's lock taken
-            # elsewhere, silently defeating locking for exactly the race
-            # this exists to close. This resolve call must stay INSIDE
-            # this try/except: `resolve_note_path` raises for any other
-            # note whose canonical path escapes the vault (e.g. a
-            # symlink), and that failure is exactly one bad note's
-            # problem -- it must not abort retargeting for every
-            # remaining note in the vault.
+            # The lock key MUST be the resolved path, as everywhere else: with a
+            # relative or symlinked `vault_root` a bare join would never collide
+            # with another caller's lock on the SAME file. In this try, as
+            # `resolve_note_path` raises for a note that leads out of the vault
+            # (a symlink): that is one note's problem, not the whole move's.
             with file_lock(resolve_note_path(vault_root_resolved, other_path)):
                 other_raw = read_note_text(other_file)
                 other_parsed = parse_note(other_path, other_raw)
@@ -832,9 +824,10 @@ def move_note(  # pylint: disable=too-many-arguments,too-many-locals
             _refuse_attachments_move(vault_root, path, new_path)
 
         had_attachment_dir = False
+        finished = None
         if is_relocation:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with note_the_move(path, new_path):
+            with note_the_move(path, new_path) as finished:
                 source.rename(destination)
             history.moved(source, destination)
             had_attachment_dir = attachment_dir_for_note(vault_root, path).exists()
@@ -871,6 +864,8 @@ def move_note(  # pylint: disable=too-many-arguments,too-many-locals
         if is_relocation
         else []
     )
+    if finished is not None:
+        finished()
 
     return (
         Note(
@@ -884,6 +879,17 @@ def move_note(  # pylint: disable=too-many-arguments,too-many-locals
         ),
         retargeted,
     )
+
+
+def finish_move(vault_root: Path, old_path: str, new_path: str) -> list[str]:
+    """What `move_note` had left to do when its process died: repoint the links of
+    other notes. Gives those it changed; none when a note is at `old_path` again,
+    or no longer at `new_path`. Doing it twice changes nothing."""
+    ensure_vault_writable(vault_root)
+    old, new = (vault_root / path for path in (old_path, new_path))
+    if os.path.lexists(old) or not new.is_file():
+        return []
+    return _retarget_other_notes(vault_root, old_path, new_path)
 
 
 def retarget_note_links(

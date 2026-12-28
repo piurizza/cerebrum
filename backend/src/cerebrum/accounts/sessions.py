@@ -86,6 +86,14 @@ def _insert_refresh_token(
     return refresh_token
 
 
+def forget_expired_sessions(auth_db: AccountsStore) -> None:
+    """Drop the refresh tokens that expired: each refresh leaves one."""
+    with auth_db.writing(however_long=True) as conn:
+        conn.execute(
+            "DELETE FROM refresh_tokens WHERE expires_at < %s", (datetime.now(UTC),)
+        )
+
+
 def refresh_session(refresh_token: str, auth_db: AccountsStore) -> tuple[str, str]:
     """Rotate a refresh token: consume `refresh_token`, mint and persist
     its replacement (same `family_id`, new value), and issue a fresh JWT

@@ -14,7 +14,11 @@ from cerebrum.accounts.service import (
     User,
     register_account,
 )
-from cerebrum.accounts.sessions import issue_session, refresh_session
+from cerebrum.accounts.sessions import (
+    forget_expired_sessions,
+    issue_session,
+    refresh_session,
+)
 from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
 from tests.accounts_sql import run
@@ -274,3 +278,17 @@ def test_refresh_session_with_unknown_token_fails(
 
     with pytest.raises(InvalidTokenError):
         refresh_session("no-such-token-ever-issued", auth_db)
+
+
+def test_only_expired_refresh_tokens_are_forgotten(auth_db: AccountsStore) -> None:
+    user = _bootstrap_admin(auth_db)
+    _, old = issue_session(user, auth_db)
+    run(auth_db, "UPDATE refresh_tokens SET expires_at = now() - interval '1 day'")
+    _, live = issue_session(user, auth_db)
+
+    forget_expired_sessions(auth_db)
+
+    assert len(run(auth_db, "SELECT 1 FROM refresh_tokens").fetchall()) == 1
+    assert refresh_session(live, auth_db)
+    with pytest.raises(InvalidTokenError):
+        refresh_session(old, auth_db)

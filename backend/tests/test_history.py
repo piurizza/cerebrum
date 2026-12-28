@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import random
 import re
@@ -13,7 +14,7 @@ import time
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import httpx2 as httpx
 import psycopg
@@ -419,6 +420,39 @@ def test_many_threads_at_once(vault: Path, history: VaultHistory) -> None:
     assert not history.is_failing
 
 
+def test_a_scan_ends_early_when_the_server_stops(
+    vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CEREBRUM_VAULT_PATH", str(vault))
+    for number in range(200):
+        (vault / f"{number}.md").write_text("one")
+    record = history.record
+    begun = threading.Event()
+
+    def slowly(*args: Any) -> Any:
+        begun.set()
+        time.sleep(0.05)
+        return record(*args)
+
+    monkeypatch.setattr(history, "record", slowly)
+
+    async def stop_it() -> None:
+        rounds = worker.Rounds()
+        assert rounds.is_due(100, history)
+        running = asyncio.create_task(worker._stoppable(rounds, 100, history))  # pylint: disable=protected-access
+        await asyncio.to_thread(begun.wait, 10)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    asyncio.run(stop_it())
+    seen = len(history.paths())
+    assert 0 < seen < 100
+    # The thread has ended too.
+    time.sleep(0.2)
+    assert len(history.paths()) == seen
+
+
 def test_a_round_that_fails_is_tried_again(
     vault: Path, history: VaultHistory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -428,12 +462,12 @@ def test_a_round_that_fails_is_tried_again(
     with monkeypatch.context() as patched:
         patched.setattr(VaultHistory, "forget_before", None)
         assert rounds.is_due(100, history)
-        rounds.run(100, history)
+        rounds.run(100, history, threading.Event())
     assert history.paths() == ["a.md"]
     assert not rounds.is_due(100 + worker.RETRY_SECONDS - 1, history)
     assert rounds.is_due(100 + worker.RETRY_SECONDS, history)
 
-    rounds.run(200, history)
+    rounds.run(200, history, threading.Event())
     assert not rounds.is_due(201, history)
 
 

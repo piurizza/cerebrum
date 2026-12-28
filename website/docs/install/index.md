@@ -32,7 +32,8 @@ Engine. The arm64 images run on Apple Silicon and are tested in CI; a
 Raspberry Pi is untested.
 
 The backend starts a process for each core and GB of memory, four at most. On a
-small machine, set `CEREBRUM_PROCESSES=1` in `.env`.
+small machine, set `CEREBRUM_PROCESSES=1` in `.env`. With 22,000 notes and 16 assistants
+searching at once, four processes took 700 to 1,000 MB, and PostgreSQL another 100 MB.
 
 Cerebrum uses two ports, **7811** (HTTP) and **7812** (HTTPS), by default.
 Both listen on the server only until you choose otherwise.

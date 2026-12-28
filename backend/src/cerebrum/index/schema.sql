@@ -106,6 +106,14 @@ CREATE TABLE IF NOT EXISTS own_moves (
     PRIMARY KEY (old, new)
 ) WITHOUT ROWID;
 
+-- Those of them whose links in other notes may not be rewritten yet.
+CREATE TABLE IF NOT EXISTS unfinished_moves (
+    old TEXT NOT NULL,
+    new TEXT NOT NULL,
+    at  REAL NOT NULL,
+    PRIMARY KEY (old, new)
+) WITHOUT ROWID;
+
 -- The word index of a large vault (word_index.py): which folder it is in, and how
 -- often that was written. No row without one.
 CREATE TABLE IF NOT EXISTS word_index (

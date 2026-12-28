@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -421,3 +422,26 @@ def test_a_note_with_a_character_the_database_cannot_hold(
     answer = admin.put("/api/notes/a.md", content="clean", headers=member)
     assert answer.status_code == 422, answer.text
     assert "NUL" in answer.json()["detail"]
+
+
+def test_a_revised_text_with_such_a_character_is_refused(
+    admin: TestClient, member: Headers
+) -> None:
+    proposal = _propose(admin, member, "a.md", "clean")
+    url = f"/api/proposals/{proposal['id']}"
+    read = _read(admin, proposal, **member)
+    answer = admin.put(
+        url,
+        json={"revision": 1, "version": read["current_version"], "text": "one\0two"},
+        headers=member,
+    )
+    assert answer.status_code == 422, answer.text
+
+
+def test_a_note_with_a_very_long_path_can_be_proposed_again(
+    admin: TestClient, member: Headers
+) -> None:
+    # Longer than what PostgreSQL holds in an index, however well it packs.
+    path = "/".join(hashlib.sha512(b"%d" % n).hexdigest() for n in range(28)) + ".md"
+    assert _propose(admin, member, path, "one")["revision"] == 1
+    assert _propose(admin, member, path, "two")["revision"] == 2

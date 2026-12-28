@@ -239,8 +239,10 @@ CREATE TABLE proposals (
     decided_at   timestamptz,
     reason       text
 );
--- One open proposal per author and note.
-CREATE UNIQUE INDEX proposals_open ON proposals (vault_id, user_id, path)
+-- One open proposal per author and note. By a hash of the path, as an index holds
+-- no text over 2,704 bytes, and a path can have 4,096.
+CREATE UNIQUE INDEX proposals_open ON proposals
+    (vault_id, user_id, hashtextextended(path, 0))
     WHERE state = 'open';
 CREATE INDEX proposals_vault ON proposals (vault_id, state);
 

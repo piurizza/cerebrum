@@ -15,6 +15,7 @@ from cerebrum.accounts.service import (
     has_password,
     other_admin_has_password,
     revoke_sessions,
+    revoke_tokens,
 )
 from cerebrum.accounts.tokens import (
     ApiTokenMeta,
@@ -163,7 +164,6 @@ def deactivate_account(
     if admin_user_id == target_user_id:
         raise ForbiddenError("an admin cannot deactivate their own account")
 
-    now = datetime.now(UTC)
     with auth_db.writing() as conn:
         target = conn.execute(
             "SELECT is_admin, is_active, password_hash FROM users WHERE id = %s",
@@ -184,13 +184,7 @@ def deactivate_account(
             "UPDATE users SET is_active = false WHERE id = %s", (target_user_id,)
         )
         revoke_sessions(conn, target_user_id)
-        conn.execute(
-            """
-            UPDATE api_tokens SET revoked_at = %s
-            WHERE user_id = %s AND revoked_at IS NULL
-            """,
-            (now, target_user_id),
-        )
+        revoke_tokens(conn, target_user_id)
 
 
 @dataclass(frozen=True)

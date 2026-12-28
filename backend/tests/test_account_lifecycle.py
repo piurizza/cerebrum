@@ -158,6 +158,13 @@ def test_a_reactivated_account_has_its_rules_and_no_old_credential(
     assert admin.get("/api/v/hr/notes", headers=token).status_code == 401
     assert _live_sessions(admin, bob) == 0
 
+    # One that was being made while the account was deactivated.
+    admin.post(f"/api/accounts/{bob.id}/deactivate")
+    with _db(admin).writing() as conn:
+        conn.execute("UPDATE api_tokens SET revoked_at = NULL")
+    admin.post(f"/api/accounts/{bob.id}/reactivate")
+    assert admin.get("/api/v/hr/notes", headers=token).status_code == 401
+
     assert _use(admin, _link(admin, bob)) == 200
     assert _signs_in(admin, _NEW)
     again = admin.get("/api/v/hr/notes", headers=bob.session)

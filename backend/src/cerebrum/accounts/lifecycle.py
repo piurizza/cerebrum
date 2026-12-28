@@ -18,6 +18,7 @@ from cerebrum.accounts.service import (
     check_password_length,
     hash_password,
     revoke_sessions,
+    revoke_tokens,
 )
 from cerebrum.auth_db import AccountsStore, Connection, Row, hash_token
 
@@ -117,6 +118,7 @@ def reactivate_account(user_id: int, auth_db: AccountsStore) -> None:
         if not account["is_active"]:
             # One can have been made while the account was being deactivated.
             revoke_sessions(conn, user_id)
+            revoke_tokens(conn, user_id)
         conn.execute("UPDATE users SET is_active = true WHERE id = %s", (user_id,))
 
 

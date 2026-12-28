@@ -368,6 +368,9 @@ class Settings(BaseSettings):
     # browser comes in (`api/auth.py`).
     auth_cookie_secure: bool | None = None
 
+    # How many processes answer requests (`serve.py`). Each takes about 170 MB.
+    # Unset: one for each core and GB of memory, up to 4.
+    cerebrum_processes: int | None = Field(None, ge=1, le=32)
     watcher_enabled: bool = True
     watcher_debounce_ms: int = 400
     # How often to look, with WATCHFILES_FORCE_POLLING.

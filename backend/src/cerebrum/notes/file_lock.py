@@ -37,6 +37,8 @@ _registry_lock = threading.Lock()
 # isn't. Only Linux has them. Elsewhere one process has to be enough. The number is
 # Linux's `F_OFD_SETLKW`, which many builds of Python don't name.
 _WAIT_FOR = 38 if sys.platform == "linux" else None
+# `F_OFD_SETLK`, which doesn't wait, and `F_OFD_GETLK`, which only asks.
+_TRY_FOR, _ASK_FOR = 37, 36
 # `struct flock`: type, where to count from, first byte, how many, and no process.
 _FLOCK = struct.Struct("@hhqqi4x")
 _BYTES = 2**62
@@ -58,6 +60,19 @@ class _Opened:
     def unlock(self, byte: int) -> None:
         self._set(byte, fcntl.F_UNLCK)
 
+    def try_lock(self, byte: int) -> bool:
+        flock = _FLOCK.pack(fcntl.F_WRLCK, os.SEEK_SET, byte, 1, 0)
+        try:
+            fcntl.fcntl(self._number, _TRY_FOR, flock)
+        except (BlockingIOError, PermissionError):
+            return False
+        return True
+
+    def is_locked_elsewhere(self, byte: int) -> bool:
+        flock = _FLOCK.pack(fcntl.F_WRLCK, os.SEEK_SET, byte, 1, 0)
+        kind = _FLOCK.unpack(fcntl.fcntl(self._number, _ASK_FOR, flock))[0]
+        return bool(kind != fcntl.F_UNLCK)
+
     def _set(self, byte: int, kind: int) -> None:
         assert _WAIT_FOR is not None  # noqa: S101
         flock = _FLOCK.pack(kind, os.SEEK_SET, byte, 1, 0)
@@ -68,6 +83,7 @@ class _Shared:
     """The file that this process shares with the others, once `share` opened it."""
 
     file: _Opened | None = None
+    flags: set[str] = set()
 
 
 def share(file: Path) -> bool:
@@ -96,6 +112,33 @@ def share(file: Path) -> bool:
 
 def unshare() -> None:
     _Shared.file = None
+    _Shared.flags = set()
+
+
+def raise_flag(name: str) -> bool:
+    """Tell the other processes something about this one, until `lower_flag` or its
+    end. False when another has the flag."""
+    opened = _Shared.file
+    if opened is not None and not opened.try_lock(_byte_of(f"flag {name}")):
+        return False
+    _Shared.flags.add(name)
+    return True
+
+
+def lower_flag(name: str) -> None:
+    opened = _Shared.file
+    if name in _Shared.flags:
+        _Shared.flags.discard(name)
+        if opened is not None:
+            opened.unlock(_byte_of(f"flag {name}"))
+
+
+def is_flagged(name: str) -> bool:
+    """Whether this process or another raised it."""
+    opened = _Shared.file
+    return name in _Shared.flags or (
+        opened is not None and opened.is_locked_elsewhere(_byte_of(f"flag {name}"))
+    )
 
 
 @contextmanager

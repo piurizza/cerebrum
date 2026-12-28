@@ -23,14 +23,19 @@ def _free_port() -> int:
 @contextmanager
 def _server(log: Path, env: dict[str, str]) -> Iterator[httpx.Client]:
     port = _free_port()
-    command = [sys.executable, "-m", "uvicorn", "cerebrum.main:app"]
+    command = [sys.executable, "-m", "cerebrum.serve"]
     with (
         log.open("w") as output,
         subprocess.Popen(
             [*command, "--host", "127.0.0.1", "--port", str(port)],
             stdout=output,
             stderr=output,
-            env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path), **env},
+            env={
+                **os.environ,
+                "PYTHONPATH": os.pathsep.join(sys.path),
+                "CEREBRUM_PROCESSES": "1",
+                **env,
+            },
         ) as process,
         httpx.Client(
             base_url=f"http://127.0.0.1:{port}", timeout=30, trust_env=False

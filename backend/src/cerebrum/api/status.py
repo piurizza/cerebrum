@@ -15,6 +15,7 @@ from cerebrum.api.deps import require_admin
 from cerebrum.api.version import VersionInfo, get_version
 from cerebrum.history.recorder import has_failed, history_of
 from cerebrum.index.index_file import IndexFile
+from cerebrum.notes.file_lock import is_flagged
 from cerebrum.search import embeddings
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime, VaultStatus
@@ -98,14 +99,13 @@ def _history(runtime: VaultRuntime) -> HistoryStatus:
 def _health_of(runtime: VaultRuntime) -> VaultHealth:
     """Read from the vault's index as a request would, so an index that can't
     be read shows here."""
-    task = runtime.watcher_task
     health = VaultHealth(
         name=runtime.config.name,
         status=runtime.status,
         reason=runtime.unavailable_reason,
         notes=0,
         note_problems=0,
-        watching=task is not None and not task.done(),
+        watching=is_flagged(runtime.watched_flag),
         meaning=None,
         history=_history(runtime),
     )

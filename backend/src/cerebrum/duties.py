@@ -1,0 +1,67 @@
+"""What only one of the server processes does: watching the folders, building the
+indexes, the vectors and the word indexes, scanning for the history, and clearing up.
+
+The first process that locks "duties" (`notes/file_lock.py`) has them until it ends.
+The system then drops the lock, and another process takes over within a second. All
+the others answer requests, and write what they save to the index themselves."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+
+from fastapi import FastAPI
+
+from cerebrum.background import run_to_end
+from cerebrum.index.db import note_written
+from cerebrum.index.index_file import IndexFile
+from cerebrum.notes import file_lock
+from cerebrum.vaults import VaultRuntime
+
+logger = logging.getLogger(__name__)
+
+LOOK_SECONDS = 1.0
+
+
+class Duties:
+    def __init__(self, app: FastAPI, start: Callable[[], None]) -> None:
+        self._app = app
+        self._start = start
+        self.mine = False
+
+    def take(self) -> bool:
+        """Begin, unless another process has them. The caller holds `vaults_lock`, or
+        nobody else runs yet."""
+        if not file_lock.raise_flag("duties"):
+            return False
+        self.mine = True
+        self._start()
+        return True
+
+    async def run(self) -> None:
+        """Until cancelled."""
+        while True:
+            await asyncio.sleep(LOOK_SECONDS)
+            try:
+                if self.mine:
+                    await self._look_for_saves()
+                    continue
+                async with self._app.state.vaults_lock:
+                    if self.take():
+                        logger.info("this process now does the background work")
+            except Exception:  # noqa: BLE001 -- the next look may do
+                logger.warning("the background work failed", exc_info=True)
+
+    async def _look_for_saves(self) -> None:
+        """The vectors and the word index follow what this process writes. Here they
+        learn of what the others wrote."""
+        runtimes: list[VaultRuntime] = list(self._app.state.vaults.values())
+        indexes = [one.index for one in runtimes if not one.removed]
+        if await run_to_end(_changed_elsewhere, indexes):
+            note_written()
+
+
+def _changed_elsewhere(indexes: list[IndexFile]) -> bool:
+    # Each has to be asked, to remember what it saw.
+    return True in [index.changed_elsewhere() for index in indexes]

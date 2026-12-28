@@ -158,7 +158,7 @@ class Rounds:
 
 
 async def run_history(app: FastAPI) -> None:
-    """Until cancelled."""
+    """Until cancelled. Only the process with the `duties.py` looks for changes."""
     rounds: dict[str, Rounds] = {}
     while True:
         await asyncio.sleep(ROUND_SECONDS)
@@ -169,6 +169,8 @@ async def run_history(app: FastAPI) -> None:
             if history is None:
                 # Its folder may have been missing until now.
                 start_history(runtime.config, app.state.database)
+                continue
+            if not app.state.duties.mine:
                 continue
             mine = rounds.setdefault(name, Rounds())
             now = time.monotonic()

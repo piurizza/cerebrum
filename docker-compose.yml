@@ -94,6 +94,9 @@ services:
       # means 365, 0 keeps them all.
       CEREBRUM_HISTORY: ${CEREBRUM_HISTORY:-}
       CEREBRUM_HISTORY_RETENTION_DAYS: ${CEREBRUM_HISTORY_RETENTION_DAYS:-}
+      # How many processes answer requests. Empty means one for each core and
+      # GB of memory, 4 at most. Each takes about 170 MB.
+      CEREBRUM_PROCESSES: ${CEREBRUM_PROCESSES:-}
       # A folder inside the container where admins can create vaults from
       # the app. Mount a host folder there under volumes below, or the
       # vaults vanish with the container. Empty means off.

@@ -36,7 +36,7 @@ from cerebrum.history.recorder import detach as detach_history
 from cerebrum.history.worker import start_history
 from cerebrum.index.db import connect, connect_in_memory
 from cerebrum.index.indexer import PendingRenameCache, rebuild_index
-from cerebrum.notes.file_lock import named_lock
+from cerebrum.notes.file_lock import lower_flag, named_lock, raise_flag
 from cerebrum.settings import Settings, VaultConfig, get_settings
 from cerebrum.settings_store import (
     EffectiveSettings,
@@ -173,12 +173,14 @@ def _checked_config(
 
 def start_indexing(app: FastAPI, runtime: VaultRuntime) -> None:
     """Build `runtime`'s index in the background, then start its watcher
-    and backstop. The one path every vault takes -- the settings' vaults
+    and backstop, if this process has the `duties.py`; its history is recorded
+    in each. The one path every vault takes -- the settings' vaults
     and restored runtime vaults at startup (KTD9), and a vault created or
     restored while the server runs (KTD13) -- so `stop_all_vault_tasks`
     stops every scan in flight at shutdown."""
     start_history(runtime.config, app.state.database)
-    runtime.index_task = asyncio.create_task(_index_then_watch(app, runtime))
+    if app.state.duties.mine:
+        runtime.index_task = asyncio.create_task(_index_then_watch(app, runtime))
 
 
 async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
@@ -218,6 +220,7 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
         runtime.index = connect_in_memory()
         runtime.available = False
         runtime.indexing = False
+        raise_flag(runtime.failed_flag)
         return
     runtime.indexing = False
     _start_tasks_unless_stopped(app, runtime)
@@ -524,6 +527,7 @@ async def _finish_removal(app: FastAPI, runtime: VaultRuntime) -> None:
     if runtime.index_task is not None:
         await asyncio.gather(runtime.index_task, return_exceptions=True)
     await asyncio.to_thread(app.state.word_worker.remove, runtime.index)
+    lower_flag(runtime.failed_flag)
     runtime.index.retire()
     app.state.retired_indexes.append(runtime.index)
 

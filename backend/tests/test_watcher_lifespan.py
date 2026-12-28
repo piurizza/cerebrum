@@ -293,7 +293,7 @@ def test_shutdown_cancels_and_awaits_both_tasks(
         task
         for task in created_tasks
         if task.get_coro().__qualname__  # type: ignore[union-attr]
-        in ("watch_vault", "_run_backstop_rescan")
+        in ("_watch", "_run_backstop_rescan")
     ]
     assert len(watcher_tasks) == 2
     for task in watcher_tasks:

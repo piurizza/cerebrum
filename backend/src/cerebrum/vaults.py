@@ -19,6 +19,8 @@ from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
 from cerebrum.index.index_file import IndexFile
 from cerebrum.index.indexer import PendingRenameCache
+from cerebrum.index.version import index_is_current
+from cerebrum.notes.file_lock import is_flagged
 from cerebrum.read_only import (
     VaultFolderMissingError,
     VaultReadOnlyError,
@@ -86,7 +88,27 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
         """Whether the vault can be served right now: it started, and its
         folder is a folder. False is what `GET /api/vaults` reports as
         `ok: false` and the health check as `degraded`."""
-        return self.available and self.config.root.is_dir()
+        return (
+            self.available
+            and self.config.root.is_dir()
+            and not (self._is_built_elsewhere and is_flagged(self.failed_flag))
+        )
+
+    @property
+    def _is_built_elsewhere(self) -> bool:
+        """Whether another process builds the index (`duties.py`)."""
+        return self.indexing and self.index_task is None
+
+    @property
+    def failed_flag(self) -> str:
+        """Raised (`notes/file_lock.py`) by the process that couldn't build the
+        index."""
+        return f"no index for {self.config.root}"
+
+    @property
+    def watched_flag(self) -> str:
+        """Raised by the process that watches the folder, while it does."""
+        return f"watching {self.config.root}"
 
     @property
     def status(self) -> VaultStatus:
@@ -94,6 +116,8 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
         first index build runs, else `ready`."""
         if not self.ok:
             return "unavailable"
+        if self._is_built_elsewhere and index_is_current(self.index):
+            self.indexing = False
         return "indexing" if self.indexing else "ready"
 
     @property
@@ -104,7 +128,7 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
             return None
         if self.reason is not None:
             return self.reason
-        if not self.available:
+        if not self.available or self.config.root.is_dir():
             return (
                 "its index could not be opened or built; see the server log, "
                 "and restart Cerebrum once that is fixed"

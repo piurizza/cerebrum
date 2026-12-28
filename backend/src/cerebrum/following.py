@@ -24,7 +24,7 @@ from cerebrum.runtime_vaults import follow_vaults, live_runtime_vaults
 logger = logging.getLogger(__name__)
 
 # For a process that nobody asks anything: its background tasks go by the settings too.
-LOOK_SECONDS = 5.0
+LOOK_SECONDS = 1.0
 
 
 @dataclass(frozen=True)

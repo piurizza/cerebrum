@@ -525,7 +525,7 @@ machine:
   file, `notes.lock` beside the accounts database, and a path is one byte of it. The
   system drops what a process held when it ends or is killed. It takes about 2
   microseconds. These locks (`F_OFD_SETLKW`) are Linux's; elsewhere the server runs as
-  one process. PostgreSQL's advisory locks would hold a connection for each save.
+  one process. The file must stay while the server runs. PostgreSQL's advisory locks would hold a connection for each save.
 - **Deciding a proposal** takes such a lock for its vault, and the note's after it.
 - **The index never goes back to an older text.** A save writes the file, then its rows.
   Of two saves the first can come to its rows last. So the file is looked at again
@@ -541,7 +541,26 @@ machine:
   settings, opens new vaults and closes removed ones before the request goes on
   (`following.py`), so a change holds everywhere for the next request. `LISTEN` would
   hold a connection and leave a moment in between. A process nobody asks looks every
-  5 seconds.
+  second.
+
+### What one of the processes does
+
+`serve.py` starts as many processes as `CEREBRUM_PROCESSES` says, on one port, and
+uvicorn starts one again that ends. With 16 agents that search 1,500 or
+22,000 notes, on 4 cores that also run PostgreSQL and the agents, four processes
+answer about three times as many searches a second as 0.10 did in its one.
+
+Watching the folders, building the indexes, the vectors and the word indexes, scanning
+for the history, and clearing up are done by one of them (`duties.py`): the first to
+take the lock "duties" in `notes.lock`, which it has until it ends. The others try once
+a second, so when it is killed another takes over and scans every folder again. No
+setting names it, and nothing needs to be told to the others.
+
+- It looks at SQLite's `data_version` of each index once a second, to learn that another
+  process saved something that needs a vector.
+- What the others have to say of a vault, they see in the index (whether it is built
+  yet) and in two more locks, held while its folder is watched and after its index
+  couldn't be built.
 
 ### Ranking in a large vault
 
@@ -870,7 +889,7 @@ sentence may. A note's body can be `MAX_ATTACHMENT_SIZE_BYTES` at most.
 ## 8. Deployment
 
 - `backend/Dockerfile`: `ghcr.io/astral-sh/uv:python3.15-trixie-slim`
-  base, `uv sync --frozen --no-dev`, runs `uvicorn cerebrum.main:app`.
+  base, `uv sync --frozen --no-dev`, runs `python -m cerebrum.serve`.
 - `frontend/Dockerfile`: multi-stage — `node:22-alpine` builds the static
   bundle, `nginx:alpine` serves it and reverse-proxies `/api/` to the
   `backend` service on the compose network (`CEREBRUM_BACKEND_ADDRESS`).

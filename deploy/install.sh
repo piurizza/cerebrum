@@ -67,12 +67,29 @@ Being in that group is equivalent to root access on this machine; see https://do
 		esac
 	fi
 	docker compose version >/dev/null 2>&1 || fail "the Docker Compose v2 plugin (docker compose) is missing: https://docs.docker.com/compose/install/"
+	check_compose_version
 	if command -v curl >/dev/null 2>&1; then
 		HTTP_GET="curl -fsSL"
 	elif command -v wget >/dev/null 2>&1; then
 		HTTP_GET="wget -qO-"
 	else
 		fail "neither curl nor wget is installed; install one and run the installer again."
+	fi
+}
+
+# 2.20 leaves the database out without a word, and older ones refuse the file.
+check_compose_version() {
+	compose_version=$(docker compose version --short)
+	numbers=${compose_version#v}
+	major=${numbers%%.*}
+	minor=${numbers#*.}
+	minor=${minor%%[!0-9]*}
+	case "$major$minor" in
+	"" | *[!0-9]*) return 0 ;; # A build of someone's own: they know.
+	esac
+	if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 21 ]; }; then
+		fail "Docker Compose $compose_version is too old: Cerebrum needs 2.21 or newer. Update Docker Desktop, or on Linux the docker-compose-plugin package: https://docs.docker.com/compose/install/
+Nothing was changed."
 	fi
 }
 

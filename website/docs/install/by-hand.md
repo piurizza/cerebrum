@@ -2,7 +2,7 @@
 
 Each release publishes prebuilt images to GitHub's container registry
 (`ghcr.io/piurizza/cerebrum-backend` and `ghcr.io/piurizza/cerebrum-frontend`).
-Running them needs only Docker with Compose: no Node, no Python and no build.
+Running them needs only Docker with Compose 2.21 or newer: no Node, no Python and no build.
 This works on Linux, macOS and Windows.
 
 ## Install

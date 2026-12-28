@@ -16,7 +16,7 @@ start to finish.
 
 ## Requirements
 
-**To run Cerebrum:** Docker with the Compose v2 plugin (`docker compose`), on
+**To run Cerebrum:** Docker with the Compose plugin 2.21 or newer (`docker compose version`), on
 x86_64 or arm64 (including Apple Silicon Macs and other ARM machines). The
 images are prebuilt, so nothing is compiled.
 
@@ -24,8 +24,8 @@ images are prebuilt, so nothing is compiled.
 |---|---|---|
 | RAM | 1 GB, or 300 MB with one process | 500 MB backend with four processes, 140 MB with one, and 20 MB web server, idle, without PostgreSQL |
 | CPU | Any | Under 1% of one core when idle |
-| Disk, images | 450 MB | 338 MB backend and 105 MB web server |
-| Disk, notes | Your notes plus their index | 3.2 MB for 58 notes, index and accounts included |
+| Disk, images | 900 MB | 330 MB backend, 105 MB web server and 475 MB PostgreSQL |
+| Disk, notes | Your notes plus their index | 3.2 MB for 58 notes, index included, without the database |
 
 Measured with the documentation's 58-note demo vault on x86_64 with Docker
 Engine. The arm64 images run on Apple Silicon and are tested in CI; a

@@ -250,13 +250,17 @@ class NoteMove:
     of the same watcher batch, e.g. the other notes of a renamed folder)
     back to where it was. Those notes are treated as not moved yet, so a
     folder rename replays as a sequence of single moves, each seeing a
-    consistent vault."""
+    consistent vault.
+
+    `late` is for a move whose links are partly done: one that names the new path, or
+    was written since, is not read as it would have been before the move."""
 
     old_path: str
     new_path: str
     before: NoteLookup
     after: NoteLookup
     pending: Mapping[str, str]
+    late: bool = False
 
     @classmethod
     def from_paths_after(

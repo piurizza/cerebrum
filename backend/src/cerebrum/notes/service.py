@@ -6,7 +6,7 @@ import logging
 import os
 import posixpath
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import (
     AbstractContextManager,
     ExitStack,
@@ -607,18 +607,26 @@ def _retarget_other_notes(
     `retarget_wikilinks`). `pending_moves` is as in `NoteMove`. Every
     note is read, or those `notes_to_read` picks. Returns
     the vault-relative paths of the notes that were actually rewritten."""
-    retargeted: list[str] = []
     note_paths: Sequence[str] = list(iter_note_paths(vault_root))
     move = NoteMove.from_paths_after(old_target, new_target, note_paths, pending_moves)
+    if notes_to_read is not None:
+        note_paths = notes_to_read(
+            vault_root, (old_target, new_target), note_paths, pending_moves or {}
+        )
+    return relink_notes(vault_root, move, note_paths)
+
+
+def relink_notes(
+    vault_root: Path, move: NoteMove, note_paths: Iterable[str]
+) -> list[str]:
+    """The links of `note_paths` after `move`: see `_retarget_other_notes`."""
+    old_target, new_target = move.old_path, move.new_path
+    retargeted: list[str] = []
     # Resolved once -- `vault_root` is invariant across the loop below, so
     # resolving it fresh on every iteration (as passing the raw `vault_root`
     # into `resolve_note_path` per-note would do) is redundant work
     # repeated once per note in the vault.
     vault_root_resolved = vault_root.resolve()
-    if notes_to_read is not None:
-        note_paths = notes_to_read(
-            vault_root, (old_target, new_target), note_paths, pending_moves or {}
-        )
     for other_path in note_paths:
         if other_path == new_target:
             continue
@@ -879,17 +887,6 @@ def move_note(  # pylint: disable=too-many-arguments,too-many-locals
         ),
         retargeted,
     )
-
-
-def finish_move(vault_root: Path, old_path: str, new_path: str) -> list[str]:
-    """What `move_note` had left to do when its process died: repoint the links of
-    other notes. Gives those it changed; none when a note is at `old_path` again,
-    or no longer at `new_path`. Doing it twice changes nothing."""
-    ensure_vault_writable(vault_root)
-    old, new = (vault_root / path for path in (old_path, new_path))
-    if os.path.lexists(old) or not new.is_file():
-        return []
-    return _retarget_other_notes(vault_root, old_path, new_path)
 
 
 def retarget_note_links(

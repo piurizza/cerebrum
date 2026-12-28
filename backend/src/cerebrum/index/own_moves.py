@@ -23,8 +23,8 @@ logger = logging.getLogger(__name__)
 # that went (`WATCHER_RENAME_PAIRING_WINDOW_SECONDS`).
 _REMEMBERED = 600.0
 
-# After this long a scan finishes a move. Too early does no harm: only a link that
-# still leads to the old path is rewritten.
+# After this long a scan finishes a move. Too early does little harm: only links that
+# still lead to the old path are rewritten.
 _UNFINISHED_SECONDS = 60.0
 
 type Move = tuple[str, str]
@@ -56,6 +56,8 @@ def _remember(index: IndexFile, move: Move) -> None:
                 " VALUES (?, ?, ?)",
                 (old, new, now),
             )
+            # Of a move to `old` that is not finished, the links now go to `new`.
+            _go_on(conn, old, new)
     except sqlite3.Error:
         _unwritten[(index, move)] = now
         logger.warning("could not note a move in the index", exc_info=True)
@@ -68,6 +70,7 @@ def _forget(index: IndexFile, move: Move) -> None:
         with index.writing() as conn:
             _delete(conn, move)
             _finish(conn, move)
+            _go_on(conn, move[1], move[0])
     except sqlite3.Error:
         logger.warning("could not take a move out of the index", exc_info=True)
 
@@ -104,6 +107,13 @@ def unfinished(index: IndexFile) -> list[Move]:
             (time.time() - _UNFINISHED_SECONDS,),
         ).fetchall()
     return [(row[0], row[1]) for row in rows]
+
+
+def _go_on(conn: sqlite3.Connection, old: str, new: str) -> None:
+    conn.execute(
+        "UPDATE OR REPLACE unfinished_moves SET new = ? WHERE new = ?", (new, old)
+    )
+    conn.execute("DELETE FROM unfinished_moves WHERE old = new")
 
 
 def _finish(conn: sqlite3.Connection, move: Move) -> None:

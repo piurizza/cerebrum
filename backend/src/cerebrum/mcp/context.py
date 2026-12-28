@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import copy
 import logging
 from collections.abc import Iterator, Sequence
@@ -327,7 +326,7 @@ class RefusedCalls(Middleware):
         try:
             return await call_next(context)
         except ValidationError as exc:
-            await asyncio.to_thread(self._log, context.message, "wrong arguments")
+            await run_in_threadpool(self._log, context.message, "wrong arguments")
             server = context.fastmcp_context
             tool = server and await server.fastmcp.get_tool(context.message.name)
             if not tool:
@@ -338,10 +337,10 @@ class RefusedCalls(Middleware):
             # What is wrong with a note can hold some of its text.
             in_note = isinstance(exc.__cause__, InvalidNoteContentError)
             reason = "the note is not valid" if in_note else str(exc)
-            await asyncio.to_thread(self._log, context.message, reason)
+            await run_in_threadpool(self._log, context.message, reason)
             raise
         except NotFoundError:
-            await asyncio.to_thread(self._log, context.message, "there is no such tool")
+            await run_in_threadpool(self._log, context.message, "there is no such tool")
             raise
 
     def _log(self, call: mt.CallToolRequestParams, reason: str) -> None:

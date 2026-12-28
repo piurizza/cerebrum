@@ -78,6 +78,9 @@ def test_another_process_takes_over_from_one_that_is_killed(
             assert status["vaults"][0]["watching"], status
         (vault / "one.md").write_text("alpaca")
         _until(lambda: _finds(client, "alpaca"))
+        # The connections to a process that is killed are reset.
+        client.headers["Connection"] = "close"
+        assert _finds(client, "alpaca")
         first = _with_duties(vault)[0]
         os.kill(first, signal.SIGKILL)
         _until(lambda: _with_duties(vault) not in ([], [first]))
@@ -87,6 +90,30 @@ def test_another_process_takes_over_from_one_that_is_killed(
             assert _finds(client, word)
 
 
+def test_the_others_end_with_the_main_process(tmp_path: Path, vault: Path) -> None:
+    connect_accounts()
+    log = tmp_path / "log"
+    env = {
+        "CEREBRUM_VAULT_PATH": str(vault),
+        "CEREBRUM_PROCESSES": "2",
+        "PYTHONPATH": os.pathsep.join(sys.path),
+    }
+    with (
+        log.open("w") as output,
+        subprocess.Popen(
+            [sys.executable, "-m", "cerebrum.serve", "--port", "0"],
+            env={**os.environ, **env},
+            stdout=output,
+            stderr=output,
+        ) as main,
+    ):
+        try:
+            _until(lambda: log.read_text().count("Application startup complete") == 2)
+        finally:
+            main.kill()
+        _until(lambda: log.read_text().count("Application shutdown complete") == 2)
+
+
 def _with_duties(vault: Path) -> list[int]:
     """The processes of this server that watch a folder."""
     found = []
@@ -94,10 +121,15 @@ def _with_duties(vault: Path) -> list[int]:
         try:
             if str(vault).encode() not in (process / "environ").read_bytes():
                 continue
-            opened = {os.readlink(file) for file in (process / "fd").iterdir()}
+            # Not only opened: a change before the folder is added is missed.
+            watches = any(
+                "inotify wd:" in (process / "fdinfo" / file.name).read_text()
+                for file in (process / "fd").iterdir()
+                if os.readlink(file) == "anon_inode:inotify"
+            )
         except OSError:
             continue
-        if "anon_inode:inotify" in opened:
+        if watches:
             found.append(int(process.name))
     return found
 

@@ -18,7 +18,7 @@ from pydantic import SecretStr
 
 from cerebrum import backup
 from cerebrum.database.migrate import load_migrations, migrate
-from cerebrum.database.pool import open_pool
+from cerebrum.database.pool import allow_long, open_pool
 from cerebrum.history import recorder
 from cerebrum.notes.service import write_note
 from cerebrum.restore import RestoreError, restore
@@ -201,21 +201,17 @@ def test_a_full_disk_is_not_the_archives_fault(
         _restore(empty, archive)
 
 
-def test_other_tables_and_limits_of_the_database(empty: Settings) -> None:
+def test_other_tables_of_the_database(empty: Settings) -> None:
     with open_pool(_url(empty)) as pool:
         migrate(pool)
     with psycopg.connect(_url(empty)) as conn:
         conn.execute("CREATE TABLE other (id serial, x int)")
         conn.execute("INSERT INTO other (x) VALUES (1)")
-        name = conn.info.dbname
-        conn.execute(f'ALTER DATABASE "{name}" SET statement_timeout = 1'.encode())
     archive = _backup(empty)
     with psycopg.connect(_url(empty)) as conn:
-        conn.execute("SET statement_timeout = 0")
         conn.execute("INSERT INTO other (x) VALUES (2)")
     _restore(empty, archive)
     with psycopg.connect(_url(empty)) as conn:
-        conn.execute("SET statement_timeout = 0")
         conn.execute("INSERT INTO other (x) VALUES (3)")
         ids = conn.execute("SELECT id FROM other ORDER BY id").fetchall()
         assert ids == [(1,), (2,), (3,)]
@@ -224,6 +220,25 @@ def test_other_tables_and_limits_of_the_database(empty: Settings) -> None:
         _restore(
             empty.model_copy(update={"cerebrum_database_url": SecretStr(url)}), archive
         )
+
+
+def test_no_limit_of_the_server_cuts_it_off(empty: Settings) -> None:
+    limits = ["statement_timeout", "idle_in_transaction_session_timeout"]
+    with psycopg.connect(_url(empty)) as conn:
+        if conn.info.server_version >= 170000:
+            limits.append("transaction_timeout")
+        for limit in limits:
+            command = f'ALTER DATABASE "{conn.info.dbname}" SET {limit} = 60000'
+            conn.execute(command.encode())
+    with (
+        open_pool(_url(empty)) as pool,
+        pool.connection() as conn,
+        conn.transaction(),
+    ):
+        allow_long(conn)
+        for limit in limits:
+            row = conn.execute(f"SHOW {limit}".encode()).fetchone()
+            assert row == {limit: "0"}
 
 
 def test_a_backup_of_an_older_version(empty: Settings) -> None:

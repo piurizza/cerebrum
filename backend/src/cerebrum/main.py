@@ -36,7 +36,7 @@ from cerebrum.background import run_to_end
 from cerebrum.database.copy_accounts import copy_accounts, is_copy_of
 from cerebrum.database.migrate import migrate
 from cerebrum.database.pool import DatabaseError, Pool, open_pool
-from cerebrum.duties import Duties, run_outage_watch
+from cerebrum.duties import Duties, end_with_main_process, run_outage_watch
 from cerebrum.following import Follower
 from cerebrum.history.worker import run_history, start_history, stop_history
 from cerebrum.index.db import connect, connect_in_memory
@@ -497,6 +497,7 @@ def _open_database(settings: Settings, stack: AsyncExitStack) -> Pool:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    end_with_main_process()
     settings = get_settings()
     _check_settings_at_startup(app, settings)
     sys.setswitchinterval(THREAD_TURN_SECONDS)

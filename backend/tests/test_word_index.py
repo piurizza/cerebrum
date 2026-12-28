@@ -18,7 +18,7 @@ import pytest
 import tantivy
 from fastapi.testclient import TestClient
 
-from cerebrum.index import few_notes, word_index
+from cerebrum.index import few_notes, word_counts, word_index
 from cerebrum.index.db import (
     connect,
     connect_in_memory,
@@ -33,6 +33,7 @@ from cerebrum.index.indexer import rebuild_index, remove_note, upsert_note
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.search_query import query_terms
 from cerebrum.index.spelling import corrected_query
+from cerebrum.index.word_counts import SplitterError
 from cerebrum.index.word_index import WordIndex
 from cerebrum.index.word_worker import THREAD_NAME, WordWorker
 from cerebrum.search.recall import recall
@@ -378,6 +379,33 @@ def test_a_very_long_note_that_waits_changes_nothing(
     index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     upsert_note(index, vault, _write(vault, 5, _body(random.Random(3), 60_000)))
+    assert _is_as_sqlite(index, monkeypatch) > 150
+
+
+def test_many_long_notes_that_wait_are_left_to_sqlite(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(word_index, "_MOST_CHANGED_LETTERS", 1_000)
+    for number in range(3):
+        upsert_note(index, vault, _write(vault, number, "cat " * 100))
+    assert _is_as_sqlite(index, monkeypatch) == 0
+    _update(index)
+    assert _is_as_sqlite(index, monkeypatch) > 150
+
+
+def test_words_that_could_not_be_counted_do_not_get_into_the_next_note(
+    index: IndexFile, vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One splitter reads the notes of every vault."""
+    upsert_note(index, vault, _write(vault, 5, "cat " * 30))
+    with monkeypatch.context() as patched:
+        patched.setattr(word_counts, "_COUNTS", "SELECT * FROM nowhere")
+        with pytest.raises(SplitterError):
+            word_counts.splitter.notes([(1, "secret", "secret")])
+        # A search is answered all the same.
+        assert _is_as_sqlite(index, monkeypatch) == 0
+    note = word_counts.splitter.notes([(1, "open", "open")])[1]
+    assert note.words == ["open"]
     assert _is_as_sqlite(index, monkeypatch) > 150
 
 

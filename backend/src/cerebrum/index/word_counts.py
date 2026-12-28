@@ -6,7 +6,8 @@ from __future__ import annotations
 import functools
 import sqlite3
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 # `bm25` of SQLite, whose title weight `db.py` gives.
@@ -65,10 +66,18 @@ def damping_of(length: float, average: float) -> float:
     return K1 * (1 - _B + _B * length / average)
 
 
+class SplitterError(sqlite3.Error):
+    """The words of a text could not be told, as when the disk for temporary files
+    is full. Nothing is wrong with the index."""
+
+
 class Splitter(threading.local):
     """Splits text into words as `notes_fts` does. One for each thread."""
 
     def __init__(self) -> None:
+        self._begin()
+
+    def _begin(self) -> None:
         self._own = sqlite3.connect(":memory:", isolation_level=None)
         self._own.row_factory = sqlite3.Row
         self._own.execute(
@@ -79,27 +88,40 @@ class Splitter(threading.local):
             "CREATE VIRTUAL TABLE own_words USING fts5vocab(own, instance)"
         )
 
+    @contextmanager
+    def _emptied(self) -> Iterator[None]:
+        """Leaves nothing for the next text, which can be of another vault."""
+        try:
+            yield
+            self._own.execute("INSERT INTO own (own) VALUES ('delete-all')")
+        except BaseException as exc:
+            self._own.close()
+            self._begin()
+            if isinstance(exc, sqlite3.Error):
+                raise SplitterError(str(exc)) from exc
+            raise
+
     def notes(self, texts: Sequence[tuple[int, str, str]]) -> dict[int, Note]:
-        self._own.execute("BEGIN")
-        self._own.executemany(
-            "INSERT INTO own (rowid, title, body) VALUES (?, ?, ?)", texts
-        )
-        self._own.execute("COMMIT")
-        notes = {
-            row["doc"]: Note(row["length"], row["counts"])
-            for row in self._own.execute(_COUNTS)
-        }
-        self._own.execute("INSERT INTO own (own) VALUES ('delete-all')")
+        with self._emptied():
+            self._own.execute("BEGIN")
+            self._own.executemany(
+                "INSERT INTO own (rowid, title, body) VALUES (?, ?, ?)", texts
+            )
+            self._own.execute("COMMIT")
+            notes = {
+                row["doc"]: Note(row["length"], row["counts"])
+                for row in self._own.execute(_COUNTS)
+            }
         return {number: notes.get(number, Note(0, "\n")) for number, _, _ in texts}
 
     def words(self, text: str) -> list[str]:
-        self._own.execute(
-            "INSERT INTO own (rowid, title, body) VALUES (1, '', ?)", (text,)
-        )
-        found = self._own.execute(
-            "SELECT term FROM own_words ORDER BY offset"
-        ).fetchall()
-        self._own.execute("INSERT INTO own (own) VALUES ('delete-all')")
+        with self._emptied():
+            self._own.execute(
+                "INSERT INTO own (rowid, title, body) VALUES (1, '', ?)", (text,)
+            )
+            found = self._own.execute(
+                "SELECT term FROM own_words ORDER BY offset"
+            ).fetchall()
         return [row["term"] for row in found]
 
 

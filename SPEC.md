@@ -204,8 +204,8 @@ uses none of it behaves as before, with nothing new to configure.
   writable, at startup and again by a write that finds it gone, as a
   single-vault install always has; any other missing folder is not: that
   vault serves nothing, its writes are refused (REST 503, MCP tool error,
-  `read_only.py`'s net) and its watcher isn't started until a restart,
-  while the backstop rescan picks its notes up once it appears. When its
+  `read_only.py`'s net) and it isn't watched. Every process looks for the folder
+  once a second, and starts the vault over when it appears. When its
   index would live inside the missing folder, it is kept in memory instead.
   A path that exists but isn't a folder counts as missing. An extra vault
   whose index can't be opened or built at startup (an unwritable index
@@ -525,7 +525,7 @@ machine:
   file, `notes.lock` beside the accounts database, and a path is one byte of it. The
   system drops what a process held when it ends or is killed. It takes about 2
   microseconds. These locks (`F_OFD_SETLKW`) are Linux's; elsewhere the server runs as
-  one process. PostgreSQL's advisory locks would hold a connection for each save.
+  one process. The file must stay while the server runs. PostgreSQL's advisory locks would hold a connection for each save.
 - **Deciding a proposal** takes such a lock for its vault, and the note's after it.
 - **The index never goes back to an older text.** A save writes the file, then its rows.
   Of two saves the first can come to its rows last. So the file is looked at again
@@ -541,7 +541,30 @@ machine:
   settings, opens new vaults and closes removed ones before the request goes on
   (`following.py`), so a change holds everywhere for the next request. `LISTEN` would
   hold a connection and leave a moment in between. A process nobody asks looks every
-  5 seconds.
+  second.
+
+### What one of the processes does
+
+`serve.py` starts as many processes as `CEREBRUM_PROCESSES` says, on one port, and
+uvicorn starts one again that ends. With 16 agents that search 1,500 or
+22,000 notes, on 4 cores that also run PostgreSQL and the agents, four processes
+answer about three times as many searches a second as 0.10 did in its one.
+
+Watching the folders, building the indexes, the vectors and the word indexes, scanning
+for the history, and clearing up are done by one of them (`duties.py`): the first to
+take the lock "duties" in `notes.lock`, which it has until it ends. The others try once
+a second, so when it is killed another takes over and scans every folder again. No
+setting names it, and nothing needs to be told to the others.
+
+- It looks at SQLite's `data_version` of each index once a second, to learn that another
+  process saved something that needs a vector.
+- What the others have to say of a vault, they see in the index (whether it is built
+  yet) and in two more locks, held while its folder is watched and after its index
+  couldn't be built.
+- Each process looks once a second for a vault's missing folder, and for an index file
+  that was deleted, and then opens the vault again (`reopen_vaults`).
+- Each process that finds the embeddings endpoint down holds a lock too, and asks it again
+  every 30 seconds, so all of them report the same.
 
 ### Ranking in a large vault
 
@@ -870,7 +893,7 @@ sentence may. A note's body can be `MAX_ATTACHMENT_SIZE_BYTES` at most.
 ## 8. Deployment
 
 - `backend/Dockerfile`: `ghcr.io/astral-sh/uv:python3.15-trixie-slim`
-  base, `uv sync --frozen --no-dev`, runs `uvicorn cerebrum.main:app`.
+  base, `uv sync --frozen --no-dev`, runs `python -m cerebrum.serve`.
 - `frontend/Dockerfile`: multi-stage — `node:22-alpine` builds the static
   bundle, `nginx:alpine` serves it and reverse-proxies `/api/` to the
   `backend` service on the compose network (`CEREBRUM_BACKEND_ADDRESS`).

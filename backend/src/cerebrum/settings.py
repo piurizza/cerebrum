@@ -368,6 +368,9 @@ class Settings(BaseSettings):
     # browser comes in (`api/auth.py`).
     auth_cookie_secure: bool | None = None
 
+    # How many processes answer requests (`serve.py`). Each takes about 170 MB.
+    # Unset: one for each core and GB of memory, up to 4.
+    cerebrum_processes: int | None = Field(None, ge=1, le=32)
     watcher_enabled: bool = True
     watcher_debounce_ms: int = 400
     # How often to look, with WATCHFILES_FORCE_POLLING.
@@ -524,12 +527,16 @@ class Settings(BaseSettings):
             )
         return parsed
 
-    @field_validator("cerebrum_index_path", "cerebrum_auth_db_path", mode="before")
+    @field_validator(
+        "cerebrum_index_path",
+        "cerebrum_auth_db_path",
+        "cerebrum_processes",
+        mode="before",
+    )
     @classmethod
-    def _blank_path_means_default(cls, value: object) -> object:
-        """A blank value means the default location. Compose passes an unset
-        variable through as an empty string, which would otherwise become
-        `Path(".")` and fail startup."""
+    def _blank_means_default(cls, value: object) -> object:
+        """Compose passes an unset variable through as an empty string, which
+        would otherwise fail startup (a path would become `Path(".")`)."""
         if isinstance(value, str) and not value.strip():
             return None
         return value

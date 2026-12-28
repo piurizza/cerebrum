@@ -87,7 +87,7 @@ class TestDatabases:
         """The address of a second one, for another server."""
         return _url(_new_name())
 
-    def open_pool(self, url: str) -> Pool:
+    def open_pool(self, url: str, *, processes: int = 1) -> Pool:
         """`database.pool.open_pool`, with a database behind it."""
         name = str(conninfo_to_dict(url)["dbname"])
         if name.startswith("cerebrum_test_") and name not in self._made:
@@ -98,7 +98,7 @@ class TestDatabases:
                 conn.execute(
                     "UPDATE instance SET audience = 'cerebrum:' || gen_random_uuid()"
                 )
-        pool = open_pool(url)
+        pool = open_pool(url, processes=processes)
         self._pools.append(pool)
         return pool
 

@@ -13,8 +13,10 @@ from pydantic import BaseModel
 
 from cerebrum.api.deps import require_admin
 from cerebrum.api.version import VersionInfo, get_version
+from cerebrum.duties import embeddings_are_down
 from cerebrum.history.recorder import has_failed, history_of
 from cerebrum.index.index_file import IndexFile
+from cerebrum.notes.file_lock import is_flagged
 from cerebrum.search import embeddings
 from cerebrum.settings import get_settings
 from cerebrum.vaults import VaultRuntime, VaultStatus
@@ -98,14 +100,13 @@ def _history(runtime: VaultRuntime) -> HistoryStatus:
 def _health_of(runtime: VaultRuntime) -> VaultHealth:
     """Read from the vault's index as a request would, so an index that can't
     be read shows here."""
-    task = runtime.watcher_task
     health = VaultHealth(
         name=runtime.config.name,
         status=runtime.status,
         reason=runtime.unavailable_reason,
         notes=0,
         note_problems=0,
-        watching=task is not None and not task.done(),
+        watching=is_flagged(runtime.watched_flag),
         meaning=None,
         history=_history(runtime),
     )
@@ -125,7 +126,7 @@ def server_status(vaults: dict[str, VaultRuntime]) -> ServerStatus:
     each = [_health_of(one) for one in vaults.values() if not one.removed]
     model: Literal["off", "ok", "down"] = "off"
     if embeddings.configured():
-        model = "down" if embeddings.is_down() else "ok"
+        model = "down" if embeddings_are_down() else "ok"
     degraded = model == "down" or any(
         one.status == "unavailable" or one.history == "failed" for one in each
     )

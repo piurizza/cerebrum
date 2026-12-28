@@ -169,6 +169,7 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         self._closed = False
         self._emptying = threading.Lock()
         self._log_again_at = 0.0
+        self._seen_version = 0
 
     @contextmanager
     def reading(self) -> Iterator[sqlite3.Connection]:
@@ -197,6 +198,21 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         with self._write_lock, transaction(self._writer, "BEGIN IMMEDIATE"):
             yield self._writer
         self._empty_long_log()
+
+    def changed_elsewhere(self) -> bool:
+        """Whether another process wrote since this was last asked."""
+        # A write that is running here says nothing: the next look sees the rest.
+        # pylint: disable-next=consider-using-with
+        if not self._write_lock.acquire(blocking=False):
+            return False
+        try:
+            version = self._writer.execute("PRAGMA data_version").fetchone()[0]
+        except sqlite3.Error:
+            return False
+        finally:
+            self._write_lock.release()
+        seen, self._seen_version = self._seen_version, version
+        return bool(version != seen)
 
     def _empty_long_log(self) -> None:
         """SQLite starts the write-ahead log over only when it finds nobody

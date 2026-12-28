@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from cerebrum.settings import Settings
 from tests.settings_support import APP_EDITABLE_VARIABLES
 
@@ -168,3 +170,16 @@ def test_env_example_leaves_the_app_editable_settings_commented_out() -> None:
         "CEREBRUM_HOME_NOTE",
     ):
         assert re.search(rf"^# {name}=", text, flags=re.MULTILINE), name
+
+
+def test_the_server_starts_with_what_compose_passes_for_unset_variables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compose = (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    passed = re.findall(r"^ +([A-Z_]+): \$\{\w+:-([^{}]*)\}$", compose, re.MULTILINE)
+    assert ("CEREBRUM_PROCESSES", "") in passed
+    for name, default in passed:
+        monkeypatch.setenv(name, default)
+    monkeypatch.setenv("AUTH_JWT_SECRET", "x" * 32)
+    monkeypatch.setenv("AUTH_SETUP_TOKEN", "y" * 32)
+    assert Settings().cerebrum_processes is None

@@ -21,6 +21,7 @@ _OLDEST_VERSION = 16
 # PostgreSQL takes 100 connections unless told otherwise, from every process of
 # the server together.
 _MOST_CONNECTIONS = 10
+_MOST_TOGETHER = 80
 # How long to wait at startup for a database that is starting too.
 _STARTUP_SECONDS = 30.0
 _CONNECT_SECONDS = 10
@@ -44,7 +45,9 @@ class DatabaseError(RuntimeError):
     """The database can't be used. The message is for whoever runs the server."""
 
 
-def open_pool(url: str, *, wait_seconds: float = _STARTUP_SECONDS) -> Pool:
+def open_pool(
+    url: str, *, wait_seconds: float = _STARTUP_SECONDS, processes: int = 1
+) -> Pool:
     """Connections to the database at `url`, once it answers and can hold
     Cerebrum's data. A statement by itself may only read. What writes does so in
     a transaction: `with pool.connection() as conn, conn.transaction():`."""
@@ -53,7 +56,7 @@ def open_pool(url: str, *, wait_seconds: float = _STARTUP_SECONDS) -> Pool:
     pool: Pool = ConnectionPool(
         url,
         min_size=1,
-        max_size=_MOST_CONNECTIONS,
+        max_size=min(_MOST_CONNECTIONS, _MOST_TOGETHER // processes),
         timeout=_REQUEST_SECONDS,
         open=False,
         name="cerebrum",

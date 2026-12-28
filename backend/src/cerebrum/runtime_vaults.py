@@ -577,7 +577,12 @@ def _reopen(served: list[VaultRuntime]) -> list[tuple[VaultRuntime, IndexFile | 
             continue
         # The wait is for a disk that tells its files apart by numbers that change.
         lately = time.monotonic() - runtime.reopened_at < _REOPEN_SECONDS
-        if lately or not config.root.is_dir():
+        if not config.root.is_dir():
+            if runtime.watched_folder is not None:
+                # Whatever comes back is another one, though it may look the same.
+                runtime.watched_folder = ()
+            continue
+        if lately:
             continue
         try:
             found.append((runtime, connect(config.index_path)))

@@ -29,6 +29,7 @@ from cerebrum.vaults import (
     VaultFailedToStartError,
     VaultRuntime,
     check_writable,
+    folder_id,
 )
 from tests.postgres_support import connect_accounts
 from tests.server_processes import servers
@@ -292,6 +293,20 @@ def test_a_late_folder_with_its_index_outside_is_watched(
     assert not three.get("/api/v/outside/search?q=buffalo").json()
     (tmp_path / "outside" / "four.md").write_text("dingo")
     _until(lambda: three.get("/api/v/outside/search?q=dingo").json())
+
+
+@pytest.mark.skipif(not hasattr(os, "statx"), reason="Python before 3.15")
+def test_a_folder_made_again_at_once_is_another(tmp_path: Path) -> None:
+    folder = tmp_path / "notes"
+    seen = set()
+    for _ in range(5):
+        folder.mkdir()
+        seen.add(folder_id(folder))
+        folder.rmdir()
+        # The times of files move on every few milliseconds.
+        time.sleep(0.02)
+    assert len(seen) == 5
+    assert not folder_id(folder)
 
 
 def test_a_late_folder_is_read_without_a_watcher(tmp_path: Path, vault: Path) -> None:

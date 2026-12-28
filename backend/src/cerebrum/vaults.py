@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import math
+import os
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,9 +43,15 @@ def folder_id(folder: Path) -> tuple[int, ...]:
     """Tells a folder from one made later in its place. Empty without one."""
     try:
         about = folder.stat()
+        # A new folder can get the number of one just deleted. Python before 3.15
+        # and other systems don't tell when it was made.
+        made = 0
+        if hasattr(os, "statx"):
+            flag: int = os.STATX_BTIME  # type: ignore[attr-defined]
+            made = os.statx(folder, flag).stx_btime_ns or 0
     except OSError:
         return ()
-    return about.st_dev, about.st_ino
+    return about.st_dev, about.st_ino, made
 
 
 @dataclass

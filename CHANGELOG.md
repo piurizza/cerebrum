@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.0.0](https://github.com/piurizza/cerebrum/compare/v0.10.1...v1.0.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* Cerebrum needs a PostgreSQL database, 16 or newer. The install script and Compose set one up; a hand install needs a password for it in `.env`. Accounts, settings and history of 0.9 and 0.10 are copied at the first start. A backup of the folders alone no longer has the accounts. See the upgrade notes of 1.0.0.
+
+### Features
+
+* Cerebrum 1.0, on PostgreSQL and with several server processes ([#206](https://github.com/piurizza/cerebrum/issues/206)) ([ddee0fb](https://github.com/piurizza/cerebrum/commit/ddee0fbb487022e7a893f707feb1fd4be3f5e751))
+* copy the accounts, settings and note history of 0.10 at the first start ([ddee0fb](https://github.com/piurizza/cerebrum/commit/ddee0fbb487022e7a893f707feb1fd4be3f5e751))
+* put a backup back with a command ([ddee0fb](https://github.com/piurizza/cerebrum/commit/ddee0fbb487022e7a893f707feb1fd4be3f5e751))
+* **search:** fast ranking, recall, spelling and snippets in large vaults ([ddee0fb](https://github.com/piurizza/cerebrum/commit/ddee0fbb487022e7a893f707feb1fd4be3f5e751))
+* several server processes answer at once, and share settings, vaults and limits ([ddee0fb](https://github.com/piurizza/cerebrum/commit/ddee0fbb487022e7a893f707feb1fd4be3f5e751))
+* use a PostgreSQL server of your own ([ddee0fb](https://github.com/piurizza/cerebrum/commit/ddee0fbb487022e7a893f707feb1fd4be3f5e751))
+
+
+### Bug Fixes
+
+* a sign-in with the old password can't outlive a password reset ([#208](https://github.com/piurizza/cerebrum/issues/208)) ([51b4169](https://github.com/piurizza/cerebrum/commit/51b416978ced2d92eae7d1768a49e5e6b3c86311))
+* finish the links of a moved note when its process dies ([ddee0fb](https://github.com/piurizza/cerebrum/commit/ddee0fbb487022e7a893f707feb1fd4be3f5e751))
+* keep a password reset that is made while the password is changed ([ddee0fb](https://github.com/piurizza/cerebrum/commit/ddee0fbb487022e7a893f707feb1fd4be3f5e751))
+* refuse a Docker Compose that would leave the database out ([ddee0fb](https://github.com/piurizza/cerebrum/commit/ddee0fbb487022e7a893f707feb1fd4be3f5e751))
+* start on a PostgreSQL server with another date format ([51b4169](https://github.com/piurizza/cerebrum/commit/51b416978ced2d92eae7d1768a49e5e6b3c86311))
+
 ## [0.10.1](https://github.com/piurizza/cerebrum/compare/v0.10.0...v0.10.1) (2026-12-27)
 
 

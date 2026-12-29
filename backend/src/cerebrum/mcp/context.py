@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import copy
 import logging
+import threading
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from typing import Annotated, cast
@@ -44,6 +46,10 @@ logger = logging.getLogger(__name__)
 # list's own limits keep it far below; this catches what they can't, such as
 # 500 very long tasks.
 MAX_ANSWER_CHARS = 200_000
+
+_WAIT_FOR_INDEX_SECONDS = 2.0
+# Each holds one of the threads that all requests share.
+_waiting = threading.BoundedSemaphore(8)
 
 # The tools that read, with what makes each one's answer smaller. Only these
 # are held to the limit: a write that answered at length has still been made,
@@ -205,10 +211,10 @@ def resolve_vault_access(
     never confirms a vault the account cannot use.
 
     `indexed` is for the tools that answer from the search index: they
-    refuse a vault that is still building its first index with a retry
-    message (R16), after access is checked so the message never names a
-    vault the caller cannot use. Reading a note by path and writing do
-    not need the index."""
+    wait a moment for a vault that is still building its first index, then
+    refuse it with a retry message (R16), after access is checked so the
+    message never names a vault the caller cannot use. Reading a note by
+    path and writing do not need the index."""
     caller = require_caller()
     resolved = name or app.state.default_vault
     try:
@@ -253,12 +259,29 @@ def resolve_vault_access(
             f"The vault '{resolved}' failed to start (its index could not be "
             "opened or built); see the server log, nothing was written"
         ) from exc
-    if indexed and access.runtime.status == "indexing":
+    if indexed and not _is_indexed_soon(access.runtime):
         raise ToolError(
             f"The vault '{resolved}' is still building its index; "
             "retry in a few seconds"
         )
     return access
+
+
+def _is_indexed_soon(runtime: VaultRuntime) -> bool:
+    """Waits for a vault that was just created: its index takes a moment, and the
+    process that builds it can hear of the vault up to a second later
+    (`duties.py`). A large one takes longer than an agent should be kept."""
+    until = time.monotonic() + _WAIT_FOR_INDEX_SECONDS
+    # `with` would wait for its turn.
+    # pylint: disable-next=consider-using-with
+    if runtime.status == "indexing" and _waiting.acquire(blocking=False):
+        try:
+            while runtime.status == "indexing" and time.monotonic() < until:
+                time.sleep(0.02)
+        finally:
+            _waiting.release()
+    # One that is over stops being built, and its index is not whole.
+    return runtime.status != "indexing" and not runtime.is_over
 
 
 def _read_only_refusal(app: FastAPI, name: str) -> ToolError:

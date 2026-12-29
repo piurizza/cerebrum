@@ -158,6 +158,15 @@ def is_hidden_path(path: str) -> bool:
     return any(part.startswith(".") for part in PurePosixPath(path).parts)
 
 
+def is_utf_8(path: str) -> bool:
+    """False for a name from the disk that no index or answer can hold."""
+    try:
+        path.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def closest_path(candidates: Iterable[str], source_path: str) -> str:
     """The candidate a link written in `source_path` means when several
     files match: the one in the same folder, then the shortest path

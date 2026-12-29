@@ -21,6 +21,7 @@ from cerebrum.index.indexer import (
     PendingRenameCache,
     apply_watch_batch,
     hash_content,
+    rebuild_index,
     upsert_note,
 )
 from cerebrum.index.watcher import VaultFilter, watch_vault
@@ -232,23 +233,75 @@ def test_awatch_file_not_found_error_is_caught(
     asyncio.run(run())
 
 
-def test_awatch_rust_internal_error_is_caught_midstream(
-    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
+def test_a_name_that_is_not_utf_8_does_not_end_the_watching(
+    vault: Path, db: IndexFile, caplog: pytest.LogCaptureFixture
 ) -> None:
-    async def fake_awatch(*_args: object, **_kwargs: object):
-        yield set()
-        raise WatchfilesRustInternalError("boom")
-
-    monkeypatch.setattr(watcher, "awatch", fake_awatch)
-    settings = _settings()
+    def odd() -> None:
+        Path(os.fsdecode(os.fsencode(vault) + b"/od\xffd.md")).touch()
 
     async def run() -> None:
         stop_event = asyncio.Event()
-        await asyncio.wait_for(
-            watch_vault(db, vault, settings, stop_event), timeout=2.0
-        )
+        watching = asyncio.create_task(watch_vault(db, vault, _settings(), stop_event))
+        await asyncio.sleep(0.3)
+        odd()
+        await _wait_until(lambda: "starts again in 1 s" in caplog.text)
+        await asyncio.sleep(1.3)
+        write_note(vault, "later.md", "content")
+        await _wait_until(lambda: "later.md" in {n.path for n in list_notes(db)})
+        # A rescan leaves the file alone: to read it would end the watching again.
+        await asyncio.to_thread(rebuild_index, db, vault)
+        write_note(vault, "last.md", "content")
+        await _wait_until(lambda: "last.md" in {n.path for n in list_notes(db)})
+        stop_event.set()
+        await asyncio.wait_for(watching, timeout=2.0)
 
     asyncio.run(run())
+    assert caplog.text.count("Unable to decode path") == 1
+
+
+def test_a_folder_whose_name_is_not_utf_8_does_not_end_the_watching(
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(watcher, "_PAUSE_SECONDS", 0.05)
+    Path(os.fsdecode(os.fsencode(vault) + b"/od\xffd")).mkdir()
+
+    async def run() -> None:
+        stop_event = asyncio.Event()
+        watching = asyncio.create_task(watch_vault(db, vault, _settings(), stop_event))
+        await asyncio.sleep(1)
+        for name in ("one.md", "two.md"):
+            write_note(vault, name, "content")
+            await _wait_until(
+                lambda n=name: n in {note.path for note in list_notes(db)}
+            )  # type: ignore[misc]
+        stop_event.set()
+        await asyncio.wait_for(watching, timeout=2.0)
+
+    asyncio.run(run())
+
+
+def test_a_watcher_that_keeps_failing_waits_longer_each_time_and_stops_at_once(
+    vault: Path,
+    db: IndexFile,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def fake_awatch(*_args: object, **_kwargs: object):
+        raise WatchfilesRustInternalError("boom")
+        yield  # pragma: no cover -- unreachable, keeps this an async generator
+
+    monkeypatch.setattr(watcher, "awatch", fake_awatch)
+    monkeypatch.setattr(watcher, "_PAUSE_SECONDS", 0.05)
+
+    async def run() -> None:
+        stop_event = asyncio.Event()
+        watching = asyncio.create_task(watch_vault(db, vault, _settings(), stop_event))
+        await asyncio.sleep(0.5)
+        stop_event.set()
+        await asyncio.wait_for(watching, timeout=0.5)
+
+    asyncio.run(run())
+    assert 3 <= caplog.text.count("boom") <= 4
 
 
 def test_relative_vault_root_does_not_raise(

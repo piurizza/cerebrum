@@ -193,6 +193,10 @@ one, see
 - A full rescan runs every 5 minutes regardless
   (`WATCHER_BACKSTOP_INTERVAL_SECONDS`).
 - Files in folders whose name starts with a dot are ignored on purpose.
+- A file or folder whose name isn't UTF-8, for example from an old archive, is left
+  out: rename it. The log then says "Unable to decode path", and other changes of
+  that moment wait for the next rescan. While such a folder is there, Cerebrum polls
+  the vault, which takes a little more of the processor.
 
 ### Search or the graph looks wrong
 

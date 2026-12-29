@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -294,3 +295,19 @@ def test_a_folder_of_attachments_leaves_those_of_a_note_that_stays(
     list(move_folder(vault, ("n.attachments", "new"), notes, lambda *_: []))
     assert (vault / "new/inner.md").exists()
     assert (vault / "n.attachments/x.png").exists()
+
+
+@pytest.mark.parametrize("odd", [b"od\xffd.md", b"f\xff/d.md"])
+def test_a_folder_with_a_name_that_is_not_utf_8_stays_whole(
+    authenticated_client: TestClient, vault: Path, odd: bytes
+) -> None:
+    _fill(vault, authenticated_client)
+    note = Path(os.fsdecode(os.fsencode(vault / "old") + b"/" + odd))
+    note.parent.mkdir(exist_ok=True)
+    note.touch()
+
+    status, answer = _move(authenticated_client, "old", "new")
+
+    assert status == 400
+    assert "isn't UTF-8" in str(answer)
+    assert (vault / "old/a.md").exists() and not (vault / "new").exists()

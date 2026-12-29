@@ -360,8 +360,10 @@ def authenticate(
     *,
     origin: Origin = UNKNOWN_ORIGIN,
     password_login_open: Callable[[User], bool] | None = None,
-) -> User:
-    """Verify a username/password login, returning the `User` on success.
+) -> tuple[User, str]:
+    """Verify a username/password login. Returns the account and the hash of the
+    password that was right, for `issue_session()`: checking takes a while, in
+    which the password can be reset.
 
     Raises `InvalidCredentialError` for every failure case -- wrong
     username, wrong password, or a deactivated account -- deliberately one
@@ -400,15 +402,6 @@ def authenticate(
 
     if not password_ok or not row["is_active"]:
         raise InvalidCredentialError("invalid username or password")
-    # Checking takes a while, in which the password can be reset or the account
-    # deactivated: that ends every session, so none may start after it.
-    with auth_db.reading() as conn:
-        is_current = conn.execute(
-            "SELECT 1 FROM users WHERE id = %s AND password_hash = %s AND is_active",
-            (row["id"], row["password_hash"]),
-        ).fetchone()
-    if is_current is None:
-        raise InvalidCredentialError("the account changed meanwhile")
 
     user = User(
         id=row["id"],
@@ -420,7 +413,7 @@ def authenticate(
     if password_login_open is not None and not password_login_open(user):
         raise InvalidCredentialError("password login is closed to this account")
     end_sign_in(auth_db, origin, username)
-    return user
+    return user, row["password_hash"]
 
 
 def change_password(
@@ -428,9 +421,9 @@ def change_password(
     current_password: str,
     new_password: str,
     auth_db: AccountsStore,
-) -> User:
+) -> tuple[User, str]:
     """Replace an authenticated account's password, after re-checking the
-    current one.
+    current one. Returns the account and the new hash, for `issue_session()`.
 
     The current password is re-checked by `confirm_current_password()`, so
     several wrong ones make the account wait.
@@ -463,7 +456,7 @@ def change_password(
             raise InvalidCredentialError("current password is incorrect")
         revoke_sessions(conn, user_id)
 
-    return user
+    return user, new_hash
 
 
 def confirm_current_password(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx2
 import pytest
@@ -78,6 +79,26 @@ def test_a_reset_during_a_password_change_holds(
     assert answer.status_code == 403, answer.text
     assert _login_status(client, "the password of the reset") == 200
     assert _login_status(client, _NEW_PASSWORD) == 401
+
+
+def test_a_reset_right_after_a_password_change_holds(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = _register_and_login(client)
+    change_password = service.change_password
+    auth_db = client.app.state.auth_db  # type: ignore[attr-defined]
+
+    def reset_after(*asked: Any) -> tuple[service.User, str]:
+        changed = change_password(*asked)
+        reset = service.hash_password("the password of the reset")
+        run(auth_db, "UPDATE users SET password_hash = %s", (reset,))
+        return changed
+
+    monkeypatch.setattr("cerebrum.api.account.change_password", reset_after)
+    answer = _change_password(client, token, _OLD_PASSWORD, _NEW_PASSWORD)
+
+    assert answer.status_code == 403, answer.text
+    assert "refresh_token" not in answer.headers.get("set-cookie", "")
 
 
 def test_change_password_returns_a_working_session_for_the_caller(

@@ -216,11 +216,14 @@ An admin removes an app vault with **Remove** in **Vaults (admin)**
 Removed vaults are listed under **Removed**, with **Restore**
 (`POST /api/vaults/{name}/restore`, and `GET /api/vaults/removed` lists them).
 Restoring brings back the folder, the notes and the access the vault had, and
-looks for notes that changed in the meantime. If someone deleted the folder in the meantime, the vault
-comes back empty.
+looks for notes that changed in the meantime. If someone deleted the folder in the
+meantime, the vault comes back without notes.
 
-To get rid of the notes, delete the folder yourself on the host. A removed
-vault's name stays taken.
+To get rid of the notes, delete the folder yourself on the host. Their texts are also
+in the [note history](note-history.md), which is in the database: a restored vault still
+has it, for everybody who may write there. To get rid of that too,
+[delete the vault's history](note-history.md#deleting-a-history). A removed vault's name
+stays taken.
 
 ### Back up app vaults
 

@@ -7,10 +7,9 @@ from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
 from cerebrum.accounts.service import NO_PASSWORD_HASH, User
-from cerebrum.accounts.sessions import issue_session
 from cerebrum.accounts.tokens import api_token_hash
 from cerebrum.auth_db import AccountsStore, hash_token, one
-from tests.accounts_sql import run
+from tests.accounts_sql import run, session_of
 from tests.mcp_test_support import issue_test_access_token
 
 _PASSWORD = "correct horse battery staple"
@@ -305,7 +304,7 @@ def _agent_session(client: TestClient, *, linked: bool = False) -> str:
         is_active=True,
         created_at=created_at,
     )
-    access_token, _ = issue_session(user, auth_db)
+    access_token, _ = session_of(user, auth_db)
     return access_token
 
 

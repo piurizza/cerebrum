@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -126,6 +126,25 @@ def test_a_sign_in_does_not_outlive_a_reset(
 
     monkeypatch.setattr(service, "_verify_password_or_dummy", reset_meanwhile)
     assert not _signs_in(admin, _PASSWORD)
+
+
+def test_nor_one_that_is_nearly_done(
+    admin: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The last step before the session starts, which can wait for the reset.
+    link = _link(admin, _person(admin, "bob"))
+    end_sign_in = service.end_sign_in
+
+    def reset_meanwhile(*account: Any) -> None:
+        with monkeypatch.context() as patched:
+            patched.setattr(service, "end_sign_in", end_sign_in)
+            assert _use(admin, link) == 200
+        end_sign_in(*account)
+
+    monkeypatch.setattr(service, "end_sign_in", reset_meanwhile)
+    assert not _signs_in(admin, _PASSWORD)
+    monkeypatch.undo()
+    assert _signs_in(admin, _NEW)
 
 
 def test_who_gets_no_link(admin: TestClient) -> None:

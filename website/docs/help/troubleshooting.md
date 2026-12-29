@@ -55,6 +55,11 @@ nothing and says why:
 
 ### It refuses to start: the database's password
 
+- **"failed to resolve host 'database'"** after a hand install or upgrade, and
+  `docker compose up -d` gives up on the database: its container doesn't run, mostly as
+  `CEREBRUM_DATABASE_PASSWORD` isn't in `.env`. `docker compose logs database` says so.
+  [Add it](../upgrade/1.0.0.md#upgrade), then run `docker compose up -d` again. Nothing
+  is lost.
 - **"CEREBRUM_DATABASE_URL is not a PostgreSQL address"** or **"password
   authentication failed"** after a hand install or upgrade: `CEREBRUM_DATABASE_PASSWORD`
   in `.env` is missing, has more than letters and digits in it, or was changed after the

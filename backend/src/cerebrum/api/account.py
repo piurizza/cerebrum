@@ -63,15 +63,15 @@ def change_own_password(
             detail="Your password does not sign you in, so it cannot be changed",
         )
     try:
-        user = change_password(
+        user, password_hash = change_password(
             int(identity), body.current_password, body.new_password, auth_db
         )
+        access_token, refresh_token = issue_session(user, password_hash, auth_db)
     except WeakPasswordError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except InvalidCredentialError as exc:
         raise Refusal(403, "Current password is incorrect", "wrong_password") from exc
 
-    access_token, refresh_token = issue_session(user, auth_db)
     set_refresh_cookie(request, response, refresh_token)
     return LoginResponse(access_token=access_token)
 

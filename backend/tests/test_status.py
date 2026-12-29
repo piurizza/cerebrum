@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any, cast
 
@@ -10,14 +11,20 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cerebrum import __version__
+from cerebrum.api.status import server_status
+from cerebrum.auth import Caller
 from cerebrum.history import recorder
 from cerebrum.index.db import connect_in_memory
 from cerebrum.search import embeddings
 from cerebrum.settings import get_settings
-from cerebrum.vaults import VaultRuntime
+from cerebrum.vaults import VaultRuntime, access_vault
+from tests import test_runtime_vaults as runtime_vaults
 from tests.mcp_test_support import issue_test_access_token
 from tests.postgres_support import attach_history
+from tests.test_runtime_vaults import _wait_for
 from tests.test_vault_routes import sign_up_member
+
+vaults_dir = runtime_vaults.vaults_dir
 
 
 def _runtime(client: TestClient) -> VaultRuntime:
@@ -127,3 +134,21 @@ def test_metrics_only_where_asked_for(
     assert not [line for line in lines if "embed" in line]
     names = [line.split()[2] for line in lines if line.startswith("# TYPE")]
     assert len(names) == len(set(names))
+
+
+def test_a_vault_that_is_opened_anew_is_never_taken_for_removed(
+    vaults_dir: Path, admin: TestClient
+) -> None:
+    del vaults_dir
+    assert admin.post("/api/vaults", json={"name": "alpha"}).status_code == 201
+    state = cast(FastAPI, admin.app).state
+    # As a request holds them that began just before.
+    before = state.vaults
+    old = before["alpha"]
+    _wait_for(lambda: old.status == "ready")
+    shutil.rmtree(old.config.root / ".cerebrum")
+    _wait_for(lambda: state.vaults["alpha"] is not old)
+
+    assert old.is_over
+    assert "alpha" in {one.name for one in server_status(before).vaults}
+    access_vault(state, state.auth_db, Caller("1"), "alpha", "read")

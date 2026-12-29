@@ -171,7 +171,7 @@ async def run_history(app: FastAPI) -> None:
     while True:
         await asyncio.sleep(ROUND_SECONDS)
         for name, runtime in list(app.state.vaults.items()):
-            if runtime.removed or not runtime.available:
+            if runtime.is_over or not runtime.available:
                 continue
             history = recorder.history_of(runtime.config.root)
             if history is None:

@@ -229,7 +229,7 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
         runtime.index = connect_in_memory()
         runtime.available = False
         runtime.indexing = False
-        if not runtime.removed:
+        if not runtime.is_over:
             raise_flag(runtime.failed_flag)
         return
     runtime.indexing = False
@@ -241,7 +241,7 @@ def _start_tasks_unless_stopped(app: FastAPI, runtime: VaultRuntime) -> None:
     the server is shutting down. No await between the check and starting
     the tasks, so a removal (which sets `removed` before it stops
     anything) can't slip between."""
-    if runtime.removed or runtime.rebuild_stop.is_set():
+    if runtime.is_over or runtime.rebuild_stop.is_set():
         return
     # Before the watcher: the vault's notes get their vectors in the
     # background from here on (KTD4). None while search by meaning is off.
@@ -529,7 +529,10 @@ async def _withdraw(app: FastAPI, runtime: VaultRuntime) -> None:
 
 
 def _replace(app: FastAPI, runtime: VaultRuntime, by: VaultRuntime | None) -> None:
-    runtime.removed = True
+    if by is None:
+        runtime.removed = True
+    else:
+        runtime.replaced = True
     worker = getattr(app.state, "embedding_worker", None)
     if worker is not None:
         worker.unregister(runtime)

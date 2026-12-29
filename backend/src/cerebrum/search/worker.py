@@ -318,7 +318,7 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
 
     def _serve(self, runtime: VaultRuntime) -> bool:
         """One batch of `runtime`'s vault; whether more is waiting."""
-        if runtime.removed or not runtime.available:
+        if runtime.is_over or not runtime.available:
             return False
         index = runtime.index
         batch = self._pending(index)
@@ -431,7 +431,7 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
         model = embeddings.model_id()
         dropped = False
         with index.writing() as conn:
-            if not self._serving(runtime) or runtime.removed:
+            if not self._serving(runtime) or runtime.is_over:
                 return False
             for note, vector in results:
                 current = conn.execute(

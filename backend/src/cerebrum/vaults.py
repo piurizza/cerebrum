@@ -93,6 +93,9 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
     # taken out of the registry: a lookup that still holds the old registry
     # treats the vault as unknown.
     removed: bool = False
+    # Set when the vault was opened anew (`reopen_vaults`) and another runtime has
+    # its place. Whoever still holds this one must not take the vault for removed.
+    replaced: bool = False
     # Each runtime owns what stops it, so one vault can stop alone
     # (KTD12): the watcher's stop event, and the flag `rebuild_index`
     # checks between notes (a thread reads it, so it is not an asyncio
@@ -105,6 +108,11 @@ class VaultRuntime:  # pylint: disable=too-many-instance-attributes
     watched_folder: tuple[int, ...] | None = None
     # When `reopen_vaults` last started it over, by `time.monotonic()`.
     reopened_at: float = -math.inf
+
+    @property
+    def is_over(self) -> bool:
+        """Whether nothing is to be done for this runtime any more."""
+        return self.removed or self.replaced
 
     @property
     def has_another_folder(self) -> bool:

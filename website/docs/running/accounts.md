@@ -84,7 +84,9 @@ An admin can make a link that lets a person set a new password: **Settings**,
 for 24 hours, and a newer one replaces it. Give it to that person only, as whoever
 has it can sign in as them. Using it ends their sessions, within 10 minutes where one
 is open just then. Their API tokens stay: if someone else had the password, look
-through them too, under **Tokens** next to the account.
+through them too, under **Tokens** next to the account. With an
+[identity provider](identity-provider.md), have them also check in their own settings
+that the account is linked to them and not to someone else.
 
 The link holds the address you have Cerebrum open at, so make it at an address the
 person can open too. There is no such link for your own account, for an agent, or for

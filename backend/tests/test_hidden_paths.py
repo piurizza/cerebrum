@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -106,3 +107,12 @@ def test_an_existing_note_with_a_backslash_can_be_edited_and_renamed(
     for path in ("a\\b.md", "a\tb.md", "a\x7f.md", "a\0.md"):
         with pytest.raises(InvalidNotePathError):
             write_note(vault, path, "text")
+
+
+def test_a_name_that_is_not_utf_8_is_left_out(vault: Path) -> None:
+    (vault / "a.md").touch()
+    for odd in (b"/od\xffd.md", b"/f\xff/b.md"):
+        note = Path(os.fsdecode(os.fsencode(vault) + odd))
+        note.parent.mkdir(exist_ok=True)
+        note.touch()
+    assert list(iter_note_paths(vault)) == ["a.md"]

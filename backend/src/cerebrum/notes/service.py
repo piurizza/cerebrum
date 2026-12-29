@@ -38,7 +38,7 @@ from cerebrum.notes.parser import (
     retarget_wikilinks,
     with_properties,
 )
-from cerebrum.notes.wikilinks import NoteMove, is_hidden_path
+from cerebrum.notes.wikilinks import NoteMove, is_hidden_path, is_utf_8
 from cerebrum.read_only import ensure_vault_writable
 from cerebrum.symlinks import resolve_links
 from cerebrum.whole_files import write_whole
@@ -166,10 +166,8 @@ def resolve_written_note_path(
     if attaching:
         _refuse_too_long(candidate.with_name(f"{candidate.stem}.attachments"), path)
     if is_new:
-        try:
-            path.encode()
-        except UnicodeEncodeError as exc:
-            raise InvalidNotePathError(path, "The path has a broken character") from exc
+        if not is_utf_8(path):
+            raise InvalidNotePathError(path, "The path has a broken character")
         # The nearest folder that is there; one that is a file can hold no note.
         above = next(folder for folder in candidate.parents if folder.exists())
         if not above.is_dir():
@@ -253,6 +251,7 @@ def iter_note_paths(
     A `.md` symlink resolving outside the vault, to a non-`.md` file, or
     in a loop is left out, since `resolve_note_path` would refuse to read
     it -- one bad link must never stop the whole scan, and with it startup.
+    So is a name that isn't UTF-8, which no index or answer can hold.
 
     `folder_ids`, when given, collects the `(st_dev, st_ino)` of every
     folder entered, the vault's own included, so startup can tell two
@@ -272,7 +271,9 @@ def iter_note_paths(
                 vault_resolved, Path(file_path)
             ):
                 continue
-            paths.append(Path(file_path[len(prefix) :]).as_posix())
+            path = file_path[len(prefix) :]
+            if is_utf_8(path):
+                paths.append(Path(path).as_posix())
     yield from sorted(paths)
 
 

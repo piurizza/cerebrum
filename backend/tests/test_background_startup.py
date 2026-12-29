@@ -207,6 +207,7 @@ def test_shutdown_during_a_startup_scan_stops_it_and_closes_the_connection(
 def test_mcp_search_on_a_vault_still_indexing_asks_for_a_retry(
     vault: Path, monkeypatch: pytest.MonkeyPatch, hold_indexing: threading.Event
 ) -> None:
+    monkeypatch.setattr("cerebrum.mcp.context._WAIT_FOR_INDEX_SECONDS", 0.05)
     (vault / "guide.md").write_text(_NOTE, encoding="utf-8")
 
     with _started(vault, monkeypatch) as client:

@@ -9,8 +9,10 @@ import json
 import threading
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from cerebrum.mcp import context
 from tests import test_runtime_vaults as runtime_vaults
 from tests.mcp_test_support import call_tool_over_http
 from tests.test_runtime_vaults import _create, _wait_status
@@ -50,8 +52,12 @@ def test_a_vault_created_after_startup_is_listed_and_accepts_notes(
 
 
 def test_an_indexing_vault_asks_for_a_retry_but_reads_and_writes_work(
-    admin: TestClient, vaults_dir: Path, hold_indexing: threading.Event
+    admin: TestClient,
+    vaults_dir: Path,
+    hold_indexing: threading.Event,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("cerebrum.mcp.context._WAIT_FOR_INDEX_SECONDS", 0.05)
     _write_vault_note(vaults_dir / "alpha", "guide.md")
     _create(admin, "alpha")
     retry = (
@@ -75,6 +81,41 @@ def test_an_indexing_vault_asks_for_a_retry_but_reads_and_writes_work(
     assert "[error]" not in written
     assert "guide.md" in found
     assert "[error]" not in found
+
+
+def test_a_first_call_waits_for_the_index_of_a_new_vault(
+    admin: TestClient, vaults_dir: Path, hold_indexing: threading.Event
+) -> None:
+    _write_vault_note(vaults_dir / "alpha", "guide.md")
+    _create(admin, "alpha")
+
+    built = threading.Timer(0.3, hold_indexing.set)
+    built.start()
+    found = _over_http(admin, "search-notes", vault="alpha", query="supportword")
+    built.join()
+
+    assert "guide.md" in found
+    assert "[error]" not in found
+
+
+def test_what_a_waiting_call_does_not_answer_from(
+    admin: TestClient, hold_indexing: threading.Event, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del hold_indexing
+    _create(admin, "alpha")
+    runtime = admin.app.state.vaults["alpha"]  # type: ignore[attr-defined]
+    soon = context._is_indexed_soon  # pylint: disable=protected-access
+
+    # Too many wait already.
+    with monkeypatch.context() as full:
+        full.setattr(context, "_waiting", threading.BoundedSemaphore(1))
+        with context._waiting:  # pylint: disable=protected-access
+            assert not soon(runtime)
+
+    # Opened anew meanwhile, which ends the build as it is.
+    runtime.replaced = True
+    runtime.indexing = False
+    assert not soon(runtime)
 
 
 def test_a_caller_without_access_to_an_indexing_vault_gets_the_unknown_vault_error(

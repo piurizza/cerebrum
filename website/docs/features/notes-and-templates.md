@@ -53,7 +53,7 @@ edited outside Cerebrum can break it, most often with an unquoted colon, as in
 A file that isn't UTF-8 text is listed too, and search finds the words it can
 make out, but the file doesn't open: convert it with another editor. A new file
 the server has no permission to read is in no list or search; one it could read
-before stays there as it was.
+before stays there as it was. A file whose name isn't UTF-8 is in none either.
 
 Whoever maintains a vault sees all three under **Settings**, **Preferences**,
 **Notes that need repair**, each with the reason. The list goes away once they

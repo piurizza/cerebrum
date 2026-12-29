@@ -82,7 +82,7 @@ class Duties:
         """The vectors and the word index follow what this process writes. Here they
         learn of what the others wrote."""
         runtimes: list[VaultRuntime] = list(self._app.state.vaults.values())
-        indexes = [one.index for one in runtimes if not one.removed]
+        indexes = [one.index for one in runtimes if not one.is_over]
         if await run_to_end(_changed_elsewhere, indexes):
             note_written()
 

@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from cerebrum.accounts.throttle import TooManyAttemptsError
 from cerebrum.auth import TokenRefusedError
+from cerebrum.auth_db import NO_DATABASE
 from cerebrum.index.paging import InvalidCursorError
 from cerebrum.notes.parser import InvalidNoteContentError
 from cerebrum.notes.service import (
@@ -117,7 +118,7 @@ async def _not_storable(_request: Request, exc: Exception) -> JSONResponse:
 
 async def _no_database(_request: Request, exc: Exception) -> JSONResponse:
     logger.error("The database doesn't answer", exc_info=exc)
-    return _answer(503, "The database doesn't answer. Try again later.", "unavailable")
+    return _answer(503, NO_DATABASE, "unavailable")
 
 
 async def _invalid_cursor(_request: Request, exc: Exception) -> JSONResponse:

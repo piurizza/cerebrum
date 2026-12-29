@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import logging
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Annotated, cast
 
 import mcp.types as mt
@@ -376,7 +376,9 @@ class RefusedCalls(Middleware):
 
 
 def _named(auth_db: AccountsStore, caller: Caller) -> str:
-    with auth_db.reading() as conn:
+    row = None
+    # The number will do, rather than hide what was refused.
+    with suppress(psycopg.OperationalError), auth_db.reading() as conn:
         row = conn.execute(
             "SELECT username FROM users WHERE id = %s", (caller.user_id,)
         ).fetchone()

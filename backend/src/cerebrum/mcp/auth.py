@@ -5,6 +5,7 @@ import logging
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+import mcp.types as mt
 import psycopg
 from fastapi import FastAPI
 from fastmcp.server.auth import AccessToken, TokenVerifier
@@ -179,8 +180,10 @@ class DiscoverabilityHintMiddleware:
             if message["type"] == "http.response.body" and deferred_start is not None:
                 start, deferred_start = deferred_start, None
                 if refusal.no_database:
+                    # An MCP client passes on only an error of its own protocol.
+                    error = {"code": mt.INTERNAL_ERROR, "message": NO_DATABASE}
                     answer = JSONResponse(
-                        {"detail": NO_DATABASE, "code": "unavailable"}, status_code=503
+                        {"jsonrpc": "2.0", "id": None, "error": error}, status_code=503
                     )
                     await answer(scope, receive, send)
                     return

@@ -250,7 +250,7 @@ def test_authenticate_with_correct_credentials_returns_user(
 ) -> None:
     admin = _bootstrap_admin(auth_db, "alice")
 
-    user = authenticate("alice", VALID_PASSWORD, auth_db)
+    user, _ = authenticate("alice", VALID_PASSWORD, auth_db)
 
     assert user.id == admin.id
     assert user.username == "alice"
@@ -292,7 +292,7 @@ def test_five_wrong_passwords_make_their_address_wait_and_no_other(
     # Even the right password waits there. Its owner signs in from elsewhere.
     with pytest.raises(TooManyAttemptsError):
         authenticate("alice", VALID_PASSWORD, auth_db, origin=Origin("192.0.2.1"))
-    user = authenticate("alice", VALID_PASSWORD, auth_db, origin=Origin("192.0.2.2"))
+    user, _ = authenticate("alice", VALID_PASSWORD, auth_db, origin=Origin("192.0.2.2"))
     assert user.username == "alice"
 
 
@@ -352,7 +352,7 @@ def test_waiting_for_one_account_does_not_hold_up_another(
         with pytest.raises(InvalidCredentialError):
             authenticate("alice", "wrong password", auth_db)
 
-    user = authenticate("bob", VALID_PASSWORD, auth_db)
+    user, _ = authenticate("bob", VALID_PASSWORD, auth_db)
     assert user.username == "bob"
 
 

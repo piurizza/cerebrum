@@ -184,17 +184,17 @@ def login(
     try:
         # With `AUTH_PASSWORD_LOGIN` off, a linked non-admin's right
         # password is refused exactly like a wrong one (KTD11).
-        user = authenticate(
+        user, password_hash = authenticate(
             body.username,
             body.password,
             auth_db,
             origin=sign_in_origin(request),
             password_login_open=lambda account: password_login_open(auth_db, account),
         )
+        access_token, refresh_token = issue_session(user, password_hash, auth_db)
     except InvalidCredentialError as exc:
         raise Refusal(401, "Invalid username or password", "wrong_password") from exc
 
-    access_token, refresh_token = issue_session(user, auth_db)
     set_refresh_cookie(request, response, refresh_token)
     return LoginResponse(access_token=access_token)
 

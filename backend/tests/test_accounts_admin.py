@@ -16,12 +16,11 @@ from cerebrum.accounts.service import (
     User,
     register_account,
 )
-from cerebrum.accounts.sessions import issue_session
 from cerebrum.accounts.tokens import create_api_token
 from cerebrum.auth import AuthenticationError, verify_credential
 from cerebrum.auth_db import AccountsStore, Connection
 from cerebrum.settings import get_settings
-from tests.accounts_sql import run
+from tests.accounts_sql import run, session_of
 
 VALID_PASSWORD = "correct horse battery staple"
 
@@ -104,7 +103,7 @@ def test_deactivate_account_revokes_session_and_api_tokens_on_next_use(
 ) -> None:
     admin = _bootstrap_admin(auth_db)
     target = _register_via_invite(auth_db, admin, "target")
-    access_token, _ = issue_session(target, auth_db)
+    access_token, _ = session_of(target, auth_db)
     api_token_1, _ = create_api_token(target.id, "phone", auth_db)
     api_token_2, _ = create_api_token(target.id, "laptop", auth_db)
 
@@ -146,7 +145,7 @@ def test_deactivate_account_failure_mid_cascade_leaves_no_partial_state(
     """
     admin = _bootstrap_admin(auth_db)
     target = _register_via_invite(auth_db, admin, "target")
-    issue_session(target, auth_db)
+    session_of(target, auth_db)
     create_api_token(target.id, "phone", auth_db)
 
     # Fails on the 3rd `execute()` call inside `deactivate_account` --
@@ -181,7 +180,7 @@ def test_deactivating_one_account_does_not_affect_another(
     admin = _bootstrap_admin(auth_db)
     target = _register_via_invite(auth_db, admin, "target")
     bystander = _register_via_invite(auth_db, admin, "bystander")
-    bystander_access_token, _ = issue_session(bystander, auth_db)
+    bystander_access_token, _ = session_of(bystander, auth_db)
     bystander_api_token, _ = create_api_token(bystander.id, "phone", auth_db)
 
     deactivate_account(admin.id, target.id, auth_db)

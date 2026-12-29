@@ -5,7 +5,12 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 
-from cerebrum.accounts.service import InvalidTokenError, TokenReuseDetectedError, User
+from cerebrum.accounts.service import (
+    InvalidCredentialError,
+    InvalidTokenError,
+    TokenReuseDetectedError,
+    User,
+)
 from cerebrum.auth_db import AccountsStore, Connection, hash_token, token_audience
 from cerebrum.settings import get_settings
 
@@ -36,7 +41,9 @@ def _mint_access_token(conn: Connection, user_id: int, now: datetime) -> str:
     )
 
 
-def issue_session(user: User, auth_db: AccountsStore) -> tuple[str, str]:
+def issue_session(
+    user: User, password_hash: str, auth_db: AccountsStore
+) -> tuple[str, str]:
     """Mint a new browser session for `user`: a short-lived JWT access
     token plus a DB-backed, single-use-until-rotated opaque refresh token
     (KTD3). Split from `service.py` into its own sibling module -- session
@@ -50,8 +57,18 @@ def issue_session(user: User, auth_db: AccountsStore) -> tuple[str, str]:
     get (KTD4): unlike a password, it's already a high-entropy random
     value, so slow/memory-hard hashing would add latency with no security
     benefit.
+
+    `password_hash` is of the password that was confirmed. Raises
+    `InvalidCredentialError` if it was changed since, or the account
+    deactivated: that ended every session, so none may start after it.
     """
     with auth_db.writing() as conn:
+        is_current = conn.execute(
+            "SELECT 1 FROM users WHERE id = %s AND password_hash = %s AND is_active",
+            (user.id, password_hash),
+        ).fetchone()
+        if is_current is None:
+            raise InvalidCredentialError("the account changed meanwhile")
         return insert_session(conn, user.id)
 
 

@@ -75,6 +75,7 @@ def test_times_are_read_in_utc_whatever_the_database_says(
     with psycopg.connect(database_url, autocommit=True) as conn:
         name = conn.info.dbname
         conn.execute(f"ALTER DATABASE \"{name}\" SET timezone = 'Asia/Tokyo'".encode())
+        conn.execute(f"ALTER DATABASE \"{name}\" SET datestyle = 'German'".encode())
     second = open_pool(database_url)
     try:
         for each in (pool, second):

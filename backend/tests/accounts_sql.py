@@ -9,6 +9,8 @@ import psycopg
 from psycopg import sql as names
 
 from cerebrum import auth_db as accounts
+from cerebrum.accounts.service import User
+from cerebrum.accounts.sessions import insert_session
 from cerebrum.auth_db import AccountsStore
 
 
@@ -91,3 +93,9 @@ def in_transaction(auth_db: AccountsStore) -> bool:
             " AND backend_xid IS NOT NULL AND pid <> pg_backend_pid()"
         ).fetchone()
     return row is not None
+
+
+def session_of(user: User, auth_db: AccountsStore) -> tuple[str, str]:
+    """A session of `user` without signing in: its access and refresh token."""
+    with auth_db.writing() as conn:
+        return insert_session(conn, user.id)

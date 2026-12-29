@@ -16,12 +16,11 @@ from cerebrum.accounts.service import (
 )
 from cerebrum.accounts.sessions import (
     forget_expired_sessions,
-    issue_session,
     refresh_session,
 )
 from cerebrum.auth_db import AccountsStore
 from cerebrum.settings import get_settings
-from tests.accounts_sql import run
+from tests.accounts_sql import run, session_of
 
 VALID_PASSWORD = "correct horse battery staple"
 
@@ -40,7 +39,7 @@ def test_issue_session_returns_a_decodable_access_token_with_no_is_admin_claim(
 ) -> None:
     user = _bootstrap_admin(auth_db)
 
-    access_token, refresh_token = issue_session(user, auth_db)
+    access_token, refresh_token = session_of(user, auth_db)
 
     settings = get_settings()
     payload = jwt.decode(
@@ -60,7 +59,7 @@ def test_issue_session_access_token_expires_at_configured_ttl(
 ) -> None:
     user = _bootstrap_admin(auth_db)
 
-    access_token, _ = issue_session(user, auth_db)
+    access_token, _ = session_of(user, auth_db)
 
     settings = get_settings()
     payload = jwt.decode(
@@ -81,7 +80,7 @@ def test_issue_session_stores_only_the_refresh_token_hash(
 ) -> None:
     user = _bootstrap_admin(auth_db)
 
-    _, refresh_token = issue_session(user, auth_db)
+    _, refresh_token = session_of(user, auth_db)
 
     row = run(
         auth_db,
@@ -103,7 +102,7 @@ def test_issue_session_refresh_token_expiry_matches_setting(
 ) -> None:
     user = _bootstrap_admin(auth_db)
 
-    issue_session(user, auth_db)
+    session_of(user, auth_db)
 
     row = run(auth_db, "SELECT expires_at FROM refresh_tokens").fetchone()
     settings = get_settings()
@@ -117,8 +116,8 @@ def test_issue_session_generates_distinct_refresh_tokens_and_families(
 ) -> None:
     user = _bootstrap_admin(auth_db)
 
-    _, refresh_token_1 = issue_session(user, auth_db)
-    _, refresh_token_2 = issue_session(user, auth_db)
+    _, refresh_token_1 = session_of(user, auth_db)
+    _, refresh_token_2 = session_of(user, auth_db)
 
     assert refresh_token_1 != refresh_token_2
 
@@ -145,7 +144,7 @@ def test_refresh_session_with_valid_token_returns_new_access_and_refresh_tokens(
     auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
-    _, refresh_token = issue_session(user, auth_db)
+    _, refresh_token = session_of(user, auth_db)
 
     new_access_token, new_refresh_token = refresh_session(refresh_token, auth_db)
 
@@ -164,7 +163,7 @@ def test_refresh_session_rotation_persists_new_token_under_same_family(
     auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
-    _, refresh_token = issue_session(user, auth_db)
+    _, refresh_token = session_of(user, auth_db)
     original_row = run(auth_db, "SELECT family_id FROM refresh_tokens").fetchone()
 
     _, new_refresh_token = refresh_session(refresh_token, auth_db)
@@ -188,7 +187,7 @@ def test_refresh_session_reusing_the_old_token_after_rotation_fails(
     auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
-    _, refresh_token = issue_session(user, auth_db)
+    _, refresh_token = session_of(user, auth_db)
 
     refresh_session(refresh_token, auth_db)
 
@@ -200,7 +199,7 @@ def test_refresh_session_reuse_revokes_the_entire_family_including_the_rotated_t
     auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
-    _, refresh_token = issue_session(user, auth_db)
+    _, refresh_token = session_of(user, auth_db)
 
     _, rotated_refresh_token = refresh_session(refresh_token, auth_db)
 
@@ -218,7 +217,7 @@ def test_concurrent_refresh_with_the_same_token_only_one_succeeds(
     auth_db: AccountsStore,
 ) -> None:
     user = _bootstrap_admin(auth_db)
-    _, refresh_token = issue_session(user, auth_db)
+    _, refresh_token = session_of(user, auth_db)
 
     outcomes: list[tuple[str, object]] = [("", None), ("", None)]
 
@@ -282,9 +281,9 @@ def test_refresh_session_with_unknown_token_fails(
 
 def test_only_expired_refresh_tokens_are_forgotten(auth_db: AccountsStore) -> None:
     user = _bootstrap_admin(auth_db)
-    _, old = issue_session(user, auth_db)
+    _, old = session_of(user, auth_db)
     run(auth_db, "UPDATE refresh_tokens SET expires_at = now() - interval '1 day'")
-    _, live = issue_session(user, auth_db)
+    _, live = session_of(user, auth_db)
 
     forget_expired_sessions(auth_db)
 

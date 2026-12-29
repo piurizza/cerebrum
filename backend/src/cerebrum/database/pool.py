@@ -111,6 +111,8 @@ def _prepare(conn: Connection) -> None:
     conn.autocommit = True
     # Times are kept and read in UTC; the apps show them in local time.
     conn.execute("SET TIME ZONE 'UTC'")
+    # The only one psycopg can read times in, whatever the server's own is.
+    conn.execute("SET datestyle = 'ISO'")
     conn.execute("SET default_transaction_read_only = on")
     conn.execute(
         f"SET lock_timeout = '{_LOCK_SECONDS}s';"

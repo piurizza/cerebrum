@@ -20,6 +20,7 @@ from cerebrum.notes.service import (
     resolve_written_note_path,
     retarget_note_links,
 )
+from cerebrum.notes.wikilinks import is_hidden_path, is_utf_8
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,13 @@ def check_folder_move(
         raise InvalidNotePathError(
             folder, "This folder is a link to another one, or in such a link"
         )
+    # `iter_note_paths` leaves these out, so they would stay behind unmentioned.
+    for file in old.rglob("*.md"):
+        path = file.relative_to(vault_root).as_posix()
+        if not is_utf_8(path) and not is_hidden_path(path):
+            raise InvalidNotePathError(
+                folder, "A name in this folder isn't UTF-8. Rename it on disk first"
+            )
     notes = [
         path for path in iter_note_paths(vault_root) if path.startswith(f"{folder}/")
     ]

@@ -86,6 +86,9 @@ async def watch_vault(
                 debounce=settings.watcher_debounce_ms,
                 poll_delay_ms=settings.watcher_poll_interval_ms,
                 stop_event=stop_event,
+                # The third try and later ones: a FOLDER whose name isn't UTF-8
+                # fails every start, except when the vault is polled.
+                force_polling=True if pause > 2 * _PAUSE_SECONDS else None,
             ):
                 pause = _PAUSE_SECONDS
                 # `changes` is a set, not chronologically ordered -- a rapid

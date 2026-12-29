@@ -259,6 +259,27 @@ def test_a_name_that_is_not_utf_8_does_not_end_the_watching(
     assert caplog.text.count("Unable to decode path") == 1
 
 
+def test_a_folder_whose_name_is_not_utf_8_does_not_end_the_watching(
+    vault: Path, db: IndexFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(watcher, "_PAUSE_SECONDS", 0.05)
+    Path(os.fsdecode(os.fsencode(vault) + b"/od\xffd")).mkdir()
+
+    async def run() -> None:
+        stop_event = asyncio.Event()
+        watching = asyncio.create_task(watch_vault(db, vault, _settings(), stop_event))
+        await asyncio.sleep(1)
+        for name in ("one.md", "two.md"):
+            write_note(vault, name, "content")
+            await _wait_until(
+                lambda n=name: n in {note.path for note in list_notes(db)}
+            )  # type: ignore[misc]
+        stop_event.set()
+        await asyncio.wait_for(watching, timeout=2.0)
+
+    asyncio.run(run())
+
+
 def test_a_watcher_that_keeps_failing_waits_longer_each_time_and_stops_at_once(
     vault: Path,
     db: IndexFile,

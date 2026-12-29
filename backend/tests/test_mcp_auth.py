@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+import psycopg
 import pytest
 from fastapi import FastAPI
 from fastmcp import FastMCP
@@ -103,6 +104,43 @@ def test_invalid_credential_rejection_includes_discoverability_hint(
         # The rewrite must not silently disclose vault or account data --
         # only the fixed hint text is appended to FastMCP's own message.
         assert "vault" not in body["error_description"].lower()
+
+
+def _no_database(*_: object, **__: object) -> None:
+    raise psycopg.OperationalError("connection to 192.0.2.7 refused")
+
+
+def test_no_database_is_not_a_wrong_credential(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with mcp_test_client(vault, monkeypatch) as client:
+        token = issue_test_api_token(client)
+        headers = {**MCP_HEADERS, "Authorization": f"Bearer {token}"}
+        with monkeypatch.context() as away:
+            away.setattr(
+                cast(FastAPI, client.app).state.auth_db, "reading", _no_database
+            )
+            refused = client.post("/api/mcp", json=INITIALIZE_PAYLOAD, headers=headers)
+            by_rest = client.get("/api/notes", headers=headers)
+        assert (refused.status_code, refused.json()) == (503, by_rest.json())
+        assert "www-authenticate" not in refused.headers
+        answer = client.post("/api/mcp", json=INITIALIZE_PAYLOAD, headers=headers)
+        assert answer.status_code == 200
+
+
+@pytest.mark.parametrize("where", ["access_vault", "record_activity"])
+def test_a_call_that_loses_the_database_says_so(
+    vault: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    with mcp_test_client(vault, monkeypatch) as client:
+        token = issue_test_api_token(client)
+        monkeypatch.setattr(f"cerebrum.mcp.context.{where}", _no_database)
+        note = {"path": "a.md", "content": "text"}
+        result = call_tool_over_http(client, token, "create-note", note)
+    assert result["isError"]
+    (said,) = result["content"]
+    assert said["text"].startswith("The database doesn't answer. Try again later.")
+    assert "192.0.2.7" not in said["text"]
 
 
 def _invalid_token_response(reasons: list[str]) -> str:

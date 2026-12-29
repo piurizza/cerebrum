@@ -21,6 +21,9 @@ UniqueViolation = psycopg.errors.UniqueViolation
 # Any number that no other use of the database takes: the bytes of "accounts".
 _LOCK = 0x6163636F756E7473
 
+# To whoever asked, while it is so.
+NO_DATABASE = "The database doesn't answer. Try again later."
+
 
 class AccountsStore:
     """The accounts database, only reached in one of two blocks:

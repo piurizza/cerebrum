@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 
+import psycopg
 from fastapi import FastAPI
 from fastmcp.server.auth import AccessToken, TokenVerifier
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cerebrum.auth import (
@@ -12,18 +16,28 @@ from cerebrum.auth import (
     TokenRefusedError,
     verify_credential,
 )
+from cerebrum.auth_db import NO_DATABASE
 from cerebrum.mcp.context import get_auth_db
 
-# One request's reasons for refusing a credential that the response should
-# name (an agent whose responsible person is deactivated, R27).
-# `verify_token()` returns nothing but "no", so it writes the reason into
-# this list instead, and `DiscoverabilityHintMiddleware`, which set it up
-# before the request ran, reads it back when it rewrites the 401. A list,
-# not a plain value, because the verifier may run in a copy of the
-# request's context that the middleware never sees assigned to.
-_refusal_reasons: ContextVar[list[str] | None] = ContextVar(
-    "cerebrum_mcp_refusal_reasons", default=None
-)
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _Refusal:
+    """Why one request's credential was refused, for the response to say.
+    `verify_token()` returns nothing but "no", so it writes the reason in here,
+    and `DiscoverabilityHintMiddleware`, which set it up before the request ran,
+    reads it back when it rewrites the 401. Not a plain value, because the
+    verifier may run in a copy of the request's context that the middleware never
+    sees assigned to."""
+
+    # An agent whose responsible person is deactivated (R27).
+    reasons: list[str] = field(default_factory=list)
+    # The credential couldn't be looked up, and may be a good one.
+    no_database: bool = False
+
+
+_refusal: ContextVar[_Refusal | None] = ContextVar("cerebrum_mcp_refusal", default=None)
 
 
 class SharedFunctionTokenVerifier(TokenVerifier):
@@ -59,14 +73,21 @@ class SharedFunctionTokenVerifier(TokenVerifier):
         back."""
         try:
             caller = await verify_credential(token, get_auth_db(self._app))
+            await self._app.state.follower.catch_up()
         except TokenRefusedError as exc:
-            reasons = _refusal_reasons.get()
-            if reasons is not None:
-                reasons.append(str(exc))
+            if refusal := _refusal.get():
+                refusal.reasons.append(str(exc))
             return None
         except AuthenticationError:
             return None
-        await self._app.state.follower.catch_up()
+        except psycopg.OperationalError as exc:
+            # Raised on, FastMCP answers a bare 500 before any handler of ours.
+            refusal = _refusal.get()
+            if refusal is None:
+                raise
+            logger.error("The database doesn't answer", exc_info=exc)
+            refusal.no_database = True
+            return None
         return AccessToken(
             token=token,
             client_id=caller.user_id,
@@ -119,6 +140,9 @@ class DiscoverabilityHintMiddleware:
     library actually supports and adjust R9's implementation accordingly
     without changing its intent") -- R9's intent is satisfied for the case
     that already carries a message today, not silently dropped.
+
+    While the database is away, a credential can't be checked: that answers the
+    503 of the REST API here, not a 401 that would tell an agent to give up.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -139,8 +163,8 @@ class DiscoverabilityHintMiddleware:
             return
 
         deferred_start: Message | None = None
-        reasons: list[str] = []
-        _refusal_reasons.set(reasons)
+        refusal = _Refusal()
+        _refusal.set(refusal)
 
         async def capturing_send(message: Message) -> None:
             nonlocal deferred_start
@@ -154,8 +178,14 @@ class DiscoverabilityHintMiddleware:
                 return
             if message["type"] == "http.response.body" and deferred_start is not None:
                 start, deferred_start = deferred_start, None
+                if refusal.no_database:
+                    answer = JSONResponse(
+                        {"detail": NO_DATABASE, "code": "unavailable"}, status_code=503
+                    )
+                    await answer(scope, receive, send)
+                    return
                 new_start, new_body = _rewrite_invalid_token_response(
-                    start, message, reasons
+                    start, message, refusal.reasons
                 )
                 await send(new_start)
                 await send(new_body)

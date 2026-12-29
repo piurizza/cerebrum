@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from typing import Annotated, cast
 
 import mcp.types as mt
+import psycopg
 from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
@@ -17,7 +18,7 @@ from pydantic import Field
 
 from cerebrum.activity import record_activity
 from cerebrum.auth import Caller
-from cerebrum.auth_db import AccountsStore
+from cerebrum.auth_db import NO_DATABASE, AccountsStore
 from cerebrum.history import recorder as history
 from cerebrum.index.paging import InvalidCursorError
 from cerebrum.notes.parser import InvalidNoteContentError
@@ -324,6 +325,21 @@ class RefusedCalls(Middleware):
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
         try:
+            return await self._answer(context, call_next)
+        except psycopg.OperationalError as exc:
+            # In the middle of a call: before that, it is `mcp/auth.py`'s to say.
+            logger.error("The database doesn't answer", exc_info=exc)
+            raise ToolError(
+                f"{NO_DATABASE} If this was to change something, look first whether"
+                " it did"
+            ) from exc
+
+    async def _answer(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        try:
             return await call_next(context)
         except ValidationError as exc:
             await run_in_threadpool(self._log, context.message, "wrong arguments")
@@ -334,6 +350,8 @@ class RefusedCalls(Middleware):
             taken = ", ".join(tool.parameters.get("properties", {})) or "no arguments"
             raise ToolError(f"{exc}\n{tool.name} takes: {taken}") from exc
         except ToolError as exc:
+            if isinstance(exc.__cause__, psycopg.OperationalError):
+                raise exc.__cause__ from None
             # What is wrong with a note can hold some of its text.
             in_note = isinstance(exc.__cause__, InvalidNoteContentError)
             reason = "the note is not valid" if in_note else str(exc)

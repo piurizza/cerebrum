@@ -488,6 +488,18 @@ jobs:
           printf '%s\n' COMPOSE_PROFILES=semantic \
             CEREBRUM_EMBEDDINGS_URL=http://embedder:8000 >> .env
           docker compose up -d
+          # And from nothing: a database that runs already hides that this
+          # doesn't start it.
+          docker compose down
+          docker compose up -d
+          test "$(docker compose ps database --format '{{.State}}')" = running
+          # A server of one's own starts none, with the profile or without.
+          for profiles in "" semantic; do
+            COMPOSE_PROFILES=$profiles CEREBRUM_DATABASE_URL=postgresql://a:b@c/d \
+              docker compose config --services > services
+            grep -qx backend services
+            if grep -x database services; then exit 1; fi
+          done
           curl -fsS --retry 5 --retry-delay 2 --retry-all-errors \
             http://127.0.0.1:7811/api/health
 

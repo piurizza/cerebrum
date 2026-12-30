@@ -200,6 +200,8 @@ async def _index_then_watch(app: FastAPI, runtime: VaultRuntime) -> None:
     index was already current and the vault `ready`: it keeps serving that
     index, and its backstop's next rescan tries again."""
     try:
+        if not runtime.indexing:
+            await run_to_end(runtime.index.check)
         await run_to_end(
             rebuild_index,
             runtime.index,

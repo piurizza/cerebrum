@@ -3,7 +3,9 @@ processes on the same machine, read and write at once."""
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -16,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from cerebrum.index.word_index import WordIndex
+
+logger = logging.getLogger(__name__)
 
 # How long a write waits for one of another process, in milliseconds.
 BUSY_TIMEOUT_MS = 5000
@@ -177,7 +181,7 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         same moment. Fetch every row of a query (`fetchall`, or one that has only
         one): a query still open keeps the connection at this moment for whoever
         reads with it next. Not to be used inside another block of this index."""
-        with self._turns.turn():
+        with self._noticing_damage(), self._turns.turn():
             conn = self._take_reader()
             if conn is None:
                 with self._write_lock, transaction(self._writer, "BEGIN"):
@@ -195,9 +199,39 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         ends, undone when it raises. One block at a time, over all processes, so
         what is read in it still holds when it is written. Not to be used inside
         another block of this index."""
-        with self._write_lock, transaction(self._writer, "BEGIN IMMEDIATE"):
+        with (
+            self._noticing_damage(),
+            self._write_lock,
+            transaction(self._writer, "BEGIN IMMEDIATE"),
+        ):
             yield self._writer
         self._empty_long_log()
+
+    @contextmanager
+    def _noticing_damage(self) -> Iterator[None]:
+        try:
+            yield
+        except sqlite3.DatabaseError as exc:
+            if is_damage(exc):
+                self._delete_damaged(exc)
+            raise
+
+    def check(self) -> None:
+        """Looks for damage in all of the file, its words included. A large vault's
+        takes seconds."""
+        with contextlib.suppress(sqlite3.DatabaseError), self.reading() as conn:
+            [found] = conn.execute("PRAGMA quick_check(1)").fetchone()
+            if found != "ok":
+                self._delete_damaged(found)
+
+    def _delete_damaged(self, why: object) -> None:
+        """All in it can be read from the notes again: `reopen_vaults` does so once the
+        file is gone, in every process. Until then this one is used on."""
+        if self._path is not None and self.is_there():
+            logger.error(
+                "the index %s is damaged (%s); it is built again", self._path, why
+            )
+            delete_index(self._path)
 
     def changed_elsewhere(self) -> bool:
         """Whether another process wrote since this was last asked."""
@@ -318,6 +352,18 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
                 self._idle.append(conn)
                 return
         conn.close()
+
+
+def is_damage(exc: sqlite3.DatabaseError) -> bool:
+    # The lowest byte is the kind of the error, the others say more.
+    code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+    return code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def delete_index(path: Path) -> None:
+    """The file last: whoever finds none makes one, with a log of its own."""
+    for end in ("-wal", "-shm", ""):
+        Path(f"{path}{end}").unlink(missing_ok=True)
 
 
 def _file_id(path: Path | None) -> tuple[int, int] | None:

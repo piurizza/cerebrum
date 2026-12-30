@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -382,6 +383,11 @@ def test_the_csv_filters_apply_past_its_first_page(admin: TestClient) -> None:
     assert len(_csv_rows(admin, "?action=delete&path=x/")) == 601
 
 
+def _all_connections_are_free(client: TestClient) -> bool:
+    stats = client.app.state.database.get_stats()  # type: ignore[attr-defined]
+    return bool(stats["pool_available"] == stats["pool_size"])
+
+
 def test_the_csv_holds_no_connection_between_pages(
     admin: TestClient,
 ) -> None:
@@ -390,9 +396,12 @@ def test_the_csv_holds_no_connection_between_pages(
 
     first = next(chunks)
 
-    # The download is part-way through.
-    stats = admin.app.state.database.get_stats()  # type: ignore[attr-defined]
-    assert stats["pool_available"] == stats["pool_size"]
+    # The download is part-way through, and would hold one until the end. The app
+    # may be using another for a moment.
+    until = time.monotonic() + 5
+    while not _all_connections_are_free(admin):
+        assert time.monotonic() < until
+        time.sleep(0.01)
     login = admin.post(
         "/api/auth/login", json={"username": "mcp-test-user", "password": _PASSWORD}
     )

@@ -11,7 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from cerebrum.index.few_notes import reading_few
-from cerebrum.index.index_file import BUSY_TIMEOUT_MS, IndexFile, read_rows, transaction
+from cerebrum.index.index_file import (
+    BUSY_TIMEOUT_MS,
+    IndexFile,
+    delete_index,
+    is_damage,
+    read_rows,
+    transaction,
+)
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.index.search_query import (
     ParsedQuery,
@@ -54,10 +61,23 @@ def note_written() -> None:
 def connect(db_path: Path) -> IndexFile:
     """The index in the file `db_path`, made when there is none."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    writer = sqlite3.connect(db_path, check_same_thread=False, isolation_level=None)
-    index = IndexFile(_prepared(writer), db_path, _prepare_connection)
+    try:
+        writer = _opened(db_path)
+    except sqlite3.DatabaseError as exc:
+        if not is_damage(exc):
+            raise
+        logger.error("the index %s is damaged (%s); it is built again", db_path, exc)
+        delete_index(db_path)
+        writer = _opened(db_path)
+    index = IndexFile(writer, db_path, _prepare_connection)
     index.words = WordIndex(db_path)
     return index
+
+
+def _opened(db_path: Path) -> sqlite3.Connection:
+    return _prepared(
+        sqlite3.connect(db_path, check_same_thread=False, isolation_level=None)
+    )
 
 
 def connect_in_memory() -> IndexFile:

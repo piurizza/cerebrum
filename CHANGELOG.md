@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.2](https://github.com/piurizza/cerebrum/compare/v1.0.1...v1.0.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* build a damaged search index again from the notes ([91c2a29](https://github.com/piurizza/cerebrum/commit/91c2a29ba4f9288bdfa43309d90469d2d665a5e5))
+* keep the search index whole in folders that Docker Desktop shares ([#213](https://github.com/piurizza/cerebrum/issues/213)) ([91c2a29](https://github.com/piurizza/cerebrum/commit/91c2a29ba4f9288bdfa43309d90469d2d665a5e5))
+* start the database with COMPOSE_PROFILES=semantic ([91c2a29](https://github.com/piurizza/cerebrum/commit/91c2a29ba4f9288bdfa43309d90469d2d665a5e5))
+
 ## [1.0.1](https://github.com/piurizza/cerebrum/compare/v1.0.0...v1.0.1) (2026-12-29)
 
 

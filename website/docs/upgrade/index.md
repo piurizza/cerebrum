@@ -7,6 +7,7 @@ and the one you're moving to. How to upgrade is in
 
 | Release | Action needed |
 |---|---|
+| [1.0.1](1.0.1.md) | None. |
 | [1.0.0](1.0.0.md) | Be on 0.9 or 0.10. Docker Compose must be 2.21 or newer. Check the disk and the memory. A hand install needs a database password in `.env`. A backup that copies only the folders misses the accounts from now on. |
 | [0.10.1](0.10.1.md) | None. |
 | [0.10.0](0.10.0.md) | Nothing, unless a script of your own speaks MCP over HTTP or reads what its tools list. |

@@ -37,6 +37,7 @@ nav = [
       "install/upgrade.md",
       { "Upgrade notes" = [
         "upgrade/index.md",
+        "upgrade/1.0.1.md",
         "upgrade/1.0.0.md",
         "upgrade/0.10.1.md",
         "upgrade/0.10.0.md",

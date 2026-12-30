@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.0.1](https://github.com/piurizza/cerebrum/compare/v1.0.0...v1.0.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* don't take a vault that is opened anew for a removed one ([8575de1](https://github.com/piurizza/cerebrum/commit/8575de153d31ec03e029305d11dc6a58ed33d5c4))
+* keep watching a vault after a file whose name can't be read ([a6e55c2](https://github.com/piurizza/cerebrum/commit/a6e55c2dd0bb90bd67317852b3d7d60542fdf495))
+* let an agent's first call to a new vault wait for its index ([#210](https://github.com/piurizza/cerebrum/issues/210)) ([a6e55c2](https://github.com/piurizza/cerebrum/commit/a6e55c2dd0bb90bd67317852b3d7d60542fdf495))
+* tell agents to try again later while the database is away ([#209](https://github.com/piurizza/cerebrum/issues/209)) ([8575de1](https://github.com/piurizza/cerebrum/commit/8575de153d31ec03e029305d11dc6a58ed33d5c4))
+
 ## [1.0.0](https://github.com/piurizza/cerebrum/compare/v0.10.1...v1.0.0) (2026-12-29)
 
 

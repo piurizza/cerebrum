@@ -60,7 +60,9 @@ The index is rebuilt from the notes at its new path.
 
 Docker Desktop shares your folders with the container through a layer that databases
 don't get on with as well as with a disk. The notes are fine there, and the accounts and
-the history are in a volume of Docker's own already. The search index can be in one too.
+the history are in a volume of Docker's own already. While the search index is in a
+shared folder, one server process answers all requests, as several would damage it. With
+the index in a volume too, up to four do, which helps when several agents search at once.
 
 1. Move the state out of the vault, as above, so that it is in `data/`.
 2. In the override file, use a volume in place of the folder:

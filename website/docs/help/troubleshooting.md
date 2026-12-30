@@ -198,6 +198,13 @@ one, see
   that moment wait for the next rescan. While such a folder is there, Cerebrum polls
   the vault, which takes a little more of the processor.
 
+### New notes aren't found, on a Mac or Windows
+
+With 1.0.0 and 1.0.1 on Docker Desktop, several server processes could damage the search
+index, and the log then says "database disk image is malformed". Your notes are not
+touched. Upgrade: from 1.0.2 on, one process is used there, and a damaged index is built
+again from the notes by itself. The log says so: "the index … is damaged".
+
 ### Search or the graph looks wrong
 
 The index is rebuilt from the notes on every start, so a restart fixes a stale

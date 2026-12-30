@@ -7,6 +7,7 @@ import argparse
 import logging
 import math
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -21,6 +22,15 @@ logger = logging.getLogger(__name__)
 
 # What the container may use, as the system says it inside.
 _LIMITS = Path("/sys/fs/cgroup")
+_MOUNTS = Path("/proc/self/mountinfo")
+# Kinds of disk on which processes see each other's writes to an index at once.
+# Others may not say so, and the index gets damaged: folders that Docker Desktop shares
+# with a container ("fakeowner"), other virtual machines' ("virtiofs", "9p"), network
+# folders, and whatever is made with FUSE.
+_FOR_SEVERAL = frozenset(
+    ("ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "bcachefs", "jfs")
+    + ("nilfs2", "overlay", "aufs", "tmpfs")
+)
 
 
 def processes(settings: Settings) -> int:
@@ -33,7 +43,42 @@ def processes(settings: Settings) -> int:
     if not can_share:
         logger.warning("one process answers all requests: this needs Linux")
         return 1
+    folders = [config.index_path.parent for config in settings.vault_configs()]
+    if settings.cerebrum_vaults_dir is not None:
+        folders.append(settings.cerebrum_vaults_dir)
+    for folder in (*folders, settings.auth_db_path.parent):
+        kind = _kind_of_disk(folder)
+        if kind is not None and kind not in _FOR_SEVERAL:
+            logger.warning(
+                "one process answers all requests: %s is in a shared or network folder"
+                " (%s), where several would damage the search index. For more, keep the"
+                " index on a disk of this machine or in a Docker volume",
+                folder,
+                kind,
+            )
+            return 1
     return wanted
+
+
+def _kind_of_disk(folder: Path) -> str | None:
+    """None when the system doesn't say. `folder` may not be there yet."""
+    folder = folder.resolve()
+    found, depth = None, 0
+    try:
+        lines = _MOUNTS.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        mount, _, disk = line.partition(" - ")
+        # A space in a name is written as `\040`.
+        name = re.sub(
+            r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), mount.split()[4]
+        )
+        point = Path(name)
+        # The last one of the same place lies on top.
+        if folder.is_relative_to(point) and len(point.parts) >= depth:
+            found, depth = disk.split()[0], len(point.parts)
+    return found
 
 
 def _fitting() -> int:

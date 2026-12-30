@@ -399,3 +399,51 @@ def test_a_vault_whose_index_another_process_could_not_build_refuses_writes(
     with pytest.raises(VaultFailedToStartError):
         check_writable(access, "write")
     index.close()
+
+
+# As in a container of Docker Desktop on a Mac, shortened.
+_MAC_MOUNTS = r"""
+600 500 0:60 / / rw,relatime master:1 - overlay overlay rw,lowerdir=/x
+601 600 254:1 /docker/volumes/data/_data /data/cerebrum rw - ext4 /dev/vda1 rw
+602 600 0:48 /me/my\040notes /data/my\040notes rw - fakeowner /run/host_mark/Users rw
+603 602 254:1 /docker/volumes/index/_data /data/my\040notes/index rw - ext4 /dev/vda1 rw
+"""
+
+
+@pytest.mark.parametrize(
+    ("index", "said", "number"),
+    [
+        ("/data/cerebrum/index.sqlite3", {}, 4),
+        ("/data/my notes/.cerebrum/index.sqlite3", {}, 1),
+        ("/data/my notes/.cerebrum/index.sqlite3", {"cerebrum_processes": 4}, 1),
+        ("/data/my notes/index/index.sqlite3", {}, 4),
+        ("/data/cerebrum/i", {"cerebrum_vaults_dir": "/data/my notes/more"}, 1),
+        ("/data/cerebrum/i", {"cerebrum_auth_db_path": "/data/my notes/a"}, 1),
+    ],
+)
+def test_one_process_where_several_would_damage_the_index(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    index: str,
+    said: dict[str, Any],
+    number: int,
+) -> None:
+    mounts = tmp_path / "mountinfo"
+    mounts.write_text(_MAC_MOUNTS.lstrip())
+    monkeypatch.setattr(serve, "_MOUNTS", mounts)
+    monkeypatch.setattr(serve, "_fitting", lambda: 4)
+    monkeypatch.setattr(file_lock, "share", lambda _: True)
+    paths = {"cerebrum_auth_db_path": "/data/cerebrum/auth", **said}
+    settings = Settings(
+        cerebrum_vault_path=Path("/data/my notes"),
+        cerebrum_index_path=Path(index),
+        **paths,
+    )
+    assert serve.processes(settings) == number
+
+
+def test_a_system_that_does_not_name_its_disks_may_have_several(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(serve, "_MOUNTS", tmp_path / "none")
+    assert serve._kind_of_disk(tmp_path) is None

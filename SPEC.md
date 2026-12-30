@@ -557,6 +557,13 @@ uvicorn starts one again that ends. With 16 agents that search 1,500 or
 22,000 notes, on 4 cores that also run PostgreSQL and the agents, four processes
 answer about three times as many searches a second as 0.10 did in its one.
 
+Whatever is said, it starts one when an index, `CEREBRUM_VAULTS_DIR` or `notes.lock` is
+on a disk of a kind that isn't known to show one process the other's writes to mapped
+memory at once (`/proc/self/mountinfo`): SQLite's write-ahead log needs that, and folders
+that Docker Desktop shares, network folders and FUSE don't promise it. An index that is
+found damaged, by any query or by the check at the start (`PRAGMA quick_check`), is
+deleted, and `reopen_vaults` builds it from the notes again.
+
 Watching the folders, building the indexes, the vectors and the word indexes, scanning
 for the history, and clearing up are done by one of them (`duties.py`): the first to
 take the lock "duties" in `notes.lock`, which it has until it ends. The others try once

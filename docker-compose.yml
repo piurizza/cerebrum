@@ -179,9 +179,11 @@ services:
   # The accounts and settings. pgvector is PostgreSQL with one extension more.
   database:
     image: pgvector/pgvector:1.0.0-pg18-trixie
-    # In no profile, so always started, unless CEREBRUM_DATABASE_URL names a
-    # server of your own.
-    profiles: ["${CEREBRUM_DATABASE_URL:+not-used}"]
+    # Always started, unless CEREBRUM_DATABASE_URL names a server of your own. The
+    # empty profile is on only while no other one is, so `semantic` is named too.
+    profiles:
+      - "${CEREBRUM_DATABASE_URL:+not-used}"
+      - "semantic${CEREBRUM_DATABASE_URL:+-not-used}"
     restart: unless-stopped
     environment:
       POSTGRES_USER: cerebrum

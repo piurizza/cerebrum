@@ -407,6 +407,9 @@ _MAC_MOUNTS = r"""
 601 600 254:1 /docker/volumes/data/_data /data/cerebrum rw - ext4 /dev/vda1 rw
 602 600 0:48 /me/my\040notes /data/my\040notes rw - fakeowner /run/host_mark/Users rw
 603 602 254:1 /docker/volumes/index/_data /data/my\040notes/index rw - ext4 /dev/vda1 rw
+604 600 254:1 /docker/volumes/v/_data /data/vaults rw - ext4 /dev/vda1 rw
+605 604 0:49 /me/team /data/vaults/team rw - fakeowner /run/host_mark/Users rw
+606 600 254:1 /docker/volumes/w/_data /data/others rw - ext4 /dev/vda1 rw
 """
 
 
@@ -418,6 +421,8 @@ _MAC_MOUNTS = r"""
         ("/data/my notes/.cerebrum/index.sqlite3", {"cerebrum_processes": 4}, 1),
         ("/data/my notes/index/index.sqlite3", {}, 4),
         ("/data/cerebrum/i", {"cerebrum_vaults_dir": "/data/my notes/more"}, 1),
+        ("/data/cerebrum/i", {"cerebrum_vaults_dir": "/data/vaults"}, 1),
+        ("/data/cerebrum/i", {"cerebrum_vaults_dir": "/data/others"}, 4),
         ("/data/cerebrum/i", {"cerebrum_auth_db_path": "/data/my notes/a"}, 1),
     ],
 )
@@ -446,4 +451,4 @@ def test_a_system_that_does_not_name_its_disks_may_have_several(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(serve, "_MOUNTS", tmp_path / "none")
-    assert serve._kind_of_disk(tmp_path) is None
+    assert serve._kind_of_disk(tmp_path, serve._disks()) is None

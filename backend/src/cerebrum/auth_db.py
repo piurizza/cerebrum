@@ -45,6 +45,9 @@ class AccountsStore:
         # What `lately_read_review_period` read, and when, by vault key.
         self.review_periods: dict[str, tuple[float, int | None]] = {}
 
+    def forget_review_periods(self) -> None:
+        self.review_periods = {}
+
     def audience(self) -> str:
         """`token_audience`, which never changes, read once: each request's
         credential is checked against it."""

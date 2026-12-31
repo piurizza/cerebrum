@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cerebrum.api.search import CORRECTED_HEADER
+from cerebrum.index import spelling
 from cerebrum.index.index_file import IndexFile
 from tests.index_support import index_sql
 
@@ -97,6 +98,37 @@ def test_vaults_correct_only_when_none_has_the_word(client: TestClient) -> None:
     near = ask("clutser")
     assert near["vaults"][0]["corrected"] == "cluster"
     assert "cluster" in near["hits"][0]["snippet"]
+
+
+@pytest.mark.parametrize("most_kept", [20_000, 0])
+def test_near_words_are_those_of_the_notes_as_they_are_now(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, most_kept: int
+) -> None:
+    monkeypatch.setattr(spelling, "_MOST_KEPT", most_kept)
+    _put(client, "a.md", "The Kubernetes cluster")
+    assert _search(client, "clutser") == (["a.md"], "cluster")
+    assert _search(client, "clutser") == (["a.md"], "cluster")
+    # As many notes and words as before.
+    _put(client, "a.md", "The Kubernetes harbour")
+    assert _search(client, "clutser") == ([], None)
+    assert _search(client, "habrour") == (["a.md"], "harbour")
+    assert client.delete("/api/notes/a.md").is_success
+    assert _search(client, "habrour") == ([], None)
+
+
+def test_the_words_are_read_once_for_each_state(client: TestClient) -> None:
+    _put(client, "a.md", "The Kubernetes cluster")
+    index = client.app.state.vaults[  # type: ignore[attr-defined]
+        client.app.state.default_vault  # type: ignore[attr-defined]
+    ].index
+    _search(client, "clutser")
+    kept = index.known_words
+    assert ("cluster", 1) in kept[1][7]
+    _search(client, "kuberntes")
+    assert index.known_words is kept
+    _put(client, "b.md", "Another cluster")
+    _search(client, "clutser")
+    assert ("cluster", 2) in index.known_words[1][7]
 
 
 def test_the_list_of_words_leaves_the_index_as_it_is(client: TestClient) -> None:

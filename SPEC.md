@@ -519,6 +519,15 @@ connection behind a lock. It is lost again when rows are fetched one by one, as 
 fetch gives Python's lock away and queues for it. So a list comes as one piece of JSON
 (`read_rows`).
 
+Around those reads a search is mostly Python, which runs one thread at a time, and
+threads that fight over it lose more than the reads gain. So in a server with one
+process at most two searches or recalls run at once (`search/turns.py`): with eight
+agents and queries of three words on average it answers about 1.5 times as many a second
+as without. A search that takes over 10 ms, or waits for the embeddings endpoint, stops
+counting, so quick ones needn't wait for it. With several processes there are no turns:
+new connections go to the process that is free first, and one that takes turns was free
+enough to get nearly all of them.
+
 The embedding worker is told of a note after its block has ended: told
 earlier, it would look before the note is there to see, and go back to sleep.
 
@@ -620,6 +629,8 @@ places: 3 and 4 ms for the same.
 - **A misspelt word**: a list of all different words, in a second small Tantivy index
   in the folder's `known/`, gives those that are near. A word stays there when no note
   has it any more; the number of notes that have it, now 0, then leaves it out.
+  Without a word index, the words of a small vault (20,000 at most) are kept in memory
+  until a note changes (`index/spelling.py`).
 - **Snippets, marked words and "has every word"** are about a few notes that are already
   found, but FTS5 goes through all that have the words. From 10,000 notes on
   they are asked of a copy in memory of just those notes (`index/few_notes.py`),

@@ -365,18 +365,18 @@ class EmbeddingWorker:  # pylint: disable=too-many-instance-attributes
             if len(batch) == 1:
                 self._answered()
                 return self._store(runtime, index, [(batch[0], None)], refused=batch)
-            return self._embed_one_by_one(runtime, index, batch)
+            return self._embed_taking_turns(runtime, index, batch)
         except EmbeddingsServerError:
             # The service failing, or failing on one text: one at a time
             # tells which, or the same batch would fail on every retry and
             # hold back every older note.
             if len(batch) == 1:
                 raise
-            return self._embed_one_by_one(runtime, index, batch)
+            return self._embed_taking_turns(runtime, index, batch)
         self._answered()
         return self._store(runtime, index, list(zip(batch, made, strict=True)))
 
-    def _embed_one_by_one(
+    def _embed_taking_turns(
         self, runtime: VaultRuntime, index: IndexFile, batch: list[_Pending]
     ) -> bool:
         results: list[tuple[_Pending, Vector | None]] = []

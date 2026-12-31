@@ -81,6 +81,10 @@ _LOG_BUSY_MS = 200
 _LOG_AGAIN_SECONDS = 30
 
 
+# By length, words with the number of notes that have each.
+type WordsByLength = dict[int, list[tuple[str, int]]]
+
+
 class _Turns:
     """At most `most` threads at once, the others in the order they came: with a
     semaphore, one that has just ended often comes in again before them."""
@@ -174,6 +178,9 @@ class IndexFile:  # pylint: disable=too-many-instance-attributes
         self._emptying = threading.Lock()
         self._log_again_at = 0.0
         self._seen_version = 0
+        # The words of the notes, kept by `spelling.py`, and the state of the index
+        # they are from.
+        self.known_words: tuple[str, WordsByLength] = ("", {})
 
     @contextmanager
     def reading(self) -> Iterator[sqlite3.Connection]:

@@ -7,7 +7,7 @@ import re
 import sqlite3
 
 from cerebrum.index.db import parse_for
-from cerebrum.index.index_file import IndexFile
+from cerebrum.index.index_file import IndexFile, WordsByLength
 from cerebrum.index.scope import NoteScope
 from cerebrum.index.search_query import has_phrase
 from cerebrum.index.word_counts import distance
@@ -20,6 +20,8 @@ _LONG = 8
 # every known one.
 _MOST_WORDS = 5
 _LONGEST = 40
+# About 2 MB of memory in each process.
+_MOST_KEPT = 20_000
 # What a stem of the index can be the stem of. A query is stemmed again, so
 # the search needs a word, not the stem: "deploi" is from "deploy".
 _ENDINGS = (("", ""), ("i", "y"), ("", "e"), ("", "s"), ("", "ing"))
@@ -66,26 +68,54 @@ def _known_words(
             near = [words for words in found if words is not None]
             if len(near) == len(wanted):
                 return near
-        # As one text: tens of thousands of rows would each wait for Python's lock
-        # while other searches run.
-        [text] = conn.execute(
-            "SELECT group_concat(doc || ' ' || term, char(10)) FROM temp.note_words"
-            " WHERE length(term) BETWEEN ? AND ?",
-            (
-                min(len(stem) - most for stem, most in wanted),
-                max(len(stem) + most for stem, most in wanted),
-            ),
-        ).fetchone()
-    pairs = (line.split(" ", 1) for line in (text or "").split("\n") if line)
-    return [[(term, int(notes)) for notes, term in pairs]] * len(wanted)
+        by_length = _every_word(index, conn)
+    return [
+        [
+            word
+            for length in range(len(stem) - most, len(stem) + most + 1)
+            for word in by_length.get(length, ())
+        ]
+        for stem, most in wanted
+    ]
+
+
+def _every_word(index: IndexFile, conn: sqlite3.Connection) -> WordsByLength:
+    """The words of the notes, each with the number of notes that have it. Kept until
+    a note changes, since reading them takes longer than a search."""
+    [state] = conn.execute(
+        # What FTS5 counts of the notes, and how often it has written.
+        "SELECT group_concat(hex(block)) FROM notes_fts_data WHERE id IN (1, 10)"
+    ).fetchone()
+    kept_state, kept = index.known_words
+    if kept_state == state:
+        return kept
+    # As one text: tens of thousands of rows would each wait for Python's lock while
+    # other searches run.
+    [text] = conn.execute(
+        "SELECT group_concat(doc || ' ' || term, char(10)) FROM temp.note_words"
+        f" WHERE length(term) <= {_LONGEST + 2}"
+    ).fetchone()
+    by_length: WordsByLength = {}
+    for line in text.split("\n") if text else ():
+        notes, term = line.split(" ", 1)
+        by_length.setdefault(len(term), []).append((term, int(notes)))
+    if sum(map(len, by_length.values())) <= _MOST_KEPT:
+        index.known_words = (state, by_length)
+    return by_length
 
 
 def _nearest(
     index: IndexFile, stem: str, most: int, known: list[tuple[str, int]]
 ) -> str | None:
     near = []
+    letters = set(stem)
     for term, notes in known:
-        if abs(len(term) - len(stem)) > most or not term.isalpha():
+        # Every letter that only one of them has costs at least half a change.
+        if (
+            abs(len(term) - len(stem)) > most
+            or len(letters.symmetric_difference(term)) > 2 * most
+            or not term.isalpha()
+        ):
             continue
         if (wrong := distance(stem, term, most)) <= most:
             near.append((wrong, -notes, term))

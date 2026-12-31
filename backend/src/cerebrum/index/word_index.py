@@ -755,6 +755,8 @@ class _Search:  # pylint: disable=too-many-instance-attributes
         self._notes, self._average = totals(folder.conn)
         # Of the notes read so far.
         self._scores: dict[int, float] = {}
+        # Those with a word of every group.
+        self._with_every: set[int] = set()
         # How many notes have each word, together.
         self._having = 0
         self._idf = {
@@ -931,14 +933,20 @@ class _Search:  # pylint: disable=too-many-instance-attributes
     def _score(self, number: int, note: Note) -> float:
         damping = damping_of(note.length, self._average)
         score = 0.0
+        every = True
         # In SQLite's order, or two that score the same there might not here.
         for group in self._groups:
+            found = 0
             for word in group:
                 if isinstance(word, _Phrase):
                     score += word.scores.get(number, 0.0)
                     continue
                 times = word.times_in(note.counts)
+                found += times
                 score += self._idf[word] * ((times * (K1 + 1)) / (times + damping))
+            every = every and found > 0
+        if every:
+            self._with_every.add(number)
         return score
 
     def _in_scope(
@@ -949,6 +957,8 @@ class _Search:  # pylint: disable=too-many-instance-attributes
     ) -> dict[int, int]:
         """Those of `numbers` that the search is about, with whether another note
         replaced them."""
+        if not numbers:
+            return {}
         where, params = scope.where(few=True)
         rows = read_rows(
             self._folder.conn,
@@ -973,15 +983,17 @@ class _Search:  # pylint: disable=too-many-instance-attributes
             " FROM notes WHERE id IN (SELECT value FROM json_each(?))",
             (json.dumps(list(scores)),),
         )
+        phrases = any(
+            isinstance(word, _Phrase) for group in self._groups for word in group
+        )
         for row in rows:
             row["rank_score"] = -scores[row["id"]]
-        return _in_order(rows)
-
-
-def _in_order(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """As `_RANKED_SEARCH` of `db.py` orders them."""
-    rows.sort(key=lambda row: row["path"])
-    rows.sort(key=lambda row: row["mtime"], reverse=True)
-    rows.sort(key=lambda row: row["updated"] or "", reverse=True)
-    rows.sort(key=lambda row: (row["replaced"], row["rank_score"]))
-    return rows
+            # Which notes have a phrase, only SQLite knows. An id is one too.
+            if not phrases:
+                row["has_every_word"] = row["id"] in self._with_every
+        # As `_RANKED_SEARCH` of `db.py` orders them.
+        rows.sort(key=lambda row: row["path"])
+        rows.sort(key=lambda row: row["mtime"], reverse=True)
+        rows.sort(key=lambda row: row["updated"] or "", reverse=True)
+        rows.sort(key=lambda row: (row["replaced"], row["rank_score"]))
+        return rows

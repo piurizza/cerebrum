@@ -158,6 +158,8 @@ def _say_which_have_every_word(
     index: IndexFile, query: str, hits: list[SearchHit], scope: NoteScope
 ) -> None:
     """Set each hit's `match`, unless only its meaning brought it here."""
+    if all(hit.match in ("all", "some") for hit in hits):
+        return
     whole = paths_with_every_word(index, query, [hit.path for hit in hits], scope)
     for hit in hits:
         if hit.path in whole:

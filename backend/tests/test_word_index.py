@@ -5,6 +5,7 @@ from __future__ import annotations
 import multiprocessing
 import os
 import random
+import re
 import shutil
 import sqlite3
 import threading
@@ -484,6 +485,32 @@ def test_a_phrase_of_many_notes_is_left_to_sqlite(
     assert search(index, '"cat run"', 10) == found
 
 
+def test_the_word_index_says_which_notes_have_every_word(index: IndexFile) -> None:
+    known = {"all": 0, "some": 0}
+    for query in _QUERIES:
+        for scope in (EVERY_NOTE, NoteScope(folder="work")):
+            hits = search(index, query, 40, scope=scope)
+            paths = [hit.path for hit in hits]
+            every = paths_with_every_word(index, query, paths, scope)
+            for hit in hits:
+                if hit.match is not None:
+                    assert hit.match == ("all" if hit.path in every else "some"), query
+                    known[hit.match] += 1
+    assert min(known.values()) > 100
+
+
+def test_only_long_notes_are_marked(index: IndexFile) -> None:
+    paths = [f"{'work' if number % 3 else 'home'}/n{number}.md" for number in range(40)]
+    marked = marked_bodies(index, "the cat", paths, 0)
+    plain = {path: re.sub("[\x02\x03]", "", body) for path, body in marked.items()}
+    middle = sorted(map(len, plain.values()))[len(plain) // 2]
+    longer = {path for path, body in plain.items() if len(body) > middle}
+    assert longer
+    assert marked_bodies(index, "the cat", paths, middle) == {
+        path: marked[path] for path in longer
+    }
+
+
 def _told(index: IndexFile) -> Any:
     """What is said about notes, by all that asks for a few of them."""
     chance = random.Random(4)
@@ -498,7 +525,7 @@ def _told(index: IndexFile) -> Any:
             [(h.path, h.score, h.match, h.snippet) for h in recall(index, prompt, 5)],
             paths_with_every_word(index, prompt, paths),
             snippets(index, prompt, paths),
-            marked_bodies(index, prompt, paths),
+            marked_bodies(index, prompt, paths, 200),
         ]
     return told + [similar_note(index, note) for note in ("work/n5.md", "work/copy.md")]
 

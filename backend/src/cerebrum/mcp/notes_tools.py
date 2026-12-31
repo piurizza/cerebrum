@@ -60,6 +60,7 @@ from cerebrum.read_log import record_read
 from cerebrum.review_due import review_due
 from cerebrum.search import hybrid
 from cerebrum.search.similar import similar_note
+from cerebrum.search.turns import taking_turns
 from cerebrum.settings import VaultConfig, get_settings
 from cerebrum.vaults import VaultRuntime
 
@@ -187,8 +188,7 @@ def _sections_to_read(
     best = [hit.path for hit in hits[:_FULL_HITS]]
     return {
         path: best_section(body)
-        for path, body in marked_bodies(index, query, best).items()
-        if len(body) > LONG_NOTE_CHARS
+        for path, body in marked_bodies(index, query, best, LONG_NOTE_CHARS).items()
     }
 
 
@@ -439,6 +439,7 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         description=_search_description(by_meaning),
         annotations=_READ_ONLY_ANNOTATIONS,
     )
+    @taking_turns
     def search_notes(
         query: str = "",
         mode: hybrid.Mode | None = None,

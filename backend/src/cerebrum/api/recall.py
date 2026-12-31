@@ -16,6 +16,7 @@ from cerebrum.auth import Caller
 from cerebrum.auth_db import AccountsStore
 from cerebrum.review_due import review_due
 from cerebrum.search.recall import recall
+from cerebrum.search.turns import taking_turns
 
 router = APIRouter()
 
@@ -51,6 +52,7 @@ class RecallAnswer(BaseModel):
 # A POST, so that a prompt of any length fits and stays out of access logs. It
 # changes nothing, and `refuse_read_only_writes` lets a read-only token use it.
 @router.post("/recall", response_model=RecallAnswer)
+@taking_turns
 def recall_notes(
     body: RecallRequest,
     request: Request,

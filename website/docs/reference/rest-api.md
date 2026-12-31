@@ -128,9 +128,11 @@ curl -s https://notes.example.com/api/recall \
 ```
 
 `k` is the most notes you get, 5 unless given, and `vaults` names the vaults to
-look in, the main vault unless given. Words that many notes have don't count,
-and `notes` is often empty: that means no note holds enough of the prompt. It
-looks for words only, never by meaning. A read-only token is enough.
+look in, the main vault unless given. `notes` is often empty: that means no note
+holds enough of the prompt. Words that many notes have don't count, and neither do
+those of any talk with an assistant, in English and Italian: "thanks, sounds good"
+gives nothing. A word in a note's title or description says more than one in its text.
+It looks for words only, never by meaning. A read-only token is enough.
 
 ## Account
 

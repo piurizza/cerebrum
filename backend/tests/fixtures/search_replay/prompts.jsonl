@@ -30,3 +30,15 @@
 {"query": "grazie, va bene così. adesso puoi continuare con il resto", "expected": null, "kind": "unanswered"}
 {"query": "scrivimi una barzelletta su un gatto e un elefante", "expected": null, "kind": "unanswered"}
 {"query": "rename the variable foo to bar in every file and run the linter", "expected": null, "kind": "unanswered"}
+{"query": "ok, commit and push", "expected": null, "kind": "unanswered"}
+{"query": "good morning!", "expected": null, "kind": "unanswered"}
+{"query": "no, the other one", "expected": null, "kind": "unanswered"}
+{"query": "what do you think?", "expected": null, "kind": "unanswered"}
+{"query": "how do I centre a div in css?", "expected": null, "kind": "unanswered"}
+{"query": "stop, that's wrong. undo the last change", "expected": null, "kind": "unanswered"}
+{"query": "who won the world cup in 2006?", "expected": null, "kind": "unanswered"}
+{"query": "print the first ten primes", "expected": null, "kind": "unanswered"}
+{"query": "sì, va bene, procedi pure", "expected": null, "kind": "unanswered"}
+{"query": "mi fai un riassunto in tre righe?", "expected": null, "kind": "unanswered"}
+{"query": "buongiorno! da dove cominciamo oggi?", "expected": null, "kind": "unanswered"}
+{"query": "quanto fa 17 per 23?", "expected": null, "kind": "unanswered"}

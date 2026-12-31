@@ -97,11 +97,13 @@ def get_vault_policy(auth_db: AccountsStore, key: str) -> VaultPolicy:
 def lately_read_review_period(auth_db: AccountsStore, key: str) -> int | None:
     """The vault's review period, for every search: a change made by another
     process counts after `_SECONDS_KEPT` at the latest."""
-    read_at, days = auth_db.review_periods.get(key, (-math.inf, None))
+    # What is read while another thread changes it goes with the ones it forgets.
+    kept = auth_db.review_periods
+    read_at, days = kept.get(key, (-math.inf, None))
     now = time.monotonic()
     if now - read_at > _SECONDS_KEPT:
         days = get_vault_policy(auth_db, key).review_period_days
-        auth_db.review_periods[key] = (now, days)
+        kept[key] = (now, days)
     return days
 
 
@@ -113,7 +115,7 @@ def set_vault_policy(auth_db: AccountsStore, key: str, policy: VaultPolicy) -> N
     for a key no vault has."""
     with auth_db.writing() as conn:
         _store_locked(conn, key, policy)
-        auth_db.after_commit(auth_db.review_periods.clear)
+        auth_db.after_commit(auth_db.forget_review_periods)
 
 
 def set_access_without_rule(
@@ -128,7 +130,7 @@ def set_access_without_rule(
             update={"access_without_rule": level}
         )
         _store_locked(conn, key, policy)
-        auth_db.after_commit(auth_db.review_periods.clear)
+        auth_db.after_commit(auth_db.forget_review_periods)
     return policy
 
 
@@ -141,7 +143,7 @@ def set_review_period(
     with auth_db.writing() as conn:
         policy = _read_locked(conn, key).model_copy(update={"review_period_days": days})
         _store_locked(conn, key, policy)
-        auth_db.after_commit(auth_db.review_periods.clear)
+        auth_db.after_commit(auth_db.forget_review_periods)
     return policy
 
 

@@ -12,8 +12,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from cerebrum.accounts import vault_policy
+from cerebrum.accounts.vault_access import rule_key
 from cerebrum.index.db import list_notes
 from cerebrum.index.indexer import rebuild_index
+from cerebrum.mcp.context import get_auth_db
 from cerebrum.review_due import review_due
 from tests.mcp_test_support import call_tool_over_http
 
@@ -234,3 +237,23 @@ def test_a_found_note_says_since_when_it_is_due(client: TestClient) -> None:
     # Only the notes that are due spend an agent's tokens on it.
     assert {hit["path"]: hit.get("review_due") for hit in hits} == recalled()
     assert ["review_due" in hit for hit in hits].count(True) == 2
+
+
+def test_a_period_read_during_a_change_is_not_kept(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = cast(FastAPI, client.app)
+    auth_db = get_auth_db(app)
+    key = rule_key(app.state.vaults["default"].config)
+    read = vault_policy.get_vault_policy
+
+    def changed_meanwhile(*args: Any) -> vault_policy.VaultPolicy:
+        policy = read(*args)
+        monkeypatch.setattr(vault_policy, "get_vault_policy", read)
+        vault_policy.set_review_period(auth_db, key, 30)
+        return policy
+
+    auth_db.forget_review_periods()
+    monkeypatch.setattr(vault_policy, "get_vault_policy", changed_meanwhile)
+    assert vault_policy.lately_read_review_period(auth_db, key) is None
+    assert vault_policy.lately_read_review_period(auth_db, key) == 30

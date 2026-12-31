@@ -341,8 +341,9 @@ def search_notes(
     recently updated note first among equals. A query of only filters lists
     every note they keep, by path. `limit` caps the result after the tag
     filter. Only notes in `scope` are searched. A hit's `score` is its `bm25`
-    turned around, so that higher is better. With `match_all`, a note must
-    have every word and phrase (hybrid search's strong keyword list).
+    turned around, so that higher is better. Its `match` is set where the word
+    index knew it. With `match_all`, a note must have every word and phrase
+    (hybrid search's strong keyword list).
     """
     parsed = parse_for(index, query, scope)
     terms = query_terms(parsed.text, match_all=match_all)
@@ -380,6 +381,8 @@ def search_notes(
             hit = row_to_hit(row)
             if row["rank_score"] is not None:
                 hit.score = -row["rank_score"]
+            if "has_every_word" in row:
+                hit.match = "all" if row["has_every_word"] else "some"
             matching.append(hit)
     return matching
 
@@ -528,9 +531,12 @@ def snippets_of(index: IndexFile, match: str, paths: list[str]) -> dict[str, str
     return {row["path"]: _cut(row["text"]) for row in rows if "\x02" in row["text"]}
 
 
-def marked_bodies(index: IndexFile, query: str, paths: list[str]) -> dict[str, str]:
+def marked_bodies(
+    index: IndexFile, query: str, paths: list[str], longer_than: int
+) -> dict[str, str]:
     """By path, the body of each of `paths` that has words of `query`, or a title
-    that does, with each word between a \\x02 and a \\x03."""
+    that does, with each word between a \\x02 and a \\x03. Only bodies of more than
+    `longer_than` characters."""
     match = fts_query(parse_for(index, query).text)
     if not match or not paths:
         return {}
@@ -540,9 +546,24 @@ def marked_bodies(index: IndexFile, query: str, paths: list[str]) -> dict[str, s
         JOIN notes n ON n.id = notes_fts.rowid
         WHERE n.path IN (SELECT value FROM json_each(?)) AND notes_fts MATCH ?
     """
-    with reading_few(index, paths) as conn:
-        rows = read_rows(conn, sql, (json.dumps(paths), match))
+    # Most notes are short, and marking costs many times what this does.
+    long = _longer_than(index, longer_than, paths)
+    if not long:
+        return {}
+    with reading_few(index, long) as conn:
+        rows = read_rows(conn, sql, (json.dumps(long), match))
     return {row["path"]: row["body"] for row in rows}
+
+
+def _longer_than(index: IndexFile, chars: int, paths: list[str]) -> list[str]:
+    sql = """
+        SELECT n.path
+        FROM notes n CROSS JOIN notes_fts f ON f.rowid = n.id
+        WHERE n.path IN (SELECT value FROM json_each(?)) AND length(f.body) > ?
+    """
+    with index.reading() as conn:
+        rows = conn.execute(sql, (json.dumps(paths), chars)).fetchall()
+    return [row["path"] for row in rows]
 
 
 def _cut(marked: str) -> str:

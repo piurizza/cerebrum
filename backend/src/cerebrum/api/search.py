@@ -29,6 +29,7 @@ from cerebrum.index.paging import filtered_notes_page
 from cerebrum.index.scope import EVERY_NOTE, NoteScope
 from cerebrum.notes.models import SearchHit
 from cerebrum.search import hybrid
+from cerebrum.search.turns import taking_turns
 from cerebrum.vaults import VaultNotFoundError, VaultRuntime, access_vault
 
 router = APIRouter()
@@ -94,6 +95,7 @@ _HEADERS_DOC: dict[int | str, dict[str, Any]] = {
     dependencies=[Depends(refuse_unknown_query)],
 )
 # The arguments are the query, its filters and the page, each optional.
+@taking_turns
 def search(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     response: Response,
     q: str = "",
@@ -188,6 +190,7 @@ class VaultsAnswer(BaseModel):
     dependencies=[Depends(refuse_unknown_query)],
 )
 # The arguments are the query, the vaults and the filters.
+@taking_turns
 def search_vaults(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     request: Request,
     vault: Annotated[

@@ -567,12 +567,12 @@ def _write_batch(index: IndexFile, vault_root: Path, batch: list[_ReadNote]) -> 
                 _write_note_rows(conn, note)
     except Exception:  # noqa: BLE001 -- retried note by note below
         logger.exception("Failed to write a batch of notes; retrying one by one")
-        return _write_one_by_one(index, vault_root, batch)
+        return _write_taking_turns(index, vault_root, batch)
     note_written()
     return _index_again(index, vault_root, changed)
 
 
-def _write_one_by_one(
+def _write_taking_turns(
     index: IndexFile, vault_root: Path, batch: list[_ReadNote]
 ) -> bool:
     """`_write_batch`'s fallback: each note in its own transaction."""

@@ -151,6 +151,12 @@ holds enough of the prompt. Words that many notes have don't count, and neither 
 those of any talk with an assistant, in English and Italian: "thanks, sounds good"
 gives nothing. A word in a note's title or description says more than one in its text.
 It looks for words only, never by meaning. A read-only token is enough.
+
+A note that is [due for review](../features/review.md) has the day it was due in
+`review_due`, which is `null` otherwise. What it says may no longer be true, so
+a hook can leave it out or say so. Notes that
+[another one replaced](../features/tags-and-search.md#notes-that-another-one-replaced)
+are never given.
 """
 
 

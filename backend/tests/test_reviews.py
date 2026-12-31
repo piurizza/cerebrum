@@ -12,7 +12,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from cerebrum.index.db import list_notes
 from cerebrum.index.indexer import rebuild_index
+from cerebrum.review_due import review_due
+from tests.mcp_test_support import call_tool_over_http
 
 TODAY = datetime.now(UTC).date()
 
@@ -141,9 +144,17 @@ def test_what_is_refused(client: TestClient) -> None:
 
 def _lists(client: TestClient) -> tuple[list[str], list[str]]:
     answer = client.get("/api/reviews").json()
-    due, stale = answer["due"], answer["stale"]
-    assert (due["total"], stale["total"]) == (len(due["notes"]), len(stale["notes"]))
-    return [n["path"] for n in due["notes"]], [n["path"] for n in stale["notes"]]
+    for name in ("due", "stale"):
+        assert answer[name]["total"] == len(answer[name]["notes"])
+    due, stale = (
+        [note["path"] for note in answer[name]["notes"]] for name in ("due", "stale")
+    )
+    # The same notes are due when asked one by one.
+    app = cast(FastAPI, client.app)
+    vault = app.state.vaults["default"]
+    paths = [note.path for note in list_notes(vault.index)]
+    assert sorted(review_due(app.state.auth_db, vault, paths)) == sorted(due + stale)
+    return due, stale
 
 
 def test_the_lists_follow_the_review_period(client: TestClient) -> None:
@@ -201,3 +212,25 @@ def test_stale_notes_go_by_their_own_date_and_then_the_file_s(
     assert _lists(client) == ([], ["said.md", "daily-plans/x.md", "file.md"])
     answer = client.get("/api/reviews", params={"limit": 1}).json()["stale"]
     assert (answer["total"], len(answer["notes"])) == (3, 1)
+
+
+def test_a_found_note_says_since_when_it_is_due(client: TestClient) -> None:
+    _put(client, "due.md", f"---\nreview_by: {_day(3)}\n---\nzebra")
+    _put(client, "read.md", f"---\nreviewed: {_day(40)}\n---\nzebra")
+    _put(client, "fresh.md", "zebra")
+
+    def recalled() -> dict[str, str | None]:
+        answer = client.post("/api/recall", json={"prompt": "zebra"})
+        assert answer.status_code == 200, answer.text
+        return {note["path"]: note["review_due"] for note in answer.json()["notes"]}
+
+    assert recalled() == {"due.md": _day(3), "read.md": None, "fresh.md": None}
+    client.put("/api/vaults/default/review-period", json={"review_period_days": 30})
+    assert recalled() == {"due.md": _day(3), "read.md": _day(10), "fresh.md": None}
+
+    token = client.headers["Authorization"].removeprefix("Bearer ")
+    answer = call_tool_over_http(client, token, "search-notes", {"query": "zebra"})
+    hits = answer["structuredContent"]["result"]
+    # Only the notes that are due spend an agent's tokens on it.
+    assert {hit["path"]: hit.get("review_due") for hit in hits} == recalled()
+    assert ["review_due" in hit for hit in hits].count(True) == 2

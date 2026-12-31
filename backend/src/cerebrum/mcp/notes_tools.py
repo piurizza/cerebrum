@@ -57,6 +57,7 @@ from cerebrum.notes.service import (
 from cerebrum.notes.trash import discard_note, in_trash, restore_note, restores_to
 from cerebrum.proposals import Proposal, ProposalError, VaultProposals, follow_move
 from cerebrum.read_log import record_read
+from cerebrum.review_due import review_due
 from cerebrum.search import hybrid
 from cerebrum.search.similar import similar_note
 from cerebrum.settings import VaultConfig, get_settings
@@ -326,7 +327,8 @@ def _search_description(by_meaning: bool) -> str:
         "words must stand together. Returns at most 10 "
         "hits (path, title if the file name differs, tags, updated, "
         "description), best first, no content; after the fifth only path and "
-        "title. A long note has the `section` with the words: pass it to "
+        "title. `review_due`: the note may be out of date since then. A "
+        "long note has the `section` with the words: pass it to "
         "get-note. `match`: whether a note has all or some "
         "of the words, or is close in meaning; compare a `score` only within "
         "one `match`. "
@@ -443,7 +445,8 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
         folder: str = "",
         vault: VaultArg = None,
     ) -> list[dict[str, Any]]:
-        index = resolve_vault(app, vault, "read", indexed=True).index
+        runtime = resolve_vault(app, vault, "read", indexed=True)
+        index = runtime.index
         answer = hybrid.answer(
             index,
             query,
@@ -458,6 +461,11 @@ def _register_notes_read_tools(mcp: FastMCP, app: FastAPI, by_meaning: bool) -> 
             _lean_hit(hit, sections.get(hit.path)) if rank < full else _named_hit(hit)
             for rank, hit in enumerate(answer.hits)
         ]
+        paths = [hit.path for hit in answer.hits]
+        due = review_due(get_auth_db(app), runtime, paths)
+        for path, hit in zip(paths, hits, strict=True):
+            if path in due:
+                hit["review_due"] = due[path].isoformat()
         # Said beside the hits, which stay a list.
         said = []
         if answer.skipped is not None:

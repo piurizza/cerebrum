@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import math
+import time
 from typing import get_args
 
 from pydantic import BaseModel
@@ -31,6 +33,8 @@ class VaultPolicy(BaseModel):
     access_without_rule: DefaultAccessRole | None = None
     review_period_days: int | None = None
 
+
+_SECONDS_KEPT = 10
 
 _DEFAULT_ACCESS_CHOICES: tuple[str, ...] = get_args(DefaultAccessRole)
 
@@ -90,6 +94,17 @@ def get_vault_policy(auth_db: AccountsStore, key: str) -> VaultPolicy:
         return _read_locked(conn, key)
 
 
+def lately_read_review_period(auth_db: AccountsStore, key: str) -> int | None:
+    """The vault's review period, for every search: a change made by another
+    process counts after `_SECONDS_KEPT` at the latest."""
+    read_at, days = auth_db.review_periods.get(key, (-math.inf, None))
+    now = time.monotonic()
+    if now - read_at > _SECONDS_KEPT:
+        days = get_vault_policy(auth_db, key).review_period_days
+        auth_db.review_periods[key] = (now, days)
+    return days
+
+
 def set_vault_policy(auth_db: AccountsStore, key: str, policy: VaultPolicy) -> None:
     """Store `policy` as the settings for the vault under `key`, replacing
     what was there. Raises `ValueError` for a default access above `write`
@@ -98,6 +113,7 @@ def set_vault_policy(auth_db: AccountsStore, key: str, policy: VaultPolicy) -> N
     for a key no vault has."""
     with auth_db.writing() as conn:
         _store_locked(conn, key, policy)
+        auth_db.after_commit(auth_db.review_periods.clear)
 
 
 def set_access_without_rule(
@@ -112,6 +128,7 @@ def set_access_without_rule(
             update={"access_without_rule": level}
         )
         _store_locked(conn, key, policy)
+        auth_db.after_commit(auth_db.review_periods.clear)
     return policy
 
 
@@ -124,6 +141,7 @@ def set_review_period(
     with auth_db.writing() as conn:
         policy = _read_locked(conn, key).model_copy(update={"review_period_days": days})
         _store_locked(conn, key, policy)
+        auth_db.after_commit(auth_db.review_periods.clear)
     return policy
 
 

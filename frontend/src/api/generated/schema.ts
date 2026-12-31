@@ -2641,7 +2641,7 @@ export interface components {
         /** RecallAnswer */
         RecallAnswer: {
             /** Notes */
-            notes: components["schemas"]["VaultHit"][];
+            notes: components["schemas"]["RecalledNote"][];
         };
         /** RecallRequest */
         RecallRequest: {
@@ -2661,6 +2661,33 @@ export interface components {
              * @description The vaults to look in, by name: the main vault if left out.
              */
             vaults?: string[] | null;
+        };
+        /** RecalledNote */
+        RecalledNote: {
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
+            /** Tags */
+            tags: string[];
+            /** Created */
+            created: string | null;
+            /** Updated */
+            updated: string | null;
+            /** Description */
+            description: string | null;
+            /** Score */
+            score?: number | null;
+            /** Match */
+            match?: ("all" | "some" | "meaning") | null;
+            /** Snippet */
+            snippet?: string | null;
+            /** Superseded By */
+            superseded_by?: string | null;
+            /** Vault */
+            vault: string;
+            /** Review Due */
+            review_due?: string | null;
         };
         /** RegisterRequest */
         RegisterRequest: {

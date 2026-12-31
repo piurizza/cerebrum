@@ -57,6 +57,36 @@ _STALE = f"""{_DATES}
 """
 
 
+# The same days for a few notes: when each is due, by `review_by`, a period after
+# `reviewed`, or, without either, a period after its last change.
+_OVERDUE = """
+    WITH dates AS (
+        SELECT n.path, n.mtime,
+               MIN(CASE p.key WHEN 'review_by' THEN p.day END) AS review_by,
+               MAX(CASE p.key WHEN 'reviewed' THEN p.day END) AS reviewed,
+               MAX(CASE p.key WHEN 'updated' THEN p.day END) AS updated,
+               COALESCE(MAX(p.key = 'superseded_by'), 0) AS is_replaced
+        FROM notes AS n LEFT JOIN properties AS p ON p.source_path = n.path
+        WHERE n.path IN (SELECT value FROM json_each(:paths))
+        GROUP BY n.path
+    )
+    SELECT path, day FROM (
+        SELECT path, CASE
+            WHEN review_by IS NOT NULL AND (reviewed IS NULL OR reviewed < review_by)
+                THEN review_by
+            WHEN reviewed IS NOT NULL THEN date(reviewed, :period)
+            WHEN review_by IS NULL AND mtime >= 0 AND NOT EXISTS (
+                    SELECT 1 FROM json_each(:skipped)
+                    WHERE substr(dates.path, 1, length(value)) = value
+                )
+                THEN date(COALESCE(updated, date(mtime, 'unixepoch')), :period)
+            END AS day
+        FROM dates WHERE NOT is_replaced
+    )
+    WHERE day <= :today
+"""
+
+
 class ReviewNote(BaseModel):
     path: str
     title: str
@@ -81,7 +111,7 @@ def due_notes(
         _DUE,
         {
             "today": today.isoformat(),
-            "period": None if period_days is None else f"+{period_days} days",
+            "period": _period(period_days),
             "limit": limit,
         },
     )
@@ -96,13 +126,48 @@ def stale_notes(
 ) -> ReviewList:
     """The notes last changed on `before` or earlier, the oldest first, that say
     nothing about a review. Not those in `skipped_folders`."""
-    folders = [folder.strip("/") + "/" for folder in skipped_folders]
-    skipped = json.dumps([folder for folder in folders if folder != "/"])
     return _listed(
         index,
         _STALE,
-        {"before": before.isoformat(), "skipped": skipped, "limit": limit},
+        {
+            "before": before.isoformat(),
+            "skipped": _folders(skipped_folders),
+            "limit": limit,
+        },
     )
+
+
+def overdue_among(
+    index: IndexFile,
+    paths: list[str],
+    today: date,
+    period_days: int | None,
+    *,
+    skipped_folders: tuple[str, ...],
+) -> dict[str, date]:
+    """Those of `paths` that `due_notes` or `stale_notes` would list, and the day
+    each was due."""
+    with index.reading() as conn:
+        rows = read_rows(
+            conn,
+            _OVERDUE,
+            {
+                "paths": json.dumps(paths),
+                "today": today.isoformat(),
+                "period": _period(period_days),
+                "skipped": _folders(skipped_folders),
+            },
+        )
+    return {row["path"]: date.fromisoformat(row["day"]) for row in rows}
+
+
+def _period(days: int | None) -> str | None:
+    return None if days is None else f"+{days} days"
+
+
+def _folders(folders: tuple[str, ...]) -> str:
+    named = [folder.strip("/") + "/" for folder in folders]
+    return json.dumps([folder for folder in named if folder != "/"])
 
 
 def _listed(index: IndexFile, query: str, params: dict[str, object]) -> ReviewList:

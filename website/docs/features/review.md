@@ -35,6 +35,13 @@ are in neither list.
 
 The age is the note's `updated`, or the date of the file when it has none.
 
+## What assistants see
+
+A note in one of the lists comes with `review_due`, the day it was due, when an
+assistant finds it with `search-notes` or a hook with
+[`POST /api/recall`](../reference/rest-api.md#notes-for-a-whole-prompt). So it knows
+that the note may be out of date.
+
 ## Setting the review period
 
 A vault has no review period at first. Its maintainers and owners, and

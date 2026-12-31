@@ -134,6 +134,12 @@ those of any talk with an assistant, in English and Italian: "thanks, sounds goo
 gives nothing. A word in a note's title or description says more than one in its text.
 It looks for words only, never by meaning. A read-only token is enough.
 
+A note that is [due for review](../features/review.md) has the day it was due in
+`review_due`, which is `null` otherwise. What it says may no longer be true, so
+a hook can leave it out or say so. Notes that
+[another one replaced](../features/tags-and-search.md#notes-that-another-one-replaced)
+are never given.
+
 ## Account
 
 The signed-in account: its password and its sign-in provider link.
@@ -1813,7 +1819,7 @@ Returns: [`VersionInfo`](#versioninfo)
 
 | Field | Type | Required |
 |---|---|---|
-| `notes` | array of [`VaultHit`](#vaulthit) | yes |
+| `notes` | array of [`RecalledNote`](#recallednote) | yes |
 
 ### RecallRequest
 
@@ -1822,6 +1828,23 @@ Returns: [`VersionInfo`](#versioninfo)
 | `prompt` | string | yes |
 | `k` | integer | no |
 | `vaults` | array of string or null | no |
+
+### RecalledNote
+
+| Field | Type | Required |
+|---|---|---|
+| `path` | string | yes |
+| `title` | string | yes |
+| `tags` | array of string | yes |
+| `created` | string or null | yes |
+| `updated` | string or null | yes |
+| `description` | string or null | yes |
+| `score` | number or null | no |
+| `match` | `all` or `some` or `meaning` or null | no |
+| `snippet` | string or null | no |
+| `superseded_by` | string or null | no |
+| `vault` | string | yes |
+| `review_due` | string or null | no |
 
 ### RegisterRequest
 

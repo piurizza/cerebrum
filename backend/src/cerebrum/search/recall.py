@@ -129,8 +129,11 @@ def _meant(
 def _is_named(title: str, said: list[str], in_title: int) -> bool:
     """Whether a prompt of the words `said` has the title, or enough of it.
     `in_title` of its terms are in the title and the description."""
-    words = set(_WORD.findall(title.lower()))
-    if words and words.issubset(said) and (len(words) > 1 or len(said) <= SHORT):
+    words = _WORD.findall(title.lower())
+    if PLAIN_WORDS.issuperset(words) and len(said) > LONG:
+        # Somewhere in a long prompt, any talk has them.
+        return len(words) > 1 and f" {' '.join(words)} " in f" {' '.join(said)} "
+    if words and set(words).issubset(said) and (len(words) > 1 or len(said) <= SHORT):
         return True
     starts = tuple(word for word in said if len(word) >= SOME_LENGTH)
     return in_title >= IN_TITLE and any(word.startswith(starts) for word in words)

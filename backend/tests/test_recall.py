@@ -94,6 +94,18 @@ def test_a_title_of_plain_words_is_found_by_its_name(
     assert found.title.lower() in prompt.lower()
 
 
+def test_a_long_prompt_has_a_title_of_plain_words_only_in_a_row(
+    tmp_path: Path,
+) -> None:
+    notes = {f"{n}.md": f"other{n} things" for n in range(30)}
+    named = {"a.md": "---\ntitle: What we do\n---\nText"}
+    conn = _indexed(tmp_path, {**notes, **named})
+    talk = "please look at it again and tell me how it was before the last change "
+
+    assert not _paths(conn, talk * 2 + "what if we wait, or do it now?")
+    assert _paths(conn, talk * 2 + "where is what we do?") == ["a.md"]
+
+
 def test_a_few_plain_words_of_a_description_are_no_sign(tmp_path: Path) -> None:
     notes = {f"{n}.md": f"other{n} things" for n in range(30)}
     about = "---\ntitle: Pears\ndescription: Go on and keep it short\n---\nText"

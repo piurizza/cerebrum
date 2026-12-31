@@ -42,6 +42,8 @@ class AccountsStore:
         self._audience = ""
         self._seeing = threading.Lock()
         self.changes_seen = 0
+        # What `lately_read_review_period` read, and when, by vault key.
+        self.review_periods: dict[str, tuple[float, int | None]] = {}
 
     def audience(self) -> str:
         """`token_audience`, which never changes, read once: each request's

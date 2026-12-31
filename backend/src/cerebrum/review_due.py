@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 
 from cerebrum.accounts.vault_access import rule_key
-from cerebrum.accounts.vault_policy import get_vault_policy
+from cerebrum.accounts.vault_policy import lately_read_review_period
 from cerebrum.auth_db import AccountsStore
 from cerebrum.index.reviews import overdue_among
 from cerebrum.settings_store import current_settings
@@ -23,6 +23,6 @@ def review_due(
         vault.index,
         paths,
         current_settings().vault_date(datetime.now(UTC)),
-        get_vault_policy(auth_db, rule_key(vault.config)).review_period_days,
+        lately_read_review_period(auth_db, rule_key(vault.config)),
         skipped_folders=(vault.config.daily_note_folder, vault.config.templates_folder),
     )

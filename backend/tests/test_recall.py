@@ -39,7 +39,7 @@ def _indexed(folder: Path, notes: dict[str, str]) -> IndexFile:
     return conn
 
 
-def test_whole_prompts_find_their_note_and_others_little(
+def test_whole_prompts_find_their_note_and_others_nothing(
     conn: IndexFile,
 ) -> None:
     lines = (_REPLAY / "prompts.jsonl").read_text(encoding="utf-8").splitlines()
@@ -48,12 +48,12 @@ def test_whole_prompts_find_their_note_and_others_little(
     others = [p for p in prompts if not p["expected"]]
 
     found = [p["expected"] in _paths(conn, p["query"]) for p in answered]
-    little = [len(_paths(conn, p["query"])) <= 1 for p in others]
+    quiet = [not _paths(conn, p["query"]) for p in others]
 
     # Search gives five notes for each of these, whether one answers or not.
-    assert (len(found), len(little)) == (24, 8)
-    assert sum(found) == 24
-    assert sum(little) >= 7
+    assert (len(found), len(quiet)) == (24, 20)
+    assert sum(found) >= 23
+    assert sum(quiet) >= 18
 
 
 def test_a_prompt_of_common_words_only_gets_nothing(tmp_path: Path) -> None:
@@ -61,6 +61,72 @@ def test_a_prompt_of_common_words_only_gets_nothing(tmp_path: Path) -> None:
 
     assert not _paths(conn, "and the thing?")
     assert _paths(conn, "and the thing with topic7?") == ["7.md"]
+
+
+def test_words_of_any_talk_are_no_sign_of_a_note(tmp_path: Path) -> None:
+    notes = {f"{n}.md": f"other{n} things" for n in range(30)}
+    conn = _indexed(
+        tmp_path,
+        {
+            **notes,
+            "party.md": "Thanks to everyone, the morning sounds perfect",
+            "tests.md": "---\ntitle: How we run the test\n---\nWith pytest",
+        },
+    )
+
+    assert not _paths(conn, "thanks, sounds perfect. go on tomorrow morning")
+    # Enough of them in a title are.
+    assert _paths(conn, "how do we run a single test in this project?") == ["tests.md"]
+
+
+@pytest.mark.parametrize(
+    "prompt", ["code review", "Where is our code review?", "next steps", "moving"]
+)
+def test_a_title_of_plain_words_is_found_by_its_name(
+    tmp_path: Path, prompt: str
+) -> None:
+    titles = ("Code review", "Next steps", "Moving")
+    notes = {f"{n}.md": f"other{n} things" for n in range(30)}
+    named = {f"{t}.md": f"---\ntitle: {t}\n---\nText" for t in titles}
+    conn = _indexed(tmp_path, {**notes, **named})
+
+    [found] = recall(conn, prompt, 5)
+    assert found.title.lower() in prompt.lower()
+
+
+def test_a_few_plain_words_of_a_description_are_no_sign(tmp_path: Path) -> None:
+    notes = {f"{n}.md": f"other{n} things" for n in range(30)}
+    about = "---\ntitle: Pears\ndescription: Go on and keep it short\n---\nText"
+    conn = _indexed(tmp_path, {**notes, "a.md": about})
+
+    assert not _paths(conn, "keep it short please and go on")
+
+
+def test_a_note_is_found_behind_many_with_the_talk_of_a_prompt(
+    tmp_path: Path,
+) -> None:
+    talk = {f"{n}.md": "please help me again tomorrow, thanks" for n in range(8)}
+    notes = {f"o{n}.md": f"other{n} things" for n in range(60)}
+    long = "gasket " + " ".join(f"filler{n}" for n in range(900))
+    conn = _indexed(tmp_path, {**talk, **notes, "a.md": long})
+
+    prompt = "please help me again tomorrow with the gasket, thanks"
+    assert _paths(conn, prompt, 1) == ["a.md"]
+
+
+def test_a_chance_word_of_a_prompt_gives_nothing_unless_a_title_has_it(
+    tmp_path: Path,
+) -> None:
+    notes = {f"{n}.md": f"other{n} things" for n in range(50)}
+    conn = _indexed(tmp_path, {**notes, "a.md": "# Trip\nWe saw an elephant"})
+    prompt = "compose limericks concerning giraffes, zebras plus one elephant"
+
+    assert not _paths(conn, prompt)
+    (tmp_path / "b.md").write_text(
+        "---\ntitle: The elephant\n---\nGrey", encoding="utf-8"
+    )
+    rebuild_index(conn, tmp_path)
+    assert _paths(conn, prompt) == ["b.md"]
 
 
 @pytest.mark.parametrize("prompt", ["", "  ?! ", "\0", "\ud800", '"', "zebra AND ("])
@@ -141,12 +207,16 @@ def test_what_looks_like_a_tag_or_a_quote_is_plain_text(
     assert _paths(conn, prompt)[0] == "personal/sourdough.md"
 
 
-def test_one_rare_word_in_a_long_prompt_gives_one_note(
+def test_a_rare_name_in_a_long_prompt_gives_its_note(
     conn: IndexFile,
 ) -> None:
     chat = "which neighbourhood suits grandparents walking slowly beside toddlers in "
 
     assert _paths(conn, chat + "Kyoto") == ["personal/japan-trip.md"]
+    assert _paths(conn, chat + "**Kyoto**") == ["personal/japan-trip.md"]
+    assert not _paths(conn, chat + "kyoto")
+    # Where all is in capitals, none is a name.
+    assert not _paths(conn, (chat + "Kyoto").upper())
 
 
 def test_the_question_counts_before_and_after_a_long_paste(

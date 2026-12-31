@@ -464,9 +464,15 @@ def notes_with(index: IndexFile, terms: list[QueryTerm], most: int) -> list[int]
 
 
 def which_have(
-    index: IndexFile, terms: list[QueryTerm], paths: list[str]
+    index: IndexFile,
+    terms: list[QueryTerm],
+    paths: list[str],
+    *,
+    in_title: bool = False,
 ) -> list[set[str]]:
-    """For each of `terms`, those of `paths` whose note has it."""
+    """For each of `terms`, those of `paths` whose note has it, with `in_title`
+    in its title or its description."""
+    column = "title : " if in_title else ""
     sql = """
         SELECT n.path
         FROM notes_fts
@@ -476,7 +482,7 @@ def which_have(
     wanted = json.dumps(paths)
     with reading_few(index, paths) as conn:
         return [
-            {row["path"] for row in read_rows(conn, sql, (wanted, str(term)))}
+            {row["path"] for row in read_rows(conn, sql, (wanted, f"{column}{term}"))}
             for term in terms
         ]
 

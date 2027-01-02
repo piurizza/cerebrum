@@ -18,6 +18,10 @@ from uvicorn.supervisors import Multiprocess
 from cerebrum.notes import file_lock
 from cerebrum.settings import Settings, get_settings
 
+# Seconds. Longer than nginx keeps an idle connection (frontend/docker-entrypoint.sh),
+# which could otherwise send a request into one that is just being closed.
+_KEEP_IDLE = 30
+
 logger = logging.getLogger(__name__)
 
 # What the container may use, as the system says it inside.
@@ -131,13 +135,19 @@ def main() -> None:
     asked = parser.parse_args()
     number = processes(get_settings())
     if number == 1:
-        uvicorn.run("cerebrum.main:app", host=asked.host, port=asked.port)
+        uvicorn.run(
+            "cerebrum.main:app",
+            host=asked.host,
+            port=asked.port,
+            timeout_keep_alive=_KEEP_IDLE,
+        )
         return
     config = uvicorn.Config(
         "cerebrum.main:app",
         host=asked.host,
         port=asked.port,
         workers=number,
+        timeout_keep_alive=_KEEP_IDLE,
         # One that doesn't answer for so long is ended and started again. A busy
         # machine can keep it waiting for more than the usual 5 seconds. Not more: one
         # that ends just as it is asked is noticed only then.

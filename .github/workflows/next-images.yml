@@ -1,0 +1,59 @@
+name: Images of main
+
+# Publishes what is on main as the image tag `next`, so that a version can be tried out
+# before it is released (deploy/check_release.sh). Nobody gets it without asking for it:
+# installs follow `latest` or a release's own number, which only release.yml moves.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "deploy/**"
+      - "docker-compose.yml"
+      - ".github/workflows/next-images.yml"
+
+permissions: {}
+
+concurrency:
+  group: next-images
+  cancel-in-progress: true
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        component: [backend, frontend]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # The same build as release.yml's, and its cache.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./${{ matrix.component }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          pull: true
+          tags: ghcr.io/${{ github.repository_owner }}/cerebrum-${{ matrix.component }}:next
+          # check_release.sh takes the installer and the compose file of this commit.
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          build-args: BUILD_COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}

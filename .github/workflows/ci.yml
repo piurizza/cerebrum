@@ -329,7 +329,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     # An explicit bash adds pipefail, so `install.sh | tee` fails with the installer.
     defaults:
       run:
@@ -507,6 +507,15 @@ jobs:
       - name: The proxy follows a moved backend
         run: sh deploy/check_backend_move.sh "$CEREBRUM_INSTALL_DIR"
 
+      # Each connection takes a port for a minute. With a new one for each request, many
+      # assistants ran out of the 28,000 there are; here there are 100.
+      - name: The proxy doesn't run out of ports
+        run: |
+          frontend=$(docker compose --project-directory "$CEREBRUM_INSTALL_DIR" ps -q frontend)
+          docker run --rm --privileged --network "container:$frontend" --entrypoint sysctl \
+            ghcr.io/piurizza/cerebrum-frontend:ci -w net.ipv4.ip_local_port_range="40000 40099"
+          curl -fsS --fail-early -o /dev/null "http://127.0.0.1:7811/api/health?[1-1000]"
+
       # A second install in its own folder (so its own Compose project) and
       # on other ports, with the opt-in set.
       - name: Install with semantic search
@@ -544,6 +553,27 @@ jobs:
           sh deploy/install.sh
           cd "$CEREBRUM_INSTALL_DIR"
           test "$(docker compose ps embedder --format '{{.State}}')" = running
+
+      # From the last release as people have it, to the images of this commit, and back.
+      - name: Upgrade the last release, use it hard, and go back
+        env:
+          CHECK_TO: ci
+          CHECK_NOTES: "300"
+        run: |
+          docker compose --project-directory "$CEREBRUM_INSTALL_DIR" stop
+          docker compose --project-directory "$GITHUB_WORKSPACE/../cerebrum-semantic" stop
+          sh deploy/check_release.sh
+
+      # The last one that kept its accounts in a file. Upgrading moves them to
+      # PostgreSQL; 0.10 can't read them there, so there is no way back.
+      - name: Upgrade 0.10
+        if: matrix.arch == 'x86_64'
+        env:
+          CHECK_FROM: v0.10.1
+          CHECK_TO: ci
+          CHECK_NOTES: "300"
+          CHECK_BACK: "0"
+        run: sh deploy/check_release.sh
 
       - name: Backend logs on failure
         if: failure()

@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.1.0](https://github.com/piurizza/cerebrum/compare/v1.0.2...v1.1.0) (2027-01-02)
+
+
+### Features
+
+* tell assistants which found notes are due for review ([#217](https://github.com/piurizza/cerebrum/issues/217)) ([a5248f7](https://github.com/piurizza/cerebrum/commit/a5248f749479f305a72580de1d1958aae89fc2b9))
+
+
+### Bug Fixes
+
+* keep recall quiet when no note answers the prompt ([#215](https://github.com/piurizza/cerebrum/issues/215)) ([2436f6a](https://github.com/piurizza/cerebrum/commit/2436f6a4638af0ec2d43eced309a1ded304afa6c))
+* no failed requests when many assistants ask at once, and a check of each version before its release ([#219](https://github.com/piurizza/cerebrum/issues/219)) ([319263b](https://github.com/piurizza/cerebrum/commit/319263b47c3e43c964859302ea8dea19cfcd01ee))
+
+
+### Performance Improvements
+
+* search faster with one process ([#218](https://github.com/piurizza/cerebrum/issues/218)) ([539480c](https://github.com/piurizza/cerebrum/commit/539480ce2cac04ae88e4d96e96934fc0967b020c))
+
 ## [1.0.2](https://github.com/piurizza/cerebrum/compare/v1.0.1...v1.0.2) (2026-12-30)
 
 

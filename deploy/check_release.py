@@ -20,6 +20,8 @@ from urllib.parse import quote
 
 API = "http://frontend/api"
 STATE = Path("/check/state.json")
+# There once the assistants may stop.
+ENOUGH = Path("/check/enough")
 VAULT = Path("/vault")
 ADMIN = {"username": "check", "password": "check release password 1"}
 AGENTS = 8
@@ -217,16 +219,17 @@ def same() -> None:
     )
 
 
-def _work(number: int, token: str, seconds: float, run: str) -> dict[str, Any]:
+def _work(number: int, token: str, run: str) -> dict[str, Any]:
     """Saves, edits and searches, as an assistant that is busy."""
     chance = random.Random(f"{run}{number}")
     saved: dict[str, str] = {}
     done: dict[str, Any] = {"saved": saved, "unsure": [], "asked": 0, "away": 0}
     is_away = False
     done["wrong"] = []
-    until = time.monotonic() + seconds
+    # Longer only when `check_release.sh` is gone.
+    until = time.monotonic() + 1800
     count = 0
-    while time.monotonic() < until:
+    while time.monotonic() < until and not ENOUGH.exists():
         count += 1
         name = f"{run}-{number}-{count}"
         path = f"busy/{name}.md"
@@ -253,7 +256,7 @@ def _work(number: int, token: str, seconds: float, run: str) -> dict[str, Any]:
             is_away = True
             # A save nobody confirmed may be there or not.
             if done["unsure"]:
-                _settle(done, token, until + 120)
+                _settle(done, token, time.monotonic() + 300)
             time.sleep(0.2)
         except WrongError as exc:
             done["wrong"].append(str(exc))
@@ -276,11 +279,11 @@ def _settle(done: dict[str, Any], token: str, until: float) -> None:
     raise WrongError("the server didn't come back")
 
 
-def busy(seconds: float, kills: int) -> None:
+def busy(kills: int) -> None:
     """Many at once. `check_release.sh` kills the server `kills` times meanwhile."""
     state = json.loads(STATE.read_text(encoding="utf-8"))
     with multiprocessing.Pool(AGENTS) as pool:
-        work = [(n, token, seconds, "busy") for n, token in enumerate(state["tokens"])]
+        work = [(n, token, "busy") for n, token in enumerate(state["tokens"])]
         answers = pool.starmap(_work, work)
     wrong = [one for answer in answers for one in answer["wrong"]]
     away = [answer["away"] for answer in answers]
@@ -360,7 +363,7 @@ def main(command: str, *given: str) -> None:
             case "same":
                 same()
             case "busy":
-                busy(float(given[0]), int(given[1]))
+                busy(int(given[0]))
             case "speed":
                 speed(given[0])
             case "outside":

@@ -28,14 +28,16 @@ NOTES=${CHECK_NOTES:-1500}
 NAME="cerebrum-release-check"
 DIR="$HOME/$NAME"
 REPORT="$DIR-report.txt"
-BUSY_SECONDS=40
+# Between the kills, and before and after them.
+BUSY_SECONDS=12
 skip_pull=${CEREBRUM_SKIP_PULL:-}
 
 # Compose lets variables of the shell win over an install's own settings: with someone's
 # notes folder or project name in them, this would work on their install.
-for name in $(env | sed -n -E 's/^((AUTH|CEREBRUM|COMPOSE|LOG|MAX|MCP|OIDC|VITE|WATCHER|WATCHFILES)_[A-Z0-9_]*)=.*/\1/p'); do
-	unset "$name"
+for name in $(env | LC_ALL=C sed -n -E 's/^((AUTH|CEREBRUM|COMPOSE|LOG|MAX|MCP|OIDC|VITE|WATCHER|WATCHFILES)_[A-Z0-9_]*)=.*/\1/p'); do
+	unset "$name" || exit 1
 done
+[ -z "${CEREBRUM_VAULT_HOST_PATH:-}${COMPOSE_PROJECT_NAME:-}${COMPOSE_FILE:-}" ] || exit 1
 export COMPOSE_PROJECT_NAME="$NAME" CEREBRUM_INSTALL_DIR="$DIR" CEREBRUM_PORT=7861 CEREBRUM_HTTPS_PORT=7862
 
 step() { printf '\n==> %s\n' "$*"; }
@@ -70,6 +72,14 @@ ask() {
 
 made_from() {
 	docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGES-$1:$TO"
+}
+
+answers() {
+	for _ in $(seq 150); do
+		! curl -fsS -m 5 "http://127.0.0.1:7861/api/health" >/dev/null 2>&1 || return 0
+		sleep 2
+	done
+	return 1
 }
 
 runs() {
@@ -138,7 +148,7 @@ remove() {
 		} >/dev/null 2>&1 || true
 		sleep 1
 	done
-	[ -z "$left" ] || echo "Some of the containers, networks or volumes of $NAME are still there"
+	[ -z "$left" ] || echo "Some of the containers, networks or volumes of $NAME are still there" || :
 	rm -rf "$DIR" "$DIR-files"
 }
 
@@ -167,9 +177,14 @@ main() {
 		FROM=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")
 		FROM=${FROM##*/}
 	fi
-	# For some minutes a new release is there without its files.
-	curl -fsSL --retry 20 --retry-delay 30 --retry-all-errors \
-		"https://github.com/$REPO/releases/download/$FROM/install.sh" -o "$DIR-files/old-install.sh"
+	tries=20
+	[ -z "${CHECK_FROM:-}" ] || tries=1
+	until curl -fsSL "https://github.com/$REPO/releases/download/$FROM/install.sh" -o "$DIR-files/old-install.sh"; do
+		tries=$((tries - 1))
+		[ "$tries" -gt 0 ] || fail "can't get the installer of $FROM"
+		echo "A new release has no files for some minutes: trying again in 30 seconds"
+		sleep 30
+	done
 
 	step "Installing $FROM"
 	install_release
@@ -190,14 +205,18 @@ main() {
 	printf '# outsidenote\n\nWritten on the host.\n' >"$DIR/vault/outsidenote.md"
 	ask outside outsidenote.md
 
-	step "Eight assistants for $BUSY_SECONDS seconds, and the server is killed twice"
-	ask busy "$BUSY_SECONDS" 2 &
+	step "Eight assistants at once, and the server is killed twice"
+	ask busy 2 &
 	busy=$!
 	for _ in 1 2; do
-		sleep $((BUSY_SECONDS / 4))
+		sleep "$BUSY_SECONDS"
 		compose kill -s KILL backend
 		compose up -d --no-deps backend
+		# On a slow machine the next one could come before it is back.
+		answers || fail "the server didn't come back after it was killed"
 	done
+	sleep "$BUSY_SECONDS"
+	: >"$DIR-files/enough"
 	wait "$busy" || fail "the server answered wrongly while it was busy"
 	ask same
 	check_log "$TO"
@@ -223,10 +242,12 @@ source=false
 # What is there already isn't this run's to delete.
 [ ! -e "$DIR" ] && [ ! -e "$DIR-files" ] || fail "$DIR or $DIR-files is there already. Look at it, and delete both"
 docker info >/dev/null 2>&1 || fail "Docker doesn't answer"
-already=$(ours container -a)$(ours network -q)$(ours volume -q)
+already=$(ours container -a) || fail "Docker doesn't answer"
+already=$already$(ours network -q) || fail "Docker doesn't answer"
+already=$already$(ours volume -q) || fail "Docker doesn't answer"
 [ -z "$already" ] || fail "Docker has containers, networks or volumes of a project named $NAME already. Look at them, and delete them if nobody needs them"
 # Ctrl-C ends what runs, and what follows still tidies up.
-trap 'echo "Stopped: tidying up"' INT TERM HUP
+trap 'echo "Stopped: tidying up" || :' INT TERM HUP
 mkdir "$DIR-files"
 
 # In a shell of its own, so that what it says is shown and kept, and it is tidied up.

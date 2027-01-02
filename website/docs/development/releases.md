@@ -46,9 +46,9 @@ It needs Docker and about ten minutes, and never touches an install you have. It
 of its own with the last release, fills it with made-up notes and upgrades it to `next`.
 Eight assistants then save and search at once while the server is killed twice. At the
 end it goes back to the last release, and upgrades again. After each step it compares
-every note, its older versions and what search finds with what was saved, and it says
+every note, its older versions, the trash and what search finds with what was saved, and it says
 how fast search is beside the last release. The report is in
-`~/cerebrum-check-report.txt`.
+`~/cerebrum-release-check-report.txt`.
 
 CI runs the same script on Linux for every pull request, with images of that commit.
 

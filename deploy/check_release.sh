@@ -6,8 +6,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/piurizza/cerebrum/main/deploy/check_release.sh | sh
 #
 # It needs Docker and curl, about 2 GB of disk and some ten minutes. It makes an install of
-# its own in ~/cerebrum-check, on other ports, and removes it at the end; an install you
-# have is never touched. What it found is in ~/cerebrum-check-report.txt.
+# its own in ~/cerebrum-release-check, on other ports, and removes it at the end; an install you
+# have is never touched. What it found is in
+# ~/cerebrum-release-check-report.txt.
 #
 # Settings, from the environment:
 #   CHECK_FROM    the release to start from, such as v1.0.2 (default: the latest)
@@ -24,13 +25,18 @@ REPO="piurizza/cerebrum"
 IMAGES="ghcr.io/piurizza/cerebrum"
 TO=${CHECK_TO:-next}
 NOTES=${CHECK_NOTES:-1500}
-DIR="$HOME/cerebrum-check"
-REPORT="$HOME/cerebrum-check-report.txt"
+NAME="cerebrum-release-check"
+DIR="$HOME/$NAME"
+REPORT="$DIR-report.txt"
 BUSY_SECONDS=40
-# Settings of the installer that someone has set for an install of their own.
-unset CEREBRUM_VERSION CEREBRUM_COMPOSE_SOURCE CEREBRUM_DATABASE_URL CEREBRUM_BIND_ADDRESS \
-	CEREBRUM_TLS_SAN CEREBRUM_SEMANTIC_SEARCH CEREBRUM_PROCESSES COMPOSE_PROFILES
-export CEREBRUM_INSTALL_DIR="$DIR" CEREBRUM_PORT=7861 CEREBRUM_HTTPS_PORT=7862
+skip_pull=${CEREBRUM_SKIP_PULL:-}
+
+# Compose lets variables of the shell win over an install's own settings: with someone's
+# notes folder or project name in them, this would work on their install.
+for name in $(env | sed -n -E 's/^((AUTH|CEREBRUM|COMPOSE|LOG|MAX|MCP|OIDC|VITE|WATCHER|WATCHFILES)_[A-Z0-9_]*)=.*/\1/p'); do
+	unset "$name"
+done
+export COMPOSE_PROJECT_NAME="$NAME" CEREBRUM_INSTALL_DIR="$DIR" CEREBRUM_PORT=7861 CEREBRUM_HTTPS_PORT=7862
 
 step() { printf '\n==> %s\n' "$*"; }
 fail() {
@@ -49,7 +55,7 @@ compose() { docker compose --project-directory "$DIR" --progress quiet "$@"; }
 # A file of the version to try: from the copy of the source code this script is in, or
 # else of the commit the image was made from.
 new_file() {
-	if [ -f "$here/check_release.sh" ]; then
+	if [ "$source" = true ]; then
 		cp "$here/../$1" "$DIR-files/$2"
 	else
 		curl -fsSL "https://raw.githubusercontent.com/$REPO/$commit/$1" -o "$DIR-files/$2"
@@ -57,9 +63,13 @@ new_file() {
 }
 
 ask() {
-	docker run --rm --network cerebrum-check_default --user "$(id -u):$(id -g)" \
+	docker run --rm --label "$NAME" --network "${NAME}_default" --user "$(id -u):$(id -g)" \
 		-v "$DIR-files:/check" -v "$DIR/vault:/vault" \
 		"$IMAGES-backend:$TO" python -u /check/check_release.py "$@"
+}
+
+made_from() {
+	docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGES-$1:$TO"
 }
 
 runs() {
@@ -90,7 +100,7 @@ install_new() {
 check_log() {
 	compose logs --no-color backend >"$DIR-files/log-$1.txt" 2>&1
 	grep -e "one process answers" "$DIR-files/log-$1.txt" | tail -n 1 || true
-	if grep -n -i -e "Traceback" -e "damaged" -e " ERROR " -e "CRITICAL" "$DIR-files/log-$1.txt" | head -n 20 | grep .; then
+	if grep -n -e "Traceback" -e "[Dd]amaged" -e "ERROR" -e "CRITICAL" "$DIR-files/log-$1.txt" | head -n 20 | grep .; then
 		fail "the log of $1 has errors"
 	fi
 }
@@ -103,16 +113,33 @@ check_index() {
 		import os, pathlib, sqlite3, sys
 		vault = pathlib.Path(os.environ["CEREBRUM_VAULT_PATH"])
 		index = os.environ.get("CEREBRUM_INDEX_PATH") or vault / ".cerebrum/index.sqlite3"
-		said = sqlite3.connect(index).execute("PRAGMA quick_check").fetchall()
+		said = sqlite3.connect(f"file:{index}?mode=ro", uri=True).execute("PRAGMA quick_check").fetchall()
 		print("the search index:", said[0][0])
 		sys.exit(said != [("ok",)])
 	P
 	compose up -d
 }
 
+# The containers, networks and volumes of a project with this name.
+ours() { docker "$1" ls -q "$2" --filter "label=com.docker.compose.project=$NAME"; }
+
 remove() {
-	[ -f "$DIR/compose.yaml" ] || return 0
-	compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+	# Again and again: one that is just ending itself can't be removed, and a network
+	# only once nothing uses it.
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		asking=$(docker ps -aq --filter "label=$NAME")
+		left="$asking$(ours container -a)$(ours network -q)$(ours volume -q)"
+		[ -n "$left" ] || break
+		# shellcheck disable=SC2046,SC2086 # one word for each
+		{
+			docker rm -f -v $asking $(ours container -a)
+			docker network rm $(ours network -q)
+			docker volume rm $(ours volume -q)
+		} >/dev/null 2>&1 || true
+		sleep 1
+	done
+	[ -z "$left" ] || echo "Some of the containers, networks or volumes of $NAME are still there"
+	rm -rf "$DIR" "$DIR-files"
 }
 
 main() {
@@ -123,11 +150,13 @@ main() {
 	date -u +%Y-%m-%dT%H:%M:%SZ
 
 	step "Getting $TO"
-	if [ "${CEREBRUM_SKIP_PULL:-}" != 1 ]; then
+	if [ "$skip_pull" != 1 ]; then
 		docker pull -q "$IMAGES-backend:$TO"
 		docker pull -q "$IMAGES-frontend:$TO"
 	fi
-	commit=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGES-backend:$TO")
+	commit=$(made_from backend)
+	[ "$commit" = "$(made_from frontend)" ] ||
+		fail "the images of $TO are of two commits: they are just being published. Try again in some minutes"
 	echo "$TO is ${commit:-made here}"
 	new_file deploy/check_release.py check_release.py
 	new_file deploy/install.sh new-install.sh
@@ -138,7 +167,9 @@ main() {
 		FROM=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")
 		FROM=${FROM##*/}
 	fi
-	curl -fsSL "https://github.com/$REPO/releases/download/$FROM/install.sh" -o "$DIR-files/old-install.sh"
+	# For some minutes a new release is there without its files.
+	curl -fsSL --retry 20 --retry-delay 30 --retry-all-errors \
+		"https://github.com/$REPO/releases/download/$FROM/install.sh" -o "$DIR-files/old-install.sh"
 
 	step "Installing $FROM"
 	install_release
@@ -160,7 +191,7 @@ main() {
 	ask outside outsidenote.md
 
 	step "Eight assistants for $BUSY_SECONDS seconds, and the server is killed twice"
-	ask busy "$BUSY_SECONDS" one &
+	ask busy "$BUSY_SECONDS" 2 &
 	busy=$!
 	for _ in 1 2; do
 		sleep $((BUSY_SECONDS / 4))
@@ -187,7 +218,15 @@ main() {
 
 here=$(cd "$(dirname "$0")" && pwd)
 command -v docker >/dev/null 2>&1 || fail "Docker isn't installed"
-[ ! -e "$DIR" ] && [ ! -e "$DIR-files" ] || fail "$DIR or $DIR-files is there already, from an earlier run: look at it, then delete both"
+source=false
+[ ! -f "$here/check_release.py" ] || [ ! -f "$here/../docker-compose.yml" ] || source=true
+# What is there already isn't this run's to delete.
+[ ! -e "$DIR" ] && [ ! -e "$DIR-files" ] || fail "$DIR or $DIR-files is there already. Look at it, and delete both"
+docker info >/dev/null 2>&1 || fail "Docker doesn't answer"
+already=$(ours container -a)$(ours network -q)$(ours volume -q)
+[ -z "$already" ] || fail "Docker has containers, networks or volumes of a project named $NAME already. Look at them, and delete them if nobody needs them"
+# Ctrl-C ends what runs, and what follows still tidies up.
+trap 'echo "Stopped: tidying up"' INT TERM HUP
 mkdir "$DIR-files"
 
 # In a shell of its own, so that what it says is shown and kept, and it is tidied up.
@@ -205,11 +244,9 @@ mkdir "$DIR-files"
 		step "FAILED, see above"
 	fi
 	echo "$code" >"$DIR-files/code"
-) 2>&1 | tee "$REPORT"
-code=$(cat "$DIR-files/code")
-if [ "${CHECK_KEEP:-}" != 1 ]; then
-	remove
-	rm -rf "$DIR" "$DIR-files"
-fi
+) 2>&1 | tee "$REPORT" || true
+# No such file when it was stopped.
+code=$(cat "$DIR-files/code" 2>/dev/null) || code=130
+[ "${CHECK_KEEP:-}" = 1 ] || remove
 echo "The report is $REPORT"
 exit "$code"

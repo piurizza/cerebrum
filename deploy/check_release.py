@@ -130,6 +130,11 @@ def history_of(path: str, token: str) -> list[str]:
     return [one["id"] for one in call(f"{note_url(path)}/history", token)["versions"]]
 
 
+def version(path: str, one: str, token: str) -> str:
+    text: str = call(f"{note_url(path)}/history/{one}", token)["content"]
+    return text
+
+
 def fill(number: int, setup_token: str) -> None:
     """Accounts, tokens, notes, older versions of some, and a deleted one."""
     call("/auth/register", data={**ADMIN, "token": setup_token})
@@ -156,13 +161,17 @@ def fill(number: int, setup_token: str) -> None:
     save("gone.md", tokens[0], "# Gone\n")
     call(note_url("gone.md"), tokens[0], method="DELETE")
     history = {}
-    until = time.monotonic() + 60
-    for path in edited:
-        while len(ids := history_of(path, tokens[0])) < 3:
+    until = time.monotonic() + 120
+    for n, path in enumerate(notes):
+        # As many as were saved.
+        due = 3 if path in edited else 1
+        while len(ids := history_of(path, tokens[n % AGENTS])) < due:
             if time.monotonic() > until:
-                raise WrongError(f"{path} has {len(ids)} versions, not 3")
+                raise WrongError(f"{path} has {len(ids)} versions, not {due}")
             time.sleep(0.5)
-        history[path] = ids
+        history[path] = dict.fromkeys(ids, "")
+    for path in edited:
+        history[path] = {one: version(path, one, tokens[0]) for one in history[path]}
     state = {"tokens": tokens, "notes": notes, "history": history}
     STATE.write_text(json.dumps(state), encoding="utf-8")
     print(f"made {len(notes)} notes, {len(edited)} of them with older versions")
@@ -187,15 +196,24 @@ def same() -> None:
             must_find(token, own_word(name), path)
         except (WrongError, OSError) as exc:
             wrong.append(str(exc))
-    for path, ids in state["history"].items():
-        now = history_of(path, tokens[0])
-        if lost := set(ids) - set(now):
-            wrong.append(f"{path} lost {len(lost)} of {len(ids)} older versions")
+    for n, (path, versions) in enumerate(state["history"].items()):
+        token = tokens[n % AGENTS]
+        now = history_of(path, token)
+        if lost := set(versions) - set(now):
+            wrong.append(f"{path} lost {len(lost)} of {len(versions)} versions")
+            continue
+        for one, text in versions.items():
+            if text and version(path, one, token) != text:
+                wrong.append(f"version {one} of {path} has another text")
+    trash = [note["original_path"] for note in call("/trash", tokens[0])["notes"]]
+    if trash != ["gone.md"]:
+        wrong.append(f"the trash has {trash}, not the deleted note")
     if wrong:
         print("\n".join(wrong[:20]))
         raise WrongError(f"{len(wrong)} things are not as they were")
     print(
-        f"{len(state['notes'])} notes, the accounts and older versions are as they were"
+        f"{len(state['notes'])} notes, their versions, the accounts and the trash are"
+        " as they were"
     )
 
 
@@ -204,6 +222,7 @@ def _work(number: int, token: str, seconds: float, run: str) -> dict[str, Any]:
     chance = random.Random(f"{run}{number}")
     saved: dict[str, str] = {}
     done: dict[str, Any] = {"saved": saved, "unsure": [], "asked": 0, "away": 0}
+    is_away = False
     done["wrong"] = []
     until = time.monotonic() + seconds
     count = 0
@@ -227,8 +246,11 @@ def _work(number: int, token: str, seconds: float, run: str) -> dict[str, Any]:
                 search(token, " ".join(chance.choices(WORDS, k=chance.randint(1, 5))))
             done["unsure"] = []
             done["asked"] += 1
+            is_away = False
         except AwayError:
-            done["away"] += 1
+            # Until the next answer it is the same time.
+            done["away"] += not is_away
+            is_away = True
             # A save nobody confirmed may be there or not.
             if done["unsure"]:
                 _settle(done, token, until + 120)
@@ -254,27 +276,28 @@ def _settle(done: dict[str, Any], token: str, until: float) -> None:
     raise WrongError("the server didn't come back")
 
 
-def busy(seconds: float, run: str) -> None:
-    """Many at once. `check_release.sh` kills the server meanwhile."""
+def busy(seconds: float, kills: int) -> None:
+    """Many at once. `check_release.sh` kills the server `kills` times meanwhile."""
     state = json.loads(STATE.read_text(encoding="utf-8"))
     with multiprocessing.Pool(AGENTS) as pool:
-        work = [(n, token, seconds, run) for n, token in enumerate(state["tokens"])]
+        work = [(n, token, seconds, "busy") for n, token in enumerate(state["tokens"])]
         answers = pool.starmap(_work, work)
     wrong = [one for answer in answers for one in answer["wrong"]]
-    away = sum(answer["away"] for answer in answers)
+    away = [answer["away"] for answer in answers]
     for answer in answers:
         state["notes"] |= answer["saved"]
     STATE.write_text(json.dumps(state), encoding="utf-8")
     print(
         f"{sum(answer['asked'] for answer in answers)} answers to {AGENTS} assistants,"
         f" {sum(len(answer['saved']) for answer in answers)} notes saved,"
-        f" {away} times nobody answered"
+        f" away {max(away)} times"
     )
     if wrong:
         print("\n".join(wrong[:20]))
         raise WrongError(f"{len(wrong)} answers were wrong")
-    if not away:
-        raise WrongError("the server was never away: it was not killed")
+    # Coming back, it can answer once and be away again.
+    if not kills <= max(away) <= 2 * kills:
+        raise WrongError(f"killed {kills} times, the server was away {away} times")
 
 
 def _ask(number: int, token: str, seconds: float) -> list[float]:
@@ -337,7 +360,7 @@ def main(command: str, *given: str) -> None:
             case "same":
                 same()
             case "busy":
-                busy(float(given[0]), given[1])
+                busy(float(given[0]), int(given[1]))
             case "speed":
                 speed(given[0])
             case "outside":

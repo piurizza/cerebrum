@@ -56,8 +56,11 @@ echo "client_max_body_size $((MAX_BYTES + 1048576));" > /etc/nginx/cerebrum-uplo
 # with "no such name", as can happen while the backend is replaced: 30 seconds
 # unless set, in which the old address can be another container's. More than 5: only
 # then does it ask the next DNS server when one doesn't answer.
-# keepalive 0: a new connection per request. nginx otherwise reuses them, and
-# one the backend has just closed as idle (uvicorn: 5 s) can fail a POST.
+# Connections to the backend are used again. With a new one for each request, the
+# 28,000 ports there are run out at 470 requests a second: each stays taken for a
+# minute. nginx drops an idle one long before the backend does (serve.py: 30 s), since
+# one the backend has just closed can fail a POST. After 100 requests it takes a new
+# one, so that the backend's processes stay equally busy.
 BACKEND_ADDRESS="${CEREBRUM_BACKEND_ADDRESS:-backend:8000}"
 if ! printf '%s\n' "$BACKEND_ADDRESS" |
   grep -Eqx '([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\]):[0-9]{1,5}'; then
@@ -80,7 +83,9 @@ resolver_timeout 7s;
 upstream cerebrum_backend {
     zone cerebrum_backend 64k;
     server $BACKEND_ADDRESS$RESOLVE;
-    keepalive 0;
+    keepalive 64;
+    keepalive_timeout 3s;
+    keepalive_requests 100;
 }
 EOF
 

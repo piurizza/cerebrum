@@ -507,6 +507,15 @@ jobs:
       - name: The proxy follows a moved backend
         run: sh deploy/check_backend_move.sh "$CEREBRUM_INSTALL_DIR"
 
+      # Each connection takes a port for a minute. With a new one for each request, many
+      # assistants ran out of the 28,000 there are; here there are 100.
+      - name: The proxy doesn't run out of ports
+        run: |
+          frontend=$(docker compose --project-directory "$CEREBRUM_INSTALL_DIR" ps -q frontend)
+          docker run --rm --privileged --network "container:$frontend" --entrypoint sysctl \
+            ghcr.io/piurizza/cerebrum-frontend:ci -w net.ipv4.ip_local_port_range="40000 40099"
+          curl -fsS --fail-early -o /dev/null "http://127.0.0.1:7811/api/health?[1-1000]"
+
       # A second install in its own folder (so its own Compose project) and
       # on other ports, with the opt-in set.
       - name: Install with semantic search

@@ -31,7 +31,7 @@ RUN chmod +x /cerebrum-entrypoint.sh \
         "upstream cerebrum_backend {" \
         "    zone cerebrum_backend 64k;" \
         "    server backend:8000 resolve;" \
-        "    keepalive 0;" \
+        "    keepalive 64;" \
         "}" > /etc/nginx/cerebrum-backend.conf \
     && printf '%s\n' \
         'map "" $cerebrum_client { default ""; }' \

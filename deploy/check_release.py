@@ -14,6 +14,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -64,7 +65,8 @@ def call(
             said = answer.read()
     except urllib.error.HTTPError as exc:
         if exc.code in AWAY:
-            raise AwayError(str(exc.code)) from exc
+            said = exc.read()[:200].decode(errors="replace")
+            raise AwayError(f"{exc.code} {' '.join(said.split())}") from exc
         said = exc.read()[:300].decode(errors="replace")
         raise WrongError(f"{method or 'GET'} {path}: {exc.code} {said}") from exc
     except (OSError, http.client.HTTPException) as exc:
@@ -223,7 +225,7 @@ def _work(number: int, token: str, run: str) -> dict[str, Any]:
     """Saves, edits and searches, as an assistant that is busy."""
     chance = random.Random(f"{run}{number}")
     saved: dict[str, str] = {}
-    done: dict[str, Any] = {"saved": saved, "unsure": [], "asked": 0, "away": 0}
+    done: dict[str, Any] = {"saved": saved, "unsure": [], "asked": 0, "away": []}
     is_away = False
     done["wrong"] = []
     # Longer only when `check_release.sh` is gone.
@@ -250,9 +252,11 @@ def _work(number: int, token: str, run: str) -> dict[str, Any]:
             done["unsure"] = []
             done["asked"] += 1
             is_away = False
-        except AwayError:
+        except AwayError as exc:
             # Until the next answer it is the same time.
-            done["away"] += not is_away
+            if not is_away:
+                when = datetime.now(UTC).strftime("%H:%M:%S.%f")[:-3]
+                done["away"].append(f"{when} {exc}")
             is_away = True
             # A save nobody confirmed may be there or not.
             if done["unsure"]:
@@ -286,21 +290,22 @@ def busy(kills: int) -> None:
         work = [(n, token, "busy") for n, token in enumerate(state["tokens"])]
         answers = pool.starmap(_work, work)
     wrong = [one for answer in answers for one in answer["wrong"]]
-    away = [answer["away"] for answer in answers]
+    away = max((answer["away"] for answer in answers), key=len)
     for answer in answers:
         state["notes"] |= answer["saved"]
     STATE.write_text(json.dumps(state), encoding="utf-8")
     print(
         f"{sum(answer['asked'] for answer in answers)} answers to {AGENTS} assistants,"
         f" {sum(len(answer['saved']) for answer in answers)} notes saved,"
-        f" away {max(away)} times"
+        f" away {len(away)} times"
     )
     if wrong:
         print("\n".join(wrong[:20]))
         raise WrongError(f"{len(wrong)} answers were wrong")
     # Coming back, it can answer once and be away again.
-    if not kills <= max(away) <= 2 * kills:
-        raise WrongError(f"killed {kills} times, the server was away {away} times")
+    if not kills <= len(away) <= 2 * kills:
+        print("\n".join(away[:20]))
+        raise WrongError(f"killed {kills} times, the server was away {len(away)} times")
 
 
 def _ask(number: int, token: str, seconds: float) -> list[float]:

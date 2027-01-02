@@ -261,7 +261,9 @@ mkdir "$DIR-files"
 	code=$?
 	if [ "$code" != 0 ] && [ -f "$DIR/compose.yaml" ]; then
 		step "The end of the log"
-		compose logs --no-color --tail 2000 backend | grep -v '" 20[0-9] ' | tail -n 60 || true
+		compose logs --no-color --timestamps --tail 4000 backend | grep -v '" 20[0-9]' | tail -n 60 || true
+		step "The end of the proxy's log"
+		compose logs --no-color --timestamps --tail 4000 frontend | grep -v '" 20[0-9] ' | cut -c1-240 | tail -n 60 || true
 		step "FAILED, see above"
 	fi
 	echo "$code" >"$DIR-files/code"

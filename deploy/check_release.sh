@@ -261,6 +261,8 @@ set +e
 		main
 	)
 	code=$?
+	# After a failure the assistants may still be at work, and keep this waiting.
+	: >"$DIR-files/enough"
 	if [ "$code" != 0 ] && [ -f "$DIR/compose.yaml" ]; then
 		step "The end of the log"
 		compose logs --no-color --timestamps --tail 4000 backend | grep -v '" 20[0-9]' | tail -n 60 || true

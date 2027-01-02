@@ -302,8 +302,7 @@ def busy(kills: int) -> None:
     if wrong:
         print("\n".join(wrong[:20]))
         raise WrongError(f"{len(wrong)} answers were wrong")
-    # Coming back, it can answer once and be away again.
-    if not kills <= len(away) <= 2 * kills:
+    if len(away) != kills:
         print("\n".join(away[:20]))
         raise WrongError(f"killed {kills} times, the server was away {len(away)} times")
 

@@ -250,6 +250,8 @@ already=$already$(ours volume -q) || fail "Docker doesn't answer"
 trap 'echo "Stopped: tidying up" || :' INT TERM HUP
 mkdir "$DIR-files"
 
+# Not `|| true` after `tee`: that, too, would let a failed command pass.
+set +e
 # In a shell of its own, so that what it says is shown and kept, and it is tidied up.
 (
 	# Not `main || code=$?`: inside that, a failed command would not stop it.
@@ -267,7 +269,8 @@ mkdir "$DIR-files"
 		step "FAILED, see above"
 	fi
 	echo "$code" >"$DIR-files/code"
-) 2>&1 | tee "$REPORT" || true
+) 2>&1 | tee "$REPORT"
+set -e
 # No such file when it was stopped.
 code=$(cat "$DIR-files/code" 2>/dev/null) || code=130
 [ "${CHECK_KEEP:-}" = 1 ] || remove
